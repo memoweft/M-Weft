@@ -181,6 +181,20 @@ export function createModelServiceOperations(context) {
   function refresh(ownerId, serviceId) {
     const key = `${ownerId}|${serviceId}`;
     if (refreshes.has(key)) return refreshes.get(key);
+    const syncAccountModelNames = (next, serviceModels, timestamp) => {
+      for (const row of serviceModels) {
+        if (!row.name) continue;
+        const ids = new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean));
+        if (!ids.size) continue;
+        for (const model of Object.values(next.accountModels ?? {})) {
+          if (model.status === 'active' && model.name !== row.name &&
+              Object.values(model.revisions ?? {}).some(rev => ids.has(rev.profileId))) {
+            model.name = row.name;
+            model.updatedAt = timestamp;
+          }
+        }
+      }
+    };
     const work = (async () => {
       const before = requireService(ownerId, serviceId), apiKey = await secretFor(ownerId, before);
       const queried = await queryServiceCatalog({ ...before, apiKey, ...(context.accountModelManager.fetchCatalog ? { fetchImpl: context.accountModelManager.fetchCatalog } : {}), signal: context.closingSignal });
@@ -197,6 +211,7 @@ export function createModelServiceOperations(context) {
         const profile = current.models.find(row => row.profileId)?.profileId;
         if (profile) { current.credentialProfileId = profile; delete current.stageRef; }
         current.updatedAt = now();
+        syncAccountModelNames(next, current.models, current.updatedAt);
       }));
       return publicModelService(requireService(ownerId, serviceId));
     })().finally(() => refreshes.delete(key));
@@ -269,6 +284,18 @@ export function createModelServiceOperations(context) {
       next.modelServices ??= {}; next.modelServiceOperations ??= {};
       next.modelServices[record.serviceId] = record;
       next.modelServiceOperations[body.requestId] = { fingerprint, response };
+      for (const row of record.models) {
+        if (!row.name) continue;
+        const ids = new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean));
+        if (!ids.size) continue;
+        for (const model of Object.values(next.accountModels ?? {})) {
+          if (model.status === 'active' && model.name !== row.name &&
+              Object.values(model.revisions ?? {}).some(rev => ids.has(rev.profileId))) {
+            model.name = row.name;
+            model.updatedAt = timestamp;
+          }
+        }
+      }
       const selected = record.models.find(row => row.modelId === record.selectedModelId);
       const defaultBefore=next.defaultModelProfileId;
       const previousDefault=before?.models.find(row=>row.profileId===next.defaultModelProfileId||row.profileIds?.includes(next.defaultModelProfileId));

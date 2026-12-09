@@ -678,7 +678,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             phoneChat, running, hint, attachmentBusy, heldDraft:heldDraft(), mayHold:!phoneChat && !!busy(),
             newSessionDisabled: !chat || !model || core.state.submitting || attachmentBusy || core.state.unresolvedSubmission,
             modelDisabled: phoneChat || !chat || !core.state.models.length,
-            modelName: core.state.models.find(item => item.id === core.state.modelProfileId)?.name || '选择模型',
+            modelName: core.modelServicesView?.().modelName || core.state.models.find(item => item.id === core.state.modelProfileId)?.name || '选择模型',
             messageDisabled, voiceDisabled: messageDisabled || core.state.submitting || core.state.phoneSending,
             sendDisabled: phoneChat
                 ? !phoneReady || (!!pendingPhone && !pendingHere) || (!!recovery && !recoveryHere) || (!pendingPhone && !recovery && !text.trim())

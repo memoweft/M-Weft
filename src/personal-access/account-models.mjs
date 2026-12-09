@@ -43,9 +43,18 @@ export function createAccountModelOperations(context) {
         deepThinking: row.deepThinking ?? publicRow.deepThinking, routeFingerprint: publicRow.routeFingerprint,
         modelTier: publicRow.modelTier, sourceKind: publicRow.sourceKind });
     }
+    const serviceNames = new Map();
+    for (const service of Object.values(account.modelServices ?? {})) {
+      if (service.status !== 'active') continue;
+      for (const row of service.models) {
+        if (!row.name) continue;
+        for (const id of new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean))) serviceNames.set(id, row.name);
+      }
+    }
     const result = projected.filter(item => modelSelectable(ownerId, item.id, account, root)).map(item => {
       const owned = item.id.startsWith('private-model-') ? accountModelForProfile(ownerId, item.id, account) : null;
-      return owned ? { ...item, name: owned.name, accountModelId: owned.accountModelId, revision: owned.revision } : item;
+      const name = serviceNames.get(item.id) ?? owned?.name ?? item.name;
+      return owned ? { ...item, name, accountModelId: owned.accountModelId, revision: owned.revision } : { ...item, name };
     });
     if (result.length <= 500) return result;
     const required = new Set([account.defaultModelProfileId, account.backgroundModelProfileId,

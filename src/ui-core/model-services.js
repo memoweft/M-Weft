@@ -62,7 +62,7 @@ globalThis.WeftUiCore.factories.modelServices = (core, effects, environment) => 
             core.state.modelServices = Array.isArray(payload.services) ? payload.services : [];
             core.state.modelServicesCanManage = payload.canManage === true;
             retryAt = 0;
-            effects.renderAccountModels?.(); effects.updateModelPicker?.();
+            effects.renderAccountModels?.(); effects.updateModelPicker?.(); effects.updateAvailability?.();
             return payload;
         })(); reading = {identity,promise:work};
         try { return await work; }

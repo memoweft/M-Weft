@@ -72,3 +72,34 @@ test('unavailable model directory backs off automatic reads while preserving cac
   unavailable=true;await assert.rejects(core.refreshModelServices(),error=>error.code==='BACKEND_UNAVAILABLE');
   unavailable=false;await core.refreshModelServices(true);assert.equal(attempts,5,'an explicit retry may refresh the saved service and then read its directory');
 });
+
+test('refreshModelServices notifies updateAvailability and composerState prefers fresh modelServices name over stale models list', async () => {
+  const WeftUiCore: any = { factories: {} };
+  runInNewContext(readFileSync(new URL('../src/ui-core/model-services.js', import.meta.url), 'utf8'), { globalThis: { WeftUiCore }, Date });
+  runInNewContext(readFileSync(new URL('../src/ui-core/composer.js', import.meta.url), 'utf8'), { globalThis: { WeftUiCore }, Date });
+  let availabilityUpdates = 0;
+  const storage = new Map();
+  const state: any = {
+    ownerId: 'synthetic-a', identityGeneration: 1, personalCapabilities: { modelServices: 1 },
+    account: { ownerId: 'synthetic-a' }, online: true, capabilities: { chat: { available: true } },
+    models: [{ id: 'route-a', name: 'Old Frozen Name' }], modelProfileId: 'route-a',
+    sessions: [], newConversation: true, activeChatSource: 'desktop',
+  };
+  const refreshedService = { serviceId: 'svc-local', name: '本地', models: [{ modelId: 'slot-1', name: 'New Refreshed Name', profileId: 'route-a', enabled: true }] };
+  const core: any = {
+    state,
+    accessApi: async () => ({ services: [refreshedService], canManage: true }),
+    currentAttachmentDrafts: () => [],
+    timelineEventsForContext: () => [],
+    desktopBlocker: () => null,
+    sendBlocker: () => '',
+  };
+  const effects: any = { updateAvailability: () => { availabilityUpdates++; } };
+  const env: any = { storage: { getItem: (k: string) => storage.get(k), setItem: (k: string, v: string) => storage.set(k, v) }, crypto: { randomUUID: () => crypto.randomUUID() } };
+  Object.assign(core, WeftUiCore.factories.modelServices(core, effects, env));
+  Object.assign(core, WeftUiCore.factories.composer(core, effects, env));
+  assert.equal(core.composerState('').modelName, 'Old Frozen Name');
+  await core.refreshModelServices();
+  assert.equal(availabilityUpdates, 1, 'refreshModelServices triggers updateAvailability to repaint composer model label');
+  assert.equal(core.composerState('').modelName, 'New Refreshed Name', 'composerState uses refreshed modelServices display name');
+});
