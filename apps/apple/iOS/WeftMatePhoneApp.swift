@@ -39,6 +39,9 @@ struct WeftMatePhoneApp: App {
             .modifier(PhoneReminderLifecycle(app:model,phone:model.phoneChat))
             .environmentObject(health)
             .modifier(PhoneCloudHealthActivation(app:model,cloud:model.cloudLogin,health:health))
+            .onOpenURL { url in
+                _ = health.handleImportURL(url, app: model)
+            }
             // Restored accounts also prepare observers when iOS starts the app in the background.
             .task(id: "health-account-\(model.accountEpoch)-\(model.session?.verification.rawValue ?? "none")") {
                 await health.activate(app: model)

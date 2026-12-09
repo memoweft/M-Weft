@@ -567,31 +567,41 @@ struct MainChatView: View {
                 #else
                 let voice = false
                 #endif
-                Button {
-                    draftFocused = false
-                    #if os(iOS)
-                    if voice { PhoneVoiceChatBridge.startCall(app: app, mainChat: model) }
-                    else if stop { Task { await stopTask() } }
-                    else { Task { await model.send() } }
-                    #else
-                    if stop { Task { await stopTask() } } else { Task { await model.send() } }
-                    #endif
-                } label: { WeftIcon(stop ? "stop" : voice ? "mic" : "send") }.buttonStyle(PrimaryActionStyle(fillsWidth: false)).phoneIcon(primary: true)
-                    #if os(iOS)
-                    .simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.35).onEnded { _ in
-                            if voice {
-                                draftFocused = false
-                                PhoneVoiceCallEngine.shared.startVoiceBar { spoken in
-                                    model.setDraft(spoken)
-                                    Task { await model.send() }
-                                }
+                #if os(iOS)
+                if voice && !model.sending && !stopping {
+                    PhoneMicTriggerButton(
+                        onTapVoiceCall: {
+                            draftFocused = false
+                            PhoneVoiceChatBridge.startCall(app: app, mainChat: model)
+                        },
+                        onStartVoiceBar: {
+                            draftFocused = false
+                            PhoneVoiceCallEngine.shared.startVoiceBar { spoken in
+                                model.setDraft(spoken)
+                                Task { await model.send() }
                             }
+                        },
+                        onFinishVoiceBar: { send in
+                            PhoneVoiceCallEngine.shared.finishVoiceBar(send: send)
                         }
                     )
-                    #endif
-                    .disabled(model.sending || stopping || (!stop && !voice && ((model.draft.isEmpty && model.attachments.isEmpty) || model.pending != nil || model.chat?.sendAvailable != true || (model.chat?.activeSessionId == nil && model.modelID.isEmpty) || !model.capabilities.supports("chatSend"))))
-                    .accessibilityLabel(stop ? "停止" : voice ? "语音通话（长按语音输入）" : model.chat?.running == true ? "排队发送" : "发送").accessibilityIdentifier("mainChat.send")
+                    .accessibilityIdentifier("mainChat.send")
+                } else {
+                    Button {
+                        draftFocused = false
+                        if stop { Task { await stopTask() } } else { Task { await model.send() } }
+                    } label: { WeftIcon(stop ? "stop" : "send") }.buttonStyle(PrimaryActionStyle(fillsWidth: false)).phoneIcon(primary: true)
+                        .disabled(model.sending || stopping || (!stop && ((model.draft.isEmpty && model.attachments.isEmpty) || model.pending != nil || model.chat?.sendAvailable != true || (model.chat?.activeSessionId == nil && model.modelID.isEmpty) || !model.capabilities.supports("chatSend"))))
+                        .accessibilityLabel(stop ? "停止" : model.chat?.running == true ? "排队发送" : "发送").accessibilityIdentifier("mainChat.send")
+                }
+                #else
+                Button {
+                    draftFocused = false
+                    if stop { Task { await stopTask() } } else { Task { await model.send() } }
+                } label: { WeftIcon(stop ? "stop" : "send") }.buttonStyle(PrimaryActionStyle(fillsWidth: false)).phoneIcon(primary: true)
+                    .disabled(model.sending || stopping || (!stop && ((model.draft.isEmpty && model.attachments.isEmpty) || model.pending != nil || model.chat?.sendAvailable != true || (model.chat?.activeSessionId == nil && model.modelID.isEmpty) || !model.capabilities.supports("chatSend"))))
+                    .accessibilityLabel(stop ? "停止" : model.chat?.running == true ? "排队发送" : "发送").accessibilityIdentifier("mainChat.send")
+                #endif
             }
     }
     private var composerLines: ClosedRange<Int> {

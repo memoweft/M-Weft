@@ -18,15 +18,8 @@ struct HealthPageView: View {
                 if let notice=page.notice { Text(notice).font(AppleTokens.Fonts.callout).accessibilityIdentifier("health.notice") }
                 if let overview=page.cache.overview, overview.connected {
                     today(overview)
-                } else if !page.loading && health.state.connected && health.state.enabled {
-                    PhoneLocalHealthView(app: app, ask: ask)
-                        .padding(-AppleTokens.Space.p20)
                 } else if !page.loading {
-                    card {
-                        Text("从每天的身体变化，慢慢了解自己").font(AppleTokens.Fonts.title2.bold())
-                        Text("接上 iPhone 的健康数据，就能在这里看睡眠、运动和你平时的状态。本机即可直接查看与 AI 解读，连接电脑后会同步更多趋势。")
-                        Button("接上") { Task { await health.expand(app:app); await page.refresh(app:app) } }.buttonStyle(PrimaryActionStyle(fillsWidth:false)).accessibilityIdentifier("health.connect")
-                    }.accessibilityIdentifier("health.disconnected")
+                    PhoneLocalHealthBody(app: app, ask: ask)
                 }
             }.padding(AppleTokens.Space.p20)
         }.background(Weave.canvas).navigationTitle("健康")

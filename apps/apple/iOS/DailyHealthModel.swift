@@ -7,6 +7,7 @@ import WeftMateCore
     @Published private(set) var state = DailyHealthState()
     @Published private(set) var busy = false
     @Published private(set) var review: DailyReviewSettings?
+    @Published var importFeedback: String?
     let reader = DailyHealthReader()
     private var local: DailyHealthStore?
     private var scope: LocalAccountScope?
@@ -38,15 +39,24 @@ import WeftMateCore
     }
     private func save() throws { try local?.save(state) }
     func connect(app: AppleAppModel) async {
-        guard !busy, reader.available else { return }
+        guard !busy else { return }
+        guard reader.available else {
+            importFeedback = "当前签名证书未包含 Apple HealthKit 权限（常见于免费个人 Apple ID 的 Sideloadly 侧载），请使用下方「快捷指令同步」或「快速录入」。"
+            return
+        }
         do {
             guard try prepare(app) else { return }
             busy = true; let token = generation
-            try await reader.authorize()
+            try await reader.authorizeExpanded()
             guard matches(app, token) else { busy = false; return }
-            state.connected = true; state.enabled = true; try save(); busy = false
+            state.connected = true; state.enabled = true; state.expandedAuthorization = true; try save(); busy = false
+            importFeedback = nil
             await activate(app: app)
-        } catch { busy = false; log(0, success: false, category: "api") }
+        } catch {
+            busy = false
+            importFeedback = "未能打开 Apple 健康授权，请在「设置 → 健康 → 数据访问与设备」检查或使用快捷指令同步。"
+            log(0, success: false, category: "api")
+        }
     }
     var needsExpansion: Bool { state.connected && state.enabled && state.expandedAuthorization != true }
     func checkExpansion(app: AppleAppModel) async -> Bool {
@@ -56,7 +66,10 @@ import WeftMateCore
         return false
     }
     func expand(app: AppleAppModel) async {
-        guard reader.available else { return }
+        guard reader.available else {
+            importFeedback = "当前签名证书未包含 Apple HealthKit 权限（常见于免费个人 Apple ID 的 Sideloadly 侧载），请使用下方「快捷指令同步」或「快速录入」。"
+            return
+        }
         do {
             guard try prepare(app) else { return }
             let token = generation
@@ -65,8 +78,117 @@ import WeftMateCore
             // HealthKit deliberately does not reveal read denial. An attempted request is sufficient;
             // absent measurements remain missing and existing authorized content still works.
             state.expandedAuthorization = true; state.connected = true; state.enabled = true; try save()
+            importFeedback = nil
             await activate(app: app)
-        } catch { log(0, success: false, category: "api") }
+        } catch {
+            importFeedback = "未能打开 Apple 健康授权（\(error.localizedDescription)）。"
+            log(0, success: false, category: "api")
+        }
+    }
+
+    /// Saves a daily health snapshot imported via iOS Shortcuts URL scheme or manual entry.
+    /// Works even when sideloaded with a free Apple ID (no HealthKit entitlement required).
+    func importLocalSnapshot(
+        day: String? = nil,
+        steps: Int? = nil,
+        sleepMinutes: Double? = nil,
+        deepMinutes: Double? = nil,
+        remMinutes: Double? = nil,
+        restingHeartRateBpm: Double? = nil,
+        hrvSdnnMs: Double? = nil,
+        spo2Pct: Double? = nil,
+        respiratoryRateBrpm: Double? = nil,
+        activeEnergyKcal: Double? = nil,
+        exerciseMinutes: Double? = nil,
+        app: AppleAppModel
+    ) {
+        do {
+            guard try prepare(app) else { return }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            let key = (day?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                ?? DailyHealthCalendar.key(Date(), calendar: calendar)
+            let merged = state.delivered.merging(state.pending) { _, p in p }
+            var entry = merged[key] ?? DailyHealth()
+            entry.version = max(entry.version, 2)
+            entry.status = "available"
+            if let steps { entry.steps = max(0, steps) }
+            if let sleepMinutes {
+                entry.sleepMinutes = max(0, min(1440, sleepMinutes))
+                var sleepRec = entry.sleep ?? HealthSleepRecord()
+                sleepRec.minutes = entry.sleepMinutes
+                if let deepMinutes { sleepRec.deepMinutes = max(0, deepMinutes) }
+                if let remMinutes { sleepRec.remMinutes = max(0, remMinutes) }
+                entry.sleep = sleepRec
+            } else if deepMinutes != nil || remMinutes != nil {
+                var sleepRec = entry.sleep ?? HealthSleepRecord()
+                if let deepMinutes { sleepRec.deepMinutes = max(0, deepMinutes) }
+                if let remMinutes { sleepRec.remMinutes = max(0, remMinutes) }
+                entry.sleep = sleepRec
+            }
+            if let restingHeartRateBpm { entry.restingHeartRateBpm = restingHeartRateBpm }
+            if let hrvSdnnMs { entry.hrvSdnnMs = hrvSdnnMs }
+            if let spo2Pct { entry.spo2Pct = spo2Pct <= 1.0 ? spo2Pct * 100.0 : spo2Pct }
+            if let respiratoryRateBrpm { entry.respiratoryRateBrpm = respiratoryRateBrpm }
+            if let activeEnergyKcal { entry.activeEnergyKcal = activeEnergyKcal }
+            if let exerciseMinutes { entry.exerciseMinutes = exerciseMinutes }
+
+            state.connected = true
+            state.enabled = true
+            state.timeZone = calendar.timeZone.identifier
+            state.enqueue([key: entry])
+            state.prune(now: Date(), calendar: calendar)
+            try save()
+            importFeedback = "已同步 \(key) 的健康数据"
+            if app.session != nil {
+                Task { await activate(app: app) }
+            }
+        } catch {
+            importFeedback = "健康数据保存失败，请重试。"
+        }
+    }
+
+    /// Handles `com.weftmate.apple://health-import?steps=8200&sleepMin=450&rhr=58&hrv=62&spo2=98&kcal=420&exMin=35`
+    /// triggered by Apple Shortcuts (free personal Apple IDs have full HealthKit access inside Shortcuts!).
+    @discardableResult
+    func handleImportURL(_ url: URL, app: AppleAppModel) -> Bool {
+        guard url.scheme?.lowercased() == "com.weftmate.apple",
+              (url.host?.lowercased() == "health-import" || url.path.lowercased().contains("health-import")),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return false
+        }
+        let items = Dictionary(
+            (components.queryItems ?? []).compactMap { q -> (String, String)? in
+                guard let v = q.value, !v.isEmpty else { return nil }
+                return (q.name.lowercased(), v)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        func parseDouble(_ keys: [String]) -> Double? {
+            for k in keys {
+                if let raw = items[k]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   let val = Double(raw) { return val }
+            }
+            return nil
+        }
+        let steps = parseDouble(["steps", "step"])?.rounded()
+        let sleepMin = parseDouble(["sleepmin", "sleepminutes", "sleep"])
+            ?? parseDouble(["sleephours", "sleephr"]).map { $0 * 60.0 }
+        importLocalSnapshot(
+            day: items["day"],
+            steps: steps.map(Int.init),
+            sleepMinutes: sleepMin,
+            deepMinutes: parseDouble(["deepmin", "deep"]),
+            remMinutes: parseDouble(["remmin", "rem"]),
+            restingHeartRateBpm: parseDouble(["rhr", "hr", "restinghr"]),
+            hrvSdnnMs: parseDouble(["hrv", "sdnn"]),
+            spo2Pct: parseDouble(["spo2", "oxygen"]),
+            respiratoryRateBrpm: parseDouble(["resp", "respiratory"]),
+            activeEnergyKcal: parseDouble(["kcal", "energy", "activeenergy"]),
+            exerciseMinutes: parseDouble(["exmin", "exercise"]),
+            app: app
+        )
+        return true
     }
     func setEnabled(_ enabled: Bool, app: AppleAppModel) async {
         do {

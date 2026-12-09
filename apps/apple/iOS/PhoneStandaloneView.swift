@@ -108,26 +108,34 @@ struct PhoneStandaloneChat: View {
                             Spacer(minLength:AppleTokens.Space.p4)
                             if focused { Button { focused=false } label: { WeftIcon("chevron") }.phoneIcon().accessibilityLabel("收起键盘") }
                             let action = PhoneComposerPrimaryAction.resolve(running:model.busy,draft:model.draft,attachmentCount:model.attachments.count)
-                            Button {
-                                focused = false
-                                if action == .stop { model.stop() }
-                                else if action == .voice { PhoneVoiceChatBridge.startCall(phone: model) }
-                                else { model.send() }
-                            } label: { WeftIcon(action == .stop ? "stop" : action == .voice ? "mic" : "send") }
-                                .phoneIcon(primary:true)
-                                .simultaneousGesture(
-                                    LongPressGesture(minimumDuration: 0.35).onEnded { _ in
-                                        if action == .voice {
-                                            focused = false
-                                            PhoneVoiceCallEngine.shared.startVoiceBar { spoken in
-                                                model.draft = spoken
-                                                model.send()
-                                            }
+                            if action == .voice {
+                                PhoneMicTriggerButton(
+                                    onTapVoiceCall: {
+                                        focused = false
+                                        PhoneVoiceChatBridge.startCall(phone: model)
+                                    },
+                                    onStartVoiceBar: {
+                                        focused = false
+                                        PhoneVoiceCallEngine.shared.startVoiceBar { spoken in
+                                            model.draft = spoken
+                                            model.send()
                                         }
+                                    },
+                                    onFinishVoiceBar: { send in
+                                        PhoneVoiceCallEngine.shared.finishVoiceBar(send: send)
                                     }
                                 )
-                                .accessibilityLabel(action == .stop ? "停止回复" : action == .voice ? "语音通话（长按语音输入）" : model.busy ? "排队发送" : "发送")
                                 .accessibilityIdentifier("phoneChat.send")
+                            } else {
+                                Button {
+                                    focused = false
+                                    if action == .stop { model.stop() }
+                                    else { model.send() }
+                                } label: { WeftIcon(action == .stop ? "stop" : "send") }
+                                    .phoneIcon(primary:true)
+                                    .accessibilityLabel(action == .stop ? "停止回复" : model.busy ? "排队发送" : "发送")
+                                    .accessibilityIdentifier("phoneChat.send")
+                            }
                         }
                     }.phoneChatComposer()
                 }

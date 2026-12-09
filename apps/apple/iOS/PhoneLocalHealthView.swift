@@ -1,14 +1,18 @@
 import Charts
 import SwiftUI
+import UIKit
 import WeftMateCore
 
-/// Rich standalone-capable iPhone HealthKit Dashboard.
-/// Works 100% locally on iPhone (even without a computer connected) and supports one-tap AI health analysis
-/// via either Phone-Direct AI models or the connected computer host.
-struct PhoneLocalHealthView: View {
+/// Non-scrolling body of the standalone iPhone Health Dashboard.
+/// Safe to embed inside HealthPageView's ScrollView without nested ScrollView collapse.
+struct PhoneLocalHealthBody: View {
     @ObservedObject var app: AppleAppModel
     @EnvironmentObject private var health: DailyHealthModel
     var ask: ((String) -> Void)? = nil
+
+    @State private var showManualEntry = false
+    @State private var showShortcutGuide = false
+    @State private var copiedToast = false
 
     private var sortedDays: [(day: String, value: DailyHealth)] {
         let merged = health.state.delivered.merging(health.state.pending) { _, pending in pending }
@@ -29,76 +33,98 @@ struct PhoneLocalHealthView: View {
     private var latest: DailyHealth? { latestEntry?.value }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AppleTokens.Space.p16) {
-                if !health.reader.available {
-                    unavailableCard
-                } else if !health.state.connected || !health.state.enabled {
-                    connectCard
-                } else {
-                    aiSummaryCard
-                    if let today = latest {
-                        sleepHeroCard(today)
-                        activityCard(today)
-                        vitalsGrid(today)
-                        if recent7Days.count >= 2 {
-                            trendsSection
-                        }
-                    } else if !health.busy {
-                        emptyReadingsCard
-                    }
+        VStack(alignment: .leading, spacing: AppleTokens.Space.p16) {
+            if let feedback = health.importFeedback, !feedback.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(Weave.accent)
+                    Text(feedback)
+                        .font(AppleTokens.Fonts.footnote)
+                        .foregroundStyle(Weave.secondary)
+                    Spacer()
                 }
-                if health.busy {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("正在从 Apple 健康读取最新数据…")
-                            .font(AppleTokens.Fonts.callout)
-                            .foregroundStyle(Weave.muted)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 12)
-                }
+                .padding(12)
+                .background(Weave.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .padding(AppleTokens.Space.p16)
-        }
-        .background(Weave.canvas)
-        .navigationTitle("健康")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await health.activate(app: app) }
-                } label: {
-                    WeftIcon("sync")
+
+            if !health.reader.available {
+                sideloadBridgeCard
+            } else if !health.state.connected || !health.state.enabled {
+                connectCard
+            }
+
+            if let today = latest {
+                aiSummaryCard(today)
+                sleepHeroCard(today)
+                activityCard(today)
+                vitalsGrid(today)
+                if recent7Days.count >= 2 {
+                    trendsSection
                 }
-                .disabled(health.busy)
-                .accessibilityLabel("刷新健康数据")
-                .accessibilityIdentifier("phoneHealth.refresh")
+            } else if health.reader.available && health.state.connected && health.state.enabled && !health.busy {
+                emptyReadingsCard
+            }
+
+            if health.busy {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在读取健康数据…")
+                        .font(AppleTokens.Fonts.callout)
+                        .foregroundStyle(Weave.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 12)
             }
         }
-        .refreshable {
-            await health.activate(app: app)
+        .sheet(isPresented: $showManualEntry) {
+            PhoneManualHealthEntrySheet(app: app, existing: latest)
+                .environmentObject(health)
         }
-        .task(id: app.phoneAccountIdentity) {
-            await health.enteredHealthPage(app: app)
-            if health.state.connected && health.state.expandedAuthorization != true {
-                _ = await health.checkExpansion(app: app)
-            }
+        .sheet(isPresented: $showShortcutGuide) {
+            PhoneShortcutsHealthGuideSheet(copiedToast: $copiedToast)
         }
     }
 
-    // MARK: - Cards
+    // MARK: - Sideloadly / Free Apple ID Bridge Card
 
-    private var unavailableCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("当前设备暂不支持 Apple 健康")
-                .font(AppleTokens.Fonts.headline)
-            Text("在配备 Apple 健康（HealthKit）的 iPhone 上安装并授予健康权限后，即可查看睡眠、步数、心率、血氧与 7 天趋势。")
-                .font(AppleTokens.Fonts.callout)
-                .foregroundStyle(Weave.muted)
+    private var sideloadBridgeCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "heart.text.square.fill")
+                    .font(.system(size: 26))
+                    .foregroundStyle(Color(red: 0.90, green: 0.25, blue: 0.35))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(latest == nil ? "通过「快捷指令」同步 Apple 健康" : "Sideloadly 侧载健康同步")
+                        .font(AppleTokens.Fonts.headline)
+                    Text("苹果限制免费个人证书直接调用 HealthKit，可用系统快捷指令免费同步真实数据")
+                        .font(AppleTokens.Fonts.caption)
+                        .foregroundStyle(Weave.muted)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    showShortcutGuide = true
+                } label: {
+                    Label("快捷指令同步教程", systemImage: "bolt.horizontal.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PrimaryActionStyle())
+
+                Button {
+                    showManualEntry = true
+                } label: {
+                    Label(latest == nil ? "快速录入" : "更新数据", systemImage: "square.and.pencil")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(OutlineActionStyle())
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .phoneCard()
     }
+
+    // MARK: - Native HealthKit Connect Card (Paid Developer Cert / TestFlight)
 
     private var connectCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -117,18 +143,27 @@ struct PhoneLocalHealthView: View {
             Text("授权读取步数、睡眠分期、静息心率、HRV、血氧与运动记录。原始数据留在你的设备本地，只在你点击「AI 健康解读」时把每日汇总发给对话模型。")
                 .font(AppleTokens.Fonts.callout)
                 .foregroundStyle(Weave.secondary)
-            Button("授权并读取 Apple 健康") {
-                Task { await health.expand(app: app) }
+            HStack(spacing: 10) {
+                Button("授权并读取 Apple 健康") {
+                    Task { await health.expand(app: app) }
+                }
+                .disabled(health.busy)
+                .buttonStyle(PrimaryActionStyle())
+                .accessibilityIdentifier("phoneHealth.authorize")
+
+                Button("手动录入") {
+                    showManualEntry = true
+                }
+                .buttonStyle(OutlineActionStyle())
             }
-            .disabled(health.busy || !health.reader.available)
-            .buttonStyle(PrimaryActionStyle())
-            .accessibilityIdentifier("phoneHealth.authorize")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .phoneCard()
     }
 
-    private var aiSummaryCard: some View {
+    // MARK: - Dashboard Cards
+
+    private func aiSummaryCard(_ today: DailyHealth) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("今日健康概览", systemImage: "sparkles")
@@ -141,10 +176,10 @@ struct PhoneLocalHealthView: View {
                         .foregroundStyle(Weave.muted)
                 }
             }
-            Text(localHeadline)
+            Text(localHeadline(today))
                 .font(AppleTokens.Fonts.title3.bold())
                 .foregroundStyle(Weave.ink)
-            Text(localSubSummary)
+            Text(localSubSummary(today))
                 .font(AppleTokens.Fonts.callout)
                 .foregroundStyle(Weave.secondary)
 
@@ -159,7 +194,7 @@ struct PhoneLocalHealthView: View {
                     .buttonStyle(PrimaryActionStyle())
                     .accessibilityIdentifier("phoneHealth.askAI")
                 }
-                if health.state.expandedAuthorization != true {
+                if health.reader.available && health.state.expandedAuthorization != true {
                     Button("补全指标权限") {
                         Task { await health.expand(app: app) }
                     }
@@ -341,7 +376,6 @@ struct PhoneLocalHealthView: View {
                 .font(AppleTokens.Fonts.headline)
                 .padding(.horizontal, 4)
 
-            // 7-day Steps Chart
             VStack(alignment: .leading, spacing: 8) {
                 Text("每日步数")
                     .font(AppleTokens.Fonts.callout.weight(.medium))
@@ -358,7 +392,6 @@ struct PhoneLocalHealthView: View {
             }
             .phoneCard()
 
-            // 7-day Sleep Chart
             if recent7Days.contains(where: { ($0.value.sleepMinutes ?? 0) > 0 }) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("睡眠时长（小时）")
@@ -383,36 +416,34 @@ struct PhoneLocalHealthView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("暂时还没有读到健康数据")
                 .font(AppleTokens.Fonts.headline)
-            Text("请确认已在 iPhone「设置 → 健康 → 数据访问与设备 → WeftMate」中打开读取权限，然后下拉刷新。")
+            Text("请确认已在 iPhone「设置 → 健康 → 数据访问与设备 → WeftMate」中打开读取权限，然后下拉刷新；也可以直接手动快速录入。")
                 .font(AppleTokens.Fonts.callout)
                 .foregroundStyle(Weave.muted)
-            Button("重新请求健康权限") {
-                Task { await health.expand(app: app) }
+            HStack(spacing: 10) {
+                Button("重新请求权限") {
+                    Task { await health.expand(app: app) }
+                }
+                .buttonStyle(OutlineActionStyle())
+                Button("快速录入") {
+                    showManualEntry = true
+                }
+                .buttonStyle(OutlineActionStyle())
             }
-            .buttonStyle(OutlineActionStyle())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .phoneCard()
     }
 
-    // MARK: - Helpers & AI Prompt Builder
+    // MARK: - Helpers
 
-    private var localHeadline: String {
-        guard let today = latest else { return "已接入 Apple 健康" }
-        if let sleep = today.sleepMinutes, sleep >= 420 {
-            return "昨晚睡眠充足，今天状态不错"
-        }
-        if let sleep = today.sleepMinutes, sleep < 360 {
-            return "昨晚睡得偏短，今天记得留出恢复时间"
-        }
-        if let steps = today.steps, steps >= 8000 {
-            return "今日步数已达标，保持节奏"
-        }
+    private func localHeadline(_ today: DailyHealth) -> String {
+        if let sleep = today.sleepMinutes, sleep >= 420 { return "昨晚睡眠充足，今天状态不错" }
+        if let sleep = today.sleepMinutes, sleep < 360 { return "昨晚睡得偏短，今天记得留出恢复时间" }
+        if let steps = today.steps, steps >= 8000 { return "今日步数已达标，保持节奏" }
         return "听听身体今天的节奏"
     }
 
-    private var localSubSummary: String {
-        guard let today = latest else { return "下拉刷新或点右上角同步即可更新今日数据。" }
+    private func localSubSummary(_ today: DailyHealth) -> String {
         var parts: [String] = []
         if let sleep = today.sleepMinutes { parts.append("睡眠 \(formatMinutes(sleep))") }
         if let steps = today.steps { parts.append("步数 \(steps)") }
@@ -422,7 +453,7 @@ struct PhoneLocalHealthView: View {
     }
 
     private func buildHealthPrompt() -> String {
-        var lines: [String] = ["请根据我最近从 iPhone Apple 健康读取的真实汇总数据，帮我分析一下睡眠、恢复状态和今天的运动/作息建议（语气自然简洁）："]
+        var lines: [String] = ["请根据我最近从 iPhone 健康记录读取的汇总数据，帮我分析一下睡眠、恢复状态和今天的运动/作息建议（语气自然简洁）："]
         for item in recent7Days {
             let v = item.value
             var segs: [String] = []
@@ -441,13 +472,214 @@ struct PhoneLocalHealthView: View {
         return lines.joined(separator: "\n")
     }
 
-    private func shortDay(_ iso: String) -> String {
-        String(iso.suffix(5))
-    }
+    private func shortDay(_ iso: String) -> String { String(iso.suffix(5)) }
 
     private func formatMinutes(_ value: Double?) -> String {
         guard let value else { return "—" }
         let n = Int(value.rounded())
         return n >= 60 ? "\(n / 60)小时\(n % 60)分" : "\(n)分钟"
+    }
+}
+
+/// Standalone page wrapper used when Phone-Direct mode is active.
+struct PhoneLocalHealthView: View {
+    @ObservedObject var app: AppleAppModel
+    @EnvironmentObject private var health: DailyHealthModel
+    var ask: ((String) -> Void)? = nil
+
+    var body: some View {
+        ScrollView {
+            PhoneLocalHealthBody(app: app, ask: ask)
+                .padding(AppleTokens.Space.p16)
+        }
+        .background(Weave.canvas)
+        .navigationTitle("健康")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await health.activate(app: app) }
+                } label: {
+                    WeftIcon("sync")
+                }
+                .disabled(health.busy)
+                .accessibilityLabel("刷新健康数据")
+                .accessibilityIdentifier("phoneHealth.refresh")
+            }
+        }
+        .refreshable {
+            await health.activate(app: app)
+        }
+        .task(id: app.phoneAccountIdentity) {
+            await health.enteredHealthPage(app: app)
+            if health.state.connected && health.state.expandedAuthorization != true {
+                _ = await health.checkExpansion(app: app)
+            }
+        }
+    }
+}
+
+// MARK: - Apple Shortcuts Sync Guide Sheet (Works Free with Sideloadly!)
+
+private struct PhoneShortcutsHealthGuideSheet: View {
+    @Binding var copiedToast: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    private let urlTemplate = "com.weftmate.apple://health-import?steps=步数&sleepMin=睡眠分钟&rhr=静息心率&hrv=HRV&spo2=血氧&kcal=活动能量&exMin=运动分钟"
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("为什么需要快捷指令？")
+                        .font(AppleTokens.Fonts.headline)
+                    Text("苹果规定免费个人 Apple ID 签名的 App（如 Sideloadly 侧载）不能直接申请 HealthKit 证书权限。但系统自带的「快捷指令」App 拥有完整免费的 Apple 健康读取权限，可以一键把今日步数、睡眠、心率传回 WeftMate，还能设置每天早上自动静默同步！")
+                        .font(AppleTokens.Fonts.callout)
+                        .foregroundStyle(Weave.secondary)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("3 步配置（约 1 分钟）")
+                            .font(AppleTokens.Fonts.headline)
+                        Text("1. 打开 iPhone 自带的「快捷指令」App，点右上角「+」新建。")
+                        Text("2. 搜索添加「查找健康样本」（比如：类型选「步数」/「睡眠」/「静息心率」，开始日期选「今天」）。")
+                        Text("3. 添加「打开 URL」操作，粘贴下方链接，把等号后面的中文替换成上一步查到的健康变量（只填你关心的几项就行，不填的可删掉）：")
+                    }
+                    .font(AppleTokens.Fonts.callout)
+
+                    Text(urlTemplate)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Weave.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    HStack(spacing: 10) {
+                        Button {
+                            UIPasteboard.general.string = urlTemplate
+                            copiedToast = true
+                        } label: {
+                            Label(copiedToast ? "已复制链接模板" : "复制回调链接模板", systemImage: copiedToast ? "checkmark" : "doc.on.doc")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(PrimaryActionStyle())
+
+                        Button {
+                            if let url = URL(string: "shortcuts://") {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Label("打开快捷指令", systemImage: "arrow.up.forward.app")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(OutlineActionStyle())
+                    }
+                }
+                .padding(20)
+            }
+            .background(Weave.canvas)
+            .navigationTitle("快捷指令同步健康")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Quick Manual Health Entry Sheet
+
+private struct PhoneManualHealthEntrySheet: View {
+    @ObservedObject var app: AppleAppModel
+    @EnvironmentObject private var health: DailyHealthModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var stepsText: String
+    @State private var sleepHoursText: String
+    @State private var rhrText: String
+    @State private var hrvText: String
+    @State private var spo2Text: String
+    @State private var exMinText: String
+
+    init(app: AppleAppModel, existing: DailyHealth?) {
+        self.app = app
+        _stepsText = State(initialValue: existing?.steps.map { "\($0)" } ?? "")
+        _sleepHoursText = State(initialValue: existing?.sleepMinutes.map { String(format: "%.1f", $0 / 60.0) } ?? "")
+        _rhrText = State(initialValue: existing?.restingHeartRateBpm.map { "\(Int($0.rounded()))" } ?? "")
+        _hrvText = State(initialValue: existing?.hrvSdnnMs.map { "\(Int($0.rounded()))" } ?? "")
+        _spo2Text = State(initialValue: existing?.spo2Pct.map { "\(Int($0.rounded()))" } ?? "")
+        _exMinText = State(initialValue: existing?.exerciseMinutes.map { "\(Int($0.rounded()))" } ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("今日健康指标（可只填其中几项）") {
+                    HStack {
+                        Text("今日步数")
+                        Spacer()
+                        TextField("例如 7500", text: $stepsText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    HStack {
+                        Text("昨晚睡眠（小时）")
+                        Spacer()
+                        TextField("例如 7.5", text: $sleepHoursText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    HStack {
+                        Text("静息心率（次/分）")
+                        Spacer()
+                        TextField("例如 60", text: $rhrText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    HStack {
+                        Text("心率变异性 HRV（毫秒）")
+                        Spacer()
+                        TextField("例如 55", text: $hrvText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    HStack {
+                        Text("血氧饱和度（%）")
+                        Spacer()
+                        TextField("例如 98", text: $spo2Text)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    HStack {
+                        Text("今日运动（分钟）")
+                        Spacer()
+                        TextField("例如 30", text: $exMinText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+            .navigationTitle("记录今日健康")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        health.importLocalSnapshot(
+                            steps: Int(stepsText.trimmingCharacters(in: .whitespaces)),
+                            sleepMinutes: Double(sleepHoursText.trimmingCharacters(in: .whitespaces)).map { $0 * 60.0 },
+                            restingHeartRateBpm: Double(rhrText.trimmingCharacters(in: .whitespaces)),
+                            hrvSdnnMs: Double(hrvText.trimmingCharacters(in: .whitespaces)),
+                            spo2Pct: Double(spo2Text.trimmingCharacters(in: .whitespaces)),
+                            exerciseMinutes: Double(exMinText.trimmingCharacters(in: .whitespaces)),
+                            app: app
+                        )
+                        dismiss()
+                    }
+                }
+            }
+        }
     }
 }

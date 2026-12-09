@@ -240,28 +240,33 @@ struct PhoneNewConversation: View {
                         Spacer()
                         if mode == .chat {
                         let isVoice = text.isEmpty && files.isEmpty && !busy
-                        Button {
-                            focused = false
-                            if isVoice {
-                                PhoneVoiceChatBridge.startCall(app: app, mainChat: app.mainChat)
-                            } else {
-                                Task { await send() }
-                            }
-                        } label: { WeftIcon(busy ? "stop" : isVoice ? "mic" : "send") }
-                            .phoneIcon(primary: true)
-                            .simultaneousGesture(
-                                LongPressGesture(minimumDuration: 0.35).onEnded { _ in
-                                    if isVoice {
-                                        focused = false
-                                        PhoneVoiceCallEngine.shared.startVoiceBar { spoken in
-                                            app.phoneNewConversationDraft = spoken
-                                            Task { await send() }
-                                        }
+                        if isVoice {
+                            PhoneMicTriggerButton(
+                                onTapVoiceCall: {
+                                    focused = false
+                                    PhoneVoiceChatBridge.startCall(app: app, mainChat: app.mainChat)
+                                },
+                                onStartVoiceBar: {
+                                    focused = false
+                                    PhoneVoiceCallEngine.shared.startVoiceBar { spoken in
+                                        app.phoneNewConversationDraft = spoken
+                                        Task { await send() }
                                     }
+                                },
+                                onFinishVoiceBar: { shouldSend in
+                                    PhoneVoiceCallEngine.shared.finishVoiceBar(send: shouldSend)
                                 }
                             )
-                            .disabled(busy || (!isVoice && (catalogue.modelID.isEmpty || mode == .work && !app.projects.contains { $0.id == projectID })))
-                            .accessibilityLabel(isVoice ? "语音通话（长按语音输入）" : "发送").accessibilityIdentifier("phone.new.send")
+                            .accessibilityIdentifier("phone.new.send")
+                        } else {
+                            Button {
+                                focused = false
+                                Task { await send() }
+                            } label: { WeftIcon(busy ? "stop" : "send") }
+                                .phoneIcon(primary: true)
+                                .disabled(busy || catalogue.modelID.isEmpty || (mode == .work && !app.projects.contains { $0.id == projectID }))
+                                .accessibilityLabel("发送").accessibilityIdentifier("phone.new.send")
+                        }
                         }
                     }
     }

@@ -9,8 +9,6 @@ struct PhoneVoiceCallOverlay: View {
     @Environment(\.colorScheme) private var scheme
     @State private var showSpeakerSheet = false
     @State private var showTranscriptSheet = false
-    @State private var showServerConfig = false
-    @State private var importNameDraft = ""
     @State private var dragOffset: CGFloat = 0
 
     private var isDark: Bool { scheme == .dark }
@@ -176,8 +174,7 @@ struct PhoneVoiceCallOverlay: View {
         .sheet(isPresented: $showSpeakerSheet) {
             PhoneVoiceSpeakerSheet(
                 engine: engine,
-                isDark: isDark,
-                onOpenServerConfig: { showServerConfig = true }
+                isDark: isDark
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -186,23 +183,6 @@ struct PhoneVoiceCallOverlay: View {
             PhoneVoiceTranscriptSheet(items: engine.transcript, isDark: isDark)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showServerConfig) {
-            PhoneVoiceCloneServerSheet(engine: engine)
-        }
-        .alert("给新音色起个名字", isPresented: $engine.showImportNameDialog) {
-            TextField("例如：温柔学姐", text: $importNameDraft)
-            Button("保存并导入") {
-                let name = importNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                engine.commitPendingImport(name: name.isEmpty ? "我的音色" : name)
-                importNameDraft = ""
-            }
-            Button("取消", role: .cancel) {
-                engine.pendingImportData = nil
-                importNameDraft = ""
-            }
-        } message: {
-            Text("音频将上传到你自己的电脑克隆服务（仅个人密钥可访问）。")
         }
     }
 
@@ -399,15 +379,15 @@ private struct PhoneTeleprompterCaptionBox: View {
 private struct PhoneVoiceSpeakerSheet: View {
     @ObservedObject var engine: PhoneVoiceCallEngine
     let isDark: Bool
-    let onOpenServerConfig: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var activeTab: PhoneVoiceTtsMode
     @State private var importingAudio = false
+    @State private var showServerConfig = false
+    @State private var importNameDraft = ""
 
-    init(engine: PhoneVoiceCallEngine, isDark: Bool, onOpenServerConfig: @escaping () -> Void) {
+    init(engine: PhoneVoiceCallEngine, isDark: Bool) {
         self.engine = engine
         self.isDark = isDark
-        self.onOpenServerConfig = onOpenServerConfig
         _activeTab = State(initialValue: engine.ttsMode)
     }
 
@@ -462,6 +442,23 @@ private struct PhoneVoiceSpeakerSheet: View {
                     engine.refreshClonedVoices(silent: true)
                 }
             }
+            .sheet(isPresented: $showServerConfig) {
+                PhoneVoiceCloneServerSheet(engine: engine)
+            }
+            .alert("给新音色起个名字", isPresented: $engine.showImportNameDialog) {
+                TextField("例如：温柔学姐", text: $importNameDraft)
+                Button("保存并导入") {
+                    let name = importNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    engine.commitPendingImport(name: name.isEmpty ? "我的音色" : name)
+                    importNameDraft = ""
+                }
+                Button("取消", role: .cancel) {
+                    engine.pendingImportData = nil
+                    importNameDraft = ""
+                }
+            } message: {
+                Text("音频将上传到你自己的电脑克隆服务（仅个人密钥可访问）。")
+            }
         }
     }
 
@@ -493,7 +490,7 @@ private struct PhoneVoiceSpeakerSheet: View {
                 .lineLimit(2)
             Spacer()
             Button("配置服务") {
-                onOpenServerConfig()
+                showServerConfig = true
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(accent)
@@ -727,7 +724,63 @@ private struct PhoneVoiceTranscriptSheet: View {
     }
 }
 
-// MARK: - Hold-to-Talk Floating Voice Bar
+// MARK: - Hold-to-Talk Floating Voice Bar & Non-Conflicting Mic Trigger
+
+struct PhoneMicTriggerButton: View {
+    let onTapVoiceCall: () -> Void
+    let onStartVoiceBar: () -> Void
+    let onFinishVoiceBar: (Bool) -> Void
+
+    @State private var isPressing = false
+    @State private var enteredHold = false
+    @State private var cancelHold = false
+    @State private var holdTask: Task<Void, Never>?
+
+    var body: some View {
+        WeftIcon("mic")
+            .phoneIcon(primary: true)
+            .scaleEffect(enteredHold ? 1.12 : (isPressing ? 0.94 : 1.0))
+            .animation(.easeOut(duration: 0.14), value: enteredHold)
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isPressing {
+                            isPressing = true
+                            enteredHold = false
+                            cancelHold = false
+                            holdTask?.cancel()
+                            holdTask = Task { @MainActor in
+                                do { try await Task.sleep(for: .milliseconds(340)) } catch { return }
+                                guard isPressing else { return }
+                                enteredHold = true
+                                onStartVoiceBar()
+                            }
+                        }
+                        if enteredHold {
+                            cancelHold = value.translation.height < -65
+                        }
+                    }
+                    .onEnded { _ in
+                        holdTask?.cancel()
+                        holdTask = nil
+                        let wasHold = enteredHold
+                        let shouldCancel = cancelHold
+                        isPressing = false
+                        enteredHold = false
+                        cancelHold = false
+                        if wasHold {
+                            onFinishVoiceBar(!shouldCancel)
+                        } else {
+                            onTapVoiceCall()
+                        }
+                    }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("语音通话（长按语音输入）")
+    }
+}
 
 struct PhoneVoiceBarOverlay: View {
     @ObservedObject var engine: PhoneVoiceCallEngine
@@ -740,7 +793,7 @@ struct PhoneVoiceBarOverlay: View {
                         .fill(Color(red: 0.90, green: 0.22, blue: 0.26))
                         .frame(width: 10, height: 10)
                         .scaleEffect(1.0 + min(0.5, engine.amplitude * 0.6))
-                    Text(engine.voiceBarText.isEmpty ? "正在听你说，松开发送…" : engine.voiceBarText)
+                    Text(engine.voiceBarText.isEmpty ? "正在听你说，松开或点发送…" : engine.voiceBarText)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Weave.ink)
                         .lineLimit(3)
@@ -750,6 +803,11 @@ struct PhoneVoiceBarOverlay: View {
                     }
                     .font(.system(size: 13))
                     .foregroundStyle(Weave.muted)
+                    Button("发送") {
+                        engine.finishVoiceBar(send: true)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Weave.accent)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)

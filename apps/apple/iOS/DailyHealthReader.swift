@@ -114,7 +114,7 @@ private enum HealthReadingWork {
         guard let first = days.min(), let last = days.max() else { return [:] }
         let until = min(now, calendar.date(byAdding: .day, value: 1, to: last)!)
         let sleepStart = calendar.date(byAdding: .day, value: -2, to: first)!
-        let rawSleep = try await samples(HKObjectType.categoryType(forIdentifier: .sleepAnalysis)!, start: sleepStart, end: until)
+        let rawSleep = try await optionalSamples(HKObjectType.categoryType(forIdentifier: .sleepAnalysis)!, start: sleepStart, end: until)
         let sleepInputs: [HealthInputMath.SleepInput] = rawSleep.compactMap { raw in
             guard let sample = raw as? HKCategorySample, sample.endDate <= until else { return nil }
             let names = [HKCategoryValueSleepAnalysis.inBed.rawValue:"inBed", HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue:"unspecified",
@@ -122,7 +122,7 @@ private enum HealthReadingWork {
                 HKCategoryValueSleepAnalysis.asleepREM.rawValue:"rem", HKCategoryValueSleepAnalysis.awake.rawValue:"awake"]
             return names[sample.value].map { HealthInputMath.SleepInput(sample.startDate,sample.endDate,$0) }
         }
-        let workouts = try await samples(HKObjectType.workoutType(), start: first, end: until).compactMap { $0 as? HKWorkout }
+        let workouts = try await optionalSamples(HKObjectType.workoutType(), start: first, end: until).compactMap { $0 as? HKWorkout }
         func quantities(_ id: HKQuantityTypeIdentifier, _ unit: HKUnit, from: Date? = nil) async throws -> [(Date, Double)] {
             try await optionalSamples(HKObjectType.quantityType(forIdentifier: id)!, start: from ?? first, end: until).compactMap {
                 guard let s = $0 as? HKQuantitySample, s.startDate < until else { return nil }
@@ -139,7 +139,7 @@ private enum HealthReadingWork {
         let sleeping=aggregate.sleep, representative=aggregate.variability
         var variability: [HealthVariabilityRecord] = []
         if version >= 3 {
-            let series = try await samples(HKSeriesType.heartbeat(), start: first, end: until).compactMap { $0 as? HKHeartbeatSeriesSample }
+            let series = try await optionalSamples(HKSeriesType.heartbeat(), start: first, end: until).compactMap { $0 as? HKHeartbeatSeriesSample }
             for point in hrv where point.0 >= first {
                 var rr: [Double] = []
                 // Only match the same measurement interval; never borrow a nearby unrelated series.
@@ -166,10 +166,10 @@ private enum HealthReadingWork {
             func average(_ values: [(Date,Double)]) -> Double? {
                 HealthInputMath.dailyMean(values,day:day,calendar:calendar)
             }
-            var value = DailyHealth(steps: try await statistic(.stepCount,day: day,end: end,unit: .count(),options: .cumulativeSum).map { Int($0.rounded()) },
+            var value = DailyHealth(steps: try await optionalStatistic(.stepCount,day: day,end: end,unit: .count(),options: .cumulativeSum).map { Int($0.rounded()) },
                 sleepMinutes: sleeping[key]?.minutes,
-                restingHeartRateBpm: try await statistic(.restingHeartRate,day: day,end: end,unit: .count().unitDivided(by: .minute()),options: .discreteAverage),
-                exerciseMinutes: try await statistic(.appleExerciseTime,day: day,end: end,unit: .minute(),options: .cumulativeSum).map { min(1440,$0) })
+                restingHeartRateBpm: try await optionalStatistic(.restingHeartRate,day: day,end: end,unit: .count().unitDivided(by: .minute()),options: .discreteAverage),
+                exerciseMinutes: try await optionalStatistic(.appleExerciseTime,day: day,end: end,unit: .minute(),options: .cumulativeSum).map { min(1440,$0) })
             value.version = version; value.sleep = sleeping[key]
             value.activeEnergyKcal = try await optionalStatistic(.activeEnergyBurned,day: day,end: end,unit: .kilocalorie(),options: .cumulativeSum)
             value.hrvSdnnMs = representative[key]
