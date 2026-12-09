@@ -33,8 +33,8 @@ private final class PhoneAudioTapBridge: @unchecked Sendable {
         onAmplitude: @escaping @Sendable (Float) -> Void
     ) {
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            self?.request.append(buffer)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            self.request.append(buffer)
             let rms = Self.computeNormalizedRMS(buffer)
             onAmplitude(rms)
         }
@@ -52,16 +52,16 @@ private final class PhoneAudioTapBridge: @unchecked Sendable {
         let rms = sqrt(sum / Float(count))
         return min(1.0, max(0.0, rms * 8.5))
     }
+
     nonisolated static func startRecognition(
         recognizer: SFSpeechRecognizer,
         request: SFSpeechAudioBufferRecognitionRequest,
-        onEvent: @escaping @Sendable (String, Bool, Bool) -> Void
+        onEvent: @escaping @Sendable (String, Bool, String?) -> Void
     ) -> SFSpeechRecognitionTask {
         recognizer.recognitionTask(with: request) { result, error in
             let text = result?.bestTranscription.formattedString ?? ""
             let isFinal = result?.isFinal ?? false
-            let hasError = error != nil
-            onEvent(text, isFinal, hasError)
+            onEvent(text, isFinal, error?.localizedDescription)
         }
     }
 }
@@ -131,9 +131,11 @@ private enum PhoneVoicePermissions {
 
     // Audio / Speech internals
     private let audioEngine = AVAudioEngine()
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) ?? SFSpeechRecognizer()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var activeTapBridge: PhoneAudioTapBridge?
+    private var listenCaptureID: Int = 0
     private var silenceCommitTask: Task<Void, Never>?
     private var speechGeneration: Int = 0
     private var speakTask: Task<Void, Never>?
@@ -511,23 +513,28 @@ private enum PhoneVoicePermissions {
 
         let audioSession = AVAudioSession.sharedInstance()
         do {
-            try audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+            try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothA2DP, .duckOthers])
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
-            notice = "无法启动音频会话"
+            notice = "无法启动音频会话：\(error.localizedDescription)"
             return
         }
 
+        audioEngine.reset()
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = false
-        }
+        request.taskHint = .dictation
+        request.requiresOnDeviceRecognition = false
         recognitionRequest = request
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 && format.channelCount > 0 else {
+            notice = "麦克风输入格式暂不可用，请重试"
+            return
+        }
         let tapBridge = PhoneAudioTapBridge(request: request)
+        activeTapBridge = tapBridge
         tapBridge.install(on: inputNode, format: format) { [weak self] rms in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -542,20 +549,22 @@ private enum PhoneVoicePermissions {
             try audioEngine.start()
         } catch {
             stopListeningInternal()
-            notice = "无法开启麦克风采集"
+            notice = "无法开启麦克风采集：\(error.localizedDescription)"
             return
         }
 
         let captureGen = speechGeneration
-        recognitionTask = PhoneAudioTapBridge.startRecognition(recognizer: recognizer, request: request) { [weak self] text, isFinal, hasError in
+        let captureID = listenCaptureID
+        recognitionTask = PhoneAudioTapBridge.startRecognition(recognizer: recognizer, request: request) { [weak self] text, isFinal, errorMessage in
             Task { @MainActor [weak self] in
-                guard let self, captureGen == self.speechGeneration else { return }
+                guard let self, captureGen == self.speechGeneration, captureID == self.listenCaptureID else { return }
                 if self.voiceBarActive {
                     if !text.isEmpty { self.voiceBarText = text }
                     return
                 }
                 guard self.callActive, self.phase == .listening else { return }
                 if !text.isEmpty {
+                    self.notice = nil
                     self.userSubtitle = text
                     if autoCommitOnSilence {
                         self.scheduleSilenceCommit(text: text, generation: captureGen)
@@ -566,12 +575,13 @@ private enum PhoneVoicePermissions {
                     if !clean.isEmpty {
                         self.commitSpokenUtterance(clean, generation: captureGen)
                     }
-                } else if hasError && self.userSubtitle.isEmpty {
-                    // Quietly restart listener if Apple recognizer times out on silence
+                } else if let errorMessage, self.userSubtitle.isEmpty {
                     self.stopListeningInternal()
-                    try? await Task.sleep(for: .milliseconds(300))
+                    try? await Task.sleep(for: .milliseconds(450))
                     if self.callActive && self.phase == .listening && !self.muted && captureGen == self.speechGeneration {
                         self.beginListeningTurn()
+                    } else if !errorMessage.isEmpty {
+                        self.notice = "语音识别中断，请再说一次"
                     }
                 }
             }
@@ -741,6 +751,7 @@ private enum PhoneVoicePermissions {
     }
 
     private func stopListeningInternal() {
+        listenCaptureID &+= 1
         silenceCommitTask?.cancel()
         silenceCommitTask = nil
         if audioEngine.isRunning {
@@ -751,6 +762,7 @@ private enum PhoneVoicePermissions {
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
+        activeTapBridge = nil
     }
 
     private func stopPlaybackInternal() {
