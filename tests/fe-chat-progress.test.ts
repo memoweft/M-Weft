@@ -52,6 +52,54 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       });
       assert.deepEqual(states,[false,true,false,false]);
     });
+    await t.test('toggling thinkingDisplay hidden then back to expanded restores visible thinking on completed turns',async()=>{
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const events=[
+          {seq:0,type:'turn.started',data:{turn:9}},
+          {seq:1,type:'assistant.message',data:{text:'最终回答',modelThinking:'完整思考内容',thinkingActive:false}},
+          {seq:2,type:'turn.ended',data:{turn:9,reason:'completed'}}
+        ];
+        scope.WeftTimeline.render(events,list,{thinkingDisplay:'expanded'});
+        scope.WeftTimeline.render(events,list,{thinkingDisplay:'hidden'});
+        const hiddenCount=list.querySelectorAll('.model-thinking').length;
+        scope.WeftTimeline.render(events,list,{thinkingDisplay:'expanded'});
+        const outer=list.querySelector('.execution-block') as HTMLDetailsElement;
+        const inner=list.querySelector('.model-thinking') as HTMLDetailsElement;
+        return {hiddenCount,outerOpen:outer?.open,innerOpen:inner?.open,innerHidden:inner?.hidden,text:inner?.querySelector('p')?.textContent};
+      });
+      assert.deepEqual(result,{hiddenCount:0,outerOpen:true,innerOpen:true,innerHidden:false,text:'完整思考内容'});
+    });
+    await t.test('recoverable failed tool attempts are hidden while continuing and after completion',async()=>{
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const runningEvents=[
+          {seq:0,type:'turn.started',data:{turn:12}},
+          {seq:1,type:'step.completed',data:{taskId:'turn-12',stepId:'s1',toolName:'skill',state:'failed',summary:'使用扩展工具'}},
+          {seq:2,type:'step.started',data:{taskId:'turn-12',stepId:'s2',toolName:'todo_write',state:'running',summary:'整理执行计划'}}
+        ];
+        scope.WeftTimeline.render(runningEvents,list);
+        const runningSummary=list.querySelector('.inline-progress-text')?.textContent;
+        const failedCardWhileRunning=list.querySelector('[data-step="s1"]');
+        const runningCard=list.querySelector('[data-step="s2"]');
+        const doneEvents=[
+          ...runningEvents,
+          {seq:3,type:'step.completed',data:{taskId:'turn-12',stepId:'s2',toolName:'todo_write',state:'completed',summary:'整理执行计划'}},
+          {seq:4,type:'turn.ended',data:{turn:12,reason:'completed'}}
+        ];
+        scope.WeftTimeline.render(doneEvents,list);
+        (list.querySelector('.execution-block') as HTMLDetailsElement).open=true;
+        scope.WeftTimeline.render(doneEvents,list);
+        const failedCardWhenDone=list.querySelector('[data-step="s1"]');
+        const doneSummary=list.querySelector('.inline-progress-text')?.textContent;
+        return {runningSummary,hasFailedWhileRunning:!!failedCardWhileRunning,hasRunning:!!runningCard,hasFailedWhenDone:!!failedCardWhenDone,doneSummary};
+      });
+      assert.equal(result.hasFailedWhileRunning,false);
+      assert.equal(result.hasRunning,true);
+      assert.doesNotMatch(result.runningSummary,/遇到问题/);
+      assert.equal(result.hasFailedWhenDone,false);
+      assert.doesNotMatch(result.doneSummary,/重试/);
+    });
     await t.test('new terminal failure opens a reused collapsed same-tool group, while unchanged polls retain user collapse and focus',async()=>{
       await verifyFailureGroup(page);
     });

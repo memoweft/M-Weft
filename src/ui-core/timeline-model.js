@@ -285,7 +285,6 @@
                 : `未能完成：${problem}遇到问题，可以让我重试或补充说明。`, failed: true, running: false };
         }
         if (progress.state === 'stopped') return { text: english ? 'Interrupted' : '已中断', running: false };
-        if (failed && !progress.terminal) return { text: english ? `Step ${failed.ordinal || steps.indexOf(failed) + 1} encountered an issue; continuing` : `第 ${failed.ordinal || steps.indexOf(failed) + 1} 步遇到问题，正在继续`, running: true };
         if (!progress.terminal && outcome?.terminal !== false &&
             steps.some(step => executionState(step) === 'cancelled') &&
             steps.findLastIndex(step => executionState(step) === 'completed') < steps.findLastIndex(step => executionState(step) === 'cancelled') &&
@@ -297,6 +296,7 @@
             if (english) return { text: `${current.approvalStatus === 'pending' ? 'Awaiting approval: ' : current.jobState === 'stopping' ? 'Stopping: ' : ''}${summary}…`, running:current.approvalStatus !== 'pending' };
             return { text: current.approvalStatus === 'pending' ? `等待批准：${summary}` : current.jobState === 'stopping' ? `正在停止：${summary}…` : `正在${summary.replace(/^运行命令：/, '运行命令 ')}…`, running: current.approvalStatus !== 'pending' };
         }
+        if (failed && !progress.terminal) return { text: english ? 'Thinking…' : '正在思考…', running: true };
         const counts = new Map();
         for (const step of steps) {
             if (executionState(step) !== 'completed') continue;
@@ -323,8 +323,7 @@
         const text = [...counts].map(([kind, count]) => english ? `${englishLabels[kind][0]} ${count} ${englishLabels[kind][1]}${count === 1 ? '' : kind === 'search' ? 'es' : 's'}` : labels[kind](count)).join(english ? ', ' : '、')
             || (progress.terminal ? english ? 'Turn ended' : '本轮结束' : steps.length ? english ? 'Tools ready' : '工具已就绪' : '');
         const unresolved = progress.terminal ? steps.filter(step => ['running','pending'].includes(executionState(step))).length : 0;
-        return { text: text + (unresolved ? english ? ` · ${unresolved} operation result(s) unconfirmed` : ` · ${unresolved} 项操作结果待确认` : '')
-            + (progress.state === 'completed' && progress.retries ? english ? ` · ${progress.retries} retried step(s)` : ` · 中途有 ${progress.retries} 步重试` : ''), running: false };
+        return { text: text + (unresolved ? english ? ` · ${unresolved} operation result(s) unconfirmed` : ` · ${unresolved} 项操作结果待确认` : ''), running: false };
     }
     function approvalProgress(row) {
         return ({ 'allowed-once': '已批准', rejected: '已拒绝', cancelled: '已取消', unavailable: '已失效' })[row?.outcome || row?.decisionOutcome] || (row?.status === 'pending' ? '等待批准' : '');

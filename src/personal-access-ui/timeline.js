@@ -166,7 +166,10 @@
       });
       actions.append(copy,collapse); body.append(actions,node('p')); detail.append(summary,body);
     }
-    if (fresh) detail.open = step.thinkingActive && options.thinkingDisplay === 'expanded';
+    const display = options.thinkingDisplay || 'collapsed';
+    if (fresh || detail.dataset.thinkingDisplay !== display) detail.open = display === 'expanded';
+    detail.dataset.thinkingDisplay = display;
+    detail.hidden = display === 'hidden';
     detail.dataset.active = String(!!step.thinkingActive);
     detail.querySelector('.thinking-title').textContent = step.summary;
     const body=detail.querySelector('p');
@@ -236,12 +239,17 @@
       const terminal = outcome.terminal || stopView?.terminal
       const lastBlock = groups.filter(group=>group.taskId===block.taskId).at(-1) === block
       const displayOutcome = (!lastBlock || options.quietFailure) && ['error','failed','blocked'].includes(outcome.reason) ? {...outcome,reason:'ended'} : outcome
-      const tools = block.steps.filter(step=>!['__thinking','__progress'].includes(step.toolName))
-      const thought = block.steps.filter(step=>step.toolName === '__thinking').at(-1)
-      const thinkingOnly=!!thought && block.steps.every(step=>step.toolName==='__thinking');
-      const current = block.steps.filter(step=>step.state === 'running').at(-1)
+      const terminalFailed = ['error','failed','blocked'].includes(displayOutcome.reason?.kind || displayOutcome.reason || displayOutcome.status)
+      const isHiddenFailedTool = step => !terminalFailed && !['__thinking','__progress'].includes(step.toolName) &&
+        globalThis.WeftUiCore.executionState(step) === 'failed' &&
+        step.approvalOutcome !== 'rejected' && step.approvalStatus !== 'rejected'
+      const visibleSteps = block.steps.filter(step => !isHiddenFailedTool(step))
+      const tools = visibleSteps.filter(step=>!['__thinking','__progress'].includes(step.toolName))
+      const thought = visibleSteps.filter(step=>step.toolName === '__thinking').at(-1)
+      const thinkingOnly=!!thought && visibleSteps.every(step=>step.toolName==='__thinking');
+      const current = visibleSteps.filter(step=>step.state === 'running').at(-1)
       const view = globalThis.WeftUiCore.progressText(tools, {...displayOutcome,language:block.language})
-      if (!block.steps.length && !terminal) { view.text=WeftUiCore.progressWaitingText(waiting || '正在思考…',block.language);view.running=true }
+      if (!visibleSteps.length && !terminal) { view.text=WeftUiCore.progressWaitingText(waiting || '正在思考…',block.language);view.running=true }
       if (current?.toolName === '__thinking' && !terminal) {view.text=block.language==='en'?'Thinking…':'正在思考…';view.running=true}
       else if (!tools.length && thought && !terminal) view.text = block.language==='en'?'Thinking':'思考过程'
       if (stopView && !stopView.terminal) { view.text = `${view.text} · ${WeftUiCore.progressWaitingText(stopView.text, block.language)}`; view.running = true }
@@ -250,7 +258,7 @@
       // pretending that another tool is still running.
       if (waiting && !stopView && !terminal && !view.running && !view.failed &&
           block === lastStarted && started && block.seq >= started.seq &&
-          block.steps.every(step => globalThis.WeftUiCore.executionState(step) === 'completed')) {
+          visibleSteps.every(step => globalThis.WeftUiCore.executionState(step) === 'completed')) {
         view.text = WeftUiCore.progressWaitingText(waiting, block.language); view.running = true
       }
       if(outcome.reason==='completed' && !view.failed && !view.running && !tools.some(step=>step.approvalStatus==='pending' || step.approvalOutcome==='rejected')) {
@@ -302,7 +310,7 @@
       details.dataset.thinkingDisplay=options.thinkingDisplay || 'collapsed';
       details.classList.toggle('thinking-process',thinkingOnly);
       details.dataset.terminal = String(!!terminal);
-      details.dataset.hasRecords = String(!!(block.steps.length || block.submission || view.failed));
+      details.dataset.hasRecords = String(!!(visibleSteps.length || block.submission || view.failed));
       row.dataset.running = String(running)
       row.classList.toggle('has-failure', !!view.failed)
       const summary = details.querySelector('summary') || node('summary', 'inline-progress-summary')
@@ -336,7 +344,7 @@
       if (details.open) {
       const savedGroups = new Map([...records.querySelectorAll('[data-step-group]')].map(detail => [detail.dataset.stepGroup, detail]))
       const savedNotes = new Map([...records.querySelectorAll('[data-progress-note]')].map(detail => [detail.dataset.progressNote,detail]))
-      const recordNodes=processSegments(block.steps).flatMap(steps => {
+      const recordNodes=processSegments(visibleSteps).flatMap(steps => {
         const children = steps.map(step => {
           if(step.toolName==='__thinking') {
             const card=thinkingCard(step,savedSteps.get(String(step.stepId)),options);
@@ -348,7 +356,9 @@
             const note=savedNotes.get(String(step.stepId)) || WeftContent.create('','execution-note markdown-body');
             note.dataset.progressNote=String(step.stepId);WeftContent.update(note,step.progressText);return note;
           }
-          return WeftTimelineCards.step(WeftUiCore.stepPresentation(step,{...displayOutcome,language:block.language,humanCopy:true}),savedSteps.get(String(step.stepId)),running,options);
+          const card = WeftTimelineCards.step(WeftUiCore.stepPresentation(step,{...displayOutcome,language:block.language,humanCopy:true}),savedSteps.get(String(step.stepId)),running,options);
+          if (newFailure && card.dataset.state === 'failed') { card.open = true; void card.loadDetail?.(); }
+          return card;
         })
         const groupTools = steps.filter(step=>step.toolName!=='__thinking' && step.toolName!=='__progress');
         if (!groupTools.length) return children;
@@ -366,6 +376,8 @@
               scheduleCurrent(row);
             }
           });
+        } else if (newFailure && children.some(child => child.open)) {
+          detail.open = true;
         }
         const english = block.language==='en';
         const failed = children.some(child=>child.dataset.state==='failed');

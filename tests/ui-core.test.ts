@@ -288,11 +288,11 @@ test('D35 progress uses real kinds/objects and prioritizes failure and stopped s
   ];
   assert.equal(api.progressText(steps).text, '正在搜索 approval…');
   assert.doesNotMatch(api.progressText(steps, true).text, /搜索了/);
-  assert.equal(api.progressText([...steps, {state:'failed',ordinal:4}]).text, '第 4 步遇到问题，正在继续');
+  assert.equal(api.progressText([...steps, {state:'failed',ordinal:4}]).text, '正在搜索 approval…');
   assert.equal(api.progressText([{state:'cancelled'}]).text, '已中断');
   assert.equal(api.progressText([{state:'completed',jobState:'running',summary:'运行命令 npm test'}]).text,'正在运行命令 npm test…');
   assert.equal(api.progressText([{state:'completed',jobState:'killed'}]).text,'已中断');
-  assert.equal(api.progressText([{state:'completed',jobState:'failed',ordinal:2}]).text,'第 2 步遇到问题，正在继续');
+  assert.equal(api.progressText([{state:'completed',jobState:'failed',ordinal:2}]).text,'正在思考…');
   assert.equal(api.progressText([]).text, '');
   const raw = JSON.stringify({arguments: JSON.stringify({command:'npm test'}),output:[{type:'tool-result',content:[{type:'text',text:'42 passed'}]}]});
   assert.match(api.executionDetailText(raw), /参数\n.*\n.*npm test[\s\S]*输出\n42 passed/);
@@ -396,7 +396,7 @@ test('D35 chronology splits only at visible conversation boundaries and approval
   assert.equal(result.groups.length,2);
   assert.equal(result.groups[0].steps[0].approvalText,'已批准');
   assert.equal(result.groups[0].steps[1].approvalText,'');
-  assert.equal(api.progressText(result.groups[1].steps).text,'第 3 步遇到问题，正在继续');
+  assert.equal(api.progressText(result.groups[1].steps).text,'正在思考…');
   assert.equal(JSON.stringify(events),copy);
 });
 

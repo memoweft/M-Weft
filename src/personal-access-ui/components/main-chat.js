@@ -239,7 +239,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         }
         for (const state of expanded.get(spec.key) || []) {
             const detail = [...row.querySelectorAll('details')].find(detail => detailKey(detail) === state.key);
-            if (detail && state.terminal === detail.dataset.terminal && (!detail.classList.contains('model-thinking') || state.active === detail.dataset.active)) detail.open = state.open;
+            if (detail && !(detail.classList.contains('model-thinking') && detail.closest('.thinking-process')) && state.terminal === detail.dataset.terminal && (!detail.classList.contains('model-thinking') || state.active === detail.dataset.active)) detail.open = state.open;
         }
         if (focus && !row.contains(document.activeElement)) ([...row.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusName) || row).focus({ preventScroll: true });
     }
@@ -466,7 +466,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 if (!globalThis.WeftTimeline?.prepare) return;
                 if (main()) { expanded.clear(); for(const row of mounted.values())delete row.dataset.chatSignature; renderMainChat(); } else ui.renderTimeline();
                 const mode = core.state.personalization?.thinkingDisplay || 'collapsed';
-                for (const detail of list().querySelectorAll('.model-thinking')) detail.open = mode === 'expanded' && detail.dataset.active === 'true';
+                for (const detail of list().querySelectorAll('.model-thinking')) {
+                    detail.hidden = mode === 'hidden';
+                    detail.open = detail.closest('.thinking-process') ? true : mode === 'expanded';
+                }
             });
             // TB-4 owns the future fixed pages; retain the explicit extension point hidden.
             const future = ui.element('nav'); fixedNavigation = future; future.hidden = true; future.setAttribute('aria-label', '动态、健康、目标与成果库');
