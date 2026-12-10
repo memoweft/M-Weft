@@ -3148,23 +3148,26 @@ async function bootstrap() {
         },
       });
       if (accessPort !== null) {
-        desktopUpdates = await createDesktopUpdates({ getWindow: () => win, mobileUiDir, desktopConfig: installedDesktopConfig,
-          onAppInstall: () => { hostExitReason = 'update-restart'; },
-          beforeAppInstall: async () => {
-            if (personalBackupManager) await personalBackupManager.request('before-upgrade');
-            if (app.isPackaged) await prepareAppRollback({ configFile: installedDesktopConfig.file, nextVersion: updateState().version, appData: desktopControlAppData,
-              installer: preparedInstallerPath(),
-              installerSha256: preparedInstallerHash(),
-              cacheDirectory: join(process.env.LOCALAPPDATA || app.getPath('appData'), packageInfo.name + '-updater') });
-          }, isIdle: async () => {
-          if (!runtimeOrigin) return !activeModelProfile();
-          try { assertAuthoritativeSessionsIdle(await listSharedSessionsForReferenceGuard()); return true; }
-          catch { return false; }
-        } });
         const [{ createPersonalAccessService }, { relayFromEnvironment }, { cloudIdentityFromEnvironment }] = await personalServiceModules;
         const relayConfig = relayFromEnvironment();
         const cloudConfig = cloudIdentityFromEnvironment();
-        const relayNetwork = cloudConfig || relayConfig ? await createDesktopRelayNetwork({ session, net }) : null;
+        const [updatesResult, relayNetwork] = await Promise.all([
+          createDesktopUpdates({ getWindow: () => win, mobileUiDir, desktopConfig: installedDesktopConfig,
+            onAppInstall: () => { hostExitReason = 'update-restart'; },
+            beforeAppInstall: async () => {
+              if (personalBackupManager) await personalBackupManager.request('before-upgrade');
+              if (app.isPackaged) await prepareAppRollback({ configFile: installedDesktopConfig.file, nextVersion: updateState().version, appData: desktopControlAppData,
+                installer: preparedInstallerPath(),
+                installerSha256: preparedInstallerHash(),
+                cacheDirectory: join(process.env.LOCALAPPDATA || app.getPath('appData'), packageInfo.name + '-updater') });
+            }, isIdle: async () => {
+            if (!runtimeOrigin) return !activeModelProfile();
+            try { assertAuthoritativeSessionsIdle(await listSharedSessionsForReferenceGuard()); return true; }
+            catch { return false; }
+          } }),
+          cloudConfig || relayConfig ? createDesktopRelayNetwork({ session, net }) : Promise.resolve(null),
+        ]);
+        desktopUpdates = updatesResult;
         if (cloudConfig) {
           cloudConfig.fetcher = relayNetwork.fetch;
           cloudConfig.accountKeys = createAccountKeys(desktopAuthStorage(join(userDataDir, 'desktop-auth.enc'), safeStorage).accountKeyVault);

@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, rename, rm, lstat } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir, rename, rm, lstat } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { compareVersions, sha256, verifyManifest, validateManifest } from './manifest.mjs';
@@ -83,7 +83,18 @@ export class UpdateStore {
       try { this.state.availableVersion = (await this.verifyVersion(this.pointer.staged)).version; this.state.status = 'ready'; }
       catch { this.pointer.staged = null; await this.persist(); }
     }
+    void this.pruneUnusedVersions();
     return this;
+  }
+  async pruneUnusedVersions() {
+    const keep = new Set([this.pointer.active, this.pointer.previous, this.pointer.staged].filter(Boolean));
+    const versionsDir = join(this.root, 'versions');
+    try {
+      for (const name of await readdir(versionsDir)) {
+        if (!/^[a-f0-9]{64}$/.test(name) || keep.has(name)) continue;
+        await rm(join(versionsDir, name), { recursive: true, force: true }).catch(() => {});
+      }
+    } catch {}
   }
   async check(manifestUrl) {
     if (this.inFlight) return this.inFlight;
@@ -161,6 +172,7 @@ export class UpdateStore {
     if (!this.pointer.trial) return;
     await this.verifyVersion(this.pointer.active);
     this.pointer.trial = false; await this.persist(); this.state.status = 'current'; this.state.error = null;
+    void this.pruneUnusedVersions();
   }
   async rollback(reason = 'startup self-check failed') {
     const failed = this.pointer.active;

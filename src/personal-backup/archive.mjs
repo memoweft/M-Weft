@@ -15,7 +15,7 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 export const backupError = code => Object.assign(new Error(code), { code, status: 409 });
 // Browser sessions/cache and all host-managed credential locations are deliberately absent.
 // Host run logs and native crash dumps are local diagnostics: they stay on this machine.
-const omitted = new Set(['cloud-identity', 'personal-backup', 'Backups', 'Cache', 'Code Cache',
+const omitted = new Set(['cloud-identity', 'personal-backup', 'Backups', 'updates', 'Shared Dictionary', 'Cache', 'Code Cache',
   'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Network', 'Session Storage', 'Local Storage',
   'IndexedDB', 'Service Worker', 'Partitions', 'Crashpad', 'logs', 'blob_storage', 'SingletonLock',
   'SingletonCookie', 'SingletonSocket', 'Local State', 'Preferences', 'DevTools Extensions', 'DevToolsActivePort']);
@@ -26,9 +26,14 @@ export const sqliteSidecar = relative => /\.(?:sqlite3?|db)-(?:wal|shm|journal)$
 // MemoWeft workers own exclusive process leases here. A lease is rebuilt by
 // Core, contains no user data, and must never be copied from a running worker.
 export const sqliteWorkerLease = relative => /^personal-access\/accounts\/[^/]+\/memory-home\/memoweft\/memoweft\.sqlite3\.workers(?:\/|$)/.test(relative);
+// Downloadable model weights, UI update packages, and generated runtime caches are
+// non-user artifacts that must never bloat local or upgrade backups.
+export const runtimeCacheArtifact = relative =>
+  /^(?:updates|Shared Dictionary)(?:\/|$)/.test(relative) ||
+  /^dsh-home\/(?:speech-to-text|profiles|storages\/session_projcache)(?:\/|$)/.test(relative);
 export function included(relative) {
   const parts = relative.split('/');
-  if (storageAttachment(relative)) return false;
+  if (storageAttachment(relative) || runtimeCacheArtifact(relative)) return false;
   // Local migration preimages retain original credential hashes for stopped
   // rollback. Portable backups use the scrubbed current store exclusively.
   if (relative === 'personal-access/chat-identity-v1.before.json') return false;
@@ -42,7 +47,7 @@ export function included(relative) {
 }
 function safePath(name, skipStorageAttachments = false) {
   return typeof name === 'string' && name.length > 0 && !name.includes('\\') && !name.includes(':') &&
-    !name.includes('\0') && !name.startsWith('/') && name.split('/').every(part => part && part !== '.' && part !== '..' && !/[. ]$/.test(part)) && (included(name) || skipStorageAttachments && (storageAttachment(name) || sqliteSidecar(name) || sqliteWorkerLease(name)));
+    !name.includes('\0') && !name.startsWith('/') && name.split('/').every(part => part && part !== '.' && part !== '..' && !/[. ]$/.test(part)) && (included(name) || skipStorageAttachments && (storageAttachment(name) || sqliteSidecar(name) || sqliteWorkerLease(name) || runtimeCacheArtifact(name)));
 }
 async function files(root, relative = '') {
   const rows = [];
@@ -182,7 +187,7 @@ export async function verify(file, destination = null, { skipStorageAttachments 
         !/^[a-f0-9]{64}$/.test(row.sha256)) throw backupError('BACKUP_CORRUPT');
       names.add(canonical); const hash = createHash('sha256'); let remaining = row.size, handle;
       try {
-        if (destination && !(skipStorageAttachments && (storageAttachment(row.path) || sqliteSidecar(row.path) || sqliteWorkerLease(row.path)))) { const target = path.join(destination, row.path); await mkdir(path.dirname(target), { recursive: true }); handle = await open(target, 'wx', 0o600); }
+        if (destination && !(skipStorageAttachments && (storageAttachment(row.path) || sqliteSidecar(row.path) || sqliteWorkerLease(row.path) || runtimeCacheArtifact(row.path)))) { const target = path.join(destination, row.path); await mkdir(path.dirname(target), { recursive: true }); handle = await open(target, 'wx', 0o600); }
         while (remaining > 0) {
           if (!buffer.length && !ended) await more();
           if (!buffer.length) throw backupError('BACKUP_CORRUPT');

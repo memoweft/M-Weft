@@ -10,6 +10,8 @@ import { canonicalCommand } from '../src/personal-access/command-policy.mjs'
 import { MAX_TEXT } from '../src/personal-access/constants.mjs'
 import { isPlanReadOnlyShell, isPlanReadOnlyTool } from '../src/plugins/personal-approval-policy.mjs'
 import { snapshotFiles, trackNativeFiles } from '../src/plugins/personal-native-files.mjs'
+import { included } from '../src/personal-backup/archive.mjs'
+import { ensurePrivateDirectory, ensurePrivateFile } from '../src/private-host-storage.mjs'
 import { createPersonalAccessService } from './helpers/personal-access-fixture.mjs'
 import { waitForCommand } from './helpers/wait-for-command.mjs'
 
@@ -332,4 +334,42 @@ test('timeline-model maps newly enabled DSH tools cleanly', async () => {
   assert.equal(toolLabel('get_current_time'), '查看当前时间')
   assert.match(toolSummary('present', { path: 'report.md' }), /交付文件/)
   assert.match(toolSummary('subagent_fork', { description: '检查测试' }), /交给子任务：检查测试/)
+})
+
+test('backup snapshot excludes downloadable models, UI update caches, and generated DSH runtime caches', () => {
+  for (const excluded of [
+    'updates/ui/versions/abc/app.js',
+    'updates/ui/current.json',
+    'Shared Dictionary/db',
+    'dsh-home/speech-to-text/sensevoice/models/model.onnx',
+    'dsh-home/profiles/weftmate/plugins/foo.mjs',
+    'dsh-home/storages/session_projcache/sessions/s1.json',
+  ]) {
+    assert.equal(included(excluded), false, `expected excluded from backup: ${excluded}`)
+  }
+  for (const kept of [
+    'personal-access/store.json',
+    'dsh-home/sessions/proj/session-1/events.jsonl',
+    'conversations/owner/s1/note.md',
+    'workspace/hello.ts',
+  ]) {
+    assert.equal(included(kept), true, `expected included in backup: ${kept}`)
+  }
+})
+
+test('persistent private storage worker enforces ACLs across multiple nested and Unicode paths cleanly', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'weftmate-acl-multi-测试-'))
+  try {
+    await ensurePrivateDirectory(dir)
+    for (let i = 0; i < 6; i++) {
+      const sub = join(dir, `sub-${i}`)
+      const file = join(sub, `item-${i}.json`)
+      await mkdir(sub)
+      await writeFile(file, '{"ok":true}')
+      await ensurePrivateDirectory(sub)
+      await ensurePrivateFile(file)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
