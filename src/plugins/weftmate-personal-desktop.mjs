@@ -9,8 +9,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { installModelSelection } from '@deepseek-ai/dsh-agent';
 import { installConversationReasoning } from './personal-reasoning.mjs';
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy';
-import { selectProjectContext, inheritProjectContext, routeProjectTool, installProjectSandbox, projectToolDecision, projectContextNotice, executionDirectory, insideProject } from './personal-project-context.mjs';
-import { shellWriteTargets } from './personal-write-targets.mjs';
+import { selectProjectContext, inheritProjectContext, routeProjectTool, installProjectSandbox, installProjectWorkingDirectory, projectToolDecision, projectContextNotice, executionDirectory, insideProject } from './personal-project-context.mjs';
 import { trackNativeFiles, appendNativeArtifacts, conversationCreatedFiles, createNativeFileProvenance } from './personal-native-files.mjs';
 import { personalWebFetchProvider, personalWebSearchProvider } from './personal-web-fetch.mjs';
 import { durableSourceRange } from '../runtime/dsh-adapter/source-range.mjs';
@@ -21,7 +20,7 @@ function foldPlanMode(events = []) {
   for (const event of events) state = planProjectionDefinition.apply(state, event);
   return Boolean(state.active);
 }
-import { approvalRequired, approvalPrompt, classifyPersonalRisk, RISK_LABELS } from './personal-approval-policy.mjs';
+import { approvalRequired, approvalPrompt, classifyPersonalRisk, RISK_LABELS, isPlanReadOnlyTool } from './personal-approval-policy.mjs';
 import { installCommandEncoding } from './personal-command-encoding.mjs';
 import { reviewSourceLocations } from './personal-review-sources.mjs';
 import { toolNeedsComputer, chatModePrompt, WORK_SWITCH_REASON } from './personal-work-mode.mjs';
@@ -35,16 +34,16 @@ const LEGACY_BROWSER_OPEN_TOOL = 'personal_browser_open';
 const LEGACY_BROWSER_FOLLOW_TOOL = 'personal_browser_follow';
 const LEGACY_BROWSER_SEGMENT_TOOL = 'personal_browser_read_segment';
 const NATIVE_SESSION_TOOLS = new Set(['get_goal', 'create_goal', 'update_goal', 'todo_write', 'ask_user_question',
-  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools']);
-const PLAN_READ_ONLY_TOOLS = new Set(['read', 'read_file', 'read_image', 'grep', 'glob', 'list_directory',
-  'office_render', 'web_search', 'web_fetch', 'skill', 'memory_query', 'current_time', 'job_list', 'job_output']);
-const isPlanReadOnlyTool = (exec, risks, connector) => {
-  if (risks.length > 0) return false;
-  if (connector) return connector.category === 'read';
-  if (PLAN_READ_ONLY_TOOLS.has(exec.name)) return true;
-  if (exec.name === 'str_replace_editor' && exec.arguments?.command === 'view') return true;
-  return false;
-};
+  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present']);
+const PLAN_MODE_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+Explore first. Use non-mutating reads, searches, static analysis, and read-only checks (read, grep, glob, web_search, web_fetch, browser, read-only shell inspection) to ground the plan in the actual repository and environment. Do not edit or write files, change configuration, run mutating scripts/builds/formatters, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify key file, API, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough to execute cleanly without guessing.
+
+When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again.`;
 const executionToolName = name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{0,159}$/.test(name);
 export const PERSONAL_PROJECT_PROOF_PROTOCOL = 'weftmate.personal-project-proof.v1';
 export const inject = ['tools', 'web', 'approval'];
@@ -809,9 +808,31 @@ export function apply(ctx) {
     subprocessCtx.effect(() => installCommandEncoding(subprocessCtx.subprocess), 'personal Windows command encoding');
   });
   const disposeProjectSandbox = installProjectSandbox(ctx.get('sandboxPolicy'));
-  ctx.plugin(PlanModeController, { section: 'You are planning. Present a complete Markdown plan with exit_plan_mode before executing tools. Ask for missing information if needed. Execute only after the user approves the plan.' });
-  const policyFor = (agent) => bridge.request({ action: 'approval_policy', sessionId: agent.session.id,
-    turn: 0, callId: 'approval-policy', messageHash: '0'.repeat(64) });
+  const disposeProjectWorkingDir = installProjectWorkingDirectory(ctx.get('workingDirectory'));
+  ctx.plugin(PlanModeController, { section: PLAN_MODE_SECTION });
+  const policyCache = new Map();
+  const POLICY_CACHE_TTL_MS = 300;
+  const policyFor = (agent, { fresh = false } = {}) => {
+    const sessionId = agent.session.id;
+    const now = Date.now();
+    const cached = !fresh ? policyCache.get(sessionId) : null;
+    if (cached && now < cached.expiresAt) return cached.promise;
+    const promise = bridge.request({ action: 'approval_policy', sessionId,
+      turn: 0, callId: 'approval-policy', messageHash: '0'.repeat(64) });
+    const entry = { promise, expiresAt: now + POLICY_CACHE_TTL_MS };
+    policyCache.set(sessionId, entry);
+    promise.catch(() => { if (policyCache.get(sessionId) === entry) policyCache.delete(sessionId); });
+    return promise;
+  };
+  ctx[Symbol.for('weftmate.policyFor')] = policyFor;
+  const contextCache = new WeakMap();
+  const invalidatePolicy = sessionId => { if (sessionId) policyCache.delete(sessionId); };
+  ctx.on('session/event', (session, event) => {
+    if (event?.type === 'plan/mode' || event?.type === 'turn/end' || event?.type === 'approval/decided' ||
+        (event?.type === 'tool/result' && event?.data?.name === 'exit_plan_mode')) {
+      invalidatePolicy(session?.id);
+    }
+  });
   installConversationReasoning(ctx, policyFor);
   installPersonalization(ctx, policyFor);
   const selectedModes = new WeakMap();
@@ -838,10 +859,10 @@ export function apply(ctx) {
       return { ...decision, messages: [...decision.messages.filter(message => message.source?.plugin !== 'weftmate-project' && message.source?.kind !== 'weftmate-project'),
         createUserMessage({ content: [{ type: 'text', text: notice }], source: { kind: 'weftmate-project' } })] };
     }
-    const policy = await policyFor(step.agent);
+    const newUserMessage = step.messages?.some(message => message.source?.kind === 'user');
+    const policy = await policyFor(step.agent, { fresh: newUserMessage });
     const projectNotice = await selectProjectContext(step.agent, policy);
     const prior = selectedModes.get(step.agent);
-    const newUserMessage = step.messages?.some(message => message.source?.kind === 'user');
     if (policy.mode !== prior || policy.mode === 'plan' && newUserMessage) {
       // Native plan state survives resume. A later user switch explicitly rearms it.
       if (newUserMessage || prior !== undefined || !sessionEvents(step.agent.session).some(event => event.type === 'plan/mode'))
@@ -851,14 +872,33 @@ export function apply(ctx) {
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
-    const ownSources = ['weftmate-approval-mode', 'weftmate-project', 'weftmate-work-mode'];
-    return { ...decision, messages: [...decision.messages.filter(message => !ownSources.includes(message.source?.plugin) && !ownSources.includes(message.source?.kind)),
-      ...(policy.conversationMode ? [createUserMessage({ content: [{ type: 'text', text: chatModePrompt(policy.conversationMode) }],
-        source: { kind: 'weftmate-work-mode' } })] : []),
-      createUserMessage({ content: [{ type: 'text', text: approvalPrompt(policy.mode) }],
-        source: { kind: 'weftmate-approval-mode' } }),
-      ...(projectNotice ? [createUserMessage({ content: [{ type: 'text', text: projectNotice }],
-        source: { kind: 'weftmate-project' } })] : [])] };
+    const ownSources = ['weftmate-approval-mode', 'weftmate-project', 'weftmate-work-mode', 'weftmate-session-context'];
+    const effectiveMode = policy.mode === 'plan' && !foldPlanMode(sessionEvents(step.agent.session)) ? 'auto' : policy.mode;
+    const parts = [
+      policy.conversationMode ? chatModePrompt(policy.conversationMode) : '',
+      approvalPrompt(effectiveMode),
+      projectNotice || '',
+    ].filter(Boolean);
+    const contextText = parts.join('\n\n');
+    let cachedContext = contextCache.get(step.agent);
+    if (!cachedContext || cachedContext.text !== contextText) {
+      cachedContext = {
+        text: contextText,
+        message: createUserMessage({
+          content: [{ type: 'text', text: contextText }],
+          source: { kind: 'weftmate-session-context' },
+        }),
+      };
+      contextCache.set(step.agent, cachedContext);
+    }
+    // Keep the context block stably placed right before the latest user message
+    // (preserving the exact message ID across tool steps for KV prompt-cache hits).
+    const filtered = decision.messages.filter(message => !ownSources.includes(message.source?.plugin) && !ownSources.includes(message.source?.kind));
+    const userIndex = filtered.findLastIndex(message => message?.source?.kind === 'user');
+    const messages = userIndex < 0
+      ? [...filtered, cachedContext.message]
+      : [...filtered.slice(0, userIndex), cachedContext.message, ...filtered.slice(userIndex)];
+    return { ...decision, messages };
   }, { prepend: true });
   // A work proposal is a completed chat reply. Never publish or execute the
   // computer call in chat, and never wait for a tool approval to end this turn.
@@ -982,8 +1022,8 @@ export function apply(ctx) {
       }
       return { kind: 'deny', reason: `WeftMate permission rule forbids ${selected.blocked.join(', ')}. This operation was not executed. Choose an alternative that does not perform the forbidden operation, or tell the user to change Settings > Permissions.` };
     }
-    if (policy.mode === 'plan' && foldPlanMode(sessionEvents(owner.session)) && !isPlanReadOnlyTool(exec, risks, connector))
-      return { kind: 'deny', reason: 'Present the plan with exit_plan_mode and wait for approval before executing this operation.' };
+    if (policy.mode === 'plan' && foldPlanMode(sessionEvents(owner.session)) && !isPlanReadOnlyTool(exec, risks, connector, cwd))
+      return { kind: 'deny', reason: 'Present the plan with exit_plan_mode and wait for approval before executing mutating operations.' };
     const required = permissionApprovalCategories(selected);
     if (!required.length) return decision;
     const connectorLabels = { read: '读取连接器中的资料', network: '连接网络', overwrite: '修改连接器中的资料，可能无法撤销', delete: '删除连接器中的资料，可能无法恢复' };
@@ -1014,7 +1054,7 @@ export function apply(ctx) {
       () => trackPersonalExecution(bridge, exec, next, background, approvals), fileProvenance.identity));
   });
   ctx.on('tools/post-execute', appendNativeArtifacts);
-  ctx.effect(() => () => { disposeProjectSandbox(); disposeSearch(); disposeFetch(); disposeProof(); approvals.close(); background.close(); bridge.close(); },
+  ctx.effect(() => () => { disposeProjectSandbox(); disposeProjectWorkingDir(); disposeSearch(); disposeFetch(); disposeProof(); approvals.close(); background.close(); bridge.close(); policyCache.clear(); },
     'weftmate-personal-desktop: lifecycle');
 }
 

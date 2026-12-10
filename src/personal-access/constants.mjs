@@ -14,7 +14,9 @@ export const CSRF_HEADER = 'x-weftmate-csrf';
 
 export const MAX_BODY = 12 * 1024;
 
-export const MAX_TEXT = 8 * 1024;
+export const MAX_MESSAGE_BODY = 256 * 1024;
+
+export const MAX_TEXT = 32 * 1024;
 
 export const MAX_PAGE = 200;
 

@@ -92,7 +92,7 @@ export function contextIdentity(payload) {
       typeof user.id !== 'string' || !RECEIPT.test(user.id) ||
       typeof content !== 'string' || (!content.trim() &&
         !user.content.some((part) => part?.type === 'image')) ||
-      Buffer.byteLength(content, 'utf8') > 16_384) return null;
+      Buffer.byteLength(content, 'utf8') > 256 * 1024) return null;
   return { sessionId: session.id, turn: payload.turn, step: 1, receiptId,
     messageHash: createHash('sha256').update(content, 'utf8').digest('hex') };
 }

@@ -38,8 +38,11 @@ export function apply(ctx) {
     if (!context.scope || !['personal-remote'].includes(context.scope.session?.header?.agentPreset)) return assembly;
     let tools = Array.isArray(assembly.tools) ? assembly.tools : ctx.tools.schemas(context.scope, context.toolSet);
     if (context.scope.session.header.origin !== 'subagent') {
-      const policy = await bridge.request({ action: 'approval_policy', sessionId: context.scope.session.id,
-        turn: 0, callId: 'approval-policy', messageHash: '0'.repeat(64) });
+      const sharedPolicyFor = ctx[Symbol.for('weftmate.policyFor')];
+      const policy = typeof sharedPolicyFor === 'function'
+        ? await sharedPolicyFor(context.scope)
+        : await bridge.request({ action: 'approval_policy', sessionId: context.scope.session.id,
+          turn: 0, callId: 'approval-policy', messageHash: '0'.repeat(64) });
       syncConnectorTools(context.scope, policy, bridge, personalExecutionIdentity);
       const names = new Set((policy.connectorTools ?? []).map(tool => tool.name));
       // DSH collects tool providers before this waterfall. Refresh only our

@@ -293,6 +293,7 @@ export function apply(ctx) {
   const actionReplies = new WeakMap();
   const explicitActions = new WeakMap();
   const requestScopes = new WeakMap();
+  const turnRecallCache = new WeakMap();
   const cleanupRequests = new Map();
   const cleanupFlights = new Set();
   const pendingForgets = new Set(), resumeFlights = new Set();
@@ -450,7 +451,22 @@ export function apply(ctx) {
     const inputs = claimed.length ? claimed.map(message => ({ id: message.id, text: contentText(message.content).trim() }))
       : [userForTurn(session, turn, null) ?? user];
     const query = user.text;
+    const recallKey = `${turn}|${user.id ?? digest(query)}`;
+    // Reuse the exact recall message across steps 2..N of the same turn when no
+    // new user message arrived, preserving LLM KV prompt-cache prefix hits and
+    // eliminating redundant memory IPC calls on every tool-loop iteration.
+    const cachedRecall = turnRecallCache.get(session);
+    const hasMemoryAction = actionReplies.get(payload.agent)?.turn === turn;
+    if (claimed.length === 0 && !hasMemoryAction && cachedRecall?.key === recallKey && !explicit?.message && !explicit?.context) {
+      if (cachedRecall.resetContext && session[Symbol.for('weftmate.privateContextStart')] !== undefined) {
+        messages = ordinaryContextAfterTemporary(messages, sessionEvents(session) ?? [], session[Symbol.for('weftmate.privateContextStart')]);
+        clearedDecision.messages = messages;
+      }
+      if (!cachedRecall.message) return clearedDecision;
+      return { ...clearedDecision, messages: backgroundBeforeUser(messages, [cachedRecall.message]) };
+    }
     let text = null;
+    let resetContext = false;
     try {
       payload.agent[Symbol.for('weftmate.memoryRecallPending')] = true;
       const keys = inputs.map(input => input.id ?? digest(input.text));
@@ -482,6 +498,7 @@ export function apply(ctx) {
       if (result.memoryPolicy?.resetContext) {
         // Turning formation back on must not launder earlier private replies,
         // compaction or experience into new ordinary assistant Evidence.
+        resetContext = true;
         session[Symbol.for('weftmate.privateContextStart')] = result.memoryPolicy.contextStartTurn ?? turn;
         messages = ordinaryContextAfterTemporary(messages, sessionEvents(session) ?? [], session[Symbol.for('weftmate.privateContextStart')]);
         clearedDecision.messages = messages;
@@ -508,7 +525,10 @@ export function apply(ctx) {
     finally { delete payload.agent[Symbol.for('weftmate.memoryRecallPending')]; }
     if (explicit?.turn === turn && explicit.message) text = `【本轮遗忘操作的实际结果】${explicit.message}\n这项操作已由宿主核对处理，无需重复调用；如实说明结果，并继续回答用户本轮其余请求。\n` + (text ?? '');
     if (explicit?.turn === turn && explicit.context) text = explicit.context + (text ?? '');
-    if (text === null) return clearedDecision;
+    if (text === null) {
+      turnRecallCache.set(session, { key: recallKey, message: null, resetContext });
+      return clearedDecision;
+    }
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
     diagnostic('prestep-factory-ready');
     const background = `${BACKGROUND_NOTE}\n\n${text}`;
@@ -518,6 +538,7 @@ export function apply(ctx) {
         sections: [{ name: 'weftmate-personal-memory', text: background }] },
     });
     (session[Symbol.for('weftmate.memoryRecall')] ??= { turn, memories: [] }).messageId = memoryMessage.id;
+    turnRecallCache.set(session, { key: recallKey, message: memoryMessage, resetContext });
     diagnostic('prestep-message-created');
     return { ...clearedDecision, messages: backgroundBeforeUser(messages, [memoryMessage]) };
   }, { prepend: true });

@@ -48,6 +48,7 @@ import {
   INTERNAL_ARTIFACT_KIND,
   MAX_ACCOUNTS,
   MAX_BODY,
+  MAX_MESSAGE_BODY,
   MAX_COMMANDS,
   MAX_LOCAL_TURNS,
   MAX_PAGE,
@@ -770,6 +771,9 @@ export function createHttpHandler(context) {
           await context.serial(() => context.mutate(ownerId, next => {
             context.authenticate(request, 'commands:write');
             if (sessionId) {
+              const currentMode = chatForSession(next, sessionId)?.approvalMode ?? next.sessions[sessionId].approvalMode ?? next.defaultApprovalMode ?? 'auto';
+              if (body.mode === 'plan' && currentMode !== 'plan') next.sessions[sessionId].previousApprovalMode = currentMode;
+              else if (body.mode !== 'plan') delete next.sessions[sessionId].previousApprovalMode;
               next.sessions[sessionId].approvalMode = body.mode;
               const chat = chatForSession(next, sessionId);
               if (chat) { chat.approvalMode = body.mode; chat.revision++; }
@@ -1404,9 +1408,14 @@ export function createHttpHandler(context) {
           const chat = context.chats.requireChat(ownerId, chatMatch[1]);
           const segment = next.chatIdentity.segments[chat.activeSegmentId];
           if (segment && next.sessions[segment.sessionId]?.origin !== 'personal-remote') throw failure('SESSION_UNAVAILABLE', 404);
+          const currentMode = next.chatIdentity.chats[chat.chatId].approvalMode ?? (segment ? next.sessions[segment.sessionId]?.approvalMode : undefined) ?? next.defaultApprovalMode ?? 'auto';
           next.chatIdentity.chats[chat.chatId].approvalMode = body.approvalMode;
           next.chatIdentity.chats[chat.chatId].revision++;
-          if (segment) next.sessions[segment.sessionId].approvalMode = body.approvalMode;
+          if (segment) {
+            if (body.approvalMode === 'plan' && currentMode !== 'plan') next.sessions[segment.sessionId].previousApprovalMode = currentMode;
+            else if (body.approvalMode !== 'plan') delete next.sessions[segment.sessionId].previousApprovalMode;
+            next.sessions[segment.sessionId].approvalMode = body.approvalMode;
+          }
         }));
         return context.json(response, 200, { chat: await context.chats.view(ownerId, chatMatch[1]) });
       }
@@ -1509,6 +1518,7 @@ export function createHttpHandler(context) {
                 projectRevoked: state.projects?.[state.sessions[sessionId].projectId]?.revoked === true,
                 modelProfileId: state.sessions[sessionId].modelProfileId } : {}),
               deepThinking: (chatForSession(state,sessionId)?.deepThinking ?? state.sessions[sessionId].deepThinking) === true,
+              approvalMode: chatForSession(state, sessionId)?.approvalMode ?? state.sessions[sessionId].approvalMode ?? state.defaultApprovalMode ?? 'auto',
               sendAvailable: state.sessions[sessionId].deleting !== true && state.sessions[sessionId].archived !== true && ((state.sessions[sessionId].origin === 'personal-remote' &&
                 isRemoteSession(described) &&
                 (!state.sessions[sessionId].projectId ||
@@ -1545,7 +1555,7 @@ export function createHttpHandler(context) {
         if (url.search) throw failure('INVALID_REQUEST');
         context.authenticate(request, request.method === 'POST' ? 'commands:write' : 'sessions:read');
         return context.json(response, request.method === 'POST' ? 201 : 200, request.method === 'POST'
-          ? await context.sessionOperations.messageBranches.create(ownerId, branchMatch[1], await context.readJson(request, 2048))
+          ? await context.sessionOperations.messageBranches.create(ownerId, branchMatch[1], await context.readJson(request, MAX_MESSAGE_BODY))
           : context.sessionOperations.messageBranches.versions(ownerId, branchMatch[1]));
       }
       const metadataMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/(metadata|fork)$/.exec(pathname);
@@ -1626,7 +1636,7 @@ export function createHttpHandler(context) {
         if(!['personal-remote','shared-chat'].includes(session.origin)) throw failure('SESSION_READ_ONLY',409);
         const write=request.method==='POST',scope=write?'commands:write':'sessions:read';
         context.authenticate(request,scope);
-        const body=write?await context.readJson(request):{};
+        const body=write?await context.readJson(request, MAX_MESSAGE_BODY):{};
         if(write)exactKeys(body,['line'],['line']);
         if(write && (typeof body.line!=='string' || body.line.length>32000 || !/^\/[a-z][a-z0-9_-]*(?:\s|$)/.test(body.line))) throw failure('INVALID_REQUEST');
         const method=write?'executeSlashCommand':'listSlashCommands';
@@ -1657,7 +1667,7 @@ export function createHttpHandler(context) {
       if (request.method === 'POST' && questionMatch?.[2]) {
         if (url.search || !TOOL_RUNTIME_ID.test(questionMatch[2])) throw failure('INVALID_REQUEST');
         return context.json(response, 200, await context.answerUserQuestion(request, ownerId, deviceId, id(questionMatch[1]),
-          questionMatch[2], await context.readJson(request)));
+          questionMatch[2], await context.readJson(request, 64 * 1024)));
       }
       const approvalMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/approvals(?:\/([A-Za-z0-9_-]+))?$/.exec(pathname);
       if (request.method === 'GET' && approvalMatch && !approvalMatch[2]) {
@@ -1960,7 +1970,7 @@ export function createHttpHandler(context) {
         const taskAction = taskActionMatch?.[2] === 'supplements' ? 'supplement'
           : taskActionMatch?.[2] === 'resume' ? 'resume' : null;
         const rootTaskId = taskAction ? id(taskActionMatch[1]) : null;
-        let body = await context.readJson(request);
+        let body = await context.readJson(request, MAX_MESSAGE_BODY);
         const waitForReceipt = body?.waitForReceipt === true;
         if (Object.hasOwn(body ?? {}, 'waitForReceipt')) {
           if (typeof body.waitForReceipt !== 'boolean' || !['session.create', 'session.side.create'].includes(body.kind)) throw failure('INVALID_REQUEST');

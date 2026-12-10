@@ -399,7 +399,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       const beforeSend = (error) => { throw Object.assign(error, { beforeSend: true }) }
       try {
         requireRuntime()
-        if (typeof text !== 'string' || (!text.trim() && attachments.length === 0) || text.length > 32_000 ||
+        if (typeof text !== 'string' || (!text.trim() && attachments.length === 0) || text.length > 65_536 ||
             !['queue', 'steer'].includes(mode) || !Array.isArray(attachments) || attachments.length > 4 ||
             attachments.some((item) => typeof item?.data !== 'string' || typeof item?.name !== 'string' ||
               !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(item?.contentType))) fail('INVALID_COMMAND')

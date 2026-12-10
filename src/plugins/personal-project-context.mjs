@@ -7,7 +7,9 @@ export const executionDirectory = session => contexts.get(session)?.cwd ?? sessi
 export const sessionProject = session => contexts.get(session)?.project;
 export function projectContextNotice(session) {
   const { project, cwd, allowAll } = contexts.get(session) ?? {};
-  return project ? `项目：${project.name}。本回合默认工作目录：${cwd}。权限：${project.permission === 'write' ? (allowAll ? '可写（全部允许）' : '可写（仅项目文件夹内）') : '只读（禁止修改文件）'}。历史回合的文件仍留在当时的目录。\n项目固定说明：\n${project.instructions}` : null;
+  if (!project) return null;
+  const base = `项目：${project.name}。本回合默认工作目录：${cwd}。权限：${project.permission === 'write' ? (allowAll ? '可写（全部允许）' : '可写（仅项目文件夹内）') : '只读（禁止修改文件）'}。历史回合的文件仍留在当时的目录。`;
+  return project.instructions?.trim() ? `${base}\n项目固定说明：\n${project.instructions}` : base;
 }
 
 export async function selectProjectContext(agent, policy) {
@@ -61,9 +63,32 @@ export function installProjectSandbox(service) {
     return { ...policy, workspaceRoot: context.cwd,
       mode: context.project.permission === 'read-only'
         ? 'read-only'
-        : (policy.mode === 'danger-full-access' ? 'danger-full-access' : (request.mode ?? 'workspace-write')) };
+        : (context.allowAll ? 'danger-full-access' : (request.mode ?? 'workspace-write')) };
   };
   return () => { service.resolve = original; };
+}
+
+/** Expose the bound project directory to native DSH services (AGENTS.md instructions, present, etc.). */
+export function installProjectWorkingDirectory(service) {
+  if (!service) return () => {};
+  const originalGet = typeof service.get === 'function' ? service.get : null;
+  const originalEnsure = typeof service.ensure === 'function' ? service.ensure : null;
+  if (originalGet) {
+    service.get = function(session) {
+      return contexts.get(session)?.cwd ?? originalGet.call(this, session);
+    };
+  }
+  if (originalEnsure) {
+    service.ensure = async function(agent, signal) {
+      const bound = contexts.get(agent?.session)?.cwd;
+      if (bound) return bound;
+      return originalEnsure.call(this, agent, signal);
+    };
+  }
+  return () => {
+    if (originalGet) service.get = originalGet;
+    if (originalEnsure) service.ensure = originalEnsure;
+  };
 }
 
 export async function projectToolDecision(exec, policy = null) {

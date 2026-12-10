@@ -351,7 +351,7 @@ globalThis.WeftUiCore.factories.phone = (core, effects, environment) => {
             const text = effects.readMessageDraft().trim();
             const clientSeq = core.nextPhoneClientSeq();
             const eventId = `event-${environment.crypto.randomUUID()}`, messageId = `message-${environment.crypto.randomUUID()}`;
-            if (!text || text.length > 8192 || !clientSeq || !core.syncIdPattern.test(eventId) ||
+            if (!text || text.length > 32768 || !clientSeq || !core.syncIdPattern.test(eventId) ||
                 !core.syncIdPattern.test(messageId))
                 return;
             outbox = { ownerId, deviceId, event: { eventId, conversationId, clientSeq,

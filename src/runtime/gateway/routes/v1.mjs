@@ -35,7 +35,7 @@ function promptContent(value) {
   if (!Array.isArray(value) || value.length < 1 || value.length > 5) throw new TypeError('invalid prompt content')
   const images = value.filter((part) => part?.type === 'image')
   if (images.length > 4 || value.some((part) => part?.type === 'text'
-    ? typeof part.text !== 'string' || part.text.length > 32_000
+    ? typeof part.text !== 'string' || part.text.length > 65_536
     : part?.type === 'image' ? !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(part.mediaType) ||
       typeof part.data !== 'string' || part.data.length > 7_000_000 ||
       (part.name !== undefined && (typeof part.name !== 'string' || part.name.length > 120))
@@ -252,7 +252,7 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
         return writeJson(res, 200, { questions: await questions.list(sessionId) })
       }
       if (questionMatch && req.method === 'POST' && questionMatch[2]) {
-        const sessionId = questionMatch[1], questionRpcId = questionMatch[2], payload = await readJson(req)
+        const sessionId = questionMatch[1], questionRpcId = questionMatch[2], payload = await readJson(req, 128 * 1024)
         if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
             Object.keys(payload).join(',') !== 'answer') throw new TypeError('invalid question response body')
         const item = await sessions.describe(sessionId)

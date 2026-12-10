@@ -505,14 +505,27 @@ async function writePersonalRemotePreset(homeDir: string, profileName: string): 
     .replace('    completionDelivery: quiet', '    completionDelivery: wakeup')
     .replace('    backgroundMode: continuable', '    backgroundMode: one-shot')
   const previousSearchComposition = previousWebComposition.replace('    search: false', '    search: true')
-  const contextAwareComposition = previousSearchComposition.replace(
+  const previousSkillComposition = previousSearchComposition.replace(
     `- name: ../../profiles/${profileName}/plugins/weftmate-personal-desktop-preset.mjs`,
     `- id: skill-filesystem\n  name: '@deepseek-ai/dsh-skill-filesystem'\n- id: tool-skill\n  name: '@deepseek-ai/dsh-tool-skill'\n- id: command-goal\n  name: '@deepseek-ai/dsh-command-goal'\n- id: tool-office\n  name: '@deepseek-ai/dsh-tool-office'\n- name: ../../profiles/${profileName}/plugins/weftmate-personal-desktop-preset.mjs`,
   )
+  const contextAwareComposition = previousSkillComposition
+    .replace(
+      `    includeRuntimeContext: true\n- name: '@deepseek-ai/dsh-tool-pwsh'`,
+      `    includeRuntimeContext: true\n- id: agent-instructions\n  name: '@deepseek-ai/dsh-agent-instructions'\n  config:\n    maxBytes: 65536\n- id: time-context\n  name: '@deepseek-ai/dsh-time-context'\n- name: '@deepseek-ai/dsh-tool-pwsh'`,
+    )
+    .replace(
+      `- name: '@deepseek-ai/dsh-tool-subagent-control'\n- name: '@deepseek-ai/dsh-tool-subagent'\n  config:\n    provider: spawn\n    toolName: subagent\n    backgroundMode: one-shot\n    toolFilter:\n      deny: [browser]`,
+      `- id: delegation\n  name: cordis:group\n  group: true\n  isolate:\n    workflowEngine: true\n  config:\n    - id: tool-subagent-control\n      name: '@deepseek-ai/dsh-tool-subagent-control'\n      config:\n        interrupt: false\n    - id: tool-subagent\n      name: '@deepseek-ai/dsh-tool-subagent'\n      config:\n        provider: spawn\n        toolName: subagent\n        backgroundMode: one-shot\n        modelSelection: true\n        modelDiscovery: true\n        toolFilter:\n          deny: [browser]\n    - id: tool-subagent-fork\n      name: '@deepseek-ai/dsh-tool-subagent'\n      config:\n        provider: fork\n        toolName: subagent_fork\n        toolFilter:\n          deny: [browser]\n    - id: workflow-ptc\n      name: '@deepseek-ai/dsh-workflow-ptc'\n      config:\n        provider: spawn\n    - id: tool-workflow\n      name: '@deepseek-ai/dsh-tool-workflow'`,
+    )
+    .replace(
+      `- id: tool-office\n  name: '@deepseek-ai/dsh-tool-office'`,
+      `- id: present\n  name: '@deepseek-ai/dsh-tool-present'\n- id: tool-office\n  name: '@deepseek-ai/dsh-tool-office'`,
+    )
   await mkdir(presetDir, { recursive: true })
   const existingComposition = (await readFile(composition, 'utf8').catch(() => '')).replace(/\r\n/g, '\n')
   const existingMetadata = await readFile(metadata, 'utf8').catch(() => '')
-  if ((existingComposition && existingComposition !== contextAwareComposition && existingComposition !== previousSearchComposition && existingComposition !== previousWebComposition && existingComposition !== previousContextAwareComposition && existingComposition !== `${compositionText}${PRESET_COMPACTION}` && existingComposition !== compositionText &&
+  if ((existingComposition && existingComposition !== contextAwareComposition && existingComposition !== previousSkillComposition && existingComposition !== previousSearchComposition && existingComposition !== previousWebComposition && existingComposition !== previousContextAwareComposition && existingComposition !== `${compositionText}${PRESET_COMPACTION}` && existingComposition !== compositionText &&
       existingComposition !== previousM1Composition && existingComposition !== `${previousM1Composition}${PRESET_COMPACTION}` &&
       existingComposition !== previousNativeComposition && existingComposition !== `${previousNativeComposition}${PRESET_COMPACTION}` &&
       existingComposition !== boundedCompositionText &&

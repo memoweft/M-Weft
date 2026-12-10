@@ -6,6 +6,7 @@ import { userQuestions } from './interaction-policy.mjs';
 import { hasPrivateContent } from './temporary-chats.mjs';
 import { nativeFailureReason } from './notification-content.mjs';
 import { ACTIVITY_TYPES, activityState, activityCounts, activitySource, putActivity, activityToken, readActivityToken, activityMatches, nativeTaskActivity } from './activity-store.mjs';
+import { notificationSettings, inQuietHours, localNotificationTime } from './notification-policy.mjs';
 import { createDailyDigest } from './daily-digest.mjs';
 import { createMemoryDigest, confirmDigestMemory } from './memory-digest.mjs';
 import { completionActivitySummary, publicActivityCopy, activitySummaryEvent } from './activity-copy.mjs';
@@ -62,7 +63,11 @@ export function createActivity(context) {
       const account=context.accountState(ownerId);if(account.memoryCleanupPending)return;
       try {
         const status=await context.callBackend(()=>context.backend.getStatus({ownerId}));
-        await context.serial(()=>context.mutate(ownerId,next=>{
+        const currentActivity = context.accountState(ownerId).activity;
+        const needsRuntimeUpdate = status.runtime==='ready'
+          ? (!currentActivity || currentActivity.bootId!==bootId || currentActivity.runtimeWasReady!==true || Boolean(currentActivity.runtimeOfflineAt))
+          : (currentActivity?.runtimeWasReady===true && !currentActivity.runtimeOfflineAt);
+        if (needsRuntimeUpdate) await context.serial(()=>context.mutate(ownerId,next=>{
           const state=activityState(next);
           if(status.runtime==='ready'){
             if(state.runtimeWasReady&&(state.bootId!==bootId||state.runtimeOfflineAt))putActivity(next,`reconnected:${state.bootId!==bootId?bootId:state.runtimeOfflineAt}`,{
@@ -70,7 +75,12 @@ export function createActivity(context) {
             state.bootId=bootId;state.runtimeWasReady=true;delete state.runtimeOfflineAt;
           }else if(state.runtimeWasReady)state.runtimeOfflineAt??=new Date(context.timestamp()).toISOString();
         }));
-      } catch {await context.serial(()=>context.mutate(ownerId,next=>{const state=activityState(next);if(state.runtimeWasReady)state.runtimeOfflineAt??=new Date(context.timestamp()).toISOString();}));}
+      } catch {
+        const currentActivity = context.accountState(ownerId).activity;
+        if (currentActivity?.runtimeWasReady===true && !currentActivity.runtimeOfflineAt) {
+          await context.serial(()=>context.mutate(ownerId,next=>{const state=activityState(next);if(state.runtimeWasReady)state.runtimeOfflineAt??=new Date(context.timestamp()).toISOString();}));
+        }
+      }
       const sessions = Object.entries(account.sessions)
         .filter(([, session]) => session.origin === 'personal-remote' && !session.deleting)
         .map(([id]) => id);
@@ -113,7 +123,19 @@ export function createActivity(context) {
         }catch(error){if(['SERVICE_CLOSING','STORAGE_UNAVAILABLE'].includes(error.code))throw error; /* Offline source keeps its durable watermark. */}
       }
       if(context.memoryManager){const memory=await context.memoryManager.status(ownerId);
-        await context.serial(()=>context.mutate(ownerId,next=>{const state=activityState(next);
+        const liveAccount = context.accountState(ownerId);
+        const liveActivity = liveAccount.activity;
+        const liveItems = Object.values(liveActivity?.items ?? {});
+        const liveJob = liveAccount.memoryBackfillJob, liveBackfillPaused = liveJob?.state==='paused';
+        const livePaused = ['paused','unavailable','failed'].includes(memory.state)||memory.reasonCode==='MEMORY_MODEL_UNAVAILABLE';
+        const liveHealthKey = liveBackfillPaused?`backfill:${liveJob.id}:paused`:livePaused?`paused:${memory.reasonCode??memory.state}`:`available:${memory.state}`;
+        const hasPendingMemoryMutation = !liveActivity || liveActivity.memoryState !== liveHealthKey ||
+          (memory.formationIssues??[]).some(issue => !liveActivity.items?.[`memory-formation:${issue.jobId}`]) ||
+          liveItems.some(row => row.type==='memory.report'&&row.state==='pending'&&row.source?.memoryJobId&&!(memory.formationIssues??[]).some(issue=>issue.jobId===row.source.memoryJobId)) ||
+          (memory.state==='recovering' && !liveActivity.items?.['memory-recovery']) ||
+          (memory.state==='ready' && liveItems.some(row=>row.type==='memory.report'&&row.title==='正在继续整理上次没做完的记忆')) ||
+          (liveJob?.state==='completed' && liveJob.cursor>(liveJob.skipped??0) && !liveActivity.items?.[`backfill-completed:${liveJob.id}`]);
+        if (hasPendingMemoryMutation) await context.serial(()=>context.mutate(ownerId,next=>{const state=activityState(next);
           const job=next.memoryBackfillJob, backfillPaused=job?.state==='paused';
           for(const issue of memory.formationIssues??[]) putActivity(next,`memory-formation:${issue.jobId}`,{
             at:issue.createdAt,type:'memory.report',title:issue.intent==='correction'?'有 1 条纠正没有生效':'有 1 条记忆没有形成',
@@ -147,7 +169,16 @@ export function createActivity(context) {
       await dailyDigest.refresh(ownerId,emptyHistory);
       const update=await context.updateStatus();
       for(const layer of update?.layers??[])if(layer.availableVersion&&layer.availableVersion!==layer.currentVersion)await record(ownerId,{key:`update:${layer.availableVersion}`,type:'system.update.available',title:'更新可用',summary:`新版本 ${layer.availableVersion} 已可用。`,level:'normal',actions:[{kind:'view_settings',label:'查看更新',target:{category:'about'}}]});
-      await context.serial(()=>context.mutate(ownerId,()=>{}));
+      const currentAfter = context.accountState(ownerId);
+      const now = context.timestamp(), timeZone = context.usage.settings(ownerId).timeZone;
+      const settings = notificationSettings(currentAfter), quiet = inQuietHours(settings, now, timeZone);
+      const day = localNotificationTime(now, timeZone).day, ledger = currentAfter.notificationLedger;
+      const actItems = currentAfter.activity?.items ?? {};
+      const needsNotificationSweep = !ledger || ledger.day !== day ||
+        (ledger.suppressed?.some(id => !actItems[id]) ?? false) ||
+        (!quiet && (ledger.suppressed?.length ?? 0) > 0) ||
+        Object.values(actItems).some(row => !Object.hasOwn(row.notification ?? {}, 'notify') || typeof row.notification?.title !== 'string' || typeof row.notification?.body !== 'string');
+      if (needsNotificationSweep) await context.serial(()=>context.mutate(ownerId,()=>{}));
     })().finally(()=>flights.delete(ownerId));flights.set(ownerId,work);return work;
   }
   async function record(ownerId,input){

@@ -30,7 +30,7 @@ export function advanceQuestionSource(state, event) {
       next.source = null; return next
     }
     const text = parts.filter(part => part?.type === 'text').map(part => part.text).join('')
-    if (!text.trim() || text.length > 32_000) { next.source = null; return next }
+    if (!text.trim() || text.length > 65_536) { next.source = null; return next }
     next.source = { turn: next.turn, sourceReceiptId: receiptId, sourceSeq: event.seq,
       messageHash: createHash('sha256').update(text, 'utf8').digest('hex') }
   }

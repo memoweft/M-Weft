@@ -7,6 +7,107 @@
             n.textContent = text;
         return n;
     };
+    const EXT_LANG = {
+        ts: 'typescript', tsx: 'tsx', mts: 'typescript', cts: 'typescript',
+        js: 'javascript', jsx: 'jsx', mjs: 'javascript', cjs: 'javascript',
+        py: 'python', rs: 'rust', go: 'go', java: 'java', kt: 'kotlin', kts: 'kotlin',
+        swift: 'swift', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
+        cs: 'csharp', ps1: 'powershell', psm1: 'powershell', sh: 'bash', bash: 'bash', zsh: 'bash',
+        json: 'json', jsonc: 'json', yml: 'yaml', yaml: 'yaml', toml: 'toml', xml: 'xml',
+        html: 'xml', htm: 'xml', svg: 'xml', css: 'css', scss: 'scss', less: 'less',
+        sql: 'sql', md: 'markdown', markdown: 'markdown', dockerfile: 'dockerfile',
+    };
+    function inferLanguage(filePath) {
+        if (typeof filePath !== 'string' || !filePath) return 'text';
+        const base = filePath.split(/[\\/]/).at(-1)?.toLowerCase() || '';
+        if (base === 'dockerfile') return 'dockerfile';
+        const ext = base.includes('.') ? base.split('.').pop() : '';
+        return EXT_LANG[ext] || ext || 'text';
+    }
+    function buildLineDiff(oldText, newText) {
+        const a = String(oldText ?? '').replace(/\r\n/g, '\n').split('\n');
+        const b = String(newText ?? '').replace(/\r\n/g, '\n').split('\n');
+        if (a.length === 1 && a[0] === '') a.length = 0;
+        if (b.length === 1 && b[0] === '') b.length = 0;
+        // Trim common prefix and suffix to keep LCS table small and fast.
+        let prefix = 0;
+        while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+        let suffix = 0;
+        while (suffix < (a.length - prefix) && suffix < (b.length - prefix) &&
+            a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+        const midA = a.slice(prefix, a.length - suffix);
+        const midB = b.slice(prefix, b.length - suffix);
+        const rows = [];
+        for (let i = 0; i < prefix; i++) rows.push({ kind: 'context', text: a[i] });
+        if (midA.length * midB.length > 60000) {
+            for (const line of midA) rows.push({ kind: 'remove', text: line });
+            for (const line of midB) rows.push({ kind: 'add', text: line });
+        } else {
+            const m = midA.length, n = midB.length;
+            const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+            for (let i = m - 1; i >= 0; i--) {
+                for (let j = n - 1; j >= 0; j--) {
+                    dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+                }
+            }
+            let i = 0, j = 0;
+            while (i < m && j < n) {
+                if (midA[i] === midB[j]) { rows.push({ kind: 'context', text: midA[i] }); i++; j++; }
+                else if (dp[i + 1][j] >= dp[i][j + 1]) { rows.push({ kind: 'remove', text: midA[i++] }); }
+                else { rows.push({ kind: 'add', text: midB[j++] }); }
+            }
+            while (i < m) rows.push({ kind: 'remove', text: midA[i++] });
+            while (j < n) rows.push({ kind: 'add', text: midB[j++] });
+        }
+        for (let i = a.length - suffix; i < a.length; i++) rows.push({ kind: 'context', text: a[i] });
+        return rows;
+    }
+    function parsePatchDiff(patchText) {
+        return String(patchText ?? '').replace(/\r\n/g, '\n').split('\n').map(line => {
+            if (/^(\*\*\* |@@ |diff --git |index |--- |\+\+\+ )/.test(line)) return { kind: 'hunk', text: line };
+            if (line.startsWith('+')) return { kind: 'add', text: line.slice(1) };
+            if (line.startsWith('-')) return { kind: 'remove', text: line.slice(1) };
+            return { kind: 'context', text: line.startsWith(' ') ? line.slice(1) : line };
+        });
+    }
+    function renderDiffCard(rows, filePath, copyContent, actions, progress, english, options) {
+        const frame = node('section', 'render-code step-diff');
+        const head = node('div', 'render-code-head step-diff-head');
+        const titleWrap = node('div', 'step-diff-meta');
+        const name = typeof filePath === 'string' && filePath ? filePath : (english ? 'File diff' : '文件修改');
+        const pathEl = node('span', 'render-language step-diff-path', name);
+        pathEl.title = name;
+        const added = rows.filter(r => r.kind === 'add').length;
+        const removed = rows.filter(r => r.kind === 'remove').length;
+        const stats = node('span', 'step-diff-stats');
+        if (added) stats.append(node('span', 'change-added', `+${added}`));
+        if (removed) stats.append(node('span', 'change-removed', `-${removed}`));
+        titleWrap.append(pathEl, stats);
+        const controls = node('div', 'render-code-actions');
+        if (typeof copyContent === 'string' && copyContent.length) {
+            const copyBtn = progress.detailAction(english ? 'Copy updated code' : '复制新代码', 'copy', () => void progress.copyFeedback(copyBtn, () =>
+                (options.copyText || (text => navigator.clipboard.writeText(text)))(copyContent)));
+            controls.append(copyBtn);
+        }
+        controls.append(actions);
+        head.append(titleWrap, controls);
+        const body = node('div', 'step-diff-body');
+        const limit = 400;
+        const visible = rows.slice(0, limit);
+        for (const row of visible) {
+            const line = node('div', `step-diff-line is-${row.kind}`);
+            const marker = row.kind === 'add' ? '+' : row.kind === 'remove' ? '-' : row.kind === 'hunk' ? '@@' : ' ';
+            line.append(node('span', 'step-diff-gutter', marker), node('span', 'step-diff-code', row.text));
+            body.append(line);
+        }
+        if (rows.length > limit) {
+            const more = node('div', 'step-diff-line is-hunk');
+            more.append(node('span', 'step-diff-gutter', '…'), node('span', 'step-diff-code', english ? `${rows.length - limit} more lines omitted` : `其余 ${rows.length - limit} 行已折叠`));
+            body.append(more);
+        }
+        frame.append(head, body);
+        return frame;
+    }
     function formatStepOutput(text) {
         if (typeof text !== 'string') return '';
         const cleaned = text
@@ -47,7 +148,22 @@
                 output.replaceChildren();body.prepend(actions);detail.dataset.truncated=String(truncated);
                 let data;try{data=JSON.parse(raw)}catch{}
                 const args={...WeftUiCore.toolArguments(step.arguments),...WeftUiCore.toolArguments(data)},command=result.command || args.command || args.cmd || args.script;
-                if(typeof command==='string' && /^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName)) {
+                const filePath=args.file_path || args.filePath || args.path || step.fileChanges?.[0]?.path || '';
+                const isShell=typeof command==='string' && /^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
+                const isEditDiff=(step.toolName==='edit' || (step.toolName==='str_replace_editor' && args.command==='str_replace')) &&
+                    (typeof (args.old_string ?? args.old_str) === 'string' || typeof (args.new_string ?? args.new_str) === 'string');
+                const isInsertDiff=step.toolName==='str_replace_editor' && args.command==='insert' && typeof args.new_str==='string';
+                const isApplyPatch=step.toolName==='apply_patch' && typeof (args.patch ?? args.input)==='string';
+                const writeContent=args.content ?? args.file_text;
+                const isWriteCode=(/^(write|write_file|create_file)$/.test(step.toolName) || (step.toolName==='str_replace_editor' && args.command==='create')) && typeof writeContent==='string';
+                const extractOutput = () => {
+                    if (typeof result.output === 'string') return formatStepOutput(result.output);
+                    const text = WeftUiCore.executionDetailText(raw, step.language), marker = english ? '\n\nOutput\n' : '\n\n输出\n', at = text.indexOf(marker);
+                    if (at >= 0) return formatStepOutput(text.slice(at + marker.length));
+                    if (!data) return formatStepOutput(raw);
+                    return '';
+                };
+                if(isShell) {
                     const fence='`'.repeat(Math.max(3,...[...command.matchAll(/`+/g)].map(match=>match[0].length+1)));
                     const language=/pwsh|powershell/.test(step.toolName)?'powershell':step.toolName==='bash'?'bash':'shell';
                     const block=WeftContent.create(`${fence}${language}\n$ ${command}\n${fence}`,'step-command markdown-body',{copy:options.copyText});
@@ -57,10 +173,42 @@
                     frame.querySelector('.render-language').textContent = language==='powershell' ? 'PowerShell' : language==='bash' ? 'Bash' : 'Shell';
                     header.replaceChildren(codeCopy,actions);
                     output.append(block);
-                    const text=WeftUiCore.executionDetailText(raw,step.language),marker=english?'\n\nOutput\n':'\n\n输出\n',at=text.indexOf(marker);
-                    if(typeof result.output==='string')frame.append(node('pre','timeline-raw step-output',formatStepOutput(result.output)));
-                    else if(at>=0)frame.append(node('pre','timeline-raw step-output',formatStepOutput(text.slice(at+marker.length))));
-                    else if(!data)frame.append(node('pre','timeline-raw step-output',formatStepOutput(raw)));
+                    const outText = extractOutput();
+                    if (outText) frame.append(node('pre','timeline-raw step-output',outText));
+                } else if (isEditDiff || isInsertDiff || isApplyPatch) {
+                    const diffRows = isApplyPatch
+                        ? parsePatchDiff(args.patch ?? args.input)
+                        : isInsertDiff
+                            ? buildLineDiff('', args.new_str)
+                            : buildLineDiff(args.old_string ?? args.old_str ?? '', args.new_string ?? args.new_str ?? '');
+                    const copyCode = isApplyPatch ? (args.patch ?? args.input) : (args.new_string ?? args.new_str ?? '');
+                    const frame = renderDiffCard(diffRows, filePath, copyCode, actions, progress, english, detail.stepOptions);
+                    const outText = extractOutput();
+                    if (outText && (detail.dataset.state === 'failed' || /error|failed|not found|失败|错误/i.test(outText))) {
+                        frame.append(node('pre', 'timeline-raw step-output', outText));
+                    }
+                    output.append(frame);
+                } else if (isWriteCode && globalThis.WeftContent?.create) {
+                    const previewCode = writeContent.length > 24000 ? `${writeContent.slice(0, 24000)}\n// … (${writeContent.length - 24000} chars omitted)` : writeContent;
+                    const fence='`'.repeat(Math.max(3,...[...previewCode.matchAll(/`+/g)].map(match=>match[0].length+1)));
+                    const language=inferLanguage(filePath);
+                    const block=WeftContent.create(`${fence}${language}\n${previewCode}\n${fence}`,'step-command step-write-code markdown-body',{copy:options.copyText});
+                    const frame=block.querySelector('.render-code');
+                    if (frame) {
+                        const lines = writeContent ? writeContent.replace(/\r\n/g, '\n').split('\n').length : 0;
+                        const labelText = filePath ? `${filePath.split(/[\\/]/).at(-1)} · ${lines} ${english ? 'lines' : '行'}` : `${language} · ${lines} ${english ? 'lines' : '行'}`;
+                        const langEl = frame.querySelector('.render-language');
+                        if (langEl) { langEl.textContent = labelText; langEl.title = filePath || labelText; }
+                        const codeCopy = progress.detailAction(english ? 'Copy file content' : '复制文件内容', 'copy', () => void progress.copyFeedback(codeCopy, () =>
+                            (detail.stepOptions.copyText || (text => navigator.clipboard.writeText(text)))(writeContent)));
+                        const header = frame.querySelector('.render-code-actions');
+                        if (header) header.replaceChildren(codeCopy, actions);
+                        const outText = extractOutput();
+                        if (outText && (detail.dataset.state === 'failed' || /error|failed|失败|错误/i.test(outText))) {
+                            frame.append(node('pre', 'timeline-raw step-output', outText));
+                        }
+                    }
+                    output.append(block);
                 } else if(typeof result.output==='string') {
                     if(Object.keys(args).length)output.append(node('pre','timeline-raw',JSON.stringify(english?args:WeftUiCore.readableParameters(args),null,2)));
                     output.append(node('pre','timeline-raw step-output',formatStepOutput(result.output)));

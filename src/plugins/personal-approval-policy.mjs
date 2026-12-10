@@ -136,3 +136,29 @@ export function approvalRequired(mode, risks, allowed = []) {
 export function approvalPrompt(mode) {
   return `WeftMate approval mode: ${mode}. Respect the user's verbal instructions. Invoke risky tools for native approval; never retry a rejected action through another route. ${mode === 'plan' ? 'In native plan mode, present a Markdown plan starting with a # heading using exit_plan_mode before execution. After confirmation execute under automatic risk approval.' : ''}`;
 }
+
+const PLAN_READ_ONLY_TOOLS = new Set(['read', 'read_file', 'read_image', 'grep', 'glob', 'list_directory', 'list_files',
+  'office_render', 'web_search', 'web_fetch', 'browser', 'skill', 'memory_query', 'memory_search', 'memory_recall',
+  'current_time', 'get_current_time', 'job_list', 'job_output', 'session_query', 'subagent_fork', 'present']);
+const PLAN_MUTATING_SHELL = /(?:(?<![<>])>>?|Set-Content|Add-Content|Out-File|New-Item|Set-Item|Set-ItemProperty|Copy-Item|Move-Item|Rename-Item|Remove-Item|Clear-Content|Clear-RecycleBin|Start-Process|Stop-Process|Invoke-Expression|\biex\b|WriteAllText|WriteAllBytes|AppendAllText|\btee\b|\bmkdir\b|\bmd\b|\btouch\b|\bcp\b|\bmv\b|\brm\b|\bdel\b|\berase\b|\brmdir\b|\bchmod\b|\bchown\b|\bkill\b|\btaskkill\b|\breg\b|\bsed\s+-i|\bperl\s+-i|\bgit\s+(?:commit|push|pull|fetch|reset|checkout|switch|clean|merge|rebase|cherry-pick|stash|add|rm|mv|apply|am|tag|init|clone)\b|\b(?:npm|pnpm|yarn)\s+(?:install|ci|add|remove|uninstall|update|upgrade|publish|link|run|exec|init)\b|\b(?:pip|pip3)\s+(?:install|uninstall)\b|\b(?:winget|choco|scoop|apt|brew)\b|\b(?:pwsh|powershell|bash|sh|cmd)\b[^\n]*\s(?:-c|-Command|\/c)\b|\b(?:node|python|python3|py)\b[^\n]*\s(?:-e|-c|--eval)\b|\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*(?:-o\b|-OutFile\b|-Method\s+(?:Post|Put|Patch|Delete)|-X\s*(?:POST|PUT|PATCH|DELETE)|--data|-Body))/i;
+const PLAN_SAFE_SHELL_HEAD = /^\s*(?:git\s+(?:status|log|diff|show|branch|rev-parse|ls-files|ls-tree|blame|describe|remote|config\s+--(?:list|get)|--version)|Get-ChildItem|Get-Content|Get-Item|Get-ItemProperty|Get-Location|Get-Command|Get-Process|Get-Service|Select-String|Test-Path|Resolve-Path|Write-Output|ls|dir|cat|type|head|tail|wc|grep|rg|findstr|where(?:\.exe)?|which|pwd|tree|stat|file|du|df|uname|whoami|hostname|env|printenv|echo|tasklist|sc(?:\.exe)?\s+query|systeminfo|node\s+(?:-v|--version)|npm\s+(?:-v|--version)|python(?:3)?\s+(?:-V|--version)|py\s+(?:-V|--version)|rustc\s+(?:-V|--version)|cargo\s+(?:-V|--version)|go\s+version|java\s+-version|javac\s+-version|dotnet\s+--(?:info|version)|tsc\s+--noEmit)(?:\s|$)/i;
+
+export function isPlanReadOnlyShell(exec, cwd = process.cwd()) {
+  if (!['pwsh', 'bash', 'shell'].includes(exec.name)) return false;
+  const command = typeof exec.arguments?.command === 'string' ? exec.arguments.command.trim() : '';
+  if (!command || PLAN_MUTATING_SHELL.test(command)) return false;
+  const powershell = exec.name !== 'bash';
+  if (shellWriteTargets(command, cwd, powershell).length > 0) return false;
+  if (shellScriptInvocations(command, cwd, powershell).length > 0) return false;
+  const clauses = command.split(/\s*(?:;|&&|\|\|)\s*/).filter(Boolean);
+  return clauses.length > 0 && clauses.every(clause => PLAN_SAFE_SHELL_HEAD.test(clause));
+}
+
+export function isPlanReadOnlyTool(exec, risks, connector, cwd = process.cwd()) {
+  if (risks.length > 0) return false;
+  if (connector) return connector.category === 'read';
+  if (PLAN_READ_ONLY_TOOLS.has(exec.name)) return true;
+  if (exec.name === 'str_replace_editor' && exec.arguments?.command === 'view') return true;
+  if (isPlanReadOnlyShell(exec, cwd)) return true;
+  return false;
+}

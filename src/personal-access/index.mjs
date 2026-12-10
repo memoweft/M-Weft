@@ -741,7 +741,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     }
     if (isDeepStrictEqual(ownerId === undefined ? next : next.accounts[ownerId],
       ownerId === undefined ? rootState : rootState.accounts[ownerId])) return value;
-    validateStore(next);
+    validateStore(next, rootState, ownerId);
     try { await durableWrite(storeFile, next, () => {
       if (closing) return false;
       assertCurrent();
