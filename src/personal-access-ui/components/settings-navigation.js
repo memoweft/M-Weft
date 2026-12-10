@@ -395,7 +395,9 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         const identityCopy = node('div','settings-account-identity-copy');
         const accountName = ui.byId('account-name'), accountRow = accountName.closest('.account-row');
         const avatar = accountSection.querySelector('.avatar-preview');
-        identityCopy.append(accountName,node('span','muted','本机账户 · 对话和记忆保存在这台电脑'));
+        const identitySubtitle = node('span','muted','本机账户 · 对话和记忆保存在这台电脑');
+        identitySubtitle.id = 'account-identity-subtitle';
+        identityCopy.append(accountName, identitySubtitle);
         identity.append(avatar,identityCopy); accountRow.replaceWith(identity);
         move('account', ui.byId('cloud-account'));
         move('devices', ui.byId('devices-heading').closest('section'));
@@ -462,26 +464,29 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         panels.get('memory').append(WeftSettingsControls.row('记忆','查看记住的事、原话与来源，纠正或忘掉内容。',memoryLink));
 
         const updates = node('section', 'settings-updates'); updates.id = 'settings-updates'; panels.get('about').append(updates);
+        const aboutLinks = node('section', 'settings-about-links');
         for (const [label,action] of [['更新内容',()=>ui.openReleases()],['帮助与小技巧',()=>ui.openHelp()]]) {
             const link=node('button','button secondary',label);link.type='button';link.onclick=()=>{ui.byId('account-back').click();action();};
-            panels.get('about').append(globalThis.WeftSettingsControls.row(label,'在应用内阅读。',link));
+            aboutLinks.append(globalThis.WeftSettingsControls.row(label,'在应用内阅读。',link));
         }
         const appVersion = node('span', 'settings-value');
         appVersion.append(WeftControls.skeleton({rows:1,compact:true}));
-        const product=node('header','settings-product'),productCopy=node('div');
+        const product=node('header','settings-product'),productCopy=node('div','settings-product-copy');
+        const brandTile=node('span','settings-brand-tile'); brandTile.setAttribute('aria-hidden','true'); brandTile.append(node('span','wm-brand'));
         productCopy.append(node('h2','','WeftMate'),appVersion,node('p','muted','对话、工作与记忆，在你的电脑上。'));
-        product.append(WeftIcons.create('desktop',32),productCopy);panels.get('about').prepend(product);
+        product.append(brandTile,productCopy);panels.get('about').prepend(product);
         if(globalThis.weftmateDesktop)void globalThis.weftmateDesktop.settings().then(settings=>{appVersion.textContent='Windows · '+settings.version;}).catch(()=>{appVersion.textContent='Windows · 版本暂时无法读取';});
         else appVersion.textContent='远程网页';
         const version = node('span', 'settings-value'); version.id = 'settings-host-version'; version.append(WeftControls.skeleton({rows:1,compact:true}));
-        panels.get('about').append(globalThis.WeftSettingsControls.row('宿主版本', '来自当前连接的宿主。', version));
+        aboutLinks.append(globalThis.WeftSettingsControls.row('宿主版本', '来自当前连接的宿主。', version));
         const feedback = node('a', 'button secondary', '反馈问题'); feedback.href = 'https://github.com/memoweft/weftmate/issues'; feedback.target = '_blank'; feedback.rel = 'noopener noreferrer';
-        panels.get('about').append(globalThis.WeftSettingsControls.row('帮助与反馈', '描述问题时请勿包含密码或私人对话。', feedback));
+        aboutLinks.append(globalThis.WeftSettingsControls.row('帮助与反馈', '描述问题时请勿包含密码或私人对话。', feedback));
         for (const [name, kind] of [['服务条款', 'terms'], ['隐私政策', 'privacy']]) {
             const button = node('button', 'button secondary', '阅读' + name); button.type = 'button';
             button.addEventListener('click', () => { void ui.openLegal(kind); });
-            panels.get('about').append(globalThis.WeftSettingsControls.row(name, '在应用内阅读。', button));
+            aboutLinks.append(globalThis.WeftSettingsControls.row(name, '在应用内阅读。', button));
         }
+        panels.get('about').append(aboutLinks);
         for (const original of originals) if (original.parentNode === account) original.hidden = true;
         account.append(content); main.append(head, strip, picker); if (cloudNotice) main.append(cloudNotice); main.append(account); dialog.append(sidebar, main); document.body.append(dialog);
         registry = globalThis.WeftUiCore.settingsRegistry({

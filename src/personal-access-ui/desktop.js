@@ -148,30 +148,44 @@
     }
     if (picker) { hidePicker(); return }
     const menu = node('div', 'resource-picker'); menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', '输出与来源')
-    const close = node('button', 'button quiet small resource-picker-close', '关闭列表'); close.type = 'button'; close.addEventListener('click',()=>hidePicker(true))
-    menu.append(close, WeftControls.skeleton({rows:3})); picker = menu; pickerTrigger=trigger
+    const head = node('div', 'resource-picker-head')
+    const headTitle = node('strong', 'resource-picker-title', '输出与来源')
+    const close = node('button', 'icon-close resource-picker-close')
+    close.type = 'button'; close.setAttribute('aria-label', '关闭列表'); close.title = '关闭'
+    close.append(window.WeftIcons.create('deny', 16))
+    close.addEventListener('click', () => hidePicker(true))
+    head.append(headTitle, close)
+    menu.append(head, WeftControls.skeleton({rows:3})); picker = menu; pickerTrigger=trigger
     globalThis.WeftUiLayout.mountResourcePicker(menu)
     globalThis.WeftPopover?.position(menu, trigger, { side: 'bottom', align: 'end' })
     trigger.setAttribute('aria-expanded', 'true'); close.focus({ preventScroll: true })
     try {
       const items = await actions.resources()
       if (picker !== menu) return
-      menu.replaceChildren(close)
-      const group = (title, rows, empty) => {
-        menu.append(node('h2', '', title))
-        if (!rows.length) menu.append(node('p', 'muted resource-empty', empty))
+      menu.replaceChildren(head)
+      const group = (title, rows, empty, glyph) => {
+        const section = node('section', 'resource-group')
+        const sectionHead = node('div', 'resource-group-head')
+        sectionHead.append(node('h2', '', title), node('span', 'resource-group-count', String(rows.length)))
+        section.append(sectionHead)
+        if (!rows.length) {
+          const emptyRow = node('div', 'resource-empty')
+          emptyRow.append(icon(glyph), node('span', 'muted', empty))
+          section.append(emptyRow)
+        }
         for (const item of rows) {
           const button = node('button', 'resource-item'); button.type = 'button'; button.dataset.resourceKey = item.key
           button.append(icon(item.kind), node('span', '', item.name)); button.title = item.location || item.url || item.name
           if (item.uses) button.append(node('small', 'muted', usageText(item)))
-          button.addEventListener('click', () => { hidePicker(); actions.openResource(item, trigger) }); menu.append(button)
+          button.addEventListener('click', () => { hidePicker(); actions.openResource(item, trigger) }); section.append(button)
         }
+        menu.append(section)
       }
-      group('输出内容', items.outputs, '这段对话还没有生成输出内容。')
-      group('来源', items.sources.slice(0, 6), '这段对话还没有使用来源。')
-      const all = node('button', 'button quiet small resource-all', '查看全部'); all.type = 'button'
+      group('输出内容', items.outputs, '这段对话还没有生成输出内容', 'outputs')
+      group('来源', items.sources.slice(0, 6), '这段对话还没有使用来源', 'web')
+      const all = node('button', 'button secondary small resource-all', '查看全部输出与来源'); all.type = 'button'
       all.addEventListener('click', () => { hidePicker(); openCollection(items, trigger) }); menu.append(all)
-    } catch { if (picker === menu) { menu.replaceChildren(close, node('p', 'muted', '暂时无法读取，请关闭后重试。')) } }
+    } catch { if (picker === menu) { menu.replaceChildren(head, node('p', 'muted resource-empty', '暂时无法读取，请关闭后重试。')) } }
   }
   const usageText = item => `${item.kind === 'tool' ? '调用' : item.kind === 'memory' ? '引用' : item.uses.every(use => use.verb === '写入') ? '写入' : item.uses.some(use => use.verb === '写入') ? '使用' : '读取'} ${item.uses.length} 次`
   async function openCollection(items, trigger = document.activeElement) {

@@ -30,38 +30,95 @@ globalThis.WeftUsageView = function (core, target, { sessionId = '', current = (
             const refresh = node('button', '刷新用量', 'button secondary'); refresh.type = 'button'; refresh.addEventListener('click', () => { void render(); });
             const shift = (label, delta) => { const button = node('button',label,'button secondary'); button.type='button'; button.addEventListener('click',()=>{const date=new Date(`${summary.month}-01T12:00:00Z`);date.setUTCFullYear(date.getUTCFullYear()+delta);month=`${date.getUTCFullYear()}-${String(date.getUTCMonth()+1).padStart(2,'0')}`;void render();});return button; };
             head.append(picker, shift('上一年', -1), shift('下一年', 1), refresh); target.append(head); globalThis.WeftSettingsControls?.select(picker);
-            target.append(node('p', `${month ? '所选月份' : '本月合计'} ${core.usageMoney(summary.total.cost)} · ${summary.total.requests} 次请求`, 'usage-total'));
-            target.append(node('p', `输入 ${summary.total.inputTokens.toLocaleString()}（含缓存 ${summary.total.cachedInputTokens.toLocaleString()}） · 输出 ${summary.total.outputTokens.toLocaleString()}`, 'usage-tokens'));
+            const compactCount = n => {
+                const num = Number(n) || 0;
+                if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+                if (num >= 10_000) return `${(num / 1_000).toFixed(1)}K`;
+                return num.toLocaleString();
+            };
+            const totalTokens = (summary.total.inputTokens || 0) + (summary.total.outputTokens || 0);
+            const cachePct = summary.total.inputTokens > 0 ? Math.round((summary.total.cachedInputTokens || 0) * 100 / summary.total.inputTokens) : 0;
             const suggestions = summary.categories?.find(row => row.category === 'next-suggestions');
-            if (suggestions) target.append(node('p', `其中下一步建议 ${core.usageMoney(suggestions.cost)} · ${suggestions.requests} 次 · 输入 ${suggestions.inputTokens.toLocaleString()} · 输出 ${suggestions.outputTokens.toLocaleString()}`, 'usage-tokens usage-suggestions'));
-            target.append(node('p', `按 ${timeZoneLabel} 统计，金额按请求时单价计算，供参考，以服务商账单为准。`, 'muted'));
-            if (summary.total.unknownRequests || summary.total.unpricedRequests) target.append(node('p', `${summary.total.unknownRequests} 次用量未知；${summary.total.unpricedRequests} 次费用未知，未计入金额。`, 'muted'));
-            const notice = node('p', value.notice || (summary.budget.effectiveLimit === null ? '未设置月度上限。' : `本月有效上限 ${core.usageMoney(summary.budget.effectiveLimit)}。`), 'usage-notice');
-            notice.setAttribute('role', summary.budget.state === 'blocked' ? 'alert' : 'status'); target.append(notice);
-            target.append(node('h3', '每日费用'));
-            const chart = node('div', '', 'usage-chart'); chart.setAttribute('role', 'img'); chart.setAttribute('aria-label', `${core.monthText(summary.month)} 每日费用柱状图（${timeZoneLabel}）`);
-            const max = Math.max(...summary.days.map(day => day.cost), 0.000000001);
+            const kpiGrid = node('div', '', 'usage-kpi-grid');
+            const kpiCard = (label, main, sub, tone = '') => {
+                const card = node('div', '', `usage-kpi-card${tone ? ` is-${tone}` : ''}`);
+                card.append(node('span', label, 'usage-kpi-label'), node('strong', main, 'usage-kpi-value'), node('span', sub, 'usage-kpi-sub'));
+                return card;
+            };
+            const budgetSub = summary.budget.effectiveLimit === null ? '未设置月度上限' : `月度上限 ${core.usageMoney(summary.budget.effectiveLimit)}`;
+            const reqSub = suggestions
+                ? `含下一步建议 ${suggestions.requests} 次`
+                : (summary.total.unpricedRequests ? `${summary.total.unpricedRequests} 次未计价` : '本月累计调用');
+            const tokSub = `输入 ${compactCount(summary.total.inputTokens)} · 缓存 ${cachePct}% · 输出 ${compactCount(summary.total.outputTokens)}`;
+            kpiGrid.append(
+                kpiCard(month ? '所选月份费用' : '本月估算费用', core.usageMoney(summary.total.cost), budgetSub, summary.budget.state === 'blocked' ? 'danger' : 'accent'),
+                kpiCard('模型请求次数', `${summary.total.requests.toLocaleString()} 次`, reqSub),
+                kpiCard('Token 消耗', compactCount(totalTokens), tokSub)
+            );
+            target.append(kpiGrid);
+            if (value.notice || summary.budget.state === 'blocked') {
+                const notice = node('p', value.notice || `已触发月度上限（${core.usageMoney(summary.budget.effectiveLimit)}）。`, 'usage-notice');
+                notice.setAttribute('role', summary.budget.state === 'blocked' ? 'alert' : 'status');
+                target.append(notice);
+            }
+            const hasCost = summary.days.some(day => day.cost > 0);
+            const chartCard = node('section', '', 'usage-card usage-chart-card');
+            const chartHead = node('div', '', 'usage-card-head');
+            chartHead.append(
+                node('h3', hasCost ? '每日费用' : '每日请求量'),
+                node('span', hasCost ? '单位：元' : '按请求次数统计（未配置模型单价）', 'muted usage-card-sub')
+            );
+            chartCard.append(chartHead);
+            const chart = node('div', '', 'usage-chart');
+            chart.setAttribute('role', 'img');
+            chart.setAttribute('aria-label', `${core.monthText(summary.month)} ${hasCost ? '每日费用' : '每日请求量'}柱状图（${timeZoneLabel}）`);
+            const max = Math.max(...summary.days.map(day => hasCost ? day.cost : day.requests), 0.000000001);
             for (const day of summary.days) {
-                const column = node('div', '', 'usage-column'); column.title = `${dateLabel(day)} ${core.usageMoney(day.cost)} · ${day.requests} 次 · 未知 ${day.unknownRequests}`;
+                const val = hasCost ? day.cost : day.requests;
+                const column = node('div', '', `usage-column${val > 0 ? ' has-value' : ''}`);
+                column.title = `${dateLabel(day)} · ${core.usageMoney(day.cost)} · ${day.requests} 次请求${day.unknownRequests ? ` · ${day.unknownRequests} 次未知` : ''}`;
                 const meter = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); meter.setAttribute('viewBox', '0 0 10 100'); meter.setAttribute('preserveAspectRatio', 'none'); meter.setAttribute('aria-hidden', 'true');
-                const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); const height = 100 * day.cost / max;
-                for (const [key, value] of Object.entries({ x: 1, y: 100 - height, width: 8, height })) bar.setAttribute(key, String(value));
+                const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                const height = val > 0 ? Math.max(7, 100 * val / max) : 0;
+                for (const [key, v] of Object.entries({ x: 1.5, y: 100 - height, width: 7, height, rx: 2.2 })) bar.setAttribute(key, String(v));
                 meter.append(bar);
-                column.append(meter, node('small', String(Number(day.day.slice(-2))))); chart.append(column);
+                const dayNum = Number(day.day.slice(-2));
+                column.append(meter, node('small', String(dayNum)));
+                chart.append(column);
             }
-            target.append(chart);
-            const details = node('details', '', 'usage-daily'); details.append(node('summary', '每日明细'));
-            const daily = node('ul', ''); for (const day of summary.days.filter(row => row.requests)) daily.append(node('li', `${dateLabel(day)} · ${core.usageMoney(day.cost)} · ${day.requests} 次请求 · 未知 ${day.unknownRequests}`));
-            if (!daily.children.length) daily.append(node('li', '这个月还没有模型请求。')); details.append(daily); target.append(details);
+            chartCard.append(chart);
+            const details = node('details', '', 'usage-daily'); details.append(node('summary', '查看每日明细'));
+            const daily = node('ul', ''); for (const day of summary.days.filter(row => row.requests)) daily.append(node('li', `${dateLabel(day)} · ${core.usageMoney(day.cost)} · ${day.requests} 次请求${day.unknownRequests ? ` · ${day.unknownRequests} 次未知` : ''}`));
+            if (!daily.children.length) daily.append(node('li', '这个月还没有模型请求。')); details.append(daily); chartCard.append(details);
+            target.append(chartCard);
             for (const [title, rows] of [['按对话排行', value.sessions], ['按模型排行', value.models]]) {
-                target.append(node('h3', title)); const list = node('ol', '', 'usage-ranking');
+                const rankCard = node('section', '', 'usage-card usage-rank-card');
+                const rankHead = node('div', '', 'usage-card-head');
+                rankHead.append(node('h3', title), node('span', rows.length ? `共 ${rows.length} 项` : '暂无数据', 'muted usage-card-sub'));
+                rankCard.append(rankHead);
+                const list = node('ol', '', 'usage-ranking');
+                const maxMetric = Math.max(...rows.map(r => (hasCost ? r.cost : r.requests) || r.inputTokens || 0), 1);
                 for (const row of rows) {
-                    const item = node('li', ''); item.append(node('span', `${row.name}${row.local ? ' · 本地' : ''}`),
-                        node('span', `${core.usageMoney(row.cost)} · ${row.requests} 次`, 'usage-amount'));
-                    item.append(node('small', `输入 ${row.inputTokens}（缓存 ${row.cachedInputTokens}） · 输出 ${row.outputTokens}${row.unknownRequests ? ` · ${row.unknownRequests} 次未知` : ''}`)); list.append(item);
+                    const item = node('li', '');
+                    const top = node('div', '', 'usage-rank-top');
+                    top.append(
+                        node('span', `${row.name}${row.local ? ' · 本地' : ''}`, 'usage-rank-name'),
+                        node('span', hasCost ? `${core.usageMoney(row.cost)} · ${row.requests} 次` : `${row.requests} 次请求`, 'usage-amount')
+                    );
+                    const metric = (hasCost ? row.cost : row.requests) || row.inputTokens || 0;
+                    const barWrap = node('div', '', 'usage-rank-track');
+                    const barFill = node('span', '', 'usage-rank-fill');
+                    barFill.style.width = `${Math.max(4, Math.min(100, Math.round(metric * 100 / maxMetric)))}%`;
+                    barWrap.append(barFill);
+                    const meta = node('small', `输入 ${compactCount(row.inputTokens)}（缓存 ${compactCount(row.cachedInputTokens)}） · 输出 ${compactCount(row.outputTokens)}${row.unknownRequests ? ` · ${row.unknownRequests} 次未知` : ''}`);
+                    item.append(top, barWrap, meta); list.append(item);
                 }
-                if (!rows.length) list.append(node('li', '这个月还没有模型请求。')); target.append(list);
+                if (!rows.length) list.append(node('li', '这个月还没有模型请求。', 'usage-rank-empty muted'));
+                rankCard.append(list); target.append(rankCard);
             }
+            const footnoteParts = [`按 ${timeZoneLabel} 统计，金额按请求时单价估算，以服务商账单为准`];
+            if (summary.total.unknownRequests || summary.total.unpricedRequests) footnoteParts.push(`${summary.total.unknownRequests} 次用量未知、${summary.total.unpricedRequests} 次费用未知未计入金额`);
+            target.append(node('p', `${footnoteParts.join('；')}。`, 'muted usage-footnote'));
             if (settings.canManage) {
                 target.append(node('h3', '月度上限'));
                 const limits = node('form', '', 'usage-form');

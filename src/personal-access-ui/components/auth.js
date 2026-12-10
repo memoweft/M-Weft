@@ -2,8 +2,15 @@
 globalThis.WeftUiComponents.factories.auth = (core, ui) => {
     function paintIdentity(payload) {
         ui.closeChatDirectory?.();
-        ui.byId('account-name').textContent = WeftUiCore.accountLabel(payload.account,core.cloudAuthView?.().email);
-        const name = [payload.account.displayName,payload.account.username].find(value=>value&&value!=='local-owner') || '我的账户';
+        const cloudEmail = core.state.cloudAuth?.mode === 'authenticated' ? core.state.cloudAuth.email : core.cloudAuthView?.().email || '';
+        const name = [payload.account.displayName, payload.account.username].find(value => value && value !== 'local-owner') || (cloudEmail || '我的账户');
+        ui.byId('account-name').textContent = name;
+        const accountSub = ui.byId('account-identity-subtitle');
+        if (accountSub) {
+            accountSub.textContent = cloudEmail
+                ? `${cloudEmail} · 已登录远程访问`
+                : '本机账户 · 对话和记忆保存在这台电脑';
+        }
         ui.byId('rail-account-name').textContent = name;
         ui.byId('rail-avatar-initial').textContent = Array.from(name)[0] || 'W';
         const avatar = payload.account.avatar, image = ui.byId('rail-avatar-image');

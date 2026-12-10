@@ -167,6 +167,17 @@ globalThis.WeftUiComponents.factories.cloudSettings = (core, ui) => {
         });
         ui.byId('cloud-account-panel').dataset.signedIn = String(active);
         ui.byId('cloud-login-state').hidden = !active;
+        const accountNameEl = ui.byId('account-name');
+        const accountSubEl = ui.byId('account-identity-subtitle');
+        if (accountNameEl) {
+            const display = core.profileName?.() || (active ? core.state.cloudAuth.email : '') || '我的账户';
+            accountNameEl.textContent = display;
+        }
+        if (accountSubEl) {
+            accountSubEl.textContent = active
+                ? `${core.state.cloudAuth.email} · 已登录远程访问`
+                : '本机账户 · 对话和记忆保存在这台电脑';
+        }
         ui.byId('cloud-settings').hidden = false;
         ui.byId('cloud-account-actions').hidden = !active;
         ui.byId('cloud-login-actions').hidden = active;
@@ -258,35 +269,30 @@ globalThis.WeftUiComponents.factories.cloudSettings = (core, ui) => {
             const sync=syncDirectory.find(row=>row.deviceId===device.id||row.cloudDeviceId===device.id)?.sync;
             return host ? { ...device, name:host.displayName||host.name, hostId: host.hostId, type: 'computer', online: host.online } : {...device,sync,...(sync&&!device.isCurrent?{type:['ios','android'].includes(device.type)?device.type:'phone'}:{})};
         });
+        const dedupeDeviceName = raw => {
+            const parts = String(raw || '').split(/\s*·\s*/).map(s => s.trim()).filter(Boolean);
+            const unique = [];
+            for (const part of parts) if (!unique.length || unique[unique.length - 1].toLowerCase() !== part.toLowerCase()) unique.push(part);
+            return unique.join(' · ') || String(raw || '未命名设备');
+        };
         for (const device of [...rows.filter(device => !device.revoked), ...hosts.filter(host => !linked.has(host.hostId)).map(host => ({ ...host, name:host.displayName||host.name,hostOnly: true }))]) {
-            const row = ui.element('li', 'device-item cloud-device-row'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', device.name);
-            const summary = ui.element('button', 'cloud-device-summary'); summary.type = 'button'; summary.setAttribute('aria-label', `查看 ${device.name}`);
-            const icon = globalThis.WeftIcons.create(device.hostId || device.type === 'computer' || ['windows', 'macos'].includes(device.type) ? 'desktop' : ['android', 'ios','phone'].includes(device.type) ? 'phone' : device.type === 'watch' ? 'watch' : 'web', 24);
-            const content = ui.element('div', 'device-content'), title = ui.element('div', 'device-title'); title.append(ui.element('strong', '', device.name));
+            const displayName = dedupeDeviceName(device.name);
+            const isComputer = Boolean(device.hostId || device.type === 'computer' || ['windows', 'macos'].includes(device.type));
+            const isPhone = ['android', 'ios', 'phone'].includes(device.type);
+            const deviceKind = isComputer ? 'computer' : isPhone ? 'phone' : device.type === 'watch' ? 'watch' : 'web';
+            const row = ui.element('li', 'device-item cloud-device-row'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', displayName);
+            const mainRow = ui.element('div', 'cloud-device-main');
+            const summary = ui.element('button', 'cloud-device-summary'); summary.type = 'button'; summary.setAttribute('aria-label', `查看 ${displayName}`);
+            const iconBadge = ui.element('span', 'device-icon-badge'); iconBadge.dataset.kind = deviceKind; iconBadge.setAttribute('aria-hidden', 'true');
+            iconBadge.append(globalThis.WeftIcons.create(isComputer ? 'desktop' : isPhone ? 'phone' : device.type === 'watch' ? 'watch' : 'web', 20));
+            const content = ui.element('div', 'device-content'), title = ui.element('div', 'device-title'); title.append(ui.element('strong', '', displayName));
             if (device.isCurrent) title.append(ui.element('span', 'badge', '这台设备'));
-            content.append(title, ui.element('p', 'device-meta', `首次登录 ${deviceTime(device.firstUsedAt || device.firstLoginAt || device.createdAt || device.confirmedAt || device.enrolledAt)}`),
-                ui.element('p', 'device-meta', `最近使用 ${deviceTime(device.lastUsedAt || device.lastSeenAt)}${device.hostId ? device.online ? ' · 电脑在线' : ' · 电脑离线' : ''}`));
-            if(['ios','android','phone'].includes(device.type)){
-                const sync=device.sync;
-                const hasSyncData=!!(sync&&(Number.isSafeInteger(sync.receivedOriginals)||sync.lastReceivedAt||sync.memoryState||sync.replicaPublishedAt||sync.cleanup));
-                const section=ui.element('div',`device-sync${hasSyncData?'':' is-empty'}`);
-                section.setAttribute('aria-label','原话与记忆');
-                if(!hasSyncData){
-                    const lineRow=ui.element('div','device-sync-line');
-                    lineRow.append(ui.element('span','device-sync-title','原话与记忆'),ui.element('span','','尚无同步记录'));
-                    section.append(lineRow);
-                }else{
-                    section.append(ui.element('strong','','原话与记忆'));
-                    const line=(label,value)=>{const row=ui.element('div','device-sync-line');row.append(ui.element('span','',label),ui.element('span','',value));section.append(row);};
-                    line('电脑已收到原话',Number.isSafeInteger(sync?.receivedOriginals)?`${sync.receivedOriginals} 条`:'尚无记录');
-                    line('最近收到',sync?.lastReceivedAt?deviceTime(sync.lastReceivedAt):'尚无记录');
-                    line('记忆整理',({idle:'还没有待整理的原话',receiving:'正在接收原话',running:'正在整理',paused:'已暂停',awaiting_confirmation:'等待电脑模型就绪',completed:'已整理',failed:'整理未完成，请在记忆页重试',submitted:'已提交，整理结果待确认',received:'原话已收到，尚未整理',cancelled:'已停止',forgotten:'已遗忘'}[sync?.memoryState])||'尚无记录');
-                    line('副本最近更新',sync?.replicaPublishedAt?`${deviceTime(sync.replicaPublishedAt)} · 电脑已提供`:'尚无记录');
-                    if(sync?.cleanup)line('遗忘清理',sync.cleanup.state==='acknowledged'?'设备已确认清理':'等待设备回执');
-                }
-                content.append(section);
+            if (device.hostId) {
+                const statusPill = ui.element('span', `device-status-pill${device.online ? ' is-online' : ''}`, device.online ? '在线' : '离线');
+                title.append(statusPill);
             }
-            summary.append(icon, content); summary.addEventListener('click', () => showDevice(device));
+            content.append(title, ui.element('p', 'device-meta', `首次登录 ${deviceTime(device.firstUsedAt || device.firstLoginAt || device.createdAt || device.confirmedAt || device.enrolledAt)} · 最近使用 ${deviceTime(device.lastUsedAt || device.lastSeenAt)}`));
+            summary.append(iconBadge, content); summary.addEventListener('click', () => showDevice({ ...device, name: displayName }));
             const actions = ui.element('div', 'actions cloud-device-actions');
             if (device.type === 'computer' && !device.isCurrent) actions.append(button('连接', () => void act(async () => {
                 const result = await core.cloudConnect(device.hostId);
@@ -297,13 +303,41 @@ globalThis.WeftUiComponents.factories.cloudSettings = (core, ui) => {
                 await core.enterAssistant();
             })));
             if (!device.hostOnly || device.hostId&&core.state.cloudAuth.multiHostSupported) {
-                const more = ui.element('button', 'icon-button'); more.type = 'button'; more.setAttribute('aria-label', `${device.name}的更多操作`); more.setAttribute('aria-haspopup', 'menu'); more.append(globalThis.WeftIcons.create('more', 18));
+                const more = ui.element('button', 'icon-button'); more.type = 'button'; more.setAttribute('aria-label', `${displayName}的更多操作`); more.setAttribute('aria-haspopup', 'menu'); more.append(globalThis.WeftIcons.create('more', 18));
                 more.addEventListener('click', () => globalThis.WeftPopover.menu(more, [
-                    { name: '修改名称', icon: 'edit', action: () => { if (identity === core.state.identityGeneration) renameDevice(device); } },
-                    { name: device.hostId&&core.hasMultipleComputers?.()?'移除电脑':'移除设备', icon: 'logout', danger: true, action: () => { if (identity === core.state.identityGeneration) logoutDevice(device); } },
+                    { name: '修改名称', icon: 'edit', action: () => { if (identity === core.state.identityGeneration) renameDevice({ ...device, name: displayName }); } },
+                    { name: device.hostId&&core.hasMultipleComputers?.()?'移除电脑':'移除设备', icon: 'logout', danger: true, action: () => { if (identity === core.state.identityGeneration) logoutDevice({ ...device, name: displayName }); } },
                 ], failure => error(failure))); actions.append(more);
             }
-            row.append(summary, actions); list.append(row);
+            mainRow.append(summary, actions);
+            row.append(mainRow);
+            if(isPhone){
+                const sync=device.sync;
+                const hasSyncData=!!(sync&&(Number.isSafeInteger(sync.receivedOriginals)||sync.lastReceivedAt||sync.memoryState||sync.replicaPublishedAt||sync.cleanup));
+                const memoryLabel=({idle:'无待整理',receiving:'接收中',running:'整理中',paused:'已暂停',awaiting_confirmation:'等模型就绪',completed:'已整理',failed:'整理未完成',submitted:'待确认',received:'已收到',cancelled:'已停止',forgotten:'已遗忘'}[sync?.memoryState])||'尚无记录';
+                if(!hasSyncData){
+                    const emptyStrip=ui.element('div','device-sync-strip is-empty');
+                    emptyStrip.setAttribute('aria-label','原话与记忆');
+                    emptyStrip.append(ui.element('span','device-sync-title','原话与记忆'),ui.element('span','device-sync-pill','尚无同步记录'));
+                    row.append(emptyStrip);
+                }else{
+                    const fold=ui.element('details','device-sync-fold');
+                    fold.setAttribute('aria-label','原话与记忆');
+                    const foldSummary=ui.element('summary','device-sync-strip');
+                    const countText=Number.isSafeInteger(sync?.receivedOriginals)?`${sync.receivedOriginals} 条原话`:'尚无记录';
+                    foldSummary.append(ui.element('span','device-sync-title','原话与记忆'),ui.element('span','device-sync-pill',`${countText} · ${memoryLabel}`));
+                    const detailBody=ui.element('div','device-sync-body');
+                    const line=(label,value)=>{const l=ui.element('div','device-sync-line');l.append(ui.element('span','',label),ui.element('span','',value));detailBody.append(l);};
+                    line('电脑已收到原话',Number.isSafeInteger(sync?.receivedOriginals)?`${sync.receivedOriginals} 条`:'尚无记录');
+                    line('最近收到',sync?.lastReceivedAt?deviceTime(sync.lastReceivedAt):'尚无记录');
+                    line('记忆整理',({idle:'还没有待整理的原话',receiving:'正在接收原话',running:'正在整理',paused:'已暂停',awaiting_confirmation:'等待电脑模型就绪',completed:'已整理',failed:'整理未完成，请在记忆页重试',submitted:'已提交，整理结果待确认',received:'原话已收到，尚未整理',cancelled:'已停止',forgotten:'已遗忘'}[sync?.memoryState])||'尚无记录');
+                    line('副本最近更新',sync?.replicaPublishedAt?`${deviceTime(sync.replicaPublishedAt)} · 电脑已提供`:'尚无记录');
+                    if(sync?.cleanup)line('遗忘清理',sync.cleanup.state==='acknowledged'?'设备已确认清理':'等待设备回执');
+                    fold.append(foldSummary,detailBody);
+                    row.append(fold);
+                }
+            }
+            list.append(row);
         }
         if (!list.children.length) {
             const empty = ui.element('li', 'cloud-device-empty'); empty.append(globalThis.WeftIcons.create('desktop', 28), ui.element('p', 'muted', '还没有其他已登录设备。')); list.append(empty);

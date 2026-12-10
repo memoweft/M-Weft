@@ -340,15 +340,19 @@
     target.append(optionsGroup);
   }
 
-  let callDialog = null;
+  let voiceBar = null;
   let callState = null;
 
+  function currentVoiceObj() {
+    return VOICES.find(v => v.id === prefs.voiceId) || VOICES[0];
+  }
+
   function syncCallVoicePills() {
-    if (!callDialog) return;
-    for (const pill of callDialog.querySelectorAll('.voice-call-speaker-pill')) {
-      const active = pill.dataset.voiceId === prefs.voiceId;
-      pill.classList.toggle('is-active', active);
-      pill.setAttribute('aria-pressed', String(active));
+    if (!voiceBar) return;
+    const btn = voiceBar.querySelector('.inline-voice-speaker-btn');
+    if (btn) {
+      const label = btn.querySelector('.inline-voice-speaker-label');
+      if (label) label.textContent = currentVoiceObj().label;
     }
   }
 
@@ -365,42 +369,120 @@
     activeUi = ui;
     let lastAutoSpokenKey = '';
 
-    function appendCaption(role, text) {
-      if (!callDialog || !text) return null;
-      const stage = callDialog.querySelector('.voice-call-captions');
-      const line = ui.element('div', `voice-caption-line is-${role}`);
-      const speaker = VOICES.find(v => v.id === prefs.voiceId)?.label.split(' · ')[0] || '助手';
-      line.append(
-        ui.element('span', 'voice-caption-role', role === 'user' ? '你' : speaker),
-        ui.element('p', 'voice-caption-text', text),
-      );
-      stage.append(line);
-      while (stage.children.length > 6) stage.firstElementChild.remove();
-      stage.scrollTo({ top: stage.scrollHeight, behavior: 'smooth' });
-      return line;
-    }
-
     function setCallPhase(phase, hintText) {
-      if (!callDialog || !callState) return;
+      if (!voiceBar || !callState) return;
       callState.phase = phase;
-      callDialog.dataset.phase = phase;
-      const badge = callDialog.querySelector('.voice-call-status');
-      const hint = callDialog.querySelector('.voice-call-hint');
+      voiceBar.dataset.phase = phase;
+      const form = ui.byId('message-form');
+      if (form) form.dataset.voicePhase = phase;
+      const badge = voiceBar.querySelector('.inline-voice-status');
+      const whisper = voiceBar.querySelector('.inline-voice-whisper');
+      const speakerShort = currentVoiceObj().label.split(' · ')[0] || '助手';
       const labels = {
         listening: '正在倾听',
-        transcribing: '正在识别语音…',
+        transcribing: '正在识别…',
         thinking: '正在思考…',
-        speaking: '正在说话',
+        speaking: `${speakerShort}正在说话`,
         muted: '已静音',
       };
-      if (badge) badge.textContent = labels[phase] || '语音通话';
-      if (hint && hintText !== undefined) hint.textContent = hintText;
+      if (badge) badge.textContent = labels[phase] || '实时语音';
+      if (whisper && hintText !== undefined) whisper.textContent = hintText;
+      const actionBtn = voiceBar.querySelector('.inline-voice-action');
+      if (actionBtn) {
+        actionBtn.title = phase === 'speaking' ? '打断并继续说' : '立即发送本句';
+        actionBtn.setAttribute('aria-label', phase === 'speaking' ? '打断并继续说' : '立即发送本句');
+      }
+    }
+
+    function stopRibbonLoop() {
+      if (callState?.ribbonRaf) {
+        cancelAnimationFrame(callState.ribbonRaf);
+        callState.ribbonRaf = 0;
+      }
+    }
+
+    function startRibbonLoop() {
+      stopRibbonLoop();
+      const canvas = voiceBar?.querySelector('.inline-voice-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      let t = 0;
+      let smoothAmp = 0.08;
+      const draw = () => {
+        if (!callState?.open || !canvas.isConnected) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(160, canvas.clientWidth || 320);
+        const h = Math.max(36, canvas.clientHeight || 44);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+
+        const phase = callState.phase || 'listening';
+        const dark = document.documentElement.dataset.theme === 'dark';
+        const targetAmp = phase === 'muted' ? 0.05
+          : phase === 'speaking' ? 0.56 + 0.30 * Math.sin(t * 5.2) * Math.cos(t * 2.7)
+          : phase === 'thinking' || phase === 'transcribing' ? 0.42 + 0.16 * Math.sin(t * 3.1)
+          : Math.max(0.38 + 0.14 * Math.sin(t * 1.9), Math.min(1, (callState.liveLevel || 0.12) * 1.35));
+        smoothAmp += (targetAmp - smoothAmp) * 0.16;
+        t += phase === 'muted' ? 0.012 : phase === 'speaking' ? 0.072 : phase === 'thinking' ? 0.055 : 0.044;
+
+        // Weft Silk Ribbon palette matching Android's 星夜经纬 / 纸墨经纬 aesthetic
+        const palettes = {
+          listening: dark
+            ? ['rgba(96, 165, 250, 0.88)', 'rgba(129, 140, 248, 0.62)', 'rgba(56, 189, 248, 0.44)']
+            : ['rgba(37, 99, 235, 0.82)', 'rgba(99, 102, 241, 0.56)', 'rgba(14, 165, 233, 0.42)'],
+          transcribing: dark
+            ? ['rgba(167, 139, 250, 0.90)', 'rgba(129, 140, 248, 0.60)', 'rgba(196, 181, 253, 0.42)']
+            : ['rgba(124, 58, 237, 0.84)', 'rgba(99, 102, 241, 0.56)', 'rgba(168, 85, 247, 0.38)'],
+          thinking: dark
+            ? ['rgba(196, 181, 253, 0.90)', 'rgba(139, 92, 246, 0.64)', 'rgba(96, 165, 250, 0.42)']
+            : ['rgba(109, 40, 217, 0.82)', 'rgba(139, 92, 246, 0.54)', 'rgba(59, 130, 246, 0.38)'],
+          speaking: dark
+            ? ['rgba(94, 234, 212, 0.92)', 'rgba(167, 139, 250, 0.66)', 'rgba(56, 189, 248, 0.48)']
+            : ['rgba(15, 118, 110, 0.86)', 'rgba(124, 58, 237, 0.55)', 'rgba(14, 165, 233, 0.44)'],
+          muted: dark
+            ? ['rgba(148, 163, 184, 0.36)', 'rgba(148, 163, 184, 0.22)', 'rgba(148, 163, 184, 0.14)']
+            : ['rgba(100, 116, 139, 0.36)', 'rgba(100, 116, 139, 0.22)', 'rgba(100, 116, 139, 0.14)'],
+        };
+        const colors = palettes[phase] || palettes.listening;
+        const midY = h / 2;
+        const maxSwing = h * 0.38;
+
+        for (let s = 2; s >= 0; s--) {
+          ctx.beginPath();
+          const freq = 0.017 + s * 0.0055;
+          const speed = (s % 2 === 0 ? 1 : -0.82) * (1 + s * 0.24);
+          const phaseShift = s * 1.35;
+          const amp = maxSwing * smoothAmp * (1 - s * 0.24);
+          for (let x = 0; x <= w; x += 3) {
+            const norm = x / w;
+            const envelope = Math.sin(norm * Math.PI);
+            const envPow = envelope * envelope;
+            const y = midY + Math.sin(x * freq + t * speed + phaseShift) * amp * envPow
+              + Math.cos(x * freq * 1.9 - t * speed * 1.3) * amp * 0.32 * envPow;
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = colors[s];
+          ctx.lineWidth = s === 0 ? 2.4 : s === 1 ? 1.7 : 1.2;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+        ctx.restore();
+        callState.ribbonRaf = requestAnimationFrame(draw);
+      };
+      callState.ribbonRaf = requestAnimationFrame(draw);
     }
 
     function stopCallAudioCapture() {
       if (!callState) return;
-      cancelAnimationFrame(callState.rafId);
       clearTimeout(callState.maxTimer);
+      callState.liveLevel = 0.08;
       try { callState.recognition?.stop(); } catch { /* ignore */ }
       try { callState.processor?.disconnect(); } catch { /* ignore */ }
       try { callState.sourceNode?.disconnect(); } catch { /* ignore */ }
@@ -417,8 +499,7 @@
         if (!callState.muted) void beginCallListening();
         return;
       }
-      appendCaption('user', cleaned);
-      setCallPhase('thinking', '已发送，等待助手回复…');
+      setCallPhase('thinking', `“${cleaned}”`);
       const beforeEvents = core.timelineEventsForContext?.() || [];
       const baselineSeq = beforeEvents.reduce((max, ev) => Math.max(max, Number.isFinite(ev?.seq) ? ev.seq : -1), -1);
       const input = ui.byId('message-text');
@@ -476,7 +557,7 @@
 
     async function beginCallListening() {
       if (!callState || !callState.open || callState.muted) {
-        if (callState?.muted) setCallPhase('muted', '麦克风已静音，点击下方麦克风恢复对话');
+        if (callState?.muted) setCallPhase('muted', '麦克风已静音 · 点击麦克风继续对话');
         return;
       }
       stopCallAudioCapture();
@@ -498,7 +579,7 @@
         rec.continuous = false;
         callState.recognition = rec;
         let finalTranscript = '';
-        setCallPhase('listening', '开口说话，停顿后自动发送 · 轻点光球可打断');
+        setCallPhase('listening', '直接开口说话，停顿自动发送 · 轻点波形立即发送');
         rec.onresult = (event) => {
           let interim = '';
           for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -506,9 +587,10 @@
             else interim += event.results[i][0].transcript;
           }
           const preview = (finalTranscript + interim).trim();
-          if (preview && callDialog) {
-            const hint = callDialog.querySelector('.voice-call-hint');
-            if (hint) hint.textContent = `“${preview}”`;
+          callState.liveLevel = preview ? 0.55 : 0.14;
+          if (preview && voiceBar) {
+            const whisper = voiceBar.querySelector('.inline-voice-whisper');
+            if (whisper) whisper.textContent = `“${preview}”`;
           }
         };
         rec.onend = () => {
@@ -517,20 +599,20 @@
           else if (!callState.muted) void beginCallListening();
         };
         rec.onerror = () => {
-          if (callState?.open && !callState.muted) setCallPhase('listening', '请在下方麦克风先完成离线语音模型准备，或直接点光球重试');
+          if (callState?.open && !callState.muted) setCallPhase('listening', '请检查麦克风权限或点击波形重试');
         };
         try { rec.start(); return; } catch { /* fall through to getUserMedia */ }
       }
 
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCallPhase('muted', '当前环境无法访问麦克风，仍可试听和切换女声音色');
+        setCallPhase('muted', '当前环境无法访问麦克风，仍可在右侧切换女声音色');
         return;
       }
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
       } catch {
-        if (callState?.open) setCallPhase('muted', '未获得麦克风权限，请在系统设置中允许麦克风访问');
+        if (callState?.open) setCallPhase('muted', '未获得麦克风权限，请在系统设置中允许访问');
         return;
       }
       if (!callState?.open || callState.muted) {
@@ -554,7 +636,6 @@
       callState.speechDetected = false;
       let lastVoiceAt = 0;
       const startedAt = Date.now();
-      const orb = callDialog?.querySelector('.voice-call-orb');
 
       processor.onaudioprocess = (event) => {
         if (!callState?.open || callState.phase !== 'listening') return;
@@ -563,8 +644,7 @@
         let sum = 0;
         for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / (data.length / 4));
-        const level = Math.min(1, rms * 9);
-        if (orb) orb.style.setProperty('--voice-level', level.toFixed(3));
+        callState.liveLevel = Math.min(1, Math.max(0.09, rms * 10));
         const now = Date.now();
         if (rms > 0.018) {
           callState.speechDetected = true;
@@ -576,89 +656,115 @@
       sourceNode.connect(processor);
       processor.connect(sink);
       sink.connect(audioCtx.destination);
-      setCallPhase('listening', localAsrReady ? '开口说话，停顿后自动发送 · 轻点光球可打断' : '正在倾听，说完轻点光球发送');
+      setCallPhase('listening', localAsrReady ? '直接开口说话，停顿自动发送 · 轻点波形立即发送' : '正在倾听，说完轻点波形立即发送');
       callState.maxTimer = setTimeout(() => {
         if (callState?.open && callState.phase === 'listening') void finishCallRecording(true);
       }, 45000);
     }
 
+    function handleWaveTap() {
+      if (!callState?.open) return;
+      if (callState.phase === 'speaking') {
+        stopPlayback();
+        if (!callState.muted) void beginCallListening();
+      } else if (callState.phase === 'listening') {
+        if (callState.recognition) { try { callState.recognition.stop(); } catch { /* ignore */ } }
+        else if (callState.chunks?.length) { callState.speechDetected = true; void finishCallRecording(true); }
+      }
+    }
+
+    function onGlobalEsc(event) {
+      if (event.key === 'Escape' && callState?.open) {
+        event.preventDefault();
+        closeVoiceCall();
+      }
+    }
+
     function closeVoiceCall() {
       if (!callState) return;
       callState.open = false;
+      stopRibbonLoop();
       stopCallAudioCapture();
       stopPlayback();
       callState = null;
-      if (callDialog?.open) callDialog.close();
+      document.removeEventListener('keydown', onGlobalEsc, true);
+      const form = ui.byId('message-form');
+      if (form) {
+        form.classList.remove('is-voice-live');
+        delete form.dataset.voicePhase;
+      }
+      if (voiceBar) voiceBar.hidden = true;
       ui.byId('voice-call-trigger')?.setAttribute('aria-expanded', 'false');
+      ui.byId('message-text')?.focus();
     }
 
-    function ensureCallDialog() {
-      if (callDialog) return callDialog;
-      const dialog = ui.element('dialog', 'voice-call-dialog');
-      dialog.id = 'voice-call-overlay';
-      dialog.setAttribute('aria-label', '实时语音对话');
+    function ensureInlineVoiceBar() {
+      if (voiceBar && voiceBar.isConnected) return voiceBar;
+      const form = ui.byId('message-form');
+      if (!form) return null;
+      const bar = ui.element('div', 'inline-voice-bar');
+      bar.id = 'inline-voice-bar';
+      bar.setAttribute('role', 'region');
+      bar.setAttribute('aria-label', '实时语音对话');
+      bar.hidden = true;
 
-      const top = ui.element('header', 'voice-call-header');
-      const statusWrap = ui.element('div', 'voice-call-status-wrap');
-      const dot = ui.element('span', 'voice-call-dot');
-      const status = ui.element('span', 'voice-call-status', '正在倾听');
-      statusWrap.append(dot, status);
+      const top = ui.element('div', 'inline-voice-top');
+      const statusPill = ui.element('div', 'inline-voice-status-pill');
+      statusPill.append(ui.element('span', 'inline-voice-dot'), ui.element('span', 'inline-voice-status', '正在倾听'));
+      const whisper = ui.element('p', 'inline-voice-whisper', '直接开口说话，停顿自动发送');
 
-      const speakers = ui.element('div', 'voice-call-speakers');
-      speakers.setAttribute('role', 'group');
-      speakers.setAttribute('aria-label', '切换女声音色');
-      for (const voice of VOICES) {
-        const pill = ui.element('button', 'voice-call-speaker-pill', voice.label);
-        pill.type = 'button';
-        pill.dataset.voiceId = voice.id;
-        pill.addEventListener('click', () => {
-          prefs = { ...prefs, voiceId: voice.id };
-          savePrefs(prefs);
-          syncCallVoicePills();
-          if (callState?.phase === 'speaking') {
-            stopPlayback();
-            void speakText(voice.sample, {
-              key: 'voice-call-preview',
-              voiceId: voice.id,
-              speed: prefs.speed,
-              onDone: () => { if (callState?.open && !callState.muted) void beginCallListening(); },
-            });
-          }
-        });
-        speakers.append(pill);
-      }
-      top.append(statusWrap, speakers);
-
-      const stage = ui.element('div', 'voice-call-stage');
-      const orbBtn = ui.element('button', 'voice-call-orb');
-      orbBtn.type = 'button';
-      orbBtn.setAttribute('aria-label', '语音互动光球：点击打断或立即发送');
-      orbBtn.append(
-        ui.element('span', 'voice-orb-ring'),
-        ui.element('span', 'voice-orb-halo'),
-        ui.element('span', 'voice-orb-core'),
+      const speakerBtn = ui.element('button', 'inline-voice-speaker-btn');
+      speakerBtn.type = 'button';
+      speakerBtn.setAttribute('aria-haspopup', 'menu');
+      speakerBtn.title = '切换女声音色';
+      speakerBtn.append(
+        ui.element('span', 'inline-voice-speaker-label', currentVoiceObj().label),
+        globalThis.WeftIcons.create('chevron', 14),
       );
-      orbBtn.addEventListener('click', () => {
-        if (!callState?.open) return;
-        if (callState.phase === 'speaking') {
-          stopPlayback();
-          if (!callState.muted) void beginCallListening();
-        } else if (callState.phase === 'listening') {
-          if (callState.recognition) { try { callState.recognition.stop(); } catch { /* ignore */ } }
-          else if (callState.chunks?.length) { callState.speechDetected = true; void finishCallRecording(true); }
-        }
+      speakerBtn.addEventListener('click', () => {
+        const entries = VOICES.map(voice => ({
+          name: `${voice.label} · ${voice.tag}`,
+          checked: prefs.voiceId === voice.id,
+          action: () => {
+            prefs = { ...prefs, voiceId: voice.id };
+            savePrefs(prefs);
+            syncCallVoicePills();
+            if (callState?.phase === 'speaking') {
+              stopPlayback();
+              void speakText(voice.sample, {
+                key: 'voice-call-preview',
+                voiceId: voice.id,
+                speed: prefs.speed,
+                onDone: () => { if (callState?.open && !callState.muted) void beginCallListening(); },
+              });
+            }
+          },
+        }));
+        entries.push({ separator: true }, {
+          name: '更多语音与语速设置…',
+          icon: 'settings',
+          action: () => { closeVoiceCall(); ui.openSettings?.('voice'); },
+        });
+        globalThis.WeftPopover?.openMenu(speakerBtn, entries, { label: '切换女声音色' });
       });
-      const hint = ui.element('p', 'voice-call-hint', '开口说话，停顿后自动发送 · 轻点光球可打断');
-      const captions = ui.element('div', 'voice-call-captions');
-      captions.setAttribute('aria-live', 'polite');
-      stage.append(orbBtn, hint, captions);
+      top.append(statusPill, whisper, speakerBtn);
 
-      const dock = ui.element('footer', 'voice-call-dock');
-      const muteBtn = ui.element('button', 'voice-dock-btn voice-dock-mute');
+      const main = ui.element('div', 'inline-voice-main');
+      const waveBtn = ui.element('button', 'inline-voice-wave-btn');
+      waveBtn.type = 'button';
+      waveBtn.setAttribute('aria-label', '实时声波：点击立即发送或打断');
+      waveBtn.title = '点击立即发送当前语音或打断播报';
+      const canvas = document.createElement('canvas');
+      canvas.className = 'inline-voice-canvas';
+      waveBtn.append(canvas);
+      waveBtn.addEventListener('click', handleWaveTap);
+
+      const controls = ui.element('div', 'inline-voice-controls');
+      const muteBtn = ui.element('button', 'inline-voice-btn inline-voice-mute');
       muteBtn.type = 'button';
       muteBtn.setAttribute('aria-label', '静音麦克风');
       muteBtn.title = '静音 / 恢复麦克风';
-      if (globalThis.WeftIcons?.create) muteBtn.append(globalThis.WeftIcons.create('mic', 20));
+      muteBtn.append(globalThis.WeftIcons.create('mic', 18));
       muteBtn.addEventListener('click', () => {
         if (!callState) return;
         callState.muted = !callState.muted;
@@ -666,58 +772,53 @@
         muteBtn.setAttribute('aria-pressed', String(callState.muted));
         if (callState.muted) {
           stopCallAudioCapture();
-          setCallPhase('muted', '麦克风已静音 · 点击下方麦克风恢复倾听');
+          setCallPhase('muted', '麦克风已静音 · 点击麦克风恢复倾听');
         } else {
           stopPlayback();
           void beginCallListening();
         }
       });
 
-      const settingsBtn = ui.element('button', 'voice-dock-btn voice-dock-settings');
-      settingsBtn.type = 'button';
-      settingsBtn.setAttribute('aria-label', '音色与语速设置');
-      settingsBtn.title = '音色与语速设置';
-      if (globalThis.WeftIcons?.create) settingsBtn.append(globalThis.WeftIcons.create('settings', 19));
-      settingsBtn.addEventListener('click', () => {
-        closeVoiceCall();
-        ui.openSettings?.('voice');
-      });
+      const actionBtn = ui.element('button', 'inline-voice-btn inline-voice-action');
+      actionBtn.type = 'button';
+      actionBtn.setAttribute('aria-label', '立即发送本句');
+      actionBtn.title = '立即发送本句';
+      actionBtn.append(globalThis.WeftIcons.create('send', 18));
+      actionBtn.addEventListener('click', handleWaveTap);
 
-      const hangupBtn = ui.element('button', 'voice-dock-btn voice-dock-hangup');
-      hangupBtn.type = 'button';
-      hangupBtn.setAttribute('aria-label', '结束通话');
-      hangupBtn.title = '结束通话';
-      const hangupSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      hangupSvg.setAttribute('class', 'wm-icon');
-      hangupSvg.setAttribute('viewBox', '0 0 24 24');
-      hangupSvg.setAttribute('aria-hidden', 'true');
-      hangupSvg.innerHTML = '<path d="M4.5 14.5c2.2-2.2 5-3.3 7.5-3.3s5.3 1.1 7.5 3.3l1.6-1.6a1.5 1.5 0 000-2.1C18.5 8.2 15.4 7 12 7S5.5 8.2 2.9 10.8a1.5 1.5 0 000 2.1l1.6 1.6z" fill="currentColor"/>';
-      hangupBtn.append(hangupSvg, ui.element('span', 'voice-dock-hangup-label', '结束通话'));
-      hangupBtn.addEventListener('click', closeVoiceCall);
+      const exitBtn = ui.element('button', 'inline-voice-exit');
+      exitBtn.type = 'button';
+      exitBtn.setAttribute('aria-label', '退出语音模式');
+      exitBtn.title = '退出语音，切回键盘输入 (Esc)';
+      exitBtn.append(globalThis.WeftIcons.create('deny', 16), ui.element('span', '', '退出'));
+      exitBtn.addEventListener('click', closeVoiceCall);
 
-      dock.append(muteBtn, hangupBtn, settingsBtn);
-      dialog.append(top, stage, dock);
-      dialog.addEventListener('close', () => { if (callState?.open) closeVoiceCall(); });
-      document.body.append(dialog);
-      callDialog = dialog;
-      syncCallVoicePills();
-      return dialog;
+      controls.append(muteBtn, actionBtn, exitBtn);
+      main.append(waveBtn, controls);
+      bar.append(top, main);
+      form.append(bar);
+      voiceBar = bar;
+      return bar;
     }
 
     function openVoiceCall() {
       if (ui.byId('message-text')?.disabled) return;
+      if (callState?.open) { closeVoiceCall(); return; }
       stopPlayback();
-      const dialog = ensureCallDialog();
-      dialog.querySelector('.voice-call-captions').replaceChildren();
-      const muteBtn = dialog.querySelector('.voice-dock-mute');
-      muteBtn.classList.remove('is-muted');
-      muteBtn.setAttribute('aria-pressed', 'false');
-      callState = { open: true, phase: 'listening', muted: false, waitingBaselineSeq: null };
+      const bar = ensureInlineVoiceBar();
+      const form = ui.byId('message-form');
+      if (!bar || !form) return;
+      const muteBtn = bar.querySelector('.inline-voice-mute');
+      muteBtn?.classList.remove('is-muted');
+      muteBtn?.setAttribute('aria-pressed', 'false');
+      callState = { open: true, phase: 'listening', muted: false, waitingBaselineSeq: null, liveLevel: 0.12, ribbonRaf: 0 };
       syncCallVoicePills();
-      if (!dialog.open) dialog.showModal();
+      bar.hidden = false;
+      form.classList.add('is-voice-live');
       ui.byId('voice-call-trigger')?.setAttribute('aria-expanded', 'true');
-      const speaker = VOICES.find(v => v.id === prefs.voiceId) || VOICES[0];
-      appendCaption('assistant', `已开启 ${speaker.label} 实时语音对话，随时开口即可。`);
+      document.addEventListener('keydown', onGlobalEsc, true);
+      setCallPhase('listening', `已开启 ${currentVoiceObj().label} 实时语音，直接开口即可`);
+      startRibbonLoop();
       void beginCallListening();
     }
 
@@ -735,12 +836,12 @@
         callState.waitingBaselineSeq = null;
         lastAutoSpokenKey = key;
         const plain = globalThis.WeftUiCore?.messagePlainText ? WeftUiCore.messagePlainText(latestAssistant.data.text) : latestAssistant.data.text;
-        const captionNode = appendCaption('assistant', plain);
-        setCallPhase('speaking', '点击光球可随时打断并插话');
+        setCallPhase('speaking', '点击声波可随时打断并插话');
         void speakText(plain, {
           key: `call:${key}`,
           onSentence: (sentence) => {
-            if (captionNode) captionNode.querySelector('.voice-caption-text').textContent = sentence;
+            const whisper = voiceBar?.querySelector('.inline-voice-whisper');
+            if (whisper && callState?.open) whisper.textContent = sentence;
           },
           onDone: () => {
             if (callState?.open && !callState.muted) void beginCallListening();

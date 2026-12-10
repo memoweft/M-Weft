@@ -80,11 +80,32 @@
         if(!current()||request!==body.recordRequest)return;
         if(!loaded){types=settings.types;for(const item of types){const option=node('option','',item.label);option.value=item.id;type.append(option);}for(const item of page.projects){const option=node('option','',item.name);option.value=item.projectId;project.append(option);}for(const select of [type,project,time])decorateSelect(select,select.getAttribute('aria-label'));loaded=true;}
         if(!append)list.replaceChildren();
-        for(const row of page.items){const button=node('button','record-row');button.type='button';const icon=node('span','record-icon');icon.append(WeftIcons.create(row.result==='blocked'||row.result==='rejected'?'deny':'tool',20));
+        const friendlyTool = {
+          exit_plan_mode: '退出计划模式',
+          enter_plan_mode: '进入计划模式',
+          ask_user_question: '发起确认提问',
+          web_fetch: '读取网页',
+          web_search: '联网搜索',
+          read_file: '读取文件',
+          write_file: '写入文件',
+          edit_file: '编辑文件',
+          pwsh: 'PowerShell',
+          bash: '终端命令',
+        };
+        const formatSummary = raw => {
+          const clean = String(raw || '').replace(/\s*·\s*$/, '').trim();
+          if (!clean) return '';
+          const direct = friendlyTool[clean];
+          if (direct) return direct;
+          return clean.replace(/^([a-z0-9_]+)\s*·\s*/i, (m, slug) => `${friendlyTool[slug.toLowerCase()] || slug} · `);
+        };
+        for(const row of page.items){const button=node('button','record-row');button.type='button';const icon=node('span','record-icon');icon.append(WeftIcons.create(row.result==='blocked'||row.result==='rejected'?'deny':'tool',18));
           const copy=node('span','record-copy'), head=node('strong','',row.types.map(id=>types.find(t=>t.id===id)?.label??id).join(' · ')||'电脑操作');
-          const summaryText=(row.summary||'').replace(/\s*·\s*$/,'');
-          copy.append(head,node('span','record-summary',summaryText),node('small','muted',[row.conversationName,row.projectName,core.dateText(row.at)].filter(Boolean).join(' · ')));
-          const status=node('span','record-result',results[row.result]??row.result);if(['blocked','rejected'].includes(row.result))status.classList.add('record-warning');
+          const rawSummary=(row.summary||'').replace(/\s*·\s*$/,'').trim();
+          const summaryEl=node('span','record-summary',formatSummary(rawSummary));
+          if(rawSummary) summaryEl.title=rawSummary;
+          copy.append(head,summaryEl,node('small','muted',[row.conversationName,row.projectName,core.dateText(row.at)].filter(Boolean).join(' · ')));
+          const status=node('span','record-result',results[row.result]??row.result);status.dataset.result=row.result||'';if(['blocked','rejected'].includes(row.result))status.classList.add('record-warning');
           if(row.executionState==='failed')status.append(node('small','',' · 执行失败'));
           button.append(icon,copy,status);button.onclick=()=>openConversation?.(row);list.append(button);
         }

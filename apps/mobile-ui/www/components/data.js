@@ -13,7 +13,9 @@ globalThis.WeftDataView = (core, target, { toast = () => {}, desktop = !!globalT
     actions.append(node('h2','','带走你的数据'),node('p','muted',desktop ? '选择保存位置。对话、记忆、成果、附件、设置与用量一起导出；不包含密钥和临时对话。' : '请在电脑上导出。可在这里发起，电脑确认并保存后会通知你。'),exportButton);
     const danger = node('section','data-danger'); danger.append(node('h2','','危险操作'),node('p','muted','删除无法撤销。建议先导出；程序、其他账户和项目原件会保留。'));
     const deleteButton = button('删除本账户的全部数据', () => confirmDanger('delete'), 'danger'), closeButton = button('注销账号', () => confirmDanger('close-account'), 'danger'); danger.append(deleteButton,closeButton);
-    target.classList.add('data-settings'); target.replaceChildren(header,total,bar,list,accounting,progress,error,actions,danger);
+    target.classList.add('data-settings');
+    bar.hidden = true; list.hidden = true; total.hidden = true;
+    target.replaceChildren(header,total,bar,list,accounting,progress,error,actions,danger);
     if(!desktop && core.state.cloudAuth?.mode==='authenticated' && core.getBodyReplica) {
         const copies=node('section','group'),status=node('p','muted');
         const clear=button('清除本机正文与附件副本',async()=>{
@@ -58,10 +60,14 @@ globalThis.WeftDataView = (core, target, { toast = () => {}, desktop = !!globalT
     function paint() {
         const running = ['running','pending_confirmation'].includes(operation?.state);
         refreshButton.disabled = exportButton.disabled = deleteButton.disabled = closeButton.disabled = running || !canManage;
-        total.textContent = snapshot ? `本账户共占用 ${core.dataSize(snapshot.totalBytes)}` : '正在统计本账户占用…';
         const measuredMinutes = snapshot ? Math.max(0,Math.floor((Date.now()-Date.parse(snapshot.measuredAt))/60000)) : 0;
-        measured.textContent = snapshot ? (measuredMinutes < 1 ? '刚刚统计' : `${measuredMinutes} 分钟前统计`) : '后台统计中，可以继续使用界面。';
-        accounting.textContent=snapshot?.accounting || '';
+        measured.textContent = snapshot ? (measuredMinutes < 1 ? '刚刚统计' : `${measuredMinutes} 分钟前统计`) : '本地空间统计';
+        total.hidden = !snapshot;
+        bar.hidden = !snapshot;
+        list.hidden = !snapshot;
+        if (snapshot) total.textContent = `本账户共占用 ${core.dataSize(snapshot.totalBytes)}`;
+        accounting.textContent = snapshot?.accounting || '';
+        accounting.hidden = !accounting.textContent;
         list.replaceChildren(); bar.replaceChildren();
         if (snapshot) for (const row of snapshot.categories) {
             const line = node('div','settings-row data-category'), icon = WeftIcons.create(row.icon,20), info = node('div','settings-row-copy'), controls = node('div','data-row-controls');
@@ -69,16 +75,33 @@ globalThis.WeftDataView = (core, target, { toast = () => {}, desktop = !!globalT
             if (row.cleanable) { const clean = button('清理',() => row.pureCache ? perform(() => core.cleanData(row.id,false)) : confirmClean(row)); clean.disabled = running || !canManage || !row.bytes; controls.append(clean); }
             line.append(icon,info,controls); list.append(line);
             if (row.bytes) { const segment = node('span',`data-storage-segment data-${row.id}`); segment.style.flexGrow = String(row.bytes / Math.max(1,snapshot.totalBytes)); segment.title = `${row.name} ${core.dataSize(row.bytes)}`; bar.append(segment); }
-        } else for (let index=0;index<7;index++) list.append(node('div','data-skeleton'));
+        }
         bar.setAttribute('aria-label',snapshot ? `总量 ${core.dataSize(snapshot.totalBytes)}，按类别比例显示` : '正在统计');
         progress.replaceChildren();
+        if (!snapshot && operation?.state !== 'failed') {
+            const scanCard = node('div', 'data-scan-card');
+            const scanHead = node('div', 'data-scan-head');
+            const labelText = operation?.state === 'running'
+                ? `${operation.kind === 'scan' ? '正在统计' : operation.kind === 'export' ? '正在导出' : operation.kind === 'clean' ? '正在清理' : '正在删除'}${operation.bytes ? `（已扫描 ${core.dataSize(operation.bytes)}）` : '本地空间占用…'}`
+                : '正在后台统计本账户的本地空间占用…';
+            const copy = node('div', 'data-scan-copy');
+            copy.append(node('strong', '', labelText), node('p', 'muted', '统计在后台进行，你可以继续使用其他功能。'));
+            scanHead.append(copy);
+            if (operation?.canCancel) scanHead.append(button('取消', () => perform(() => core.cancelData(operation.id))));
+            const rail = node('div', 'data-scan-rail');
+            rail.append(node('span', 'data-scan-shimmer'));
+            scanCard.append(scanHead, rail);
+            progress.append(scanCard);
+        }
         if (!canManage) progress.append(node('p','muted','当前账户或设备只可查看。请由这台电脑的账户所有者管理数据。'));
         if (operation?.state === 'pending_confirmation') {
             progress.append(node('p','',desktop ? '另一设备请求数据操作，请在这台电脑核对。' : '已请求电脑确认。可以在确认前取消。'));
             if (desktop) progress.append(button('核对并确认',() => operation.kind === 'export' ? perform(() => core.exportAllData(operation.id,desktop)) : confirmDanger(operation.kind,operation.id)));
         }
-        if (operation?.state === 'running') progress.append(node('p','',`${operation.kind === 'scan' ? '正在统计' : operation.kind === 'export' ? '正在导出' : operation.kind === 'clean' ? '正在清理' : '正在删除'}${snapshot?.categories.find(row=>row.id===operation.category)?.name || '账户数据'}…${operation.bytes ? ` ${core.dataSize(operation.bytes)}` : ''}`));
-        if (operation?.canCancel) progress.append(button('取消操作',() => perform(() => core.cancelData(operation.id))));
+        if (snapshot && operation?.state === 'running') {
+            progress.append(node('p','',`${operation.kind === 'scan' ? '正在重新统计' : operation.kind === 'export' ? '正在导出' : operation.kind === 'clean' ? '正在清理' : '正在删除'}${snapshot?.categories.find(row=>row.id===operation.category)?.name || '账户数据'}…${operation.bytes ? ` ${core.dataSize(operation.bytes)}` : ''}`));
+            if (operation?.canCancel) progress.append(button('取消操作',() => perform(() => core.cancelData(operation.id))));
+        }
         if (operation?.state === 'failed') {
             const category = snapshot?.categories.find(row=>row.id===operation.error?.category)?.name || '账户数据';
             progress.append(node('p','form-error',`${category}未完成。已完成的删除不能恢复；修复原因后可重试。${operation.error?.code === 'DATA_PATH_OUTSIDE_ACCOUNT' ? '发现文件链接指向账户外，已拒绝删除。' : ''}`),button('重试',() => operation.kind === 'scan' ? refresh(true) : operation.kind === 'export' ? perform(() => core.exportAllData(undefined,desktop)) : operation.kind === 'clean' ? perform(() => core.cleanData(operation.category,true)) : confirmDanger(operation.kind)));
@@ -103,7 +126,7 @@ globalThis.WeftDataView = (core, target, { toast = () => {}, desktop = !!globalT
         try { if (trackedOperation && desktop && globalThis.weftmateDesktop?.dataOperation) { const native=await globalThis.weftmateDesktop.dataOperation(trackedOperation); if(native && ['close-account','delete'].includes(native.kind)) { operation=native; if(operation.state==='completed'){paint();return;} } } if (force) await core.scanData(); const value = await core.readData(); if (!current() || ticket !== generation) return;
             desktop = value.desktop && !!globalThis.weftmateDesktop; snapshot = value.statistics; operation = value.operation; canManage = value.canManage; accountName = value.accountName; accountTitle = accountName==='local-owner'?'我的账户':accountName; error.textContent = ''; paint();
             timer = setTimeout(() => { if (current() && !target.hidden && !target.closest('[hidden]')) void refresh(); }, ['running','pending_confirmation'].includes(operation?.state) ? 700 : 5000);
-        } catch { if (!current() || ticket !== generation) return; total.textContent='占用暂时无法读取'; error.replaceChildren(node('span','','检查电脑连接后重试。'),button('重试',() => refresh())); }
+        } catch { if (!current() || ticket !== generation) return; bar.hidden = true; list.hidden = true; total.hidden = false; total.textContent='占用暂时无法读取'; error.replaceChildren(node('span','','检查电脑连接后重试。'),button('重试',() => refresh())); }
     }
     target.dataView = { refresh }; void refresh();
 };

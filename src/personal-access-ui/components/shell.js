@@ -675,8 +675,10 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         help.addEventListener('click', openHelp);
         help.addEventListener('keydown', event => { if (event.key === 'ArrowRight') { event.preventDefault(); openHelp(); } });
         new MutationObserver(() => { if (menu.hidden) { accountHelp?.close(false); accountHelp = null; } }).observe(menu, {attributes:true,attributeFilter:['hidden']});
-        // Memory moves into the fixed navigation; devices stay in settings.
+        // Memory moves into the fixed navigation; devices stay in settings; help submenu replaces the legacy help button.
         ui.byId('rail-devices').hidden = true;
+        const legacyHelp = ui.byId('rail-help');
+        if (legacyHelp) legacyHelp.hidden = true;
         const logout = add('退出登录', 'logout', () => {
             const token = core.accountToken(), dialog = ui.element('dialog', 'dialog confirm-dialog'); dialog.setAttribute('aria-label', '退出登录');
             const body = ui.element('div', 'dialog-body'); body.append(ui.element('h2', '', '退出当前设备？'), ui.element('p', '', '退出后需要重新登录。电脑上的对话与文件会保留。'));

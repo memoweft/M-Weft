@@ -43,7 +43,8 @@
     "afterPack": "scripts/release/memory-runtime-after-pack.cjs",
     "asarUnpack": [
       "node_modules/node-pty/**/*",
-      "node_modules/get-windows/**/*"
+      "node_modules/get-windows/**/*",
+      "src/assets/icons/**/*"
     ],
     "files": [
       "src/**/*",

@@ -113,8 +113,9 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     }
     fold.classList.toggle('is-open',showToolbar);fold.inert=!showToolbar;fold.setAttribute('aria-hidden',String(!showToolbar));
     const phone = core.state.activeChatSource === 'phone';
+    const localDesktopSelf = Boolean(globalThis.weftmateDesktop) && !phone && (!id || id === core.state.hostId);
     subtitle.textContent = enabled || phone ? working ? ''
-      : phone ? '手机自己答的' : `由 ${computerName(id)} 回答` : '';
+      : phone ? '手机自己答的' : localDesktopSelf ? '' : `由 ${computerName(id)} 回答` : '';
     subtitle.hidden = !subtitle.textContent;
     document.body.classList.toggle('work-mode-active', enabled && working);
     document.body.classList.toggle('work-modes-supported', enabled);

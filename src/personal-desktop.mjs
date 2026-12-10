@@ -5,7 +5,7 @@ import packageInfo from '../package.json' with { type: 'json' };
 import { desktopLoginOptions, macFilePermissionHelp } from './mac-desktop.mjs';
 import { quoteWindowsLoginArgs, loginItemEnabled } from './desktop-autostart.mjs';
 /** Native shell for the same authenticated /personal/v1 client used remotely. */
-import { app, BrowserWindow, ipcMain, Notification, screen, shell, session, nativeTheme, safeStorage, dialog, clipboard, powerMonitor } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeImage, Notification, screen, shell, session, nativeTheme, safeStorage, dialog, clipboard, powerMonitor } from 'electron';
 import { createComputerUsageSampler } from './computer-usage-sampler.mjs';
 import { folderWarning } from './personal-projects/folder-choice.mjs';
 import { stat, realpath, readFile } from 'node:fs/promises';
@@ -17,7 +17,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createLatestFileWriter } from './latest-file-writer.mjs';
 import { join, basename } from 'node:path';
 import { validArtifactFileName } from './personal-artifacts/index.mjs';
-import { windowIcon, notificationIcon } from './app-icons.mjs';
+import { resolveWindowIcon, notificationIcon } from './app-icons.mjs';
 import { nativeEventNotification } from './personal-access/notification-content.mjs';
 import { createWindowsSendTo, windowsApprovalNotification, actOnWindowsApproval } from './windows-system-integration.mjs';
 import { nativeWindowRequest } from './personal-desktop-request.mjs';
@@ -61,7 +61,7 @@ export function preparePersonalDesktopWindow() {
   const initialPalette = palette();
   const win = new BrowserWindow({
     ...bounds, minWidth: 480, minHeight: 520,
-    title: 'WeftMate', icon: windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI), show: false, backgroundColor: initialPalette.background,
+    title: 'WeftMate', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialPalette.background,
     ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: initialPalette.color, symbolColor: initialPalette.symbolColor, height: initialPalette.height } } : {}),
     webPreferences: { session: desktopSession, preload: join(import.meta.dirname, 'personal-desktop-preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
@@ -498,7 +498,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     if (!win.isDestroyed() && process.platform === 'win32') {
       const next = resolvedPalette ?? palette();
       win.setTitleBarOverlay({ color: next.color || '#00000000', symbolColor: next.symbolColor, height: 44 });
-      win.setIcon(windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI));
+      win.setIcon(resolveWindowIcon(nativeImage));
       publishSystemTheme();
     }
   };

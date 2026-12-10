@@ -35,7 +35,7 @@ import { stageCloudVaultRestore, reconcileCloudVaultRestore, finishCloudVaultRes
 import { privateNetworkOnPower } from './personal-cloud-backup/upload-conditions.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 import { createBackupManager } from './personal-backup/index.mjs';
-import { windowIcon, trayIcon } from './app-icons.mjs';
+import { resolveWindowIcon, trayIcon } from './app-icons.mjs';
 import { normalizeApiBaseUrl } from './stage2-config.ts';
 import { discoverOpenAICompatibleModels, verifyOpenAICompatibleModel } from './openai-compatible-client.ts';
 import { resolveModelSaveCredential } from './model-save-policy.ts';
@@ -2152,7 +2152,7 @@ async function bootstrap() {
   const initialWindowPalette = nativeWindowPalette();
   win = new BrowserWindow({
     width: 1200, height: 800, minWidth: 760, minHeight: 520,
-    title: 'WeftMate', icon: windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI), show: false, backgroundColor: initialWindowPalette.background,
+    title: 'WeftMate', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialWindowPalette.background,
     ...(process.platform === 'win32' ? {
       titleBarStyle: 'hidden',
       titleBarOverlay: { color: initialWindowPalette.background, symbolColor: initialWindowPalette.symbols, height: TITLE_BAR_OVERLAY_HEIGHT },
@@ -3429,7 +3429,7 @@ function setupTray() {
   tray.setToolTip('WeftMate');
   nativeTheme.on('updated', () => {
     if (tray && !tray.isDestroyed()) tray.setImage(nativeImage.createFromPath(trayIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI)));
-    if (win && !win.isDestroyed()) win.setIcon(windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI));
+    if (win && !win.isDestroyed()) win.setIcon(resolveWindowIcon(nativeImage));
   });
   refreshTrayMenu();
   tray.on('click', showWindow); // Windows 习惯:左键点托盘图标唤起窗口
