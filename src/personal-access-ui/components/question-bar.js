@@ -35,31 +35,43 @@
         }
         const active = document.activeElement, focus = bar.contains(active) ? active.dataset.questionControl : null;
         const selection = focus === 'custom' ? [active.selectionStart, active.selectionEnd] : null;
-        const expanded = bar.dataset.questionId === row.questionRpcId && bar.dataset.questionIndex === String(index) && bar.querySelector('details')?.open;
+        const sameQuestion = bar.dataset.questionId === row.questionRpcId && bar.dataset.questionIndex === String(index);
+        const expanded = sameQuestion ? bar.querySelector('details')?.open : undefined;
         const collapsed = bar.dataset.questionId === row.questionRpcId && bar.dataset.collapsed === 'true';
+        const isPlanReview = question.intent?.kind === 'plan-review';
         bar.dataset.signature = signature; bar.dataset.questionId = row.questionRpcId; bar.dataset.questionIndex = String(index); bar.dataset.collapsed=String(collapsed); bar.replaceChildren();
         const body = node('div', '', 'question-bar-content');
-        const header=node('div','','question-bar-header'), title=node('strong',question.question || question.header || '请补充信息','question-bar-title');
+        const displayTitle = isPlanReview && question.question === 'Approve this plan and leave plan mode?'
+            ? '确认执行这份计划？' : (question.question || question.header || '请补充信息');
+        const header=node('div','','question-bar-header'), title=node('strong',displayTitle,'question-bar-title');
         const fold=node('button',collapsed?'展开问题':'收起问题','button quiet small');fold.type='button';fold.dataset.questionControl='fold';fold.setAttribute('aria-expanded',String(!collapsed));
         const content=node('div','','question-bar-fields');content.hidden=collapsed;
         fold.addEventListener('click',()=>{const closed=bar.dataset.collapsed!=='true';bar.dataset.collapsed=String(closed);content.hidden=closed;fold.textContent=closed?'展开问题':'收起问题';fold.setAttribute('aria-expanded',String(!closed));});
         header.append(title,fold);body.append(header);
         const count = remaining + row.questions.length - index - 1;
         if (count) body.append(node('small', `还有 ${count} 个问题`, 'approval-remaining'));
-        const details = node('details', '', 'question-bar-detail'); details.open = !!expanded;
+        const details = node('details', '', 'question-bar-detail'); details.open = expanded ?? isPlanReview;
         details.dataset.motion='unfold';
         details.hidden = !question.detail;
-        details.append(node('summary', question.intent?.kind === 'plan-review' ? '查看执行计划' : '查看完整说明'), node('p', question.detail || question.question));
+        const detailBody = isPlanReview && globalThis.WeftContent?.create
+            ? globalThis.WeftContent.create(question.detail || '', 'question-bar-plan markdown-body')
+            : node('p', question.detail || question.question);
+        details.append(node('summary', isPlanReview ? '查看执行计划' : '查看完整说明'), detailBody);
         content.append(details);
         const choices = node('div', '', `question-bar-options${config.mobile ? quickChoice ? ' decision-quick-choices' : ' decision-options' : ''}`);
-        choices.setAttribute('role', question.multiSelect || quickChoice ? 'group' : 'radiogroup'); choices.setAttribute('aria-label', question.question || question.header || '补充信息');
+        choices.setAttribute('role', question.multiSelect || quickChoice ? 'group' : 'radiogroup'); choices.setAttribute('aria-label', displayTitle);
         const controls = [];
         const update = answer => { if (!answer) return; input.value = answer.custom || ''; for (const button of controls) { const selected = answer.selected.includes(button.dataset.value); button.setAttribute(question.multiSelect ? 'aria-pressed' : 'aria-checked', String(selected)); button.choiceCheck.toggleAttribute('hidden',!selected); } };
         for (const [at, option] of (question.options || []).entries()) {
             const button = node('button', '', 'button secondary question-choice'); button.type = 'button';button.setAttribute('aria-label',option.label || '空白选项');
             const number=node('span',String(at+1),'question-choice-number');number.setAttribute('aria-hidden','true');
-            const copy=node('span','','question-choice-copy');copy.append(node('span',option.label || '空白选项','question-choice-label'));
-            if(option.description)copy.append(node('small',option.description,'question-choice-description'));
+            const copy=node('span','','question-choice-copy');
+            const optionLabel = isPlanReview && option.label === 'Approve' ? '批准并开始执行'
+                : isPlanReview && option.label === 'Keep planning' ? '继续修改计划' : (option.label || '空白选项');
+            const optionDescription = isPlanReview && option.label === 'Approve' ? '退出计划模式，从下一步开始按计划执行'
+                : isPlanReview && option.label === 'Keep planning' ? '留在计划模式，把你的意见发给助手调整方案' : option.description;
+            copy.append(node('span',optionLabel,'question-choice-label'));
+            if(optionDescription)copy.append(node('small',optionDescription,'question-choice-description'));
             button.append(number,copy);
             button.dataset.value = option.label; button.dataset.questionControl = `option-${at}`;
             if (!question.multiSelect && !quickChoice) button.setAttribute('role', 'radio');
@@ -69,7 +81,7 @@
             controls.push(button); choices.append(button);
         }
         content.append(choices);
-        const label = node('label', question.options?.length ? '或自定义输入' : '你的回答', 'question-bar-custom');
+        const label = node('label', isPlanReview ? '或直接输入你的回答 / 修改意见' : question.options?.length ? '或自定义输入' : '你的回答', 'question-bar-custom');
         const input = node('input'); input.className = 'question-custom'; input.type = 'text'; input.value = draft.answers[index].custom || ''; input.disabled = editLocked;
         input.setAttribute('aria-label', question.options?.length ? '其他回答' : '你的回答'); input.dataset.questionControl = 'custom';
         input.addEventListener('input', () => { if (bar.questionConfig.current()) { update(bar.questionConfig.custom(index, input.value)); if (quickChoice) next.hidden = !input.value.trim(); } }); label.append(input); content.append(label);

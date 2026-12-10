@@ -27,9 +27,11 @@ export function questionText(value) {
   return typeof value === 'string';
 }
 
+const MAX_QUESTION_BODY = 128 * 1024;
+
 export function canonicalUserQuestions(value) {
   if (!Array.isArray(value) || value.length < 1) throw failure('INVALID_REQUEST');
-  if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_BODY) throw failure('BODY_TOO_LARGE', 413);
+  if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_QUESTION_BODY) throw failure('BODY_TOO_LARGE', 413);
   const questions = value.map(question => {
     exactKeys(question, ['id', 'question', 'header', 'detail', 'options', 'multiSelect', 'intent'], ['id', 'question']);
     if (!questionText(question.id) || !questionText(question.question) ||
@@ -46,8 +48,9 @@ export function canonicalUserQuestions(value) {
     }
     let intent;
     if (question.intent !== undefined) {
-      exactKeys(question.intent, ['kind', 'approve'], ['kind', 'approve']);
+      exactKeys(question.intent, ['kind', 'approve', 'callId'], ['kind', 'approve']);
       if (question.intent.kind !== 'plan-review' || !questionText(question.intent.approve) ||
+          (question.intent.callId !== undefined && !questionText(question.intent.callId)) ||
           question.detail === undefined || !options?.some(option => option.label === question.intent.approve)) throw failure('INVALID_REQUEST');
       intent = { kind: 'plan-review', approve: question.intent.approve };
     }
@@ -58,7 +61,7 @@ export function canonicalUserQuestions(value) {
       ...(question.multiSelect !== undefined ? { multiSelect: question.multiSelect } : {}),
       ...(intent !== undefined ? { intent } : {}) };
   });
-  if (Buffer.byteLength(JSON.stringify(questions), 'utf8') > MAX_BODY) throw failure('BODY_TOO_LARGE', 413);
+  if (Buffer.byteLength(JSON.stringify(questions), 'utf8') > MAX_QUESTION_BODY) throw failure('BODY_TOO_LARGE', 413);
   return questions;
 }
 
