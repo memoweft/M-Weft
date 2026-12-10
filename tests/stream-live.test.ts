@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { liveMessages } from '../src/runtime/dsh-adapter/live-messages.mjs';
+import { liveMessages, thinkingDuration } from '../src/runtime/dsh-adapter/live-messages.mjs';
+import { nativeTimelineLog } from '../src/runtime/dsh-adapter/timeline.mjs';
 import { createDshSessionAdapter } from '../src/runtime/dsh-adapter/sessions.mjs';
 import { createSessionOperations } from '../src/personal-access/sessions.mjs';
 import { completionStream, parseCompletion } from '../src/personal-access/next-suggestions.mjs';
@@ -110,4 +111,73 @@ test('STREAM-1b unchanged snapshots do not repaint; growth only paints the reply
  assert.equal(paints,1);assert.equal(composer,1);
  actions.appendHistory([],[{seq:2,data:{text:'初字增字',streaming:true,cursor:2}}],2);
  assert.equal(paints,2);assert.equal(composer,1);
+});
+
+test('DSH 0.2.2 agent/assistant-stream delivers live thinking, live text, wakes waitForChange, and preserves settled streamSeq + thinkingMs',async()=>{
+ const handlers=new Map<string,Array<(...args:any[])=>void>>();
+ const events:any[]=start();
+ const session:any={id:'s-live',header:{agentPreset:'personal-remote'},get seq(){return events.length;},snapshotEvents:()=>events};
+ const ctx:any={
+  on:(name:string,fn:(...args:any[])=>void)=>{if(!handlers.has(name))handlers.set(name,[]);handlers.get(name)!.push(fn);},
+  get:(key:string)=>key==='sessions'?new Map([['s-live',session]]):undefined,
+ };
+ const emit=(name:string,...args:any[])=>{for(const fn of handlers.get(name)??[])fn(...args);};
+ const readLog:any=nativeTimelineLog(ctx,{cache:false});
+ const adapter=createDshSessionAdapter({sessions:{list:async()=>({result:{ok:true,value:{items:[{sessionId:'s-live'}]}}})},events:{}},{readLog});
+ const agent={session};
+
+ // Start a transient DSH 0.2.2 stream after durable seq 1.
+ emit('agent/assistant-stream',{agent,frame:{type:'start',attemptId:'s-live:1',revision:1,turn:1,step:1}});
+ const waiting=readLog.waitForChange('s-live',1,5000);
+ emit('agent/assistant-stream',{agent,frame:{type:'chunk',attemptId:'s-live:1',revision:2,index:0,time:1700000001000,chunk:{type:'reasoning-delta',index:0,text:'先分析'}}});
+ await waiting;
+
+ let page=await adapter.historyPage('s-live',{afterSeq:1,includeThinking:true});
+ assert.equal(page.liveEvents.length,1);
+ assert.equal(page.liveEvents[0].seq,2);
+ assert.equal(page.liveEvents[0].data.modelThinking,'先分析');
+ assert.equal(page.liveEvents[0].data.thinkingActive,true);
+ assert.equal(page.liveEvents[0].data.text,'');
+ const seqAfterReason=page.liveSeq;
+ assert.ok(seqAfterReason>=2);
+
+ // Without includeThinking, reasoning-only stream stays hidden.
+ const noThink=await adapter.historyPage('s-live',{afterSeq:1,includeThinking:false});
+ assert.equal(noThink.liveEvents.length,0);
+
+ // Switching to text-delta immediately wakes waitForChange and finishes thinkingActive.
+ const waitingText=readLog.waitForChange('s-live',seqAfterReason,5000);
+ emit('agent/assistant-stream',{agent,frame:{type:'chunk',attemptId:'s-live:1',revision:3,index:1,time:1700000002500,chunk:{type:'text-delta',index:1,text:'最终答复'}}});
+ await waitingText;
+ page=await adapter.historyPage('s-live',{afterSeq:1,includeThinking:true});
+ assert.equal(page.liveEvents[0].data.modelThinking,'先分析');
+ assert.equal(page.liveEvents[0].data.thinkingActive,false);
+ assert.equal(page.liveEvents[0].data.thinkingMs,1500);
+ assert.equal(page.liveEvents[0].data.text,'最终答复');
+ const seqAfterText=page.liveSeq;
+ assert.ok(seqAfterText>seqAfterReason);
+
+ // Settling commits durable assistant/message at seq 2 with compact DSH 0.2.2 stream record,
+ // advances monotonic liveSeq past seqAfterText, clears liveEvents, and carries streamSeq=2 + thinkingMs=1500.
+ const waitingCommit=readLog.waitForChange('s-live',seqAfterText,5000);
+ const settledEvent=entry(2,'assistant/message',{turn:1,step:1,
+  message:{content:[{type:'reasoning',text:'先分析'},{type:'text',text:'最终答复'}]},
+  stream:[
+   {type:'reasoning-chunks',time0:1700000001000,index:0,dt:[200],texts:['先','分析']},
+   {type:'text-chunks',time0:1700000002500,index:1,dt:[],texts:['最终答复']},
+  ]});
+ events.push(settledEvent);
+ emit('session/event',session,settledEvent);
+ emit('agent/assistant-stream',{agent,frame:{type:'end',attemptId:'s-live:1',revision:4,index:2,outcome:{kind:'committed',eventType:'assistant/message',seq:2}}});
+ await waitingCommit;
+
+ const finalPage=await adapter.historyPage('s-live',{afterSeq:1,includeThinking:true});
+ assert.equal(finalPage.liveEvents.length,0);
+ assert.ok(finalPage.liveSeq>seqAfterText,'liveSeq must stay monotonic across stream settlement');
+ const msg=finalPage.events.find((e:any)=>e.type==='assistant.message');
+ assert.equal(msg.data.streamSeq,2);
+ assert.equal(msg.data.modelThinking,'先分析');
+ assert.equal(msg.data.thinkingMs,1500);
+ assert.equal(thinkingDuration(events,settledEvent,events.length),1500);
+ await readLog.close();
 });

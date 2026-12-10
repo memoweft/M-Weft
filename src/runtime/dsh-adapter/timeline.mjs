@@ -9,7 +9,138 @@ import { inspectSessionLog } from './persistence-compat.mjs';
 export function nativeTimelineLog(ctx, { cache = true } = {}) {
   const waiters = new Set(), pendingWaits = new Set(), pendingReads = new Set();
   let closed = false, closePromise, history;
-  ctx.on?.('session/event',(session,event)=>{for(const wake of waiters)wake(session.id,event.seq);});
+  const STREAM_WAKE_MS = 40;
+  const liveAttempts = new Map(), liveSeqs = new Map(), settledStreamSeqs = new Map(), wakeTimers = new Map();
+  const clearWakeTimer = (sessionId) => {
+    const timer = wakeTimers.get(sessionId);
+    if (timer !== undefined) { clearTimeout(timer); wakeTimers.delete(sessionId); }
+  };
+  const wakeSession = (sessionId, nextSeq) => {
+    clearWakeTimer(sessionId);
+    for (const wake of waiters) wake(sessionId, nextSeq);
+  };
+  const scheduleStreamWake = (sessionId, immediate) => {
+    const nextSeq = liveSeqs.get(sessionId) ?? -1;
+    if (immediate) { wakeSession(sessionId, nextSeq); return; }
+    if (wakeTimers.has(sessionId) || closed) return;
+    const timer = setTimeout(() => {
+      wakeTimers.delete(sessionId);
+      if (!closed) for (const wake of waiters) wake(sessionId, liveSeqs.get(sessionId) ?? -1);
+    }, STREAM_WAKE_MS);
+    timer.unref?.();
+    wakeTimers.set(sessionId, timer);
+  };
+  const recordSettledStream = (sessionId, committedSeq, anchorSeq) => {
+    if (!Number.isSafeInteger(committedSeq) || !Number.isSafeInteger(anchorSeq)) return;
+    let map = settledStreamSeqs.get(sessionId);
+    if (!map) { map = new Map(); settledStreamSeqs.set(sessionId, map); }
+    map.set(committedSeq, anchorSeq);
+    if (map.size > 200) map.delete(map.keys().next().value);
+  };
+  const bumpLiveSeq = (sessionId, floor = -1) => {
+    const prev = liveSeqs.get(sessionId);
+    const next = prev === undefined ? floor : Math.max(prev + 1, floor);
+    if (next >= 0) liveSeqs.set(sessionId, next);
+    return next;
+  };
+  ctx.on?.('session/event', (session, event) => {
+    const attempt = liveAttempts.get(session.id);
+    if (attempt && (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'turn/end') &&
+        event.seq > attempt.startedAfterSeq) {
+      if (event.type === 'assistant/message') recordSettledStream(session.id, event.seq, attempt.anchorSeq);
+      liveAttempts.delete(session.id);
+    }
+    const next = bumpLiveSeq(session.id, event.seq);
+    wakeSession(session.id, next);
+  });
+  ctx.on?.('agent/assistant-stream', ({ agent, frame } = {}) => {
+    const session = agent?.session, sessionId = session?.id;
+    if (!sessionId || !frame) return;
+    if (frame.type === 'start') {
+      const events = sessionEvents(session);
+      const startedAfterSeq = Number.isSafeInteger(session.seq) && session.seq > 0
+        ? session.seq - 1 : (events?.at(-1)?.event ?? events?.at(-1))?.seq ?? -1;
+      liveAttempts.set(sessionId, {
+        attemptId: frame.attemptId,
+        startedAfterSeq,
+        anchorSeq: startedAfterSeq + 1,
+        turn: frame.turn,
+        step: frame.step,
+        time: Date.now(),
+        text: '',
+        modelThinking: '',
+        thinkingStart: undefined,
+        thinkingEnd: undefined,
+        finished: false,
+        cursor: Math.max(liveSeqs.get(sessionId) ?? -1, startedAfterSeq),
+      });
+      return;
+    }
+    if (frame.type === 'chunk') {
+      let attempt = liveAttempts.get(sessionId);
+      if (!attempt || attempt.attemptId !== frame.attemptId) {
+        const events = sessionEvents(session);
+        const startedAfterSeq = Number.isSafeInteger(session.seq) && session.seq > 0
+          ? session.seq - 1 : (events?.at(-1)?.event ?? events?.at(-1))?.seq ?? -1;
+        attempt = {
+          attemptId: frame.attemptId,
+          startedAfterSeq,
+          anchorSeq: startedAfterSeq + 1,
+          turn: frame.turn,
+          step: frame.step,
+          time: Number.isFinite(frame.time) ? frame.time : Date.now(),
+          text: '',
+          modelThinking: '',
+          thinkingStart: undefined,
+          thinkingEnd: undefined,
+          finished: false,
+          cursor: Math.max(liveSeqs.get(sessionId) ?? -1, startedAfterSeq),
+        };
+        liveAttempts.set(sessionId, attempt);
+      }
+      const chunk = frame.chunk, now = Number.isFinite(frame.time) ? frame.time : Date.now();
+      let changed = false, immediate = false;
+      if (chunk?.type === 'reasoning-delta' && typeof chunk.text === 'string' && chunk.text.length > 0) {
+        if (!attempt.modelThinking) {
+          attempt.time = now;
+          attempt.thinkingStart = now;
+          immediate = true;
+        }
+        attempt.modelThinking += chunk.text;
+        attempt.thinkingEnd = now;
+        changed = true;
+      } else if (chunk?.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.length > 0) {
+        if (!attempt.text) {
+          if (!attempt.modelThinking) attempt.time = now;
+          if (attempt.modelThinking) attempt.thinkingEnd = now;
+          immediate = true;
+        }
+        attempt.text += chunk.text;
+        changed = true;
+      } else if (chunk?.type === 'finish') {
+        attempt.finished = true;
+        if (attempt.modelThinking && !attempt.text) attempt.thinkingEnd = now;
+        changed = true;
+        immediate = true;
+      }
+      if (changed) {
+        attempt.cursor = bumpLiveSeq(sessionId, attempt.anchorSeq);
+        scheduleStreamWake(sessionId, immediate);
+      }
+      return;
+    }
+    if (frame.type === 'end') {
+      const attempt = liveAttempts.get(sessionId);
+      if (attempt && attempt.attemptId === frame.attemptId) {
+        if (frame.outcome?.kind === 'committed' && frame.outcome.eventType === 'assistant/message') {
+          recordSettledStream(sessionId, frame.outcome.seq, attempt.anchorSeq);
+        }
+        liveAttempts.delete(sessionId);
+        const next = bumpLiveSeq(sessionId, frame.outcome?.seq ?? attempt.anchorSeq);
+        wakeSession(sessionId, next);
+      }
+    }
+  });
   const index = new Map(), changed = new Map(); let initialized;
   const summary = (session, prior = {}) => ({ ...prior, sessionId:session.id,
     agentPreset:session.header.agentPreset, ...(session.header.origin ? {origin:session.header.origin} : {}),
@@ -18,7 +149,10 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
     running:ctx.get('agents')?.get(session.id)?.status === 'running',
     projections:ctx.get('sessionProjections')?.snapshot(session) ?? prior.projections });
   ctx.on?.('session/created', session => { const row=summary(session);index.set(session.id,row);changed.set(session.id,row); });
-  ctx.on?.('session/disposed', session => { const row=index.get(session.id);if(row){row.running=false;changed.set(session.id,row);} });
+  ctx.on?.('session/disposed', session => {
+    liveAttempts.delete(session.id); clearWakeTimer(session.id);
+    const row=index.get(session.id);if(row){row.running=false;changed.set(session.id,row);}
+  });
   const ensureIndex = async load => {
     initialized ||= Promise.resolve().then(load).then(value => {
       for (const row of value.items ?? []) index.set(row.sessionId,row);
@@ -64,7 +198,8 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
         reading.finally(() => { pendingReads.delete(reading); releaseRead?.(); }).catch(() => {});
         const events = await Promise.race([reading, changed.then(() => null)]);
         if (events === null) return;
-        if (closed || signal?.aborted || awakened || (events.at(-1)?.event ?? events.at(-1))?.seq > seq) return;
+        const currentSeq = Math.max((events.at(-1)?.event ?? events.at(-1))?.seq ?? -1, liveSeqs.get(sessionId) ?? -1);
+        if (closed || signal?.aborted || awakened || currentSeq > seq) return;
         // Wait only if this response's watermark is still current.
         admission?.onWaiting();
         await changed;
@@ -83,6 +218,8 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
   read.close = () => {
     if (closePromise) return closePromise;
     closed = true;
+    for (const timer of wakeTimers.values()) clearTimeout(timer);
+    wakeTimers.clear();
     // Revoke pending waits first; the cache stays available until they settle.
     for (const wake of [...waiters]) wake(null, Infinity);
     closePromise = Promise.allSettled([...pendingWaits, ...pendingReads]).then(() => history?.close());
@@ -90,6 +227,12 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
   };
   // cache:false has exactly the same lifecycle as the cached branch.
   ctx.effect?.(() => () => read.close(), 'weftmate native timeline');
+  read.liveAttempt = id => {
+    const attempt = liveAttempts.get(id);
+    return attempt ? { ...attempt } : null;
+  };
+  read.liveSeq = id => liveSeqs.get(id) ?? -1;
+  read.settledStreamSeq = (id, committedSeq) => settledStreamSeqs.get(id)?.get(committedSeq);
   read.listSessions=listSessions;
   read.sessionSummary=async(id,load)=>{await ensureIndex(load);return one(id);};
   read.refreshSession=async(id,load)=>{

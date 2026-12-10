@@ -1054,6 +1054,22 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
         ...(session.projectNotice ? { projectNotice: session.projectNotice } : {}) };
     },
     hasUnissuedDshCommands: commands.hasUnissuedDshCommands,
+    profileDisplayMetadata(profileId) {
+      if (typeof profileId !== 'string' || !profileId) return null;
+      for (const account of Object.values(rootState.accounts ?? {})) {
+        for (const service of Object.values(account.modelServices ?? {})) {
+          if (service.status !== 'active') continue;
+          const row = service.models?.find(item => item.profileId === profileId || item.profileIds?.includes(profileId));
+          if (row) return { ...(row.name ? { name: row.name } : {}), ...(row.deepThinking ? { deepThinking: { ...row.deepThinking } } : {}) };
+        }
+        for (const model of Object.values(account.accountModels ?? {})) {
+          if (model.status !== 'active') continue;
+          const rev = Object.values(model.revisions ?? {}).find(item => item.profileId === profileId);
+          if (rev) return { ...(model.name ? { name: model.name } : {}), ...(rev.deepThinking ? { deepThinking: { ...rev.deepThinking } } : {}) };
+        }
+      }
+      return null;
+    },
     getConversationContext: sessions.getConversationContext,
     async setSharedModelProfiles(profileIds) {
       if (!Array.isArray(profileIds) || profileIds.length > 500 ||

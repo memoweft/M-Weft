@@ -3,18 +3,22 @@ export function modelReasoning(profile) {
   if (profile.deepThinking?.supported === false) return null;
   let host; try { host = new URL(profile.baseUrl).hostname; } catch { return null; }
   const id = profile.model ?? profile.modelId ?? '';
+  const hint = `${id} ${profile.name ?? ''}`;
   const levels = { off: null, low: 'low', medium: 'medium', high: 'high' };
   if (host === 'api.xiaomimimo.com' && /^mimo-v2\.[56]/i.test(id))
     return { reasoningEfforts: levels, compat: { thinkingFormat: 'deepseek', supportsReasoningEffort: false } };
-  if (host === 'api.deepseek.com' && /reasoner|deepseek-v4/i.test(id))
+  if (host === 'api.deepseek.com' && /reasoner|deepseek-(?:v4|flash|r1)/i.test(id))
     return { reasoningEfforts: levels, compat: { thinkingFormat: 'deepseek', supportsReasoningEffort: false } };
-  if (host === 'dashscope.aliyuncs.com' && /^qwen3/i.test(id) && !/instruct/i.test(id))
+  if (host === 'dashscope.aliyuncs.com' && /^qwen[34]/i.test(id) && !/instruct/i.test(id))
     return { reasoningEfforts: levels, compat: { thinkingFormat: 'qwen', supportsReasoningEffort: false } };
   if (host === 'api.openai.com' && /^(o[134](?:-|$)|gpt-[56])/i.test(id) ||
       ['low', 'medium', 'high'].includes(profile.reasoningEffort))
     return { reasoningEfforts: levels, compat: { thinkingFormat: 'openai', supportsReasoningEffort: true } };
   if (profile.deepThinking?.supported === true) return { reasoningEfforts: levels,
     ...(profile.interfaceType === 'anthropic' ? {} : { compat: { thinkingFormat: 'openai', supportsReasoningEffort: true } }) };
+  if (profile.interfaceType !== 'anthropic' && !/\binstruct\b/i.test(hint) &&
+      /\b(?:qwen[34](?:\.\d+)?|qwq|deepseek[-_\s]?(?:r1|v4|reasoner|flash)|mimo[-_\s]?v2\.[56]|o[134](?:-mini|-preview)?)\b/i.test(hint))
+    return { reasoningEfforts: levels, compat: { thinkingFormat: 'openai', supportsReasoningEffort: true } };
   return null;
 }
 

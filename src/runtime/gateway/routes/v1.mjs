@@ -44,7 +44,7 @@ function promptContent(value) {
   return value
 }
 
-export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, nativeSpeech, diagnostics: diagnosticsDeps } = {}) {
+export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, nativeSpeech, applyReasoning, diagnostics: diagnosticsDeps } = {}) {
   if (client === undefined) throw new TypeError('supported DSH client is required')
   const sessions = createDshSessionAdapter(client, { readLog, lifecycle })
   const agents = createDshAgentAdapter(sessions)
@@ -385,6 +385,9 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
         record(sessionId); const payload = await readJson(req, 14 * 1024 * 1024)
         const content = promptContent(payload.content)
         if (typeof client?.events?.mux === 'function') await ensureQuestionPump().catch(() => {})
+        if (typeof payload.deepThinking === 'boolean' && typeof applyReasoning === 'function') {
+          await applyReasoning(sessionId, payload.deepThinking).catch(() => {})
+        }
         let result
         try { result = await sessions.send(sessionId, content, payload.mode ?? 'queue') }
         catch (error) {

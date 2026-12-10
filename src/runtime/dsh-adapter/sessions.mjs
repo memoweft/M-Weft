@@ -497,6 +497,10 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         if (Number.isSafeInteger(previous.data?.turn)) { contextTurn = previous.data.turn; break }
       }
       const event = projectHistoryEvent(entries[index], raw.type === 'tool/result' ? relatedCall(entries, index, cache) : null, contextTurn, raw.type === 'step/end' ? resolveStepEnd(entries, index, cache) : null, ['agent/inbox/spliced', 'step/start', 'step/end'].includes(raw.type) ? indexInboxTimeline(entries, cache, index) : null, options.includeThinking === true)
+      if (event?.type === 'assistant.message' && event.data && event.data.streamSeq === undefined) {
+        const settled = readLog?.settledStreamSeq?.(sessionId, raw.seq)
+        if (Number.isSafeInteger(settled)) event.data.streamSeq = settled
+      }
       if (event?.data?.modelThinking) {
         const duration = thinkingDuration(entries, raw, index);
         if (duration !== undefined) event.data.thinkingMs = duration;
@@ -633,11 +637,19 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         const page = await readLog.historyPage(sessionId, options, (entries, range) => projectedPage(sessionId, entries, range));
         if (page) {
           const entries = beforeSeq === undefined ? await logFor(sessionId) : [];
-          return { ...page, ...(beforeSeq === undefined ? { liveSeq: (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1, liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true) } : {}) };
+          const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
+          return { ...page, ...(beforeSeq === undefined ? {
+            liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
+            liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
+          } : {}) };
         }
       }
       const entries = await logFor(sessionId);
-      return { ...projectedPage(sessionId, entries, options), ...(beforeSeq === undefined ? { liveSeq: (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1, liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true) } : {}) };
+      const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
+      return { ...projectedPage(sessionId, entries, options), ...(beforeSeq === undefined ? {
+        liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
+        liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
+      } : {}) };
     },
 
     async historyDetail(sessionId, seq, {outputOffset} = {}) {

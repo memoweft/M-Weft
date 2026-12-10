@@ -1,4 +1,5 @@
 import { PRIVATE_PROFILE_ID, publicAccountModel, publicModelOperation } from '../personal-account-models/index.mjs';
+import { reasoningCapability } from '../model-reasoning.mjs';
 import { failure, modelProjection } from './common.mjs';
 import { PUBLIC_CODES } from './constants.mjs';
 
@@ -43,18 +44,36 @@ export function createAccountModelOperations(context) {
         deepThinking: row.deepThinking ?? publicRow.deepThinking, routeFingerprint: publicRow.routeFingerprint,
         modelTier: publicRow.modelTier, sourceKind: publicRow.sourceKind });
     }
-    const serviceNames = new Map();
+    const serviceRows = new Map();
     for (const service of Object.values(account.modelServices ?? {})) {
       if (service.status !== 'active') continue;
       for (const row of service.models) {
-        if (!row.name) continue;
-        for (const id of new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean))) serviceNames.set(id, row.name);
+        for (const id of new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean))) serviceRows.set(id, { row, service });
       }
     }
     const result = projected.filter(item => modelSelectable(ownerId, item.id, account, root)).map(item => {
       const owned = item.id.startsWith('private-model-') ? accountModelForProfile(ownerId, item.id, account) : null;
-      const name = serviceNames.get(item.id) ?? owned?.name ?? item.name;
-      return owned ? { ...item, name, accountModelId: owned.accountModelId, revision: owned.revision } : { ...item, name };
+      const serviceEntry = serviceRows.get(item.id);
+      const name = serviceEntry?.row?.name || owned?.name || item.name;
+      let deepThinking = item.deepThinking;
+      if (deepThinking?.supported !== true) {
+        const rev = owned?.revisions?.[String(owned.runtimeRevision)];
+        const explicitOff = serviceEntry?.row?.deepThinking?.supported === false || rev?.deepThinking?.supported === false;
+        if (!explicitOff) {
+          if (serviceEntry?.row?.deepThinking?.supported === true) {
+            deepThinking = { ...serviceEntry.row.deepThinking };
+          } else if (rev || serviceEntry) {
+            const inferred = reasoningCapability({
+              model: rev?.modelId ?? serviceEntry?.row?.modelId ?? item.model,
+              baseUrl: rev?.baseUrl ?? serviceEntry?.service?.baseUrl,
+              name,
+              interfaceType: rev?.interfaceType ?? serviceEntry?.service?.interfaceType,
+            });
+            if (inferred.supported) deepThinking = inferred;
+          }
+        }
+      }
+      return owned ? { ...item, name, deepThinking, accountModelId: owned.accountModelId, revision: owned.revision } : { ...item, name, deepThinking };
     });
     if (result.length <= 500) return result;
     const required = new Set([account.defaultModelProfileId, account.backgroundModelProfileId,

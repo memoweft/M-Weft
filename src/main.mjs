@@ -2236,12 +2236,23 @@ async function bootstrap() {
     const sessions = await listSharedSessionsForReferenceGuard();
     assertAuthoritativeSessionsIdle(sessions);
   }
+  function currentModelProfiles() {
+    return settingsMod.listModelProfiles().profiles.map((profile) => {
+      const meta = personalAccessService?.profileDisplayMetadata?.(profile.id);
+      if (!meta) return profile;
+      return {
+        ...profile,
+        ...(meta.name ? { name: meta.name } : {}),
+        ...(meta.deepThinking && !profile.deepThinking ? { deepThinking: meta.deepThinking } : {}),
+      };
+    });
+  }
   async function resolveKnownSession(sessionId, sessionSnapshot = null) {
     const sessions = sessionSnapshot ?? { items: [await stageOneGateway(`/sessions/${encodeURIComponent(sessionId)}`)] };
     if (!Array.isArray(sessions.items) || !sessions.items.some((item) => item?.sessionId === sessionId)) throw new Error('unknown session');
     const selected = await stageOneGateway(`/sessions/${encodeURIComponent(sessionId)}/models`);
     const chosen = resolveSafeSessionBinding({ provider: selected?.current?.provider,
-      profiles: settingsMod.listModelProfiles().profiles, providerForProfile: (profile) => routeForProfile(profile.id).provider,
+      profiles: currentModelProfiles(), providerForProfile: (profile) => routeForProfile(profile.id).provider,
       priorBinding: settingsMod.sessionModelBinding(sessionId), legacyCompatibilityProfileId: verifiedLegacyCompatibilityProfile()?.id ?? null });
     const profile = chosen.profile;
     if (!profile || !hasProfileCredential(profile)) throw new Error('session model profile is unavailable');
@@ -2855,7 +2866,7 @@ async function bootstrap() {
     currentOrigin: () => runtimeOrigin,
     getRuntimeId: () => webRuntime?.currentPersonalRuntimeId() ?? null,
     referenceScan: () => sessionReferenceScan,
-    profiles: () => settingsMod.listModelProfiles().profiles,
+    profiles: currentModelProfiles,
     hasCredential: hasProfileCredential,
     credentialForProfile: credentialForModelProfile,
     reasoningSettings: async () => {const snapshot=await createOfficialDshSettingsClient({origin:runtimeOrigin}).describeSettings();return {...snapshot.baseProviders,...snapshot.userProviders};},

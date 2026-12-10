@@ -40,23 +40,41 @@
         const collapsed = bar.dataset.questionId === row.questionRpcId && bar.dataset.collapsed === 'true';
         const isPlanReview = question.intent?.kind === 'plan-review';
         bar.dataset.signature = signature; bar.dataset.questionId = row.questionRpcId; bar.dataset.questionIndex = String(index); bar.dataset.collapsed=String(collapsed); bar.replaceChildren();
+        bar.classList.toggle('is-plan-review', isPlanReview);
         const body = node('div', '', 'question-bar-content');
         const displayTitle = isPlanReview && question.question === 'Approve this plan and leave plan mode?'
             ? '确认执行这份计划？' : (question.question || question.header || '请补充信息');
-        const header=node('div','','question-bar-header'), title=node('strong',displayTitle,'question-bar-title');
-        const fold=node('button',collapsed?'展开问题':'收起问题','button quiet small');fold.type='button';fold.dataset.questionControl='fold';fold.setAttribute('aria-expanded',String(!collapsed));
+        const eyebrowText = isPlanReview ? '执行计划确认' : (question.header && question.header !== displayTitle ? question.header : '');
+        const header=node('div','','question-bar-header');
+        const heading=node('div','','question-bar-heading');
+        if (eyebrowText) heading.append(node('span', eyebrowText, 'question-bar-eyebrow'));
+        const title=node('strong',displayTitle,'question-bar-title');
+        heading.append(title);
+        const fold=node('button','','button quiet small question-bar-fold');fold.type='button';fold.dataset.questionControl='fold';
+        const syncFold = isClosed => {
+            const label = isClosed ? '展开问题' : '收起问题';
+            fold.setAttribute('aria-label', label);
+            fold.title = label;
+            fold.setAttribute('aria-expanded', String(!isClosed));
+            fold.classList.toggle('is-collapsed', isClosed);
+            if (globalThis.WeftIcons?.create) fold.replaceChildren(globalThis.WeftIcons.create('chevron', 15));
+            else fold.textContent = label;
+        };
+        syncFold(collapsed);
         const content=node('div','','question-bar-fields');content.hidden=collapsed;
-        fold.addEventListener('click',()=>{const closed=bar.dataset.collapsed!=='true';bar.dataset.collapsed=String(closed);content.hidden=closed;fold.textContent=closed?'展开问题':'收起问题';fold.setAttribute('aria-expanded',String(!closed));});
-        header.append(title,fold);body.append(header);
+        fold.addEventListener('click',()=>{const closed=bar.dataset.collapsed!=='true';bar.dataset.collapsed=String(closed);content.hidden=closed;syncFold(closed);});
+        header.append(heading,fold);body.append(header);
         const count = remaining + row.questions.length - index - 1;
-        if (count) body.append(node('small', `还有 ${count} 个问题`, 'approval-remaining'));
         const details = node('details', '', 'question-bar-detail'); details.open = expanded ?? isPlanReview;
         details.dataset.motion='unfold';
         details.hidden = !question.detail;
         const detailBody = isPlanReview && globalThis.WeftContent?.create
             ? globalThis.WeftContent.create(question.detail || '', 'question-bar-plan markdown-body')
             : node('p', question.detail || question.question);
-        details.append(node('summary', isPlanReview ? '查看执行计划' : '查看完整说明'), detailBody);
+        const detailSummary = node('summary', '', 'question-bar-detail-summary');
+        detailSummary.append(node('span', isPlanReview ? '执行计划' : '查看完整说明'));
+        if (globalThis.WeftIcons?.create) detailSummary.append(globalThis.WeftIcons.create('chevron', 14));
+        details.append(detailSummary, detailBody);
         content.append(details);
         const choices = node('div', '', `question-bar-options${config.mobile ? quickChoice ? ' decision-quick-choices' : ' decision-options' : ''}`);
         choices.setAttribute('role', question.multiSelect || quickChoice ? 'group' : 'radiogroup'); choices.setAttribute('aria-label', displayTitle);
@@ -76,34 +94,64 @@
             button.dataset.value = option.label; button.dataset.questionControl = `option-${at}`;
             if (!question.multiSelect && !quickChoice) button.setAttribute('role', 'radio');
             button.setAttribute(question.multiSelect ? 'aria-pressed' : 'aria-checked', String(draft.answers[index].selected.includes(option.label))); button.disabled = editLocked;
-            const check = globalThis.WeftIcons?.create('allow', 16) || node('span', '', 'icon icon-check'); check.setAttribute('aria-hidden', 'true'); check.toggleAttribute('hidden',!draft.answers[index].selected.includes(option.label)); button.choiceCheck = check; button.append(check);
+            const check = globalThis.WeftIcons?.create('allow', 14) || node('span', '', 'icon icon-check'); check.setAttribute('aria-hidden', 'true'); check.toggleAttribute('hidden',!draft.answers[index].selected.includes(option.label)); button.choiceCheck = check; button.append(check);
             button.addEventListener('click', () => { if (bar.questionConfig.current()) { update(bar.questionConfig.choose(index, option.label, question.multiSelect ? button.getAttribute('aria-pressed') !== 'true' : true)); if (quickChoice && !bar.questionConfig.locked) next.click(); } });
             controls.push(button); choices.append(button);
         }
         content.append(choices);
-        const label = node('label', isPlanReview ? '或直接输入你的回答 / 修改意见' : question.options?.length ? '或自定义输入' : '你的回答', 'question-bar-custom');
+        const customWrap = node('div', '', 'question-bar-custom');
+        if (globalThis.WeftIcons?.create) {
+            const editIcon = node('span', '', 'question-custom-icon');
+            editIcon.setAttribute('aria-hidden', 'true');
+            editIcon.append(globalThis.WeftIcons.create('compose', 14));
+            customWrap.append(editIcon);
+        }
         const input = node('input'); input.className = 'question-custom'; input.type = 'text'; input.value = draft.answers[index].custom || ''; input.disabled = editLocked;
+        input.placeholder = isPlanReview ? '输入修改意见或补充说明…' : question.options?.length ? '输入你的答案' : '输入你的回答…';
         input.setAttribute('aria-label', question.options?.length ? '其他回答' : '你的回答'); input.dataset.questionControl = 'custom';
-        input.addEventListener('input', () => { if (bar.questionConfig.current()) { update(bar.questionConfig.custom(index, input.value)); if (quickChoice) next.hidden = !input.value.trim(); } }); label.append(input); content.append(label);
+        input.addEventListener('input', () => { if (bar.questionConfig.current()) { update(bar.questionConfig.custom(index, input.value)); if (quickChoice) next.hidden = !input.value.trim(); } }); customWrap.append(input); content.append(customWrap);
         const status = node('p', notice || '', 'question-status'); status.setAttribute('role', 'status'); status.hidden = !notice; body.append(status);
         const actions = node('div', '', 'question-actions');
-        if (index > 0) { const back = node('button', '上一题', 'button secondary'); back.type = 'button'; back.disabled = locked; back.addEventListener('click', () => { cursors.set(key, index - 1); delete bar.dataset.signature; paint(bar, config); }); actions.append(back); }
-        const next = node('button', index < row.questions.length - 1 ? '下一题' : config.retry ? '重试原回答' : config.mobile && question.options?.length ? '确认' : '提交回答', 'button primary'); next.type = 'button'; next.disabled = locked; next.dataset.questionControl = 'submit';
+        const pager = node('div', '', 'question-pagination');
+        if (index > 0) {
+            const back = node('button', '', 'button quiet small question-nav-btn'); back.type = 'button'; back.disabled = locked;
+            back.setAttribute('aria-label', '上一题'); back.title = '上一题';
+            if (globalThis.WeftIcons?.create) back.append(globalThis.WeftIcons.create('back', 14));
+            else back.textContent = '上一题';
+            back.addEventListener('click', () => { cursors.set(key, index - 1); delete bar.dataset.signature; paint(bar, config); });
+            pager.append(back);
+        }
+        if (row.questions.length > 1) {
+            pager.append(node('span', `${index + 1}/${row.questions.length}`, 'question-page-count'));
+        }
+        if (count) {
+            pager.append(node('small', `还有 ${count} 个问题`, 'approval-remaining'));
+        }
+        actions.append(pager);
+        const buttons = node('div', '', 'question-action-buttons');
+        const skip=node('button','跳过','button quiet small question-skip-btn');skip.type='button';skip.disabled=editLocked;skip.dataset.questionControl='skip';
+        const isLast = index >= row.questions.length - 1;
+        const submitVisibleText = !isLast ? '下一题' : config.retry ? '重试原回答' : config.mobile && question.options?.length ? '确认' : '提交';
+        const submitAccessibleName = !isLast ? '下一题' : config.retry ? '重试原回答' : config.mobile && question.options?.length ? '确认' : '提交回答';
+        const next = node('button', submitVisibleText, 'button primary small question-submit-btn'); next.type = 'button'; next.disabled = locked; next.dataset.questionControl = 'submit';
+        next.setAttribute('aria-label', submitAccessibleName);
         next.hidden = !!quickChoice && !draft.answers[index].custom.trim();
         next.addEventListener('click', () => {
             if (!bar.questionConfig.current() || bar.questionConfig.locked) return;
             if (index < row.questions.length - 1) { cursors.set(key, index + 1); delete bar.dataset.signature; paint(bar, config); bar.querySelector('[data-question-control]')?.focus({ preventScroll: true }); }
             else bar.questionConfig.submit();
-        }); actions.append(next);
-        const skip=node('button','跳过','button quiet');skip.type='button';skip.disabled=editLocked;skip.dataset.questionControl='skip';
+        });
         skip.addEventListener('click',()=>{
             const current=bar.questionConfig;
             if(!current.current() || current.locked || current.retry)return;
             for(const option of question.options || [])current.choose(index,option.label,false);
             update(current.custom(index,''));
             next.click();
-        });actions.prepend(skip);
-        if (check) { const retry = node('button', '重新核对回答', 'button secondary'); retry.type = 'button'; retry.dataset.questionControl = 'check'; retry.addEventListener('click', check); actions.append(retry); }
+        });
+        buttons.append(skip);
+        if (check) { const retry = node('button', '重新核对回答', 'button secondary small'); retry.type = 'button'; retry.dataset.questionControl = 'check'; retry.addEventListener('click', check); buttons.append(retry); }
+        buttons.append(next);
+        actions.append(buttons);
         content.append(actions);body.append(content); bar.append(body);
         choices.onkeydown = event => {
             if (!question.multiSelect && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key)) {

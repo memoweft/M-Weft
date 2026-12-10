@@ -149,13 +149,18 @@
     }
     return segments;
   }
+  const thinkingExcerpt = value => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
   function thinkingCard(step, saved, options) {
     const detail = saved || node('details', 'execution-step model-thinking');
     const fresh = !saved;
     if (fresh) {
       detail.dataset.step = step.stepId;
-      const summary = node('summary'), title = node('span', 'thinking-title'), arrow = node('span', 'progress-chevron');
-      arrow.append(WeftIcons.create('chevron',16)); summary.append(title,arrow);
+      const summary = node('summary'), icon = node('span', 'thinking-icon'), title = node('span', 'thinking-title'), preview = node('span', 'thinking-preview'), arrow = node('span', 'progress-chevron');
+      icon.setAttribute('aria-hidden', 'true');
+      if (window.WeftIcons) icon.append(window.WeftIcons.create('model', 14));
+      arrow.setAttribute('aria-hidden', 'true');
+      if (window.WeftIcons) arrow.append(window.WeftIcons.create('chevron', 14));
+      summary.append(icon, title, preview, arrow);
       const body = node('div','thinking-body'), actions = node('div','progress-detail-actions');
       const copy = detailAction('复制思考内容','copy',()=>void copyFeedback(copy,()=>
         (options.copyText || (text=>navigator.clipboard.writeText(text)))(detail.querySelector('p').textContent)));
@@ -172,6 +177,9 @@
     detail.hidden = display === 'hidden';
     detail.dataset.active = String(!!step.thinkingActive);
     detail.querySelector('.thinking-title').textContent = step.summary;
+    const preview = detail.querySelector(':scope > summary .thinking-preview');
+    const excerpt = thinkingExcerpt(step.modelThinking);
+    if (preview) { preview.textContent = excerpt; preview.hidden = !excerpt; }
     const body=detail.querySelector('p');
     if(body.textContent!==step.modelThinking)body.textContent = step.modelThinking;
     if(globalThis.WeftMotion?.visibility)WeftMotion.details(detail);
@@ -321,6 +329,13 @@
       },true);
       summary.title=[view.text,elapsed].filter(Boolean).join(' · ');
       summary.setAttribute('role', 'button')
+      let thinkIcon = summary.querySelector(':scope > .thinking-icon')
+      if (!thinkIcon) {
+        thinkIcon = node('span', 'thinking-icon'); thinkIcon.setAttribute('aria-hidden', 'true')
+        if (window.WeftIcons) thinkIcon.append(window.WeftIcons.create('model', 14))
+        summary.prepend(thinkIcon)
+      }
+      thinkIcon.hidden = !thinkingOnly
       const text = summary.querySelector('.inline-progress-text') || node('span', 'inline-progress-text')
       if(globalThis.WeftReplyMotion)WeftReplyMotion.status(text,view.text,running,block.steps.length <= (globalThis.WeftMotion?.listLimit || 20));else text.textContent = view.text
       text.classList.toggle('is-running', running)
@@ -328,6 +343,16 @@
       if (!text.parentNode) summary.append(text)
       const timer = summary.querySelector('.progress-elapsed') || node('span','progress-elapsed');timer.textContent=elapsed
       if (!timer.parentNode)summary.append(timer)
+      let outerPreview = summary.querySelector(':scope > .thinking-preview')
+      if (!outerPreview) {
+        outerPreview = node('span', 'thinking-preview')
+        const existingArrow = summary.querySelector(':scope > .progress-chevron')
+        if (existingArrow) summary.insertBefore(outerPreview, existingArrow)
+        else summary.append(outerPreview)
+      }
+      const outerExcerpt = thinkingOnly && thought?.modelThinking ? thinkingExcerpt(thought.modelThinking) : ''
+      outerPreview.textContent = outerExcerpt
+      outerPreview.hidden = !outerExcerpt
       if (!summary.querySelector('.progress-chevron')) {
         const arrow = node('span', 'progress-chevron'); arrow.setAttribute('aria-hidden', 'true')
         if (window.WeftIcons) arrow.append(window.WeftIcons.create('chevron', 16))

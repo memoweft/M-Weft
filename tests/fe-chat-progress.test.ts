@@ -66,9 +66,10 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
         scope.WeftTimeline.render(events,list,{thinkingDisplay:'expanded'});
         const outer=list.querySelector('.execution-block') as HTMLDetailsElement;
         const inner=list.querySelector('.model-thinking') as HTMLDetailsElement;
-        return {hiddenCount,outerOpen:outer?.open,innerOpen:inner?.open,innerHidden:inner?.hidden,text:inner?.querySelector('p')?.textContent};
+        const preview=outer?.querySelector(':scope > summary .thinking-preview')?.textContent;
+        return {hiddenCount,outerOpen:outer?.open,innerOpen:inner?.open,innerHidden:inner?.hidden,text:inner?.querySelector('p')?.textContent,preview};
       });
-      assert.deepEqual(result,{hiddenCount:0,outerOpen:true,innerOpen:true,innerHidden:false,text:'完整思考内容'});
+      assert.deepEqual(result,{hiddenCount:0,outerOpen:true,innerOpen:true,innerHidden:false,text:'完整思考内容',preview:'完整思考内容'});
     });
     await t.test('recoverable failed tool attempts are hidden while continuing and after completion',async()=>{
       const result=await page.evaluate(()=>{

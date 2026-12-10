@@ -424,7 +424,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
             data: item.data, name: item.name })),
         ] : text
         const result = await gateway(`/sessions/${encodeURIComponent(sessionId)}/messages`, { method: 'POST',
-          body: JSON.stringify({ content, mode }) })
+          body: JSON.stringify({ content, mode, ...(typeof deepThinking === 'boolean' ? { deepThinking } : {}) }) })
         return { accepted: result?.accepted === true,
           ...(result?.rejected === true && result?.errorCode === 'IMAGE_REJECTED'
             ? { rejected: true, errorCode: 'IMAGE_REJECTED',
