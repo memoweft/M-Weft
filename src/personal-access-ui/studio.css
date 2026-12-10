@@ -466,10 +466,106 @@ body.preview-open .welcome-cards {
 }
 
 /* ==========================================================================
-   5. Bulletproof Adaptive Studio Composer (Zero Overlap, Zero Clipping!)
+   5. Bulletproof Single-Row Adaptive Studio Composer (NEVER wraps awkwardly!)
    ========================================================================== */
+#chat-intro .conversation-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  margin: 14px auto 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+#chat-intro .conversation-mode-switch[hidden] {
+  display: none !important;
+}
+#chat-intro .conversation-mode-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+#chat-intro .conversation-mode-switch button:hover:not(:disabled) {
+  color: var(--ink);
+}
+#chat-intro .conversation-mode-switch button[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09);
+}
+#chat-intro .conversation-mode-switch button svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Refined Dismissible Presence / Unclean-Exit Strip above Composer */
+#conversation-pane.chat-workspace .presence-bar {
+  height: auto;
+  min-height: 36px;
+  padding: 5px 8px 5px 12px;
+  margin: 0 0 8px;
+  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 24%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--warning, #d97706) 7%, var(--surface));
+  gap: 8px;
+}
+#conversation-pane.chat-workspace .presence-bar .presence-copy {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#conversation-pane.chat-workspace .presence-bar .presence-action {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
+}
+#conversation-pane.chat-workspace .presence-bar .presence-action:hover {
+  background: var(--surface-soft);
+}
+#conversation-pane.chat-workspace .presence-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+#conversation-pane.chat-workspace .presence-dismiss:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+#conversation-pane.chat-workspace .presence-dismiss[hidden] {
+  display: none !important;
+}
+
 #conversation-pane.chat-workspace .composer-area {
-  padding: 8px clamp(14px, 3vw, 28px) 14px;
+  max-width: min(830px, 100%);
+  padding: 8px clamp(14px, 3vw, 24px) 14px;
 }
 #conversation-pane.chat-workspace .message-form {
   container-type: inline-size;
@@ -539,12 +635,12 @@ body.preview-open .welcome-cards {
   font-weight: 500;
 }
 
-/* Responsive Toolbar Row — NEVER overlaps model trigger / thinking badge, NEVER clips send button! */
+/* Responsive Single-Row Toolbar — NEVER wraps send icons onto a lonely 2nd row! */
 #conversation-pane.chat-workspace .composer-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap !important;
   align-items: center;
-  gap: 6px 5px;
+  gap: 5px;
   min-height: 36px;
   padding-top: 6px;
   min-width: 0;
@@ -583,11 +679,11 @@ body.preview-open .welcome-cards {
   font-size: 12.5px;
 }
 
-/* Model Picker — widened cleanly so full model names stay readable without ugly mid-truncation */
+/* Model Picker — takes full natural width when room exists, shrinks smoothly ONLY when narrow */
 .composer-actions .model-picker {
   flex: 0 1 auto;
-  min-width: 96px;
-  max-width: 248px;
+  min-width: 72px;
+  max-width: 260px;
   margin-right: 0;
   overflow: visible;
 }
@@ -697,14 +793,9 @@ body.preview-open .welcome-cards {
   color: #ffffff;
 }
 
-/* Container query compaction for split-pane view (fits on 1 crisp row down to ~590px, wraps atomically flush-right below!) */
-@container composer (max-width: 680px) {
-  .composer-actions {
-    gap: 5px 3px;
-  }
-  .composer-actions .conversation-mode-switch button {
-    padding: 2px 6px;
-    font-size: 11.5px;
+/* Container query graceful compaction: stays 100% SINGLE-ROW from 1600px down to 400px split-pane! */
+@container composer (max-width: 620px) {
+  #conversation-pane.chat-workspace .composer-actions {
     gap: 3px;
   }
   .composer-actions #approval-mode-trigger,
@@ -715,11 +806,28 @@ body.preview-open .welcome-cards {
     min-height: 28px;
   }
   .composer-actions .model-picker {
-    min-width: 84px;
-    max-width: 152px;
+    min-width: 68px;
+    max-width: 196px;
   }
   .composer-actions .composer-right-group {
     gap: 2px;
+  }
+}
+@container composer (max-width: 520px) {
+  .composer-actions #plan-mode-label,
+  .composer-actions .thinking-badge-label {
+    display: none;
+  }
+  .composer-actions #plan-mode-toggle,
+  .composer-actions .thinking-badge {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .composer-actions .model-picker {
+    flex: 0 1 auto;
+    min-width: 60px;
+    max-width: 240px;
   }
 }
 

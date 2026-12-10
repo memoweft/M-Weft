@@ -92,8 +92,15 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     const form = ui.byId('message-form'), phoneLayout = globalThis.WeftPhoneUnify?.isPhone() === true;
     if (phoneLayout && fold.nextSibling !== form) form.before(fold);
     else if (!phoneLayout && fold.nextSibling !== form.querySelector('.composer-actions')) form.querySelector('.composer-actions').before(fold);
-    if(phoneLayout&&draftModes.parentElement!==ui.byId('chat-intro'))ui.byId('chat-intro').append(draftModes);
-    else if(!phoneLayout&&draftModes.nextSibling!==ui.byId('approval-picker'))ui.byId('approval-picker').before(draftModes);
+    const intro = ui.byId('chat-intro');
+    if (intro) {
+      const cards = intro.querySelector('.welcome-cards');
+      if (cards) {
+        if (draftModes.nextSibling !== cards) cards.before(draftModes);
+      } else if (draftModes.parentElement !== intro) {
+        intro.append(draftModes);
+      }
+    }
     const approval = ui.byId('approval-picker');
     if (approval.parentElement !== ui.byId('model-picker').parentElement) ui.byId('model-picker').before(approval);
     const fresh = core.state.newConversation, selected = project(), id = (fresh ? core.state.workDraftHostId : null) || core.currentExecutionComputer?.() || core.state.hostId;

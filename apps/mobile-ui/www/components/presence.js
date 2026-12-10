@@ -1,6 +1,28 @@
 /* Quiet connection indicator and an inline composer notice; no overlay. */
 globalThis.WeftPresenceView = {
     acknowledgedRuns: new Set(),
+    _storageKey: 'weftmate.dismissed.runs.v1',
+    _isAcknowledged(key) {
+        if (this.acknowledgedRuns.has(key)) return true;
+        try {
+            const raw = globalThis.localStorage?.getItem(this._storageKey);
+            const list = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(list) && list.includes(key)) { this.acknowledgedRuns.add(key); return true; }
+        } catch { /* storage optional in VM tests */ }
+        return false;
+    },
+    _acknowledge(key) {
+        if (!key) return;
+        this.acknowledgedRuns.add(key);
+        try {
+            const raw = globalThis.localStorage?.getItem(this._storageKey);
+            const list = Array.isArray(raw ? JSON.parse(raw) : null) ? JSON.parse(raw) : [];
+            if (!list.includes(key)) {
+                list.push(key);
+                globalThis.localStorage?.setItem(this._storageKey, JSON.stringify(list.slice(-30)));
+            }
+        } catch { /* storage optional in VM tests */ }
+    },
     mount({ core, badgeTarget, composerTarget, toast = () => {}, openLogin = () => {}, openDevices = () => {}, openRunRecords = () => {}, readLocalDiagnostics = null }) {
         const make = (tag, className, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
         const badge = make('span', 'presence-badge'), dot = make('span', 'presence-dot'), label = make('span', 'presence-label');
@@ -18,13 +40,29 @@ globalThis.WeftPresenceView = {
         bar.dataset.composerAbove = 'connection';
         const barDot = make('span', 'presence-dot'); barDot.setAttribute('aria-hidden', 'true');
         actions.append(retry, offline); bar.append(barDot, copy, actions); composerTarget?.prepend(bar);
+        const acknowledgeActive = () => {
+            for (const [source, run] of [['host', diagnosticRun], ['local', localRun]]) {
+                if (run?.runId) WeftPresenceView._acknowledge(`${source}:${run.runId}`);
+            }
+            diagnosticRun = null; localRun = null;
+        };
         const diagnostic = make('button','button secondary presence-action','查看详情'); diagnostic.type='button'; diagnostic.hidden=true;
         diagnostic.addEventListener('click',()=>{
-            for(const [source,run] of [['host',diagnosticRun],['local',localRun]])if(run?.runId)WeftPresenceView.acknowledgedRuns.add(`${source}:${run.runId}`);
-            openRunRecords();diagnosticRun=null;localRun=null;diagnostic.hidden=true;paint(core.connectionView());
+            acknowledgeActive();
+            openRunRecords(); diagnostic.hidden=true; dismiss.hidden=true; paint(core.connectionView());
         }); actions.append(diagnostic);
         const feedback = make('button','button secondary presence-action','反馈问题'); feedback.type='button';
         feedback.onclick=()=>globalThis.WeftProblemFeedback?.(feedback); actions.append(feedback);
+        const dismiss = make('button', 'presence-dismiss', '');
+        dismiss.type = 'button'; dismiss.hidden = true;
+        dismiss.setAttribute('aria-label', '忽略提示'); dismiss.title = '忽略本次提示';
+        if (globalThis.WeftIcons?.create) dismiss.append(globalThis.WeftIcons.create('deny', 14));
+        else dismiss.textContent = '×';
+        dismiss.addEventListener('click', () => {
+            acknowledgeActive();
+            diagnostic.hidden = true; dismiss.hidden = true; paint(core.connectionView());
+        });
+        actions.append(dismiss);
         let diagnosticRun=null, localRun=null, closed=false, requestedScope=null, requestEpoch=0;
         let disconnected = false, lastKind;
         const paint = value => {
@@ -41,7 +79,7 @@ globalThis.WeftPresenceView = {
                 }).then(system=>{
                     if(epoch!==requestEpoch)return;
                     const previous=system.runRecord?.previous;
-                    diagnosticRun=previous?.normal===false && !WeftPresenceView.acknowledgedRuns.has(`host:${previous.runId}`) ? previous : null;
+                    diagnosticRun=previous?.normal===false && !WeftPresenceView._isAcknowledged(`host:${previous.runId}`) ? previous : null;
                     paint(core.connectionView());
                 }).catch(()=>{if(epoch===requestEpoch)requestedScope=null;});
             }
@@ -52,13 +90,14 @@ globalThis.WeftPresenceView = {
             const model = value.kind === 'online' && value.host?.model === 'unavailable';
             const activeDiagnostic=localRun || diagnosticRun;
             const showDiagnostic=!!localRun || value.kind==='online' && !runtime && !!diagnosticRun;
+            bar.dataset.diagnostic = String(showDiagnostic);
             bar.hidden = value.kind === 'phone' || value.kind === 'online' && !runtime && !model && !showDiagnostic;
             copy.textContent = showDiagnostic ? (localRun?'这部手机上次未正常结束 · ':'上次没有正常退出 · ')+WeftRunRecords.reason(activeDiagnostic,localRun?'android':null)
                 : runtime ? value.host.runtime==='restarting' ? '助手正在重启 · 草稿会保留' : '助手暂不可用 · 草稿会保留'
                 : model ? '模型暂不可用 · 请检查设置' : ({connecting:'正在连接 · 草稿会保留',host_offline:'电脑离线 · 等待接续',network_unavailable:'网络不可用 · 草稿会保留',login_required:'请重新登录 · 草稿会保留',approval_required:'请在已登录设备批准访问'})[value.kind] || '';
             copy.title = showDiagnostic ? copy.textContent : value.description || copy.textContent;
             if(core.hasMultipleComputers?.()&&value.kind==='host_offline')copy.textContent=`${core.computerName(core.currentExecutionComputer())} 不在线 · 等待接续`;
-            diagnostic.hidden=!showDiagnostic; retry.hidden=showDiagnostic;
+            diagnostic.hidden=!showDiagnostic; dismiss.hidden=!showDiagnostic; retry.hidden=showDiagnostic;
             feedback.hidden=!core.state?.ownerId || value.kind==='connecting';
             retry.textContent = value.kind === 'login_required' ? '重新登录' : value.kind === 'approval_required' ? '查看设备' : '重试';
             offline.hidden = showDiagnostic || value.kind !== 'host_offline' || typeof core.openOfflineMode !== 'function';
@@ -73,7 +112,7 @@ globalThis.WeftPresenceView = {
         // The existing strip can show local failures before login or while the
         // host is unreachable; it never adds another row to the composer.
         if(readLocalDiagnostics)Promise.resolve().then(readLocalDiagnostics).then(value=>{
-            if(closed||value?.state!=='ready'||value.previous?.normal!==false||WeftPresenceView.acknowledgedRuns.has(`local:${value.previous.runId}`))return;
+            if(closed||value?.state!=='ready'||value.previous?.normal!==false||WeftPresenceView._isAcknowledged(`local:${value.previous.runId}`))return;
             localRun=value.previous;paint(core.connectionView());
         }).catch(()=>{});
         return { paint, close() { closed=true;unsubscribe(); badge.remove(); bar.remove(); } };
