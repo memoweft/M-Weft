@@ -72,7 +72,15 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
         ui.byId('message-form').dataset.composerState=core.state.submitting?'sending':value.running?'responding':'ready';
         folderChoice?.paint();
         const thinking = core.thinkingView();
-        ui.byId('thinking-badge').hidden = !thinking.supported || !thinking.enabled;
+        const thinkingBadge = ui.byId('thinking-badge');
+        if (thinkingBadge) {
+            thinkingBadge.hidden = !thinking.supported;
+            thinkingBadge.disabled = !!thinking.busy;
+            thinkingBadge.classList.toggle('is-active', !!thinking.enabled);
+            thinkingBadge.setAttribute('aria-pressed', String(!!thinking.enabled));
+            thinkingBadge.setAttribute('aria-label', thinking.enabled ? '已开启深入思考，点击关闭' : '开启深入思考');
+            thinkingBadge.title = thinking.enabled ? '已开启深入思考（点击关闭）' : '点击开启深入思考';
+        }
         if (value.attachmentsDisabled) closeComposerMenu();
         globalThis.WeftComposerSubtasks?.paint(ui.byId('composer-subtasks'),
             globalThis.WeftUiCore.composerSubtasks(core.timelineEventsForContext(), Date.now(), {includeSettled:true}),
@@ -180,6 +188,11 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
         });
         ui.byId('model-configure').addEventListener('click', () => { ui.closeModelMenu(); ui.openSettings("models"); });
         ui.byId('voice-input').addEventListener('click', ui.startVoiceInput);
+        ui.byId('thinking-badge')?.addEventListener('click', () => {
+            const thinking = core.thinkingView();
+            if (!thinking.supported || thinking.busy) return;
+            void core.setDeepThinking(!thinking.enabled);
+        });
         document.addEventListener('click', (event) => {
             if (!ui.byId('model-popover').hidden && !ui.byId('model-picker').contains(event.target))
                 ui.closeModelMenu();

@@ -7,13 +7,81 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
   const button = (label, icon, action) => { const b = node('button', 'folder-pill work-select', label); b.type = 'button';
     b.setAttribute('aria-haspopup','menu');selectLabel(b,label,icon);b.onclick = () => Promise.resolve(action(b)).catch(cause => ui.toast(core.failureMessage(cause))); return b; };
   function computerName(id) { const row = core.workComputers().find(row => row.hostId === id); return row?.displayName || row?.name || core.state.hostName || '这台电脑'; }
+  const CHAT_STARTERS = [
+    { icon: 'plan', tone: 'blue', title: '理清思路与计划', desc: '把复杂想法拆解成清晰的执行步骤', prompt: '帮我把下面这件事拆解成清晰、可落地的行动步骤：' },
+    { icon: 'search', tone: 'teal', title: '深度调研与总结', desc: '对比分析要点，提炼核心结论', prompt: '帮我系统分析并对比以下几个方向的优缺点：' },
+    { icon: 'edit', tone: 'amber', title: '写作与润色表达', desc: '让文字更自然、准确、有说服力', prompt: '帮我润色并优化下面这段文字，让语气更自然清晰：' },
+    { icon: 'mic', tone: 'violet', title: '开启拟人女声通话', desc: '直接开口免提聊，像真人一样自然应答', action: 'voice' },
+  ];
+  const WORK_STARTERS = [
+    { icon: 'folder-open', tone: 'blue', title: '梳理项目结构', desc: '快速理解代码架构、核心入口与依赖', prompt: '帮我梳理这个项目的整体目录结构、核心模块和启动入口。' },
+    { icon: 'review', tone: 'teal', title: '定位并修复问题', desc: '追踪报错根因并直接验证修复方案', prompt: '帮我排查下面这个问题，定位根本原因并修复验证：' },
+    { icon: 'compose', tone: 'amber', title: '优化页面与体验', desc: '打磨视觉细节、布局响应与交互质感', prompt: '帮我审查当前页面的视觉和交互细节，并做一轮整体优化：' },
+    { icon: 'terminal', tone: 'violet', title: '编写自动化脚本', desc: '批量处理文件、构建或重复性工作流', prompt: '帮我写一个稳定易用的脚本，自动完成以下任务：' },
+  ];
+  let welcomeModeRendered = '';
+  function paintWelcomeStudio(working) {
+    const intro = ui.byId('chat-intro');
+    if (!intro) return;
+    const modeKey = working ? 'work' : 'chat';
+    if (!intro.querySelector('.welcome-emblem')) {
+      const emblem = node('div', 'welcome-emblem');
+      emblem.setAttribute('aria-hidden', 'true');
+      emblem.append(node('span', 'wm-brand'));
+      intro.prepend(emblem);
+    }
+    let sub = intro.querySelector('.welcome-subtitle');
+    if (!sub) {
+      sub = node('p', 'welcome-subtitle muted');
+      intro.querySelector('h1')?.after(sub);
+    }
+    const h1 = intro.querySelector('h1');
+    if (h1) h1.textContent = working ? '选个文件夹，一起开工' : '今天，从哪里开始？';
+    sub.textContent = working
+      ? '选定项目目录后，可直接读写代码、运行终端并审查变更'
+      : '随时聊天、整理灵感，或切换工作模式让电脑帮你直接落地';
+    let grid = intro.querySelector('.welcome-cards');
+    if (!grid) {
+      grid = node('div', 'welcome-cards');
+      sub.after(grid);
+    }
+    if (welcomeModeRendered === modeKey && grid.children.length) return;
+    welcomeModeRendered = modeKey;
+    grid.replaceChildren();
+    const list = working ? WORK_STARTERS : CHAT_STARTERS;
+    for (const item of list) {
+      const card = node('button', 'welcome-card');
+      card.type = 'button';
+      card.dataset.tone = item.tone;
+      const badge = node('span', 'welcome-card-icon');
+      badge.append(WeftIcons.create(item.icon, 18));
+      const copy = node('span', 'welcome-card-copy');
+      copy.append(node('strong', '', item.title), node('small', '', item.desc));
+      card.append(badge, copy);
+      card.addEventListener('click', () => {
+        if (item.action === 'voice') {
+          const trigger = ui.byId('voice-call-trigger');
+          if (trigger && !trigger.disabled) trigger.click();
+          else ui.openSettings?.('voice');
+          return;
+        }
+        const field = ui.byId('message-text');
+        if (!field || field.disabled) return;
+        field.value = item.prompt;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.focus();
+        try { field.setSelectionRange(field.value.length, field.value.length); } catch { /* ignore */ }
+      });
+      grid.append(card);
+    }
+  }
   function paintWorkMode() {
     if (!toolbar) return;
     const enabled = core.supportsWorkModes(), working = core.currentConversationMode() === 'work';
     draftModes.hidden = !enabled || !core.state.newConversation;
     const freshPage=!!core.state.newConversation;
     document.body.classList.toggle('new-conversation-page',freshPage);
-    if(freshPage)ui.byId('chat-intro').querySelector('h1').textContent=working?'让电脑帮你完成':'今天，从哪里开始？';
+    if(freshPage) paintWelcomeStudio(working);
     for (const b of draftModes.children) {
       const selected = b.dataset.draftMode === core.currentConversationMode();
       b.setAttribute('aria-selected', String(selected)); b.tabIndex = selected ? 0 : -1;

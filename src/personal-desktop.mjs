@@ -50,13 +50,19 @@ export function preparePersonalDesktopWindow() {
   const tokenValues = name => [...tokenCss.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map(match => match[1]);
   const palette = () => {
     const index = nativeTheme.shouldUseDarkColors ? 1 : 0;
-    return { color: tokenValues('--canvas')[index], symbolColor: tokenValues('--ink')[index], height: 44 };
+    return {
+      color: '#00000000',
+      background: tokenValues('--canvas')[index],
+      symbolColor: index === 1 ? '#e8eaef' : '#1f2328',
+      height: 44,
+    };
   };
   const bounds = restoreDesktopBounds(saved, screen.getAllDisplays());
+  const initialPalette = palette();
   const win = new BrowserWindow({
     ...bounds, minWidth: 480, minHeight: 520,
-    title: 'WeftMate', icon: windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI), show: false, backgroundColor: palette().color,
-    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: palette() } : {}),
+    title: 'WeftMate', icon: windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI), show: false, backgroundColor: initialPalette.background,
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: initialPalette.color, symbolColor: initialPalette.symbolColor, height: initialPalette.height } } : {}),
     webPreferences: { session: desktopSession, preload: join(import.meta.dirname, 'personal-desktop-preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
@@ -382,7 +388,10 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   };
   handle('wm:desktop:theme', ({ color, symbolColor, themeSource } = {}) => {
     if (process.platform !== 'win32') return;
-    const colors = { color, symbolColor, height: 44 };
+    // Keep the Windows caption overlay fully transparent (#00000000) so — □ × float cleanly
+    // over light/dark surfaces, right panels, dimmed Settings backdrops, and frosted Voice Call modals.
+    const overlayColor = color === '#00000000' || !color ? '#00000000' : color;
+    const colors = { color: overlayColor, symbolColor: symbolColor || palette().symbolColor, height: 44 };
     win.setTitleBarOverlay(colors);
     resolvedPalette = colors;
     if (['system', 'light', 'dark'].includes(themeSource) && nativeTheme.themeSource !== themeSource) {
@@ -487,7 +496,8 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   });
   const updatePalette = () => {
     if (!win.isDestroyed() && process.platform === 'win32') {
-      win.setTitleBarOverlay(resolvedPalette ?? palette());
+      const next = resolvedPalette ?? palette();
+      win.setTitleBarOverlay({ color: next.color || '#00000000', symbolColor: next.symbolColor, height: 44 });
       win.setIcon(windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI));
       publishSystemTheme();
     }

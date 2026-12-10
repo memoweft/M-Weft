@@ -172,6 +172,8 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         paintPerformance(system.metrics);
         paintDiagnosticExport(system);
         paintModelSettings(settings,catalog);
+        const refreshBtn = ui.byId('system-refresh');
+        if (refreshBtn) refreshBtn.dataset.loading = 'false';
         ui.byId('system-notice').textContent = system.queue?.backgroundPending
             ? `${system.queue.backgroundPending} 项后台请求排队中` : '';
     }
@@ -199,17 +201,27 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         select.disabled = false;
     }
     function paintPerformance(metrics) {
-        const section = ui.byId('system-metrics'); section.replaceChildren(ui.element('h3', '', '运行表现'));
-        for (const [id, name, help] of [['startup', '启动用时', '本次打开程序到界面就绪'],
-            ['firstToken', '回复首字', '最近 20 次回复的中位时间，包含等待与思考'], ['memory', '当前内存', '程序各进程正在使用的内存']]) {
+        const section = ui.byId('system-metrics');
+        section.replaceChildren(ui.element('h3', '', '运行表现'));
+        const grid = ui.element('div', 'system-metrics-grid');
+        for (const [id, name, help] of [['startup', '启动用时', '打开程序到界面就绪'],
+            ['firstToken', '回复首字', '最近 20 次中位耗时'], ['memory', '当前内存', '程序各进程内存占用']]) {
             const metric = metrics?.[id], value = metric?.value;
             const formatted = typeof value !== 'number' ? '—' : id === 'memory' ? `${Math.round(value / 1024 ** 2)} MB` : `${(value / 1000).toFixed(1)} 秒`;
-            const row = ui.element('div', 'system-metric'); row.dataset.metric = id;
-            const text = ui.element('div'); text.append(ui.element('strong', '', name), ui.element('small', 'muted', help));
-            const figure = ui.element('div', 'system-metric-value'); figure.append(ui.element('strong', '', formatted),
-                ui.element('small', 'muted', metric?.reference || '尚未记录'));
-            row.append(text, figure); section.append(row);
+            const refText = metric?.reference || '尚未记录';
+            const tone = typeof value !== 'number' ? 'muted' : /偏慢|偏高|超过/.test(refText) ? 'warn' : 'ok';
+            const shortBadge = refText.split('·')[0].trim();
+            const card = ui.element('div', 'system-metric'); card.dataset.metric = id; card.dataset.tone = tone;
+            const head = ui.element('div', 'system-metric-head');
+            const badge = ui.element('span', 'system-metric-pill', shortBadge); badge.dataset.tone = tone; badge.title = refText;
+            head.append(ui.element('span', 'system-metric-name', name), badge);
+            const figure = ui.element('div', 'system-metric-value');
+            figure.append(ui.element('strong', '', formatted));
+            const sub = ui.element('small', 'muted system-metric-help', refText.includes('·') ? refText : help);
+            card.append(head, figure, sub);
+            grid.append(card);
         }
+        section.append(grid);
     }
     function paintDiagnosticExport(system) {
         const section = ui.byId('system-diagnostic-export');
@@ -245,12 +257,18 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         return panel?.hidden === false && ui.byId('settings-dialog')?.open;
     }
     function systemLoading() {
-        records()?.paint(null);
-        ui.byId('system-notice').replaceChildren(WeftControls.skeleton({rows:1,compact:true,tag:'span'}));
-        ui.byId('system-services').replaceChildren();
+        const refreshBtn = ui.byId('system-refresh');
+        if (refreshBtn) refreshBtn.dataset.loading = 'true';
+        const services = ui.byId('system-services');
+        if (!services.children.length) {
+            records()?.paint(null);
+            ui.byId('system-notice').textContent = '正在读取本机服务状态…';
+        }
         ui.byId('background-model-select').disabled = true;
     }
     function systemNotice(message) {
+        const refreshBtn = ui.byId('system-refresh');
+        if (refreshBtn) refreshBtn.dataset.loading = 'false';
         records()?.paint({state:"error"});
         ui.byId('system-notice').textContent = message;
     }

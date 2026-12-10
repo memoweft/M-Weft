@@ -10,16 +10,45 @@
   <script src="desktop-startup.js" defer></script>
 </head>
 <body>
-  <header>WeftMate</header>
-  <main>
-    <div id="preparing" role="status" aria-live="polite">
-      <h1>准备中</h1>
-      <p>正在安全读取本机设置，准备好后会自动打开。</p>
-    </div>
-    <div id="failed" role="alert" hidden>
-      <h1>暂时无法打开</h1>
-      <p>本机密钥未能安全读取。请退出后重新打开 WeftMate；原有数据已保留。</p>
-    </div>
+  <header class="startup-dragbar" aria-hidden="true"></header>
+  <main class="startup-stage">
+    <div class="startup-aura" aria-hidden="true"></div>
+    <section id="preparing" class="startup-card" role="status" aria-live="polite">
+      <div class="startup-emblem" aria-hidden="true">
+        <span class="startup-ring-glow"></span>
+        <svg class="startup-logo" viewBox="0 0 64 64" width="56" height="56">
+          <defs>
+            <mask id="wm-start-a" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+              <rect width="64" height="64" fill="#fff"/>
+              <circle cx="32" cy="21.05" r="5.35" fill="#000"/>
+            </mask>
+            <mask id="wm-start-k" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+              <rect width="64" height="64" fill="#fff"/>
+              <circle cx="32" cy="42.95" r="5.35" fill="#000"/>
+            </mask>
+          </defs>
+          <circle class="logo-ring-accent" cx="39" cy="32" r="13" fill="none" stroke-width="5.2" mask="url(#wm-start-a)"/>
+          <circle class="logo-ring-ink" cx="25" cy="32" r="13" fill="none" stroke-width="5.2" mask="url(#wm-start-k)"/>
+          <circle class="logo-dot" cx="32" cy="32" r="2.7"/>
+        </svg>
+      </div>
+      <h1 class="startup-title">WeftMate</h1>
+      <p id="startup-hint" class="startup-subtitle">正在安全读取本机设置，准备好后会自动打开</p>
+      <div class="startup-progress" aria-hidden="true">
+        <span class="startup-progress-bar"></span>
+      </div>
+    </section>
+    <section id="failed" class="startup-card startup-failed" role="alert" hidden>
+      <div class="startup-failed-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 8v5"/>
+          <circle cx="12" cy="16.5" r=".8" fill="currentColor" stroke="none"/>
+        </svg>
+      </div>
+      <h1 class="startup-title">暂时无法打开</h1>
+      <p class="startup-subtitle">本机密钥未能安全读取。请退出后重新打开 WeftMate；你的对话与原有数据均已安全保留。</p>
+    </section>
   </main>
 </body>
 </html>

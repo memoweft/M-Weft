@@ -53,6 +53,14 @@
                 control.dispatchEvent(new Event('weft:sync'));
             }
             for (const button of modes.children) button.setAttribute('aria-pressed', String(button.dataset.value === value.theme));
+            if (accentSwatches) {
+                const activeAccent = value.separateModes === false ? value.accent : (value['accent' + currentMode()] || value.accent);
+                for (const swatch of accentSwatches.children) {
+                    const checked = swatch.dataset.accent === activeAccent;
+                    swatch.classList.toggle('is-selected', checked);
+                    swatch.setAttribute('aria-pressed', String(checked));
+                }
+            }
             if (motion) { motion.value=globalThis.WeftReplyMotion?.preference || 'system'; motion.dispatchEvent(new Event('weft:sync')); }
         };
         async function save(patch) {
@@ -87,7 +95,37 @@
             const next = buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length];
             next.focus(); next.click();
         });
-        const modeRow = WeftSettingsControls.row('模式', '', modes); modeRow.classList.add('appearance-mode-row'); visual.append(modeRow);
+        const modeRow = WeftSettingsControls.row('主题外观', '选择浅色、深色或自动跟随系统外观', modes); modeRow.classList.add('appearance-mode-row'); visual.append(modeRow);
+        let accentSwatches = null;
+        if (!options.onlyTheme) {
+            accentSwatches = node('div', 'appearance-swatches');
+            accentSwatches.setAttribute('role', 'group');
+            accentSwatches.setAttribute('aria-label', '主题强调色');
+            const swatchMeta = [
+                ['neutral', '石墨', '#383735'],
+                ['blue', '海蓝', '#2563eb'],
+                ['green', '松绿', '#15803d'],
+                ['purple', '星紫', '#7c3aed'],
+            ];
+            for (const [id, label, hex] of swatchMeta) {
+                const btn = node('button', 'appearance-swatch');
+                btn.type = 'button';
+                btn.dataset.accent = id;
+                btn.setAttribute('aria-pressed', 'false');
+                const dot = node('span', 'appearance-swatch-dot');
+                dot.style.backgroundColor = hex;
+                btn.append(dot, node('span', '', label));
+                btn.addEventListener('click', () => {
+                    const value = options.get();
+                    const patch = value.separateModes ? { ['accent' + currentMode()]: id } : { accent: id, accentLight: id, accentDark: id };
+                    void save(patch);
+                });
+                accentSwatches.append(btn);
+            }
+            const accentRow = WeftSettingsControls.row('主题强调色', '用于按钮、选中态与深度思考高亮', accentSwatches);
+            accentRow.classList.add('appearance-accent-row');
+            visual.append(accentRow);
+        }
         if (options.onlyTheme) { sync(); mounted.add({target,sync}); return; }
         const advanced = node('details', 'appearance-advanced'); advanced.append(node('summary', '', '更多显示偏好'));
         const palette = group(advanced, '配色与字体');

@@ -152,7 +152,9 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         navigation.replaceChildren(); picker.replaceChildren();
         let group;
         const rawMatches = registry.list({desktop:!!globalThis.weftmateDesktop,query:search.value});
-        const matches = [...rawMatches];
+        const queryActive = !!search.value.trim();
+        // Memory already has a top-level entry in the main sidebar; omit its 1-button stub from default Settings nav unless searched.
+        const matches = rawMatches.filter(item => queryActive || item.id !== 'memory');
         const voiceIdx = matches.findIndex(item => item.id === 'voice');
         const assistantIdx = matches.findIndex(item => item.id === 'assistant');
         if (voiceIdx >= 0 && assistantIdx >= 0 && voiceIdx !== assistantIdx + 1) {
@@ -453,7 +455,7 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         }
         const language=node('select');language.setAttribute('aria-label','语言');language.dataset.searchable='true';language.dataset.checkSelection='true';language.append(new Option('简体中文','zh-CN'));
         panels.get('general').append(WeftSettingsControls.row('语言','目前提供简体中文。',language));WeftSettingsControls.select(language);
-        panels.get('appearance').replaceChildren(node('p', 'muted', '保存到这台设备。'));
+        panels.get('appearance').replaceChildren();
         WeftDesktopAppearanceControls.mount(panels.get('appearance'), { get: WeftDesktop.getAppearance, set: WeftDesktop.setAppearance, toast: ui.toast });
         ui.byId('conversation-pane').after(ui.byId('memory-view'));
         const memoryLink=node('button','button secondary','打开记忆');memoryLink.type='button';memoryLink.onclick=()=>core.openMemory();

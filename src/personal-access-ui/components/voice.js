@@ -498,7 +498,7 @@
         rec.continuous = false;
         callState.recognition = rec;
         let finalTranscript = '';
-        setCallPhase('listening', '直接开口说话，说完自动发送（点击光球立即发送）');
+        setCallPhase('listening', '开口说话，停顿后自动发送 · 轻点光球可打断');
         rec.onresult = (event) => {
           let interim = '';
           for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -576,7 +576,7 @@
       sourceNode.connect(processor);
       processor.connect(sink);
       sink.connect(audioCtx.destination);
-      setCallPhase('listening', localAsrReady ? '直接开口说话，停顿后自动发送（点击光球立即结束本句）' : '正在录音，说完点击光球识别发送');
+      setCallPhase('listening', localAsrReady ? '开口说话，停顿后自动发送 · 轻点光球可打断' : '正在倾听，说完轻点光球发送');
       callState.maxTimer = setTimeout(() => {
         if (callState?.open && callState.phase === 'listening') void finishCallRecording(true);
       }, 45000);
@@ -634,6 +634,7 @@
       orbBtn.type = 'button';
       orbBtn.setAttribute('aria-label', '语音互动光球：点击打断或立即发送');
       orbBtn.append(
+        ui.element('span', 'voice-orb-ring'),
         ui.element('span', 'voice-orb-halo'),
         ui.element('span', 'voice-orb-core'),
       );
@@ -647,7 +648,7 @@
           else if (callState.chunks?.length) { callState.speechDetected = true; void finishCallRecording(true); }
         }
       });
-      const hint = ui.element('p', 'voice-call-hint', '直接开口说话，停顿后自动发送');
+      const hint = ui.element('p', 'voice-call-hint', '开口说话，停顿后自动发送 · 轻点光球可打断');
       const captions = ui.element('div', 'voice-call-captions');
       captions.setAttribute('aria-live', 'polite');
       stage.append(orbBtn, hint, captions);
@@ -665,14 +666,14 @@
         muteBtn.setAttribute('aria-pressed', String(callState.muted));
         if (callState.muted) {
           stopCallAudioCapture();
-          setCallPhase('muted', '麦克风已静音，点击麦克风恢复倾听');
+          setCallPhase('muted', '麦克风已静音 · 点击下方麦克风恢复倾听');
         } else {
           stopPlayback();
           void beginCallListening();
         }
       });
 
-      const settingsBtn = ui.element('button', 'voice-dock-btn');
+      const settingsBtn = ui.element('button', 'voice-dock-btn voice-dock-settings');
       settingsBtn.type = 'button';
       settingsBtn.setAttribute('aria-label', '音色与语速设置');
       settingsBtn.title = '音色与语速设置';
@@ -682,8 +683,16 @@
         ui.openSettings?.('voice');
       });
 
-      const hangupBtn = ui.element('button', 'voice-dock-btn voice-dock-hangup', '结束通话');
+      const hangupBtn = ui.element('button', 'voice-dock-btn voice-dock-hangup');
       hangupBtn.type = 'button';
+      hangupBtn.setAttribute('aria-label', '结束通话');
+      hangupBtn.title = '结束通话';
+      const hangupSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      hangupSvg.setAttribute('class', 'wm-icon');
+      hangupSvg.setAttribute('viewBox', '0 0 24 24');
+      hangupSvg.setAttribute('aria-hidden', 'true');
+      hangupSvg.innerHTML = '<path d="M4.5 14.5c2.2-2.2 5-3.3 7.5-3.3s5.3 1.1 7.5 3.3l1.6-1.6a1.5 1.5 0 000-2.1C18.5 8.2 15.4 7 12 7S5.5 8.2 2.9 10.8a1.5 1.5 0 000 2.1l1.6 1.6z" fill="currentColor"/>';
+      hangupBtn.append(hangupSvg, ui.element('span', 'voice-dock-hangup-label', '结束通话'));
       hangupBtn.addEventListener('click', closeVoiceCall);
 
       dock.append(muteBtn, hangupBtn, settingsBtn);

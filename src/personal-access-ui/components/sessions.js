@@ -574,15 +574,16 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         const pinnedProjects = projects.filter(project => core.projectPinned(project.projectId));
         const otherProjects = projects.filter(project => !core.projectPinned(project.projectId));
         const pinnedSessions = allSessions.filter(session => session.pinned && !session.projectId);
-        heading('pinned', '置顶', [...pinnedSessions, ...pinnedProjects.map(project => core.sidebarStatus('projects', project.projectId, core.projectConversations(project.projectId)))]);
         let projectMatches = 0;
-        if (!collapsedSections.has('pinned') || query) {
-            projectMatches += renderSidebarProjects(list, query, pinnedProjects, phonesBySession);
-            for (const session of WeftUiCore.sortSessions(pinnedSessions)) {
-                if (!core.sessionIdPattern.test(session.sessionId) || query && !conversationTitle(session, phonesBySession.get(session.sessionId)).normalize('NFKC').toLocaleLowerCase().includes(query)) continue;
-                list.append(conversationRow(session, false, phonesBySession.get(session.sessionId))); matches++;
+        if (pinnedProjects.length || pinnedSessions.length) {
+            heading('pinned', '置顶', [...pinnedSessions, ...pinnedProjects.map(project => core.sidebarStatus('projects', project.projectId, core.projectConversations(project.projectId)))]);
+            if (!collapsedSections.has('pinned') || query) {
+                projectMatches += renderSidebarProjects(list, query, pinnedProjects, phonesBySession);
+                for (const session of WeftUiCore.sortSessions(pinnedSessions)) {
+                    if (!core.sessionIdPattern.test(session.sessionId) || query && !conversationTitle(session, phonesBySession.get(session.sessionId)).normalize('NFKC').toLocaleLowerCase().includes(query)) continue;
+                    list.append(conversationRow(session, false, phonesBySession.get(session.sessionId))); matches++;
+                }
             }
-            if (!pinnedProjects.length && !pinnedSessions.length && !query) list.append(ui.element('li', 'project-empty', '常用项目和对话可在菜单中置顶。'));
         }
         heading('projects', '项目', otherProjects.map(project => core.sidebarStatus('projects', project.projectId, core.projectConversations(project.projectId))));
         if (!collapsedSections.has('projects') || query) {

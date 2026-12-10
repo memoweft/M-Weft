@@ -45,17 +45,38 @@
   function panelMenu(trigger) {
     WeftPopover.openMenu(trigger, [...registry].map(([kind, entry]) => ({ name: entry.title, icon: entry.icon, action: () => openPanel(kind, trigger) })), { label: '打开面板' })
   }
+  const PANEL_META = {
+    review: { desc: '查看文件改动与代码差异', tone: 'emerald' },
+    terminal: { desc: '运行本机命令与查看输出', tone: 'slate' },
+    browser: { desc: '并排浏览网页与协同调研', tone: 'sky' },
+    files: { desc: '浏览项目目录与源码文件', tone: 'amber' },
+    chat: { desc: '独立平行侧边对话窗口', tone: 'violet' },
+    subtasks: { desc: '实时追踪后台子任务进度', tone: 'rose' },
+  }
   function renderLauncher() {
     if (!preview) return
     preview.launcher.hidden = tabs.size > 0
-    preview.launcher.replaceChildren(node('h2', '', '工作面板'))
+    const header = node('div', 'panel-launcher-head')
+    header.append(
+      node('h2', '', '工作面板'),
+      node('p', 'panel-launcher-sub muted', '在对话旁随时打开终端、浏览器、文件或代码审查')
+    )
+    const grid = node('div', 'panel-launcher-grid')
     for (const [kind, entry] of registry) {
-      const button = node('button', 'panel-launcher-item'); button.type = 'button'; button.dataset.panelKind = kind
-      button.append(WeftIcons.create(entry.icon, 20), node('span', '', entry.title))
+      const meta = PANEL_META[kind] || { desc: '打开工作台工具', tone: 'slate' }
+      const button = node('button', 'panel-launcher-item'); button.type = 'button'; button.dataset.panelKind = kind; button.dataset.tone = meta.tone
+      const topRow = node('div', 'panel-launcher-top')
+      const iconBox = node('span', 'panel-launcher-icon')
+      iconBox.append(WeftIcons.create(entry.icon, 20))
+      topRow.append(iconBox)
       const binding = globalThis.WeftShortcuts?.rows.find(row => row.id === `panel-${kind}`)
-      if (binding) button.append(node('kbd', '', binding.keys.map(key => key === 'Ctrl / ⌘' ? (globalThis.weftmateDesktop?.platform === 'darwin' ? '⌘' : 'Ctrl') : key).join(' ')))
-      button.onclick = () => openPanel(kind, button); preview.launcher.append(button)
+      if (binding) topRow.append(node('kbd', '', binding.keys.map(key => key === 'Ctrl / ⌘' ? (globalThis.weftmateDesktop?.platform === 'darwin' ? '⌘' : 'Ctrl') : key).join(' ')))
+      const copy = node('div', 'panel-launcher-copy')
+      copy.append(node('span', 'panel-launcher-title', entry.title), node('small', 'panel-launcher-desc', meta.desc))
+      button.append(topRow, copy)
+      button.onclick = () => openPanel(kind, button); grid.append(button)
     }
+    preview.launcher.replaceChildren(header, grid)
   }
   function showPanels(trigger = document.activeElement, notify = true) {
     if (!preview?.panel.contains(trigger)) returnFocus = trigger; lastSide = 'right'
