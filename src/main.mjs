@@ -2887,6 +2887,10 @@ async function bootstrap() {
       reasoningChunks: 0, assistantMessages: 0, toolSaveObserved: false }),
     naturalLanguageDesktopReady: () => personalAccessService !== null && personalHostMode,
     naturalLanguageDesktopVerified: () => personalAccessService?.hasVerifiedPersonalTool?.() === true,
+    onQuestionDiagnostic: (info) => {
+      if (!info || typeof info !== 'object') return;
+      hostLog.write('host.event', { source: 'dsh', stage: String(info.stage ?? 'unknown'), sessionId: typeof info.sessionId === 'string' ? info.sessionId : undefined, code: typeof info.code === 'string' ? info.code : undefined, count: Number.isSafeInteger(info.count) ? info.count : undefined, readyCount: Number.isSafeInteger(info.readyCount) ? info.readyCount : undefined });
+    },
   });
 
   const accountModelGateReasons = new Set(['idle', 'host_command_pending', 'session_state_busy',

@@ -98,7 +98,8 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
         const removedLive=[...previousLive.keys()].some(seq=>!core.state.historyEvents.has(seq));
         if(accepted.length||removedLive)effects.paintHistoryMessages(accepted);
         if(accepted.some(event=>!event.data?.live)||removedLive||accepted.some(event=>!previousLive.has(event.seq)))effects.updateAvailability();
-        if (accepted.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type)))
+        if (accepted.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type) ||
+            ['step.started', 'step.completed'].includes(event.type) && event.data?.toolName === 'exit_plan_mode'))
             void Promise.all([core.refreshConversationApprovals(), core.refreshConversationQuestions()]).catch(() => {});
         if (core.state.personalCapabilities?.replyStreaming===1 && accepted.some(event => !event.data?.live && /^(user\.|turn\.|task\.|step\.|tool\.|approval\.|question\.|artifact\.)/.test(event.type))) void core.refreshConversationFacts?.();
         return accepted.length>0||removedLive;

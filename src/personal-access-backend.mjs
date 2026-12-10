@@ -30,7 +30,8 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
   desktopTask = null, taskStop = null, toolResultProof = null, replyEvidence = null,
   sessionWorkspaceRoot = null,
   naturalLanguageDesktopReady = () => false,
-  naturalLanguageDesktopVerified = () => false, inferenceVerified = () => false }) {
+  naturalLanguageDesktopVerified = () => false, inferenceVerified = () => false,
+  onQuestionDiagnostic = null }) {
   const requireRuntime = () => { if (!currentOrigin()) fail('RUNTIME_UNAVAILABLE') }
   const captureQuestionRuntime = () => {
     const runtimeId = getRuntimeId(), origin = currentOrigin();
@@ -502,8 +503,11 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       const page = await gateway(`/sessions/${encodeURIComponent(sessionId)}/questions`);
       requireQuestionRuntime(runtime);
       if (!Array.isArray(page?.questions)) fail('BACKEND_UNAVAILABLE');
+      const notReady = page.questions.filter(row => row && row.sourceReady !== true).length;
+      if (notReady > 0) onQuestionDiagnostic?.({ stage: 'list_not_ready', sessionId, count: page.questions.length, readyCount: page.questions.length - notReady });
       return { runtimeId: runtime.runtimeId, questions: page.questions };
     },
+    onQuestionDiagnostic,
     async respondUserQuestion({ ownerId, runtimeId, sessionId, questionRpcId, answer, modelProfileId }) {
       const runtime = captureQuestionRuntime();
       if (runtimeId !== runtime.runtimeId) fail('RUNTIME_UNAVAILABLE');

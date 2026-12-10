@@ -64,18 +64,28 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
   function ensureQuestionPump() {
     if (questionPump) return questionPump.ready
     const controller = new AbortController(), connection = questions.beginConnection()
-    let resolveReady, rejectReady, first = true
+    let resolveReady, rejectReady, settled = false
     const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject })
+    const markReady = () => { if (!settled) { settled = true; resolveReady() } }
+    const markFailed = (error) => { if (!settled) { settled = true; rejectReady(error) } }
     const owned = { controller, connection, ready }
     questionPump = owned
     void (async () => {
       try {
-        for await (const frame of agents.openMux(controller.signal)) {
+        const stream = agents.openMux(controller.signal)
+        const hasBaseline = typeof stream?.baselineReady?.then === 'function'
+        if (hasBaseline) void stream.baselineReady.then(markReady, markFailed)
+        for await (const frame of stream) {
           questions.observe(frame, connection)
-          if (first) { first = false; resolveReady() }
+          if (!hasBaseline) markReady()
         }
-        if (first) rejectReady(new Error('native question stream unavailable'))
-      } catch (error) { if (first) rejectReady(error) }
+        markFailed(new Error('native question stream unavailable'))
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error('[weftmate] question pump closed:', error?.code ?? error?.message ?? 'unknown')
+        }
+        markFailed(error)
+      }
       finally {
         questions.connectionLost(connection)
         if (questionPump === owned) questionPump = null
@@ -374,6 +384,7 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
       if (action === 'messages' && req.method === 'POST') {
         record(sessionId); const payload = await readJson(req, 14 * 1024 * 1024)
         const content = promptContent(payload.content)
+        if (typeof client?.events?.mux === 'function') await ensureQuestionPump().catch(() => {})
         let result
         try { result = await sessions.send(sessionId, content, payload.mode ?? 'queue') }
         catch (error) {

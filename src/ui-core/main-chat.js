@@ -344,6 +344,10 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 else notify();
             }
             core.acceptAccountChanges?.(page.accountChanges);
+            if (page.upserts?.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type) ||
+                ['step.started', 'step.completed'].includes(event.type) && event.data?.toolName === 'exit_plan_mode')) {
+                void Promise.all([core.refreshConversationApprovals?.(), core.refreshConversationQuestions?.()]).catch(() => {});
+            }
             if (page.upserts?.length || page.removals?.length) void core.refreshConversationFacts?.();
             if (page.upserts?.length || page.removals?.length) {
                 const main = core.state.workTimeline ? await core.readChat(core.state.selectedChatId) : await core.readMainChat();

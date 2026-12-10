@@ -143,13 +143,21 @@ export function createTypertAdapterClient(ctx) {
     const subscribed = new Set()
     const replay = baseline ? [...pending] : []
     const readSignal = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal
-    let wake, closed = false
+    let wake, closed = false, resolveBaseline
+    const baselineReady = new Promise(resolve => { resolveBaseline = resolve })
     const subscriber = { push(frame) {
       if (closed) return
       const payload = frame.payload
       if (payload.type === 'session/event' && !subscribed.has(payload.sessionId)) {
         subscribed.add(payload.sessionId)
         queue.push({ payload: { type: 'session/subscribed', sessionId: payload.sessionId, lastSeq: payload.event.seq - 1 } })
+      } else if (payload.type === 'question/requested' && !subscribed.has(payload.sessionId)) {
+        const live = sessionsService()?.get(payload.sessionId)
+        const liveSeq = live ? (typeof live.snapshotEvents === 'function' ? live.snapshotEvents() : live.events).at(-1)?.seq ?? -1 : -1
+        if (liveSeq >= 0) {
+          subscribed.add(payload.sessionId)
+          queue.push({ payload: { type: 'session/subscribed', sessionId: payload.sessionId, lastSeq: liveSeq } })
+        }
       }
       queue.push(frame); wake?.()
     } }
@@ -177,7 +185,13 @@ export function createTypertAdapterClient(ctx) {
             const sessionId = item.sessionId
             if (subscribed.has(sessionId)) continue
             const live = sessionsService()?.get(sessionId)
-            const lastSeq = live ? (typeof live.snapshotEvents === 'function' ? live.snapshotEvents() : live.events).at(-1)?.seq ?? -1 : (await history({ sessionId, maxMessages: 1 }, readSignal)).cursor
+            let lastSeq
+            try {
+              lastSeq = live ? (typeof live.snapshotEvents === 'function' ? live.snapshotEvents() : live.events).at(-1)?.seq ?? -1 : (await history({ sessionId, maxMessages: 1 }, readSignal)).cursor
+            } catch {
+              if (closed) return
+              continue
+            }
             if (closed) return
             if (subscribed.has(sessionId)) continue
             subscribed.add(sessionId)
@@ -185,14 +199,15 @@ export function createTypertAdapterClient(ctx) {
           }
           for (const [rpcId, entry] of replay) if (pending.has(rpcId)) yield { rpcId, payload: entry.payload }
         }
+        resolveBaseline()
         while (!closed) {
           if (queue.length) yield queue.shift()
           else await new Promise(resolve => { wake = resolve })
         }
-      } finally { close() }
+      } finally { resolveBaseline(); close() }
     })()
     return { [Symbol.asyncIterator]() { return this }, next: () => iterator.next(),
-      return() { close(); return iterator.return() } }
+      return() { close(); return iterator.return() }, baselineReady }
   }
   ctx.effect?.(() => () => {
     lifetime.abort()

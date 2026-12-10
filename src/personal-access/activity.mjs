@@ -104,7 +104,12 @@ export function createActivity(context) {
           }
           await context.refreshToolApprovals(ownerId,sessionId);
           if (!descriptions || descriptions.get(sessionId)?.running !== false || pendingQuestions.has(sessionId))
-            await context.syncUserQuestions(ownerId, sessionId);
+            try { await context.syncUserQuestions(ownerId, sessionId); }
+            catch (error) {
+              if (['SERVICE_CLOSING', 'STORAGE_UNAVAILABLE'].includes(error.code)) throw error;
+              context.backend.onQuestionDiagnostic?.({ stage: 'activity_sync_error', sessionId, code: error?.code ?? 'unknown' });
+              throw error;
+            }
         }catch(error){if(['SERVICE_CLOSING','STORAGE_UNAVAILABLE'].includes(error.code))throw error; /* Offline source keeps its durable watermark. */}
       }
       if(context.memoryManager){const memory=await context.memoryManager.status(ownerId);

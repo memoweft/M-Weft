@@ -298,3 +298,35 @@ test('host retains legacy injection shape and prefers apiProxy; missing package 
     else assert.equal(module.captured.typertContext, ctx)
   }
 })
+
+test('Cordis mux baseline skips unreadable sessions, resolves baselineReady after all items, and subscribes live sessions before question/requested', { timeout: 5000 }, async () => {
+  const f = fixture({
+    typertGateway: { async invoke(call: any) {
+      if (`${call.namespace}/${call.method}` === 'session/list') {
+        return { items: [{ sessionId: 'broken-subagent' }, { sessionId: 's' }, { sessionId: 'cold' }] }
+      }
+      if (`${call.namespace}/${call.method}` === 'session/events') {
+        const id = call.args.request.address.sessionId
+        if (id === 'broken-subagent') throw Object.assign(new Error('subagent'), { code: 'session/agent-busy' })
+        return { records: [], hasMore: false, cursor: 12 }
+      }
+      return { accepted: true }
+    } },
+  })
+  const stream = f.client.events.mux({})
+  const first = (await stream.next()).value
+  const second = (await stream.next()).value
+  assert.deepEqual(first, { payload: { type: 'session/subscribed', sessionId: 's', lastSeq: -1 } })
+  assert.deepEqual(second, { payload: { type: 'session/subscribed', sessionId: 'cold', lastSeq: 12 } })
+  const lateSession = { id: 'late-live', events: [{ seq: 0 }, { seq: 1 }, { seq: 2 }] }
+  f.ctx.sessions.set('late-live', lateSession)
+  f.emit('user-questions/request', { agent: { session: lateSession }, questions: [{ id: 'plan-review', question: 'Approve?' }] }, () => undefined)
+  const sub = (await stream.next()).value
+  const asked = (await stream.next()).value
+  await stream.baselineReady
+  assert.deepEqual(sub, { payload: { type: 'session/subscribed', sessionId: 'late-live', lastSeq: 2 } })
+  assert.equal(asked.payload.type, 'question/requested')
+  assert.equal(asked.payload.sessionId, 'late-live')
+  await stream.return()
+  await f.close()
+})
