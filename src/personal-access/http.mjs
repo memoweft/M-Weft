@@ -92,6 +92,7 @@ import { usageResponse } from './usage-response.mjs';
 import { chatForSession, protectMainSession } from './chat-identity.mjs';
 import { handleWorkspaceFiles } from './workspace-files.mjs';
 import { deviceDirectory } from './device-directory.mjs';
+import { EDGE_VOICE_SPEAKERS, synthesizeEdgeMp3 } from '../personal-voice/edge-tts.mjs';
 
 export function createHttpHandler(context) {
   const directory = (ownerId, devices, currentId) => deviceDirectory(devices, currentId,
@@ -1628,6 +1629,39 @@ export function createHttpHandler(context) {
         if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
         return context.json(response, 200, result);
       }
+      if (pathname === '/personal/v1/voice/voices' && request.method === 'GET') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'sessions:read');
+        return context.json(response, 200, { voices: EDGE_VOICE_SPEAKERS });
+      }
+      if (pathname === '/personal/v1/voice/synthesize' && request.method === 'POST') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'commands:write');
+        const body = await context.readJson(request, 64 * 1024);
+        exactKeys(body, ['text', 'voiceId', 'speed'], ['text']);
+        if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 6000) throw failure('INVALID_REQUEST');
+        if (body.voiceId !== undefined && (typeof body.voiceId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(body.voiceId))) throw failure('INVALID_REQUEST');
+        const speed = body.speed === undefined ? 1 : Number(body.speed);
+        if (!Number.isFinite(speed) || speed < 0.6 || speed > 1.6) throw failure('INVALID_REQUEST');
+        const controller = new AbortController();
+        const onClose = () => { if (!response.writableEnded) controller.abort(); };
+        request.on('close', onClose);
+        let audio;
+        try {
+          const synth = typeof context.voiceSynthesizer === 'function' ? context.voiceSynthesizer : synthesizeEdgeMp3;
+          audio = await synth({ text: body.text, voiceId: body.voiceId, speed, signal: controller.signal });
+        } finally {
+          request.off('close', onClose);
+        }
+        const current = context.authenticate(request, 'commands:write');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        if (!audio || !audio.length) throw failure('BACKEND_UNAVAILABLE', 503);
+        return context.json(response, 200, {
+          audioBase64: Buffer.from(audio).toString('base64'),
+          contentType: 'audio/mpeg',
+          voiceId: body.voiceId || EDGE_VOICE_SPEAKERS[0].id,
+        });
+      }
       const slashMatch=/^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/slash-commands$/.exec(pathname);
       if(slashMatch && ['GET','POST'].includes(request.method)) {
         if(url.search) throw failure('INVALID_REQUEST');
@@ -1781,6 +1815,7 @@ export function createHttpHandler(context) {
           }); }),
           nextSeq: page.nextSeq, hasMore: page.hasMore,
           ...(Object.hasOwn(page, 'nextBeforeSeq') ? { nextBeforeSeq: page.nextBeforeSeq, hasOlder: page.hasOlder, latestSeq: page.latestSeq } : {}),
+          ...(plainObject(page.telemetry) ? { telemetry: page.telemetry } : {}),
         };
         // Attachment-backed message restoration can grow the adapter's text.
         // Keep the same directional page semantics after the public projection.

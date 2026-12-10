@@ -147,6 +147,10 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                     if (!Array.isArray(page.events) || !Number.isSafeInteger(page.nextSeq) || page.nextSeq < cursor)
                         throw { code: 'REQUEST_FAILED' };
                     core.state.historyHasMore = page.hasMore === true;
+                    if (page.telemetry && typeof page.telemetry === 'object') {
+                        core.state.sessionTelemetry ||= {};
+                        core.state.sessionTelemetry[sessionId] = page.telemetry;
+                    }
                     if (reset && pageNo === 0) {
                         core.state.nextBeforeSeq = page.nextBeforeSeq;
                         core.state.hasOlder = page.hasOlder === true;

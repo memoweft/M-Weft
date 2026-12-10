@@ -43,9 +43,14 @@ export function normalizeServiceModels(rows) {
     if (typeof declared?.vision === 'boolean') capabilities.vision = declared.vision;
     else if (typeof declared?.image_input?.supported === 'boolean') capabilities.vision = declared.image_input.supported;
     else if (Array.isArray(row.input_modalities)) capabilities.vision = row.input_modalities.includes('image');
+    else if (Array.isArray(row.modalities)) capabilities.vision = row.modalities.includes('image');
     const contextWindow = row.context_window ?? row.context_length ?? row.max_context_length ?? row.max_input_tokens ?? declared?.contextWindow;
     if (Number.isSafeInteger(contextWindow) && contextWindow > 0) capabilities.contextWindow = contextWindow;
-    const reasoning = declared?.reasoning ?? declared?.thinking?.supported ?? row.supports_reasoning ?? row.deepThinking?.supported;
+    let reasoning = declared?.reasoning ?? declared?.thinking?.supported ?? row.supports_reasoning ?? row.deepThinking?.supported;
+    if (reasoning === undefined && Array.isArray(row.reasoning_capabilities)) {
+      const efforts = row.reasoning_capabilities.filter(value => typeof value === 'string');
+      if (efforts.length) reasoning = efforts.some(value => !['off', 'none', 'disabled'].includes(value.toLowerCase()));
+    }
     const adaptiveOnly = declared?.thinking?.types?.adaptive?.supported === true && declared?.thinking?.types?.enabled?.supported !== true;
     const deepThinking = typeof reasoning === 'boolean' ? { supported: reasoning, ...(reasoning ? { effort: 'high', ...(adaptiveOnly ? { type: 'adaptive' } : {}) } : {}) } : null;
     models.set(modelId, { modelId, name: modelDisplayName(modelId, row.display_name ?? row.displayName ?? row.name), enabled: true,

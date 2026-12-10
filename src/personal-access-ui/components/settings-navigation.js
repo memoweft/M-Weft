@@ -40,6 +40,30 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
     const mountedCategories = new Map();
     const mountAttempts=new Map();
     let searchObserver,searchFrame,searchTimer,searchHit;
+    const SUBTITLES = {
+        general: '管理开机启动、系统菜单集成、后台托盘与语言偏好。',
+        appearance: '自定义浅色与深色主题、强调色、字号排版与界面视觉质感。',
+        notifications: '配置桌面提醒声音、勿扰时段与每周记忆小结。',
+        reviewHealth: '管理每日回顾摘要、健康数据保留策略与 AI 解读开关。',
+        models: '管理本机、局域网与云端模型服务，设定对话主模型与后台模型。',
+        assistant: '配置深入思考显示、联网核对、回复详细程度与补全建议。',
+        voice: '选择自然拟人女声音色，调节朗读语速与自动语音播报。',
+        personalization: '告诉助手如何称呼你、你的偏好背景与期望的沟通语气。',
+        memory: '查看和修正助手记住的长期偏好、事实与经历来源。',
+        approvals: '设定新建对话的默认审批策略与各类工具操作的安全边界。',
+        connectors: '管理已安装的工具连接器、MCP 服务与扩展技能。',
+        schedules: '查看、暂停或清理周期性提醒与定时自动化任务。',
+        account: '编辑个人资料昵称与头像，管理 WeftMate 远程访问账号。',
+        devices: '查看当前账号下的电脑与移动设备，扫码配对或管理同步状态。',
+        usage: '统计各模型的 Token 消耗、缓存命中率与月度费用预算。',
+        data: '查看各类本地数据空间占用，一键清理缓存或导出完整存档。',
+        archived: '浏览、搜索、恢复或彻底删除已归档的历史对话。',
+        resources: '管理已授权的工作目录与公共网页阅读资料。',
+        executionRecords: '审计工具调用、文件读写与权限审批的历史执行轨迹。',
+        system: '检查本机宿主服务健康状态、运行耗时指标并导出诊断包。',
+        backups: '配置本机自动备份计划、保留份数或从历史快照恢复。',
+        about: '查看当前版本信息、检查软件更新与阅读服务条款。',
+    };
     const node = (tag, className, text) => ui.element(tag, className, text);
     function locateSetting(panel) {
         searchObserver?.disconnect();cancelAnimationFrame(searchFrame);clearTimeout(searchTimer);searchHit?.removeAttribute('data-search-hit');
@@ -96,6 +120,12 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         if (cloudNotice) cloudNotice.hidden = core.state.cloudAuth.mode !== 'authenticated' || !['account', 'devices'].includes(id);
         for (const [key, panel] of panels) { panel.hidden = key !== id; panel.inert = key !== id; }
         ui.byId('settings-title').textContent = category.name;
+        const subtitleEl = ui.byId('settings-subtitle');
+        if (subtitleEl) {
+            const sub = SUBTITLES[id] || '';
+            subtitleEl.textContent = sub;
+            subtitleEl.hidden = !sub;
+        }
         if(moveFocus)ui.byId('settings-title').focus({preventScroll:true});
         picker.value = id; picker.dispatchEvent(new Event('weft:sync'));
         for (const button of navigation.querySelectorAll('button')) {
@@ -121,7 +151,15 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
     function renderSettingsNavigation() {
         navigation.replaceChildren(); picker.replaceChildren();
         let group;
-        const matches=registry.list({desktop:!!globalThis.weftmateDesktop,query:search.value});
+        const rawMatches = registry.list({desktop:!!globalThis.weftmateDesktop,query:search.value});
+        const matches = [...rawMatches];
+        const voiceIdx = matches.findIndex(item => item.id === 'voice');
+        const assistantIdx = matches.findIndex(item => item.id === 'assistant');
+        if (voiceIdx >= 0 && assistantIdx >= 0 && voiceIdx !== assistantIdx + 1) {
+            const [voiceItem] = matches.splice(voiceIdx, 1);
+            const targetIdx = matches.findIndex(item => item.id === 'assistant');
+            matches.splice(targetIdx + 1, 0, voiceItem);
+        }
         for (const category of matches) {
             if (group !== category.group) { group = category.group; navigation.append(node('h2', 'settings-nav-group', group)); }
             const button = node('button', 'settings-nav-item', category.name); button.type = 'button'; button.dataset.category = category.id;
@@ -303,7 +341,10 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         const title = node('h1', '', '常规'); title.id = 'settings-title'; title.tabIndex = -1;
         const close = node('button', 'icon-close'); close.type = 'button'; close.setAttribute('aria-label', '关闭设置'); close.append(globalThis.WeftIcons.create('deny', 24));
         const back=node('button','icon-button settings-list-back');back.type='button';back.setAttribute('aria-label','返回设置');back.append(WeftIcons.create('chevron',18));back.onclick=showSettingsList;
-        head.append(back,title, close);
+        const titleGroup = node('div', 'settings-head-titles');
+        const subtitle = node('p', 'settings-head-subtitle muted', ''); subtitle.id = 'settings-subtitle'; subtitle.hidden = true;
+        titleGroup.append(title, subtitle);
+        head.append(back, titleGroup, close);
         picker = node('select', 'settings-category-picker'); picker.setAttribute('aria-label', '设置分类');
         content = node('div', 'settings-content');
         // The capability browser owns selection and DOM; its action runs first.

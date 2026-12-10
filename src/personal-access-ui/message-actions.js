@@ -279,9 +279,22 @@
         }));
         more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false');
         const quoteButton = button('引用选中文字', 'quote', () => quote(quoteButton.closest('.message'))); quoteButton.dataset.messageQuote = 'true'; quoteButton.hidden = true;
-        quoteButton.addEventListener('mousedown', event => event.preventDefault()); bar.append(useful, bad, share);
+        quoteButton.addEventListener('mousedown', event => event.preventDefault());
+        if (globalThis.WeftVoice?.createSpeakAction) {
+          const speakBtn = globalThis.WeftVoice.createSpeakAction({ id, event, local, core, notice });
+          if (speakBtn) bar.append(speakBtn);
+        }
+        bar.append(useful, bad, share);
         if (!core.inMainChat?.()) bar.append(more);
         bar.append(quoteButton, report);
+        if (Number.isFinite(event.data?.usageTokens) && event.data.usageTokens > 0 && globalThis.WeftUiCore?.compactTokens) {
+          const usagePill = el('span', 'message-usage-badge');
+          const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          iconSvg.setAttribute('class', 'wm-icon'); iconSvg.setAttribute('viewBox', '0 0 24 24'); iconSvg.setAttribute('aria-hidden', 'true');
+          iconSvg.innerHTML = '<ellipse cx="12" cy="6" rx="7" ry="2.8" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M5 6v6c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8V6M5 12v6c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8v-6" fill="none" stroke="currentColor" stroke-width="1.75"/>';
+          usagePill.append(iconSvg, document.createTextNode(`用量 ${WeftUiCore.compactTokens(event.data.usageTokens)}`));
+          bar.append(usagePill);
+        }
         bar.append(time);
         if (!touchRows.has(row)) {
           touchRows.add(row);

@@ -385,8 +385,43 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
         record(sessionId); const payload = await readJson(req, 14 * 1024 * 1024)
         const content = promptContent(payload.content)
         if (typeof client?.events?.mux === 'function') await ensureQuestionPump().catch(() => {})
-        if (typeof payload.deepThinking === 'boolean' && typeof applyReasoning === 'function') {
-          await applyReasoning(sessionId, payload.deepThinking).catch(() => {})
+        if (typeof payload.deepThinking === 'boolean') {
+          let syncedViaRpc = false
+          await sessions.withLifecycle(sessionId, async () => {
+            const view = await models.sessionModels(sessionId)
+            const currentSelection = view?.current ?? view?.selected
+            const provider = currentSelection?.provider
+            const model = currentSelection?.model
+            if (!provider || !model) return
+            const group = Array.isArray(view?.groups) ? view.groups.find((item) => item?.id === provider) : null
+            const entry = Array.isArray(group?.models) ? group.models.find((item) => item?.id === model) : null
+            const rawEfforts = entry?.reasoning?.efforts
+            const efforts = Array.isArray(rawEfforts)
+              ? rawEfforts.map((row) => (typeof row === 'string' ? row : row?.id)).filter(Boolean)
+              : []
+            if (!efforts.length) return
+            const currentEffort = currentSelection?.reasoningEffort
+            if (payload.deepThinking) {
+              const target = efforts.includes('high') ? 'high'
+                : efforts.includes('medium') ? 'medium'
+                : efforts.includes('low') ? 'low' : undefined
+              if (target && currentEffort !== target) {
+                await models.selectSessionModel(sessionId, { provider, model, reasoningEffort: target })
+              }
+              syncedViaRpc = true
+            } else {
+              const target = efforts.includes('off') ? 'off' : undefined
+              if (currentEffort && currentEffort !== 'off') {
+                await models.selectSessionModel(sessionId, target
+                  ? { provider, model, reasoningEffort: target }
+                  : { provider, model })
+              }
+              syncedViaRpc = true
+            }
+          }).catch(() => {})
+          if (!syncedViaRpc && typeof applyReasoning === 'function') {
+            await applyReasoning(sessionId, payload.deepThinking).catch(() => {})
+          }
         }
         let result
         try { result = await sessions.send(sessionId, content, payload.mode ?? 'queue') }

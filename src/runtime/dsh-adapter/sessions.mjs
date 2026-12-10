@@ -148,6 +148,82 @@ function executionResultState(value) {
   return value.isError === true || code != null && code !== '' && Number.isFinite(Number(code)) && Number(code) !== 0 || states.includes('failed') ? 'failed' : null;
 }
 
+function extractMessageUsage(rawData) {
+  const u = rawData?.usage ?? rawData?.message?.usage
+  if (!u || typeof u !== 'object') return null
+  const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v)) : 0)
+  const inputTokens = num(u.inputTokens ?? u.prompt_tokens)
+  const outputTokens = num(u.outputTokens ?? u.completion_tokens)
+  const cacheReadTokens = num(u.cacheReadTokens ?? u.cachedTokens ?? u.prompt_tokens_details?.cached_tokens)
+  const rawTotal = num(u.totalTokens ?? u.total_tokens)
+  const totalTokens = rawTotal > 0 ? rawTotal : inputTokens + outputTokens + cacheReadTokens
+  if (totalTokens <= 0 && outputTokens <= 0 && inputTokens <= 0) return null
+  const promptTokens = rawTotal > 0 && Math.abs(inputTokens + cacheReadTokens + outputTokens - rawTotal) <= 4
+    ? inputTokens + cacheReadTokens
+    : Math.max(inputTokens, cacheReadTokens)
+  return { inputTokens, outputTokens, cacheReadTokens, promptTokens, totalTokens }
+}
+
+export function summarizeSessionTelemetry(entries) {
+  if (!Array.isArray(entries) || !entries.length) return null
+  let turns = 0, stepStarts = 0, assistantSteps = 0
+  let totalTokens = 0, promptTokens = 0, cacheReadTokens = 0, outputTokens = 0
+  let tokensPerSecond = null, lastStepStartMs = null
+  for (let i = 0; i < entries.length; i++) {
+    const event = entries[i]?.event ?? entries[i]
+    if (!event || typeof event !== 'object') continue
+    const timeMs = Number.isFinite(Number(event.time)) && Number(event.time) > 0
+      ? Number(event.time)
+      : typeof event.at === 'string' && Number.isFinite(Date.parse(event.at))
+        ? Date.parse(event.at) : null
+    if (event.type === 'turn/start') turns++
+    else if (event.type === 'step/start' || event.type === 'request/header') {
+      if (event.type === 'step/start') stepStarts++
+      if (timeMs !== null) lastStepStartMs = timeMs
+    } else if (event.type === 'assistant/message') {
+      assistantSteps++
+      const usage = extractMessageUsage(event.data)
+      if (usage) {
+        totalTokens += usage.totalTokens
+        promptTokens += usage.promptTokens
+        cacheReadTokens += usage.cacheReadTokens
+        outputTokens += usage.outputTokens
+        if (usage.outputTokens > 0) {
+          let durationMs = null
+          const stream = event.data?.stream
+          if (Array.isArray(stream) && stream.length > 1) {
+            let dtSum = 0, hasDt = false
+            for (const chunk of stream) {
+              if (Number.isFinite(chunk?.dt) && chunk.dt >= 0) { dtSum += chunk.dt; hasDt = true }
+            }
+            if (hasDt && dtSum >= 40) durationMs = dtSum
+          }
+          if (durationMs === null && timeMs !== null && lastStepStartMs !== null && timeMs > lastStepStartMs) {
+            durationMs = timeMs - lastStepStartMs
+          }
+          if (durationMs !== null && durationMs >= 40) {
+            const tps = Math.round((usage.outputTokens * 1000) / durationMs)
+            if (tps > 0 && tps < 10000) tokensPerSecond = tps
+          }
+        }
+      }
+    }
+  }
+  const steps = stepStarts || assistantSteps
+  if (!turns && !steps && !totalTokens) return null
+  const cacheHitRate = promptTokens > 0 ? Math.min(100, Math.max(0, Math.round((cacheReadTokens / promptTokens) * 100))) : null
+  return {
+    turns,
+    steps,
+    totalTokens,
+    promptTokens,
+    cacheReadTokens,
+    outputTokens,
+    ...(cacheHitRate !== null ? { cacheHitRate } : {}),
+    ...(tokensPerSecond !== null ? { tokensPerSecond } : {}),
+  }
+}
+
 /** Stable public timeline; private reasoning and injected messages stay private. */
 export function projectHistoryEvent(raw, call = null, contextTurn = null, closingTurn = null, inbox = null, includeThinking = false) {
   const event = raw?.event ?? raw
@@ -170,10 +246,12 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
     const message = event.data?.message ?? event.data
     const data = messageText(message)
     const images = messageImages(message)
+    const usage = extractMessageUsage(event.data)
     const modelThinking = includeThinking && Array.isArray(message?.content) ? message.content.filter(part => part?.type === 'reasoning' && typeof part.text === 'string').map(part => part.text).join('') : '';
     if (data || images.length || modelThinking) projected = { seq, type: 'assistant.message', data: { ...(data ?? { text: '' }),
       ...(event.sourceEventSeqs?.length ? { streamSeq: event.sourceEventSeqs[0] } : {}),
       ...(modelThinking ? { modelThinking: safeHistoryText(modelThinking, Infinity).text } : {}),
+      ...(usage?.totalTokens > 0 ? { usageTokens: usage.totalTokens } : {}),
       ...(images.length ? { images } : {}),
       ...(Array.isArray(event.data?.memoryUsed) ? { memoryUsed: event.data.memoryUsed
         .filter(item => ['cognition', 'entity', 'relationship', 'event'].includes(item?.kind) &&
@@ -638,17 +716,21 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         if (page) {
           const entries = beforeSeq === undefined ? await logFor(sessionId) : [];
           const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
+          const telemetry = beforeSeq === undefined ? summarizeSessionTelemetry(entries) : null;
           return { ...page, ...(beforeSeq === undefined ? {
             liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
             liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
+            ...(telemetry ? { telemetry } : {}),
           } : {}) };
         }
       }
       const entries = await logFor(sessionId);
       const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
+      const telemetry = beforeSeq === undefined ? summarizeSessionTelemetry(entries) : null;
       return { ...projectedPage(sessionId, entries, options), ...(beforeSeq === undefined ? {
         liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
         liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
+        ...(telemetry ? { telemetry } : {}),
       } : {}) };
     },
 

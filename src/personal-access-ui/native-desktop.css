@@ -77,7 +77,12 @@
 .weftmate-desktop .assistant-active.preview-open .assistant-topbar { padding-right:var(--wm-space-16); }
 .weftmate-desktop .assistant-active.rail-collapsed .assistant-topbar { position:relative; padding-left:var(--wm-space-56); }
 .weftmate-desktop .assistant-active.rail-collapsed .assistant-topbar::before { content:''; position:absolute; inset:0 auto 0 0; width:var(--wm-space-56); -webkit-app-region:no-drag; pointer-events:none; }
-.weftmate-desktop .assistant-active .preview-heading { -webkit-app-region:drag; padding-right:var(--wm-size-160); }
+.weftmate-desktop .assistant-active .preview-heading { position:relative; -webkit-app-region:drag; padding-right:var(--wm-size-160); }
+.weftmate-desktop .assistant-active .preview-heading::after { content:''; position:absolute; inset:0 0 0 auto; width:var(--wm-size-160); -webkit-app-region:no-drag; pointer-events:none; }
+.weftmate-desktop .assistant-active.preview-expanded .preview-heading::after { width:calc(var(--wm-size-160) + var(--wm-space-48)); }
+@media (max-width: 720px) {
+  .weftmate-desktop .assistant-active.preview-open .preview-heading::after { width:calc(var(--wm-size-160) + var(--wm-space-48)); }
+}
 .weftmate-desktop :is(.desktop-titlebar,.assistant-topbar,.preview-heading,.rail-brand-row) :is(button,input,a) { -webkit-app-region:no-drag; }
 .weftmate-desktop .rail-brand-row { -webkit-app-region:drag; }
 /* Fixed pages replace the workspace header, so their actions need its safe area. */

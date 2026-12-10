@@ -339,7 +339,7 @@
       await persist();
     }
     async function submitTask(text,conversationId=null,targetHostId=identity.hostId) {
-      if(!view().taskReady||running||taskSending||typeof text!=='string'||!text.trim()||text.length>8192)fail('INVALID_REQUEST');
+      if(!view().taskReady||running||taskSending||typeof text!=='string'||!text.trim()||text.length>32768)fail('INVALID_REQUEST');
       taskSending=true;notify(view());
       try{
       const ticket=version;await check();
@@ -376,7 +376,7 @@
     // Accepted phone inputs live in the same encrypted account vault as turns.
     // The worker outlives the selected page/conversation and never overlaps transports.
     async function enqueue(text, conversationId = null, intent = 'queue') {
-      if (closed || !phoneModel?.() || typeof text !== 'string' || !text.trim() || text.length > 16384 || !['queue','steer'].includes(intent)) fail('INVALID_REQUEST');
+      if (closed || !phoneModel?.() || typeof text !== 'string' || !text.trim() || text.length > 32768 || !['queue','steer'].includes(intent)) fail('INVALID_REQUEST');
       const conversation = value.conversations.find(c => c.id === conversationId) || {id: crypto.randomUUID(), turns: []};
       const created=!value.conversations.includes(conversation);
       if (created) value.conversations.push(conversation);
@@ -496,7 +496,7 @@
     }
     async function send(text, conversationId = null, pendingId = null) {
       if(!phoneModel?.())fail(standalone?'MODEL_NOT_CONFIGURED':'OFFLINE_MODEL_REQUIRED');
-      if (running || taskSending || typeof text !== 'string' || !text.trim() || text.length > 16384) fail('INVALID_REQUEST');
+      if (running || taskSending || typeof text !== 'string' || !text.trim() || text.length > 32768) fail('INVALID_REQUEST');
       // Capture this submitted turn before authorization awaits; later menu choices affect the next turn.
       const submittedPhoneModel = phoneModel();
       memoryPaused=false;

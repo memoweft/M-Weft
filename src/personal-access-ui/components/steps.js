@@ -110,18 +110,18 @@
     }
     function formatStepOutput(text) {
         if (typeof text !== 'string') return '';
-        const cleaned = text
+        const stripped = text
             .replace(/^这一步没能完成。请依据下面的诊断决定下一步；向用户用通俗语言说明，不要把内部诊断整段照抄。\r?\n?/u, '')
-            .replace(/^调用参数不符合工具要求，尚未执行。请按下面的字段说明纠正。\r?\n?/u, '')
-            .trim();
-        if (cleaned.startsWith('{')) {
+            .replace(/^调用参数不符合工具要求，尚未执行。请按下面的字段说明纠正。\r?\n?/u, '');
+        const trimmed = stripped.trim();
+        if (trimmed.startsWith('{')) {
             try {
-                const parsed = JSON.parse(cleaned);
+                const parsed = JSON.parse(trimmed);
                 if (typeof parsed?.toolFailure?.detail === 'string' && parsed.toolFailure.detail.trim())
                     return parsed.toolFailure.detail.trim();
             } catch {}
         }
-        return cleaned || text;
+        return stripped !== text ? (trimmed || text) : text;
     }
     function stepCard(step, saved, running, options) {
         const english = step.language === 'en', progress = window.WeftTimeline;

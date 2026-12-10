@@ -5,7 +5,7 @@
     {id:'temporary',group:'对话',title:'临时对话',text:'有些话只想这次聊，就新建临时对话。这里的内容不会形成长期记忆，也不会出现在跨对话搜索里。',action:'temporary',tryLabel:'新建临时对话'},
     {id:'remember',group:'记忆',title:'让助手记住或忘掉',text:'直接说“请记住我喜欢……”或“请忘掉……”。想确认保存了什么，可以到记忆里查看。',action:'memory',tryLabel:'查看记忆'},
     {id:'correct',group:'记忆',title:'记错了，怎么纠正',text:'直接告诉助手哪里不对，也可以打开那条记忆修改或忘掉它。纠正后，新对话会用更新后的内容。',action:'memory',tryLabel:'整理记忆'},
-    {id:'goals',group:'安排事情',title:'定时任务与目标',text:'定时任务适合“每天早上提醒我”；目标适合需要多次推进的事情。去目标页可以查看进度、暂停安排或回到原对话。',action:'goals',tryLabel:'打开目标'},
+    {id:'schedules',group:'安排事情',title:'提醒与定时任务',text:'直接对助手说“每天早上提醒我……”即可创建定时安排。在设置的「提醒与定时任务」里可以随时暂停、恢复或删除。',action:'schedules',tryLabel:'查看定时任务'},
     {id:'folders',group:'电脑与手机',title:'选择文件夹与审批模式',text:'在电脑侧栏新建项目并选择文件夹，就能围绕这里的文件工作。输入框的审批模式决定助手动手前要不要先问你。',action:'approvals',tryLabel:'查看审批设置'},
     {id:'continue',group:'电脑与手机',title:'手机上接着电脑的任务',text:'登录同一个账户，在设置的设备页连接自己的电脑。打开原对话，就能继续交代事情、查看结果或批准操作。',action:'devices',tryLabel:'连接设备'},
     {id:'offline',group:'电脑与手机',title:'离线时能做什么',text:'电脑不在线时，手机可以用已配置的模型聊天和已保存的记忆；电脑文件暂时无法操作。需要电脑执行的事，请等连接恢复后再发送。',action:'devices',tryLabel:'查看连接状态'},

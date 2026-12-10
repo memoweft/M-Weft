@@ -674,7 +674,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                     : model && ['unavailable','restarting'].includes(core.state.connection?.host?.runtime) ? '等待重新连接电脑。'
                     : !chat || !model ? '电脑尚无可用模型。历史可阅读，聊天请先在电脑设置中配置模型。' : '';
         return {
-            placeholder: running ? globalThis.WeftUiCore.runningPlaceholder(messageModePreference(true)) : phoneChat ? '补充到这条手机对话' : '向 WeftMate 说说你的目标',
+            placeholder: running ? globalThis.WeftUiCore.runningPlaceholder(messageModePreference(true)) : phoneChat ? '补充到这条手机对话' : '发消息或交办任务，输入 / 调用指令',
             phoneChat, running, hint, attachmentBusy, heldDraft:heldDraft(), mayHold:!phoneChat && !!busy(),
             newSessionDisabled: !chat || !model || core.state.submitting || attachmentBusy || core.state.unresolvedSubmission,
             modelDisabled: phoneChat || !chat || !core.state.models.length,
@@ -739,14 +739,51 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         addAttachmentFiles, composerInputMode, conversationRunning, messageModePreference, loadMessageModePreference, sendBlocker, explainSendBlocker, sendDraft, stopCurrentTurn, composerState, selectModelProfile, setMessageMode, processingLabel, processingStageLabel };
 };
 
+globalThis.WeftUiCore.compactTokens = value => {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return '0 tok';
+    if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M tok`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K tok`;
+    return `${Math.round(n)} tok`;
+};
+
 globalThis.WeftUiCore.contextUsageView = value => {
     const used = Number.isSafeInteger(value?.usedTokens) && value.usedTokens >= 0 ? value.usedTokens : null;
     const limit = Number.isSafeInteger(value?.contextWindow) && value.contextWindow > 0 ? value.contextWindow : null;
     const compact = number => number >= 1e6 ? `${Number((number / 1e6).toFixed(1))}M` : number >= 1e3 ? `${Number((number / 1e3).toFixed(1))}k` : String(number);
     const ratio = used !== null && limit !== null ? used / limit : null;
-    return {ratio, warning: ratio !== null && ratio >= .8,
-        label: ratio !== null ? `背景信息窗口：${Math.round(ratio * 100)}% 已用` : '背景信息窗口：用量待确认',
+    const percent = ratio !== null ? Math.min(100, Math.max(0, Math.round(ratio * 100))) : null;
+    return {ratio, percent, warning: ratio !== null && ratio >= .8,
+        label: percent !== null ? `背景信息窗口：${percent}% 已用` : '背景信息窗口：用量待确认',
         detail: used !== null ? `已用 ${compact(used)} 标记${limit !== null ? `，共 ${compact(limit)}` : '，上限未知'}` : '当前占用尚未提供'};
+};
+
+globalThis.WeftUiCore.sessionTelemetryView = (telemetry, events = []) => {
+    let turns = Number.isFinite(telemetry?.turns) ? telemetry.turns : 0;
+    let steps = Number.isFinite(telemetry?.steps) ? telemetry.steps : 0;
+    let totalTokens = Number.isFinite(telemetry?.totalTokens) ? telemetry.totalTokens : 0;
+    const tokensPerSecond = Number.isFinite(telemetry?.tokensPerSecond) && telemetry.tokensPerSecond > 0 ? telemetry.tokensPerSecond : null;
+    const cacheHitRate = Number.isFinite(telemetry?.cacheHitRate) && (telemetry?.cacheReadTokens ?? 0) > 0 ? telemetry.cacheHitRate : null;
+    if (!turns && !steps && !totalTokens && Array.isArray(events) && events.length) {
+        let stepCount = 0;
+        for (const ev of events) {
+            if (ev?.type === 'turn.started') turns++;
+            else if (ev?.type === 'step.started' || ev?.type === 'question.asked') stepCount++;
+            else if (ev?.type === 'assistant.message' && !ev.data?.live) {
+                stepCount++;
+                if (Number.isFinite(ev.data?.usageTokens) && ev.data.usageTokens > 0) totalTokens += ev.data.usageTokens;
+            }
+        }
+        steps = stepCount;
+    }
+    const hasActivity = turns > 0 || steps > 0 || totalTokens > 0;
+    const paceText = hasActivity
+        ? `${turns || 1} 轮 ${Math.max(steps, turns || 1)} 步${tokensPerSecond ? ` · ${tokensPerSecond} tok/s` : ''}`
+        : '';
+    const tokensText = totalTokens > 0
+        ? `${globalThis.WeftUiCore.compactTokens(totalTokens)}${cacheHitRate !== null ? ` · 缓存命中 ${cacheHitRate}%` : ''}`
+        : '';
+    return { hasActivity, turns, steps, totalTokens, tokensPerSecond, cacheHitRate, paceText, tokensText };
 };
 
 globalThis.WeftUiCore.runningPlaceholder = mode => mode === 'queue' ? '排队到下一条…' : mode === 'steer' ? '引导当前回复…' : '补充或跟进…';

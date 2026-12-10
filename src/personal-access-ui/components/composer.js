@@ -78,6 +78,7 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
             globalThis.WeftUiCore.composerSubtasks(core.timelineEventsForContext(), Date.now(), {includeSettled:true}),
             {scope:`${core.state.ownerId}/${core.state.identityGeneration}/${core.state.selectedSessionId}`, root:ui.byId('transcript')});
         ui.nextSuggestions?.sync();
+        renderContextUsage();
     }
     function paintModels() {
         const select = ui.byId('model-select'),signature=JSON.stringify([core.state.models,core.state.modelProfileId]);
@@ -105,7 +106,7 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
         ui.byId('conversation-pane').classList.remove('is-phone');
         if (fromPhone)
             ui.byId('message-text').value = core.state.desktopDraft;
-        ui.byId('message-text').placeholder = '向 WeftMate 说说你的目标';
+        ui.byId('message-text').placeholder = '发消息或交办任务，输入 / 调用指令';
     }
     function mountComposer() {
         ui.byId('conversation-pane').classList.add('chat-workspace');
@@ -151,6 +152,9 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
         context.addEventListener('click', show);
         document.addEventListener('click', event => { if (!context.contains(event.target)) hide(); });
         context.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); hide(); } });
+        ui.byId('telemetry-tokens')?.addEventListener('click', () => {
+            ui.openSettings('usage', core.state.selectedSessionId ? { sessionId: core.state.selectedSessionId } : {});
+        });
         ui.byId('model-select').addEventListener('change', (event) => { core.state.modelProfileId = event.target.value; ui.updateAvailability(); });
         ui.byId('model-trigger').addEventListener('click', ui.openModelMenu);
         ui.byId('model-trigger').addEventListener('keydown', (event) => {
@@ -220,8 +224,29 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
         button.classList.toggle('is-indeterminate', value.ratio === null);
         const fill = button.querySelector('.context-fill');
         if (fill) fill.style.strokeDasharray = `${Math.min(1, Math.max(0, value.ratio || 0)) * 100} 100`;
+        const pct = ui.byId('context-usage-percent');
+        if (pct) pct.textContent = value.percent !== null ? `${value.percent}%` : '0%';
         ui.byId('context-tooltip-label').textContent = value.label;
         ui.byId('context-tooltip-detail').textContent = value.detail;
+        const events = core.timelineEventsForContext?.() || [];
+        const rawTelemetry = !core.state.newConversation
+            ? (core.inLogicalTimeline?.() ? core.state.chatWindow?.telemetry : core.state.sessionTelemetry?.[core.state.selectedSessionId]) || null
+            : null;
+        const metrics = globalThis.WeftUiCore.sessionTelemetryView
+            ? globalThis.WeftUiCore.sessionTelemetryView(rawTelemetry, core.state.newConversation ? [] : events)
+            : { hasActivity: false, paceText: '', tokensText: '' };
+        const paceEl = ui.byId('telemetry-pace'), paceTextEl = ui.byId('telemetry-pace-text');
+        const tokensEl = ui.byId('telemetry-tokens'), tokensTextEl = ui.byId('telemetry-tokens-text');
+        const helpEl = ui.byId('composer-help-trigger');
+        if (paceEl && paceTextEl) {
+            paceEl.hidden = !metrics.paceText;
+            if (metrics.paceText && paceTextEl.textContent !== metrics.paceText) paceTextEl.textContent = metrics.paceText;
+        }
+        if (tokensEl && tokensTextEl) {
+            tokensEl.hidden = !metrics.tokensText;
+            if (metrics.tokensText && tokensTextEl.textContent !== metrics.tokensText) tokensTextEl.textContent = metrics.tokensText;
+        }
+        if (helpEl) helpEl.hidden = !!metrics.hasActivity;
     }
     return { paintComposerExtras, closeComposerMenu, renderContextUsage, paintModels, readMessageDraft, clearMessageDraft, paintDesktopComposer, mountComposer };
 };

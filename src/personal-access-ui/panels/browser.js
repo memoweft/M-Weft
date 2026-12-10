@@ -10,19 +10,28 @@
       b.append(WeftIcons.create(icon, 16)); return b;
     };
     const back = button('后退', 'back'), forward = button('前进', 'right'), reload = button('刷新', 'sync');
+    reload.classList.add('browser-reload');
+    const navGroup = node('div', 'browser-nav-group');
+    navGroup.append(back, forward, reload);
+    const omnibox = node('div', 'browser-omnibox');
+    const scheme = node('span', 'browser-scheme'); scheme.setAttribute('aria-hidden', 'true');
+    scheme.append(WeftIcons.create('web', 14));
     const address = node('input', 'browser-address'); address.type = 'text'; address.inputMode = 'url';
-    address.setAttribute('aria-label', '网址'); address.placeholder = '输入网址'; address.autocomplete = 'off'; address.spellcheck = false;
-    const go = button('打开', 'right'); go.classList.add('browser-go'); go.type = 'submit';
-    bar.append(back, forward, address, reload, go);
+    address.setAttribute('aria-label', '网址'); address.placeholder = '输入网址或域名，按回车打开'; address.autocomplete = 'off'; address.spellcheck = false;
     const title = node('div', 'browser-page-title', '新网页');
-    const status = node('div', 'browser-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+    const go = button('打开', 'right'); go.classList.add('browser-go'); go.type = 'submit';
+    omnibox.append(scheme, address, title, go);
+    const external = button('在系统浏览器中打开', 'open'); external.classList.add('browser-external');
+    bar.append(navGroup, omnibox, external);
+    const progress = node('div', 'browser-progress'); progress.setAttribute('aria-hidden', 'true');
+    const status = node('div', 'browser-status sr-only'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
     const viewport = node('div', 'browser-viewport');
     const message = node('div', 'browser-message');
+    const badge = node('div', 'browser-empty-icon'); badge.append(WeftIcons.create('web', 22));
     const explanation = node('p', 'browser-explanation');
     const retry = node('button', 'browser-retry', '重试'); retry.type = 'button';
-    message.append(WeftIcons.create('web', 24), explanation, retry); viewport.append(message);
-    const meta = node('div', 'browser-meta'); meta.append(title, status);
-    el.append(bar, meta, viewport);
+    message.append(badge, explanation, retry); viewport.append(progress, message);
+    el.append(bar, status, viewport);
     const bindings = new Map();
     let current, shown = false, disposed = false, frame = 0, generation = 0, lastLayout = '', layoutQueue = Promise.resolve();
     const errors = {
@@ -44,10 +53,15 @@
       const ready = desktop && !!state?.registered && !state.closed;
       back.disabled = !ready || !state.canGoBack; forward.disabled = !ready || !state.canGoForward;
       reload.disabled = !ready || !state.url;
+      reload.classList.toggle('is-loading', !!state?.loading);
       address.disabled = go.disabled = !ready;
       const pageTitle = state?.title || '新网页', url = state?.url || '';
+      external.disabled = !url;
+      const isHttps = /^https:\/\//i.test(url);
+      scheme.dataset.secure = String(isHttps);
       if (title.textContent !== pageTitle) title.textContent = pageTitle;
-      title.title = url;
+      title.title = pageTitle && url ? `${pageTitle}\n${url}` : url;
+      title.classList.toggle('is-empty', !url || pageTitle === '新网页');
       if (document.activeElement !== address && address.value !== url) address.value = url;
       const statusText = error ? '加载失败' : !desktop ? '电脑浏览器' : !ctx.conversationId ? '尚未选择对话'
         : !ready ? '正在准备浏览器…' : state.loading ? '正在加载…' : state.url ? '已打开' : '等待打开网页';
@@ -121,6 +135,10 @@
     };
     address.onfocus = () => address.select();
     back.onclick = () => void command('back'); forward.onclick = () => void command('forward'); reload.onclick = () => void command('reload');
+    external.onclick = () => {
+      const url = current?.state?.url;
+      if (url && /^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
+    };
     retry.onclick = () => {
       if (current?.state) { current.error = null; void command('retry'); }
       else { bindings.clear(); current = null; void connect(); }

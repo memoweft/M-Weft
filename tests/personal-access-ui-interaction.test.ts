@@ -624,7 +624,7 @@ test('FIX-8 named new conversation and session entries leave phone mode and disc
   page.getByRole('button',{name:'新建对话'}).fire('click');await flush();
   assert.equal(page.core.state.activeChatSource,'desktop');assert.equal(page.core.state.selectedPhoneConversationId,null);
   assert.equal(page.core.state.selectedSessionId,null);assert.equal(page.core.state.newConversation,true);
-  assert.equal(page.getByRole('textbox',{name:'输入消息'}).placeholder,'向 WeftMate 说说你的目标');
+  assert.equal(page.getByRole('textbox',{name:'输入消息'}).placeholder,'发消息或交办任务，输入 / 调用指令');
   assert.equal(page.get('load-older').hidden,true);assert.equal(page.get('attachment-add').hidden,false);
   page.getByRole('button',{name:'A'}).fire('click');await flush();
   assert.equal(page.get('assistant-title').textContent,'A');assert.equal(page.core.state.selectedSessionId,'A');

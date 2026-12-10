@@ -103,6 +103,15 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
         core.state.sessions = (sessions.sessions || []).map(row => ({ ...row, ...bySession.get(row.sessionId) }));
         if (selected && !core.state.sessions.some(row => row.sessionId === selected.sessionId)) core.state.sessions.push(selected);
         core.state.sessionGroups = sessions.groups || [];
+        if (core.state.activeChatSource === 'desktop' && !core.state.newConversation && !core.state.approvalModeLoading && !core.state.approvalModeSaving) {
+            const activeSession = core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId);
+            const activeChat = core.state.chats.find(row => row.chatId === core.state.selectedChatId);
+            const serverMode = activeSession?.approvalMode ?? activeChat?.approvalMode;
+            if (serverMode && core.approvalModes?.some(row => row[0] === serverMode) && core.currentApprovalMode !== serverMode) {
+                core.currentApprovalMode = serverMode;
+                effects.renderApprovalMode?.();
+            }
+        }
         await core.refreshSessionProjects(); effects.renderSessions();
         // A sidebar refresh updates the current row without restarting the phone's selected conversation.
         if (environment.mobileState) effects.renderSharedConversation();
@@ -164,7 +173,8 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
             await readPage({}, 'tail');
             if (generation !== selectionGeneration || identity !== core.state.identityGeneration) return;
             effects.restoreMainChatDraft?.(drafts.get(logical.chatId) || '');
-            effects.scrollToLatest(); await core.refreshConversationTasks(); return;
+            effects.scrollToLatest(); await core.refreshConversationTasks();
+            void core.refreshApprovalMode?.(id); return;
         }
         core.state.workTimeline = null;
         if(!creating)core.state.sideCreating=null;
@@ -344,6 +354,10 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 else notify();
             }
             core.acceptAccountChanges?.(page.accountChanges);
+            if (page.upserts?.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type) ||
+                ['step.started', 'step.completed'].includes(event.type) && event.data?.toolName === 'exit_plan_mode')) {
+                void Promise.all([core.refreshConversationApprovals?.(), core.refreshConversationQuestions?.()]).catch(() => {});
+            }
             if (page.upserts?.length || page.removals?.length) void core.refreshConversationFacts?.();
             if (page.upserts?.length || page.removals?.length) {
                 const main = core.state.workTimeline ? await core.readChat(core.state.selectedChatId) : await core.readMainChat();

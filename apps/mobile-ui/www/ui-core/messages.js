@@ -92,12 +92,14 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
         if (terminal) {
             core.state.turnStatus = terminal.type === 'turn.started' ? 'running' : ['completed', 'aborted', 'error', 'blocked'].includes(terminal.data?.reason) ? terminal.data.reason : 'unknown';
             core.state.turnEndReasonKind = core.state.turnStatus === 'error' && terminal.data?.endReasonKind === 'max-tokens' ? 'max-tokens' : null;
+            core.state.turnEndError = core.state.turnStatus === 'error' && typeof terminal.data?.errorDetail === 'string' && terminal.data.errorDetail.trim() ? terminal.data.errorDetail.trim() : null;
         }
         core.observeOptimistic?.(accepted);
         const removedLive=[...previousLive.keys()].some(seq=>!core.state.historyEvents.has(seq));
         if(accepted.length||removedLive)effects.paintHistoryMessages(accepted);
         if(accepted.some(event=>!event.data?.live)||removedLive||accepted.some(event=>!previousLive.has(event.seq)))effects.updateAvailability();
-        if (accepted.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type)))
+        if (accepted.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type) ||
+            ['step.started', 'step.completed'].includes(event.type) && event.data?.toolName === 'exit_plan_mode'))
             void Promise.all([core.refreshConversationApprovals(), core.refreshConversationQuestions()]).catch(() => {});
         if (core.state.personalCapabilities?.replyStreaming===1 && accepted.some(event => !event.data?.live && /^(user\.|turn\.|task\.|step\.|tool\.|approval\.|question\.|artifact\.)/.test(event.type))) void core.refreshConversationFacts?.();
         return accepted.length>0||removedLive;
@@ -121,6 +123,7 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             core.state.olderLoading = false;
             core.state.turnStatus = null;
             core.state.turnEndReasonKind = null;
+            core.state.turnEndError = null;
             effects.clearHistoryView(true);
             effects.renderTurnStatus();
         }
@@ -144,6 +147,10 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                     if (!Array.isArray(page.events) || !Number.isSafeInteger(page.nextSeq) || page.nextSeq < cursor)
                         throw { code: 'REQUEST_FAILED' };
                     core.state.historyHasMore = page.hasMore === true;
+                    if (page.telemetry && typeof page.telemetry === 'object') {
+                        core.state.sessionTelemetry ||= {};
+                        core.state.sessionTelemetry[sessionId] = page.telemetry;
+                    }
                     if (reset && pageNo === 0) {
                         core.state.nextBeforeSeq = page.nextBeforeSeq;
                         core.state.hasOlder = page.hasOlder === true;
@@ -245,10 +252,15 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
         if (stop && !core.state.historyHasMore) return { isRunning: false,
             message: '' };
         let message = '';
-        const isRunning = core.state.turnStatus === 'running' && core.conversationRunning(core.state.selectedSessionId);
+        const pendingSend = !!core.optimisticMessages?.().some(row => ['sending', 'confirming', 'accepted'].includes(row.status));
+        const runningSession = core.conversationRunning(core.state.selectedSessionId);
+        const isRunning = (core.state.turnStatus === 'running' && runningSession) || pendingSend;
         if (core.state.historyHasMore) {
             message = '正在补读会话历史，尚未核对到本轮结束。';
             return { isRunning, message };
+        }
+        if ((pendingSend || runningSession) && core.state.turnStatus !== 'running') {
+            return { isRunning: true, message: '' };
         }
         switch (core.state.turnStatus) {
             case 'running': {
@@ -278,7 +290,10 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                 break;
             case 'error':
                 message = core.state.turnEndReasonKind === 'max-tokens'
-                    ? '回复达到长度限制。发送“继续”接着处理。' : '这次处理未完成。请重试，或到设置检查模型。';
+                    ? '回复达到长度限制。发送“继续”接着处理。'
+                    : core.state.turnEndError
+                        ? `这次处理未完成：${core.state.turnEndError}`
+                        : '这次处理未完成。请重试，或到设置检查模型。';
                 break;
             case 'unknown':
                 message = '本轮结束状态尚不明确，请在电脑核对。';

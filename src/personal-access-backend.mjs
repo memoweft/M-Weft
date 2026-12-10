@@ -241,14 +241,19 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       } else fail('INVALID_COMMAND')
       return { ok: true }
     },
-    async createSession({ sessionId, modelProfileId, ownerId, project, title, workspaceChatId }) {
+    async createSession({ sessionId, modelProfileId, ownerId, project, title, workspaceChatId, deepThinking }) {
       requireRuntime()
       if (typeof sessionId !== 'string' || !idPattern.test(sessionId)) fail('SESSION_UNAVAILABLE')
       const preset = presetForOwner(ownerId)
       return sessionQueue(sessionId, async () => {
         requireModelAllowed(ownerId, modelProfileId, 'new')
         const profile = modelProfile(modelProfileId)
-        await requireCatalogRoute(profile)
+        const nativeModel = await requireCatalogRoute(profile)
+        let initialReasoningEffort = profile.reasoningEffort && profile.reasoningEffort !== 'off' ? profile.reasoningEffort : undefined
+        if (deepThinking === true && (reasoningCapability(profile).supported || nativeModel?.reasoning?.efforts?.some(row => row.id === 'high'))) {
+          if (prepareModelReasoning) await prepareModelReasoning(profile).catch(() => false)
+          initialReasoningEffort = 'high'
+        }
         const cwd = project?.rootPath ?? (sessionWorkspaceRoot
           ? sessionWorkspace(sessionWorkspaceRoot, ownerId ?? 'fixture', workspaceChatId ?? sessionId) : undefined)
         if (cwd && !project) await mkdir(cwd, { recursive: true, mode: 0o700 })
@@ -264,7 +269,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
         const route = routeForProfile(profile.id)
         await gateway(`/sessions/${encodeURIComponent(sessionId)}/models`, { method: 'PUT',
           body: JSON.stringify({ provider: route.provider, model: profile.model,
-            ...(profile.reasoningEffort && profile.reasoningEffort !== 'off' ? { reasoningEffort: profile.reasoningEffort } : {}) }) })
+            ...(initialReasoningEffort ? { reasoningEffort: initialReasoningEffort } : {}) }) })
         if (title) await gateway(`/sessions/${encodeURIComponent(sessionId)}/rename`, { method: 'POST', body: JSON.stringify({ title }) })
         return { sessionId }
       })

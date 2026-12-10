@@ -131,7 +131,7 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
   }
   function mountWorkMode() {
     const rail=ui.byId('session-rail'),navigation=ui.fixedPageNavigation?.(),top=rail.querySelector('.rail-top'),search=rail.querySelector('.search-entry');
-    if(navigation){const memory=ui.byId('rail-memory');memory.hidden=false;navigation.prepend(memory);navigation.setAttribute('aria-label','记忆、动态、健康、目标与成果库');}
+    if(navigation){const memory=ui.byId('rail-memory');memory.hidden=false;navigation.prepend(memory);navigation.setAttribute('aria-label','记忆、动态、健康与成果库');}
     const brand=ui.byId('rail-brand-row'),brandActions=ui.byId('rail-brand-actions');
     if(search){search.setAttribute('aria-label','搜索');search.title='搜索 · Ctrl K';brandActions.append(search);}
     const notices=node('button','rail-brand-notices');notices.type='button';notices.setAttribute('aria-label','查看动态通知');notices.title='动态通知';notices.append(WeftIcons.create('bell',18));notices.onclick=()=>ui.openActivity?.();brandActions.append(notices);
@@ -154,8 +154,7 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     draftModes.onkeydown = event => { if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return; event.preventDefault();
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - [...draftModes.children].indexOf(document.activeElement);
       draftModes.children[index]?.focus(); draftModes.children[index]?.click(); };
-    const intro=ui.byId('chat-intro');ui.byId('approval-picker').before(draftModes);
-    const learn=intro.querySelector(':scope > button');if(learn){learn.className='composer-help';ui.byId('message-form').after(learn);}
+    ui.byId('approval-picker').before(draftModes);
     fold=node('div','work-mode-fold');const clip=node('div','work-mode-clip');fold.append(clip);
     toolbar = node('div', 'work-mode-toolbar'); toolbar.setAttribute('aria-label', '工作电脑与文件夹');clip.append(toolbar);
     computer = button('电脑', 'desktop', trigger => WeftPopover.openMenu(trigger, core.workComputers().map(row => ({ name: row.displayName || row.name, icon: 'desktop',

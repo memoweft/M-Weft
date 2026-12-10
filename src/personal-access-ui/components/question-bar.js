@@ -180,20 +180,45 @@
     function renderRecord(target,row) {
         const signature=signatureOf([row.questions,row.answer,row.outcome,row.answerAcceptedAt]);
         if(target.dataset.questionRecord===signature)return;
+        const wasOpen=target.querySelector('.question-record-disclosure')?.open ?? false;
         target.dataset.questionRecord=signature;
         target.replaceChildren();
         if(!row.answer){target.textContent=record(row);return;}
-        row.questions.forEach((question,index)=>{
-            const answer=row.answer.answers[index],text=[...answer.selected.map(label=>label || '空白选项'),answer.custom].filter(Boolean).join('、') || '已跳过';
+        const items=row.questions.map((question,index)=>{
+            const answer=row.answer.answers[index] || {selected:[],custom:''};
+            const text=[...(answer.selected || []).map(label=>label || '空白选项'),answer.custom].filter(Boolean).join('、') || '已跳过';
+            return {question:question.question || question.header || `问题 ${index+1}`,text};
+        });
+        const disclosure=node('details','','question-record-disclosure');
+        disclosure.open=wasOpen;
+        const summary=node('summary','','question-record-summary');
+        const badge=node('span','','question-record-badge');badge.setAttribute('aria-hidden','true');
+        if(globalThis.WeftIcons?.create)badge.append(globalThis.WeftIcons.create('allow',13));
+        else badge.textContent='✓';
+        const single=items.length===1;
+        const headingText=single?items[0].question:`${row.answerAcceptedAt?'已回答':'已提交'} ${items.length} 个问题`;
+        const previewText=single?items[0].text:items.slice(0,3).map(item=>item.text).join(' / ')+(items.length>3?'…':'');
+        const heading=node('span',headingText,'question-record-heading');
+        heading.setAttribute('aria-hidden','true');
+        const preview=node('span',previewText,'question-record-preview');
+        preview.setAttribute('aria-hidden','true');
+        const chevron=node('span','','question-record-chevron');chevron.setAttribute('aria-hidden','true');
+        if(globalThis.WeftIcons?.create)chevron.append(globalThis.WeftIcons.create('chevron',14));
+        summary.setAttribute('aria-label',single?`${items[0].question}，${items[0].text}`:`${headingText}：${previewText}`);
+        summary.append(badge,heading,preview,chevron);
+        const list=node('div','','question-record-list');
+        items.forEach((item,index)=>{
             const card=node('article','','question-answer-card');
-            const title=node('p',question.question || question.header,'question-record-question');
+            const title=node('p',items.length>1?`${index+1}. ${item.question}`:item.question,'question-record-question');
             const value=node('p','','question-record-answer');
             const state=node('span',row.answerAcceptedAt?'已回答：':'已提交：',row.answerAcceptedAt?'sr-only':'question-record-status');
-            value.append(state,document.createTextNode(text));
+            value.append(state,document.createTextNode(item.text));
             card.append(title,document.createTextNode('\n'),value);
-            if(index)target.append(document.createTextNode('\n\n'));
-            target.append(card);
+            if(index)list.append(document.createTextNode('\n\n'));
+            list.append(card);
         });
+        disclosure.append(summary,document.createTextNode('\n'),list);
+        target.append(disclosure);
     }
     function ensure(approval) {
         let bar = globalThis.WeftTimeline?.decisionSurface('question-bar') || document.getElementById('question-bar');

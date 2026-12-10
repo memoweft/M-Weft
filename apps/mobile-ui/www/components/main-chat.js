@@ -10,7 +10,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     const main = () => logical() || !ui.mobile && core.state.activeChatSource === 'desktop' && (!!core.state.selectedSessionId || core.state.newConversation);
     const historyState = () => logical() ? core.state.chatWindow : core.state;
     const detailKey = detail => detail.dataset.step || (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
-    const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, terminal: detail.dataset.terminal });
+    const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, terminal: detail.dataset.terminal, thinkingDisplay: detail.dataset.thinkingDisplay });
     const timelineChat = () => logical() ? core.currentTimelineChat() : core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId) || { activeSessionId: core.state.selectedSessionId };
     let renderFrame = null, projectionSource = [], projectionConfig = '', ready = false, disposed = false;
     function scheduleRender() {
@@ -239,7 +239,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         }
         for (const state of expanded.get(spec.key) || []) {
             const detail = [...row.querySelectorAll('details')].find(detail => detailKey(detail) === state.key);
-            if (detail && state.terminal === detail.dataset.terminal && (!detail.classList.contains('model-thinking') || state.active === detail.dataset.active)) detail.open = state.open;
+            if (detail && !(detail.classList.contains('model-thinking') && detail.closest('.thinking-process')) && state.terminal === detail.dataset.terminal && state.thinkingDisplay === detail.dataset.thinkingDisplay && (!detail.classList.contains('model-thinking') || state.active === detail.dataset.active)) detail.open = state.open;
         }
         if (focus && !row.contains(document.activeElement)) ([...row.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusName) || row).focus({ preventScroll: true });
     }
@@ -273,6 +273,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                         else {
                             const text=detail.querySelector('p');
                             if(text.textContent!==event.data.modelThinking)text.textContent=event.data.modelThinking;
+                            const excerpt=String(event.data.modelThinking || '').replace(/\s+/g,' ').trim().slice(0,120);
+                            const preview=detail.querySelector(':scope > summary .thinking-preview');
+                            if(preview && preview.textContent!==excerpt)preview.textContent=excerpt;
+                            const outerPreview=progressRow.querySelector('.thinking-process > summary .thinking-preview');
+                            if(outerPreview){if(outerPreview.textContent!==excerpt)outerPreview.textContent=excerpt;outerPreview.hidden=!excerpt;}
                             detail.dataset.active=String(active);
                         }
                     }
@@ -466,7 +471,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 if (!globalThis.WeftTimeline?.prepare) return;
                 if (main()) { expanded.clear(); for(const row of mounted.values())delete row.dataset.chatSignature; renderMainChat(); } else ui.renderTimeline();
                 const mode = core.state.personalization?.thinkingDisplay || 'collapsed';
-                for (const detail of list().querySelectorAll('.model-thinking')) detail.open = mode === 'expanded' && detail.dataset.active === 'true';
+                for (const detail of list().querySelectorAll('.model-thinking')) {
+                    detail.hidden = mode === 'hidden';
+                    detail.open = detail.closest('.thinking-process') ? true : mode === 'expanded';
+                }
             });
             // TB-4 owns the future fixed pages; retain the explicit extension point hidden.
             const future = ui.element('nav'); fixedNavigation = future; future.hidden = true; future.setAttribute('aria-label', '动态、健康、目标与成果库');

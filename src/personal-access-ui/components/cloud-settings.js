@@ -78,7 +78,12 @@ globalThis.WeftUiComponents.factories.cloudSettings = (core, ui) => {
         ui.byId('cloud-account-tab').addEventListener('click', () => select('account'));
         ui.byId('cloud-devices-tab').addEventListener('click', () => { select('devices'); void refreshDirectory(); });
         ui.byId('cloud-directory-refresh').addEventListener('click', () => void refreshDirectory());
-        const deviceActions=ui.element('div','actions');ui.byId('cloud-directory-refresh').before(deviceActions);deviceActions.append(addDevice,ui.byId('cloud-directory-refresh'));
+        const deviceActions=ui.element('div','actions devices-toolbar-actions');ui.byId('cloud-directory-refresh').before(deviceActions);deviceActions.append(addDevice,ui.byId('cloud-directory-refresh'));
+        const devicesHeading = panel.querySelector('#cloud-devices-panel > .group-heading');
+        if (devicesHeading && !devicesHeading.querySelector('.devices-toolbar-copy')) {
+            const copy = ui.element('span', 'devices-toolbar-copy', '已登录设备');
+            devicesHeading.prepend(copy);
+        }
         const enroll = button('创建账号钥匙', () => void act(async () => {
             const identity = core.state.identityGeneration;
             const { dataAccount } = await core.accessApi('/cloud/binding');
@@ -262,13 +267,23 @@ globalThis.WeftUiComponents.factories.cloudSettings = (core, ui) => {
             content.append(title, ui.element('p', 'device-meta', `首次登录 ${deviceTime(device.firstUsedAt || device.firstLoginAt || device.createdAt || device.confirmedAt || device.enrolledAt)}`),
                 ui.element('p', 'device-meta', `最近使用 ${deviceTime(device.lastUsedAt || device.lastSeenAt)}${device.hostId ? device.online ? ' · 电脑在线' : ' · 电脑离线' : ''}`));
             if(['ios','android','phone'].includes(device.type)){
-                const sync=device.sync,section=ui.element('div','device-sync');section.setAttribute('aria-label','原话与记忆');section.append(ui.element('strong','','原话与记忆'));
-                const line=(label,value)=>{const row=ui.element('div','device-sync-line');row.append(ui.element('span','',label),ui.element('span','',value));section.append(row);};
-                line('电脑已收到原话',Number.isSafeInteger(sync?.receivedOriginals)?`${sync.receivedOriginals} 条`:'尚无记录');
-                line('最近收到',sync?.lastReceivedAt?deviceTime(sync.lastReceivedAt):'尚无记录');
-                line('记忆整理',({idle:'还没有待整理的原话',receiving:'正在接收原话',running:'正在整理',paused:'已暂停',awaiting_confirmation:'等待电脑模型就绪',completed:'已整理',failed:'整理未完成，请在记忆页重试',submitted:'已提交，整理结果待确认',received:'原话已收到，尚未整理',cancelled:'已停止',forgotten:'已遗忘'}[sync?.memoryState])||'尚无记录');
-                line('副本最近更新',sync?.replicaPublishedAt?`${deviceTime(sync.replicaPublishedAt)} · 电脑已提供`:'尚无记录');
-                if(sync?.cleanup)line('遗忘清理',sync.cleanup.state==='acknowledged'?'设备已确认清理':'等待设备回执');
+                const sync=device.sync;
+                const hasSyncData=!!(sync&&(Number.isSafeInteger(sync.receivedOriginals)||sync.lastReceivedAt||sync.memoryState||sync.replicaPublishedAt||sync.cleanup));
+                const section=ui.element('div',`device-sync${hasSyncData?'':' is-empty'}`);
+                section.setAttribute('aria-label','原话与记忆');
+                if(!hasSyncData){
+                    const lineRow=ui.element('div','device-sync-line');
+                    lineRow.append(ui.element('span','device-sync-title','原话与记忆'),ui.element('span','','尚无同步记录'));
+                    section.append(lineRow);
+                }else{
+                    section.append(ui.element('strong','','原话与记忆'));
+                    const line=(label,value)=>{const row=ui.element('div','device-sync-line');row.append(ui.element('span','',label),ui.element('span','',value));section.append(row);};
+                    line('电脑已收到原话',Number.isSafeInteger(sync?.receivedOriginals)?`${sync.receivedOriginals} 条`:'尚无记录');
+                    line('最近收到',sync?.lastReceivedAt?deviceTime(sync.lastReceivedAt):'尚无记录');
+                    line('记忆整理',({idle:'还没有待整理的原话',receiving:'正在接收原话',running:'正在整理',paused:'已暂停',awaiting_confirmation:'等待电脑模型就绪',completed:'已整理',failed:'整理未完成，请在记忆页重试',submitted:'已提交，整理结果待确认',received:'原话已收到，尚未整理',cancelled:'已停止',forgotten:'已遗忘'}[sync?.memoryState])||'尚无记录');
+                    line('副本最近更新',sync?.replicaPublishedAt?`${deviceTime(sync.replicaPublishedAt)} · 电脑已提供`:'尚无记录');
+                    if(sync?.cleanup)line('遗忘清理',sync.cleanup.state==='acknowledged'?'设备已确认清理':'等待设备回执');
+                }
                 content.append(section);
             }
             summary.append(icon, content); summary.addEventListener('click', () => showDevice(device));

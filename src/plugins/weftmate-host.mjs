@@ -39,7 +39,7 @@ const { InProcessApiClient, toFetchHandler } = await import('@deepseek-ai/dsh-ho
 
 export const name = 'weftmate-host'
 // Keep the legacy dependency list; the Typert distribution has no apiProxy package.
-export const inject = ['webServer', 'apiProxy', 'agents', 'sessions', 'sessionPersistence', 'agentPresets']
+export const inject = ['webServer', 'apiProxy', 'agents', 'sessions', 'sessionPersistence', 'agentPresets', 'llm']
 if (!InProcessApiClient) inject.splice(1, 1, 'typertGateway')
 
 export function apply(ctx) {

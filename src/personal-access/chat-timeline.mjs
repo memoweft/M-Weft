@@ -99,6 +99,7 @@ export function createChatTimeline(context) {
         wakeIndex(index);
       }
       index.live.set(segment.sessionId,{segment,events,seq:page.liveSeq??page.nextSeq});
+      if (page.telemetry && typeof page.telemetry === 'object') index.telemetry = page.telemetry;
     }
     return page;
   }
@@ -186,7 +187,8 @@ export function createChatTimeline(context) {
   function info(index) {
     const chat = context.chats.requireChat(index.ownerId, index.chatId);
     return { contentRevision: index.contentRevision, chatRevision: chat.revision, unread: chat.unread === true,
-      indexState: index.error ? 'failed' : building(index) ? 'building' : 'ready', timeZone: zone(index) };
+      indexState: index.error ? 'failed' : building(index) ? 'building' : 'ready', timeZone: zone(index),
+      ...(index.telemetry ? { telemetry: index.telemetry } : {}) };
   }
   function dateOf(row, timeZone) {
     if (row.dateZone !== timeZone) { row.dateZone = timeZone; row.date = day(row.at, timeZone); }
