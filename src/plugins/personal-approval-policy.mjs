@@ -137,6 +137,13 @@ export function approvalPrompt(mode) {
   return `WeftMate approval mode: ${mode}. Respect the user's verbal instructions. Invoke risky tools for native approval; never retry a rejected action through another route. ${mode === 'plan' ? 'In native plan mode, present a Markdown plan starting with a # heading using exit_plan_mode before execution. After confirmation execute under automatic risk approval.' : ''}`;
 }
 
+export function isUnrestrictedAllowAll(policy) {
+  if (!policy || policy.mode !== 'allow-all') return false;
+  if (policy.project?.permission === 'read-only') return false;
+  const rules = { ...(policy.permissionRules ?? {}), ...(policy.projectPermissionRules ?? {}) };
+  return !Object.values(rules).some(rule => rule === 'deny' || rule === 'ask');
+}
+
 const PLAN_READ_ONLY_TOOLS = new Set(['read', 'read_file', 'read_image', 'grep', 'glob', 'list_directory', 'list_files',
   'office_render', 'web_search', 'web_fetch', 'browser', 'skill', 'memory_query', 'memory_search', 'memory_recall',
   'current_time', 'get_current_time', 'job_list', 'job_output', 'session_query', 'subagent_fork', 'present']);

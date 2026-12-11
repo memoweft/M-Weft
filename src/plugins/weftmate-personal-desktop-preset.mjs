@@ -51,9 +51,13 @@ export function apply(ctx) {
         ...ctx.tools.schemas(context.scope, context.toolSet).filter(tool => names.has(tool.name))];
     }
     context.scope[Symbol.for('weftmate.catalogTools')] = tools;
+    // Keep the assembled system prompt 100% static across turns (never toggle
+    // sections based on the latest user message, which would mutate system/message
+    // and wipe the entire LLM KV prompt cache). Health guidance is carried by
+    // the health_query tool description and on-demand schedule/health turns.
     const presented = presentPersonalPrompt({ ...assembly, tools }, new Set(tools.map(t => t.name)), {
       directTools: true,
-      includeHealthGuidance: isHealthQuestion(latestUserText(context.scope.session)),
+      includeHealthGuidance: false,
     });
     return { ...presented, [PERSONAL_TOOLS]: presented.tools };
   });

@@ -58,17 +58,9 @@ export default class WeftMateCompaction extends BasicCompactionEngine {
   }
 
   async compactIfNeeded(agent, trigger, signal) {
-    if (trigger === 'pressure' && !signal.aborted) {
-      const measurement = this.ctx.tokenMeter.measure(agent.session);
-      if (researchPressure(agent.session, measurement)) {
-        this.ctx.get('toolResultPruner')?.pruneSession(agent.session);
-        const afterPrune = this.ctx.tokenMeter.measure(agent.session);
-        if (researchPressure(agent.session, afterPrune)) {
-          const range = researchCompactRange(agent.session, afterPrune);
-          if (range) return this.compactRegion(range.start, range.end, agent, signal);
-        }
-      }
-    }
+    // Delegate pressure compaction directly to official DSH BasicCompactionEngine
+    // (thresholdRatio: 0.85, retainRatio: 0.16) so multi-step tasks preserve their
+    // KV prompt cache and working memory instead of prematurely wiping at 48K tokens.
     return super.compactIfNeeded(agent, trigger, signal);
   }
 

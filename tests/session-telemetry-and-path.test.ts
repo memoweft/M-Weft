@@ -7,7 +7,10 @@ import { join } from 'node:path';
 import { summarizeSessionTelemetry } from '../src/runtime/dsh-adapter/sessions.mjs';
 import { augmentWindowsToolPath } from '../src/dsh-web-runtime.ts';
 import { createNextSuggestions } from '../src/personal-access/next-suggestions.mjs';
-import { apply as applyMemoryPlugin } from '../src/plugins/weftmate-personal-memory.mjs';
+import { apply as applyMemoryPlugin, stableDerivedOrder } from '../src/plugins/weftmate-personal-memory.mjs';
+import { presentPersonalPrompt } from '../src/plugins/personal-prompt.mjs';
+import { modelToolFailure } from '../src/plugins/personal-reply-content.mjs';
+import { isUnrestrictedAllowAll } from '../src/plugins/personal-approval-policy.mjs';
 
 test('summarizeSessionTelemetry computes pure decode tok/s excluding TTFT and accumulates across multi-step turns', () => {
   const t0 = 1_770_000_000_000;
@@ -196,4 +199,45 @@ test('personal-memory deriveMessages deduplicates legacy repeated plugin IDs and
     if (prevEnv === undefined) delete process.env.WEFTMATE_PERSONAL_MEMORY_ENABLED;
     else process.env.WEFTMATE_PERSONAL_MEMORY_ENABLED = prevEnv;
   }
+});
+
+test('Route A: stableDerivedOrder keeps Step-1 context before user and leaves mid-turn messages strictly append-only', () => {
+  const usr = { id: 'usr-1', role: 'user', source: { kind: 'user' } };
+  const rt = { id: 'runtime-1', role: 'user', source: { kind: 'runtime-context' } };
+  const ast = { id: 'ast-1', role: 'assistant', source: { kind: 'assistant' } };
+  const tool = { id: 'tool-1', role: 'tool', source: { kind: 'tool' } };
+  const midTurnReminder = { id: 'mid-1', role: 'user', source: { kind: 'weftmate-personal-tool-loop' } };
+  const step1 = stableDerivedOrder([usr, rt]);
+  const step2 = stableDerivedOrder([usr, rt, ast, tool, midTurnReminder]);
+  assert.deepEqual(step1.map((m: any) => m.id), ['runtime-1', 'usr-1']);
+  assert.deepEqual(
+    step2.map((m: any) => m.id),
+    ['runtime-1', 'usr-1', 'ast-1', 'tool-1', 'mid-1'],
+    'Mid-turn plugin message must stay appended after tool result instead of teleporting before user and busting KV cache',
+  );
+  // Prefix of step2 must be byte-for-byte identical to step1!
+  assert.deepEqual(step2.slice(0, step1.length).map((m: any) => m.id), step1.map((m: any) => m.id));
+});
+
+test('Route A: directTools system prompt stays lean and static; FsError keeps exact path and line diagnostics', () => {
+  const projected = presentPersonalPrompt(
+    { sections: [{ name: 'persona', text: 'You are WeftMate.' }], tools: [{ name: 'pwsh', description: 'shell' }, { name: 'health_query', description: 'health' }] },
+    new Set(['pwsh', 'health_query']),
+    { directTools: true, includeHealthGuidance: false },
+  );
+  assert.deepEqual(projected.sections.map((s: any) => s.name), ['persona', 'weftmate:native-addendum']);
+  const fsErr = modelToolFailure('read', {
+    isError: true,
+    error: { name: 'FsError', code: 'FS_NOT_FOUND', message: 'offset 200 is out of range for "src/app.ts" (142 lines)' },
+    content: [{ type: 'text', text: 'offset 200 is out of range for "src/app.ts" (142 lines)' }],
+  });
+  const text = JSON.stringify(fsErr);
+  assert.match(text, /src\/app\.ts/, 'Model must still see exact file path');
+  assert.match(text, /142 lines/, 'Model must still see exact line count');
+
+  assert.equal(isUnrestrictedAllowAll({ mode: 'allow-all' }), true);
+  assert.equal(isUnrestrictedAllowAll({ mode: 'allow-all', project: { permission: 'write' } }), true);
+  assert.equal(isUnrestrictedAllowAll({ mode: 'allow-all', project: { permission: 'read-only' } }), false);
+  assert.equal(isUnrestrictedAllowAll({ mode: 'allow-all', permissionRules: { delete: 'deny' } }), false);
+  assert.equal(isUnrestrictedAllowAll({ mode: 'auto' }), false);
 });

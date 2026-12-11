@@ -85,6 +85,17 @@ export async function apply(ctx) {
       },
       presentCall: () => ({ card: 'generic', title: '管理提醒与定时任务', kind: 'other' }) }));
   });
+  const timeZoneCache = new Map();
+  const TIMEZONE_CACHE_TTL_MS = 300_000;
+  async function cachedTimeZone(sessionId) {
+    const now = Date.now();
+    const cached = timeZoneCache.get(sessionId);
+    if (cached && now < cached.expiresAt) return cached.timeZone;
+    const policy = await request({ action: 'context', sessionId });
+    const timeZone = policy?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    timeZoneCache.set(sessionId, { timeZone, expiresAt: now + TIMEZONE_CACHE_TTL_MS });
+    return timeZone;
+  }
   ctx.on('agent/pre-step', async (payload, next) => {
     if (!personal(payload.agent)) return next();
     const decision = await next();
@@ -98,9 +109,14 @@ export async function apply(ctx) {
     if (!payload.messages?.some(m => m.source?.kind === 'user')) return decision;
     const latest=payload.messages.findLast(m=>m.source?.kind==='user'),question=(latest?.content??[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');
     const healthGuidance=isHealthQuestion(question)?'\n本人正在查询自己的健康记录：直接调用 health_query（metric=overview，默认最近7天）取得最新数据后回答。不要只根据背景摘要回答；stress.latest 是最近一次测量；stress.score 表示最近一次测量的分数，不是均值；stress.average 才是当日已有测量的平均值。metric=stress 时 items[].value 同样是当天最近一次测量的压力分数，不能说成当日均值。指标序列的 value 依指标含义，不能把最近一次测量说成均值；没有平均值时不自行补算。睡眠等时长换成几小时几分，例如 466 分钟说成 7 小时 46 分。工具返回还没接上／缺测就照实说。只比本人平时，不诊断、不提疾病名、不建议用药，使用与睡眠的同时变化不能说成因果。':'';
-    const policy = await request({ action: 'context', sessionId: payload.agent.id });
     const isScheduleQuestion = /提醒|定时|闹钟|日程|每天|每周|每月|几点叫|到点|schedule|remind/i.test(question);
-    const clock = `当前时间 ${new Date().toISOString()}；账号时区 ${policy.timeZone}；账号本地时间 ${new Date().toLocaleString('sv-SE', { timeZone: policy.timeZone })}。`;
+    // personal-remote already mounts official @deepseek-ai/dsh-time-context;
+    // avoid per-turn IPC and redundant clock injections on ordinary chat/coding turns.
+    if (payload.agent?.session?.header?.agentPreset === 'personal-remote' && !isScheduleQuestion && !healthGuidance) {
+      return decision;
+    }
+    const timeZone = await cachedTimeZone(payload.agent.id);
+    const clock = `当前时间 ${new Date().toISOString()}；账号时区 ${timeZone}；账号本地时间 ${new Date().toLocaleString('sv-SE', { timeZone })}。`;
     const scheduleGuidance = isScheduleQuestion
       ? '每天、每周、每月的安排优先用账号本地 at 指定下一次日期与时间，不用 after_seconds 计算时差（除非用户明确要求延迟后开始）。消息以“现在执行定时任务”开头时，这是已到点的任务，直接执行内容；只有用户明确指定时间或周期的提醒/定时执行才调用 schedule_create；“以后想组队时提醒我找某人”属于情境记忆，由 MemoWeft 自动形成，不调用调度工具。用户交代有明确时间的提醒/定时执行时直接调用 schedule_create，prompt 是完整 JSON 字符串，例如 {"weftmate":1,"kind":"reminder","text":"交报告"} 或 {"weftmate":1,"kind":"task","text":"生成周报文件","repeat":{"kind":"weekly","time":"08:00:00","weekday":1}}。取消/暂停/恢复先 schedule_manage list，再传 sessionId 和 id。'
       : '';

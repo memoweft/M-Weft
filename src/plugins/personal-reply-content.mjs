@@ -178,12 +178,13 @@ export function modelToolFailure(name, result, { approvalOutcome } = {}) {
     {type:'text',text:JSON.stringify({toolFailure:toolFailureDetails(name,result)})}];
   if (!memory && result.isError && approvalOutcome === 'rejected') return [{type:'text',text:
     '你已拒绝这项操作。不要再次申请，也不要换工具或命令重试被拒绝的操作。请简短说明没有完成的部分，不要在回复里提工具名称、错误码或内部条目类型。'}];
-  const fileFailure = !memory && result.isError ? filesystemFailure(result) : undefined;
   if (!memory && result.isError && approvalOutcome === 'nested-rejection') return [
-    {type:'text',text:fileFailure ?? '这次处理没能完成。'},
+    {type:'text',text:filesystemFailure(result) ?? '这次处理没能完成。'},
     {type:'text',text:'你已拒绝其中一项操作。不要再次申请，也不要换工具或命令重试被拒绝的那项操作。其他步骤的失败不代表被你拒绝，请按各步骤的实际结果分别说明没有完成的部分，不要在回复里提工具名称、错误码或内部条目类型。'},
   ];
-  if (fileFailure) return [{type:'text',text:fileFailure}];
+  // Do NOT replace ordinary FsError / CodeRunFailedError diagnostics with
+  // path-less boilerplate: let toolFailureDetails preserve exact filenames,
+  // line counts, and stderr (while still redacting secrets) just like official DSH.
   const receipt = memory ? memoryReceipt(result) : undefined;
   const status = memory ? memoryReceiptForModel(result) : undefined;
   if (status) return [{type:'text',text:status.message},{type:'text',text:JSON.stringify({receipt:status})}];

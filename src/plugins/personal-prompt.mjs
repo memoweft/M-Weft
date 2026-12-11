@@ -37,6 +37,7 @@ const directDescriptionOverrides = new Set([
   'web_search', 'browser', 'ask_user_question',
 ]);
 /** Pure model projection; native execution, permission and registry contracts remain unchanged. */
+const directNativeAddendum = 'Memory snapshots are background context, not new requests; use plain “记忆” without exposing internal backend or tool names. During multi-step work, give brief factual updates in the user\'s language between tool batches. Use ask_user_question when essential input is missing or the user asks for interactive options. Honor native approvals and rejections; never retry a rejected action through another tool.';
 export function presentPersonalPrompt(assembly, selected = new Set(), { directTools = false, includeHealthGuidance = true } = {}) {
     const inputTools = Array.isArray(assembly.tools) ? assembly.tools : [];
     assembly = { ...assembly, tools: inputTools.map(tool => {
@@ -60,19 +61,29 @@ export function presentPersonalPrompt(assembly, selected = new Set(), { directTo
       `${tool.name}: ${tool.description.split(/[.\n]/)[0].slice(0, 24)}`).join('\n');
     const sections = assembly.sections.filter(section => {
       if (['weftmate:tools-catalog', 'weftmate:memory-guidance', 'weftmate:shared-decisions',
-        'weftmate:approval-guidance', 'weftmate:health-guidance', 'weftmate:delegation-guidance', 'weftmate:research-guidance', 'weftmate:coding-guidance', 'weftmate:progress-guidance'].includes(section.name)) return false;
+        'weftmate:approval-guidance', 'weftmate:health-guidance', 'weftmate:delegation-guidance',
+        'weftmate:research-guidance', 'weftmate:coding-guidance', 'weftmate:progress-guidance',
+        'weftmate:native-addendum'].includes(section.name)) return false;
       if (['harness:source', 'app:web-surface'].includes(section.name)) return false;
       if (directTools || !section.name.startsWith('tool:')) return true;
       const name = section.name.slice(5);
       return toolNames.has(name) || groups[name]?.some(tool => toolNames.has(tool));
     });
+    if (directTools) {
+      // Lean native-DSH alignment: keep DSH's own system prompt and tool
+      // instructions intact without burying local models in 6 overlapping essays.
+      return {
+        ...assembly,
+        sections: [...sections, { name: 'weftmate:native-addendum', text: directNativeAddendum }],
+        tools: assembly.tools.filter(tool => toolNames.has(tool.name)),
+      };
+    }
     return { ...assembly, sections: [...sections,
-      ...(directTools ? [] : [{ name: 'weftmate:tools-catalog', text: `For actions, load only needed exact catalog names via load_tools({"names":["catalog_name"]}), then call loaded tools. Ordinary replies need none.${assembly.tools.some(tool=>tool.name==='health_query')?' 健康提问必须先 load_tools 加载 health_query，查最新数据再回答；背景不能替代查询。':''}\n${catalog}` }]),
+      { name: 'weftmate:tools-catalog', text: `For actions, load only needed exact catalog names via load_tools({"names":["catalog_name"]}), then call loaded tools. Ordinary replies need none.${assembly.tools.some(tool=>tool.name==='health_query')?' 健康提问必须先 load_tools 加载 health_query，查最新数据再回答；背景不能替代查询。':''}\n${catalog}` },
       { name: 'weftmate:memory-guidance', text: memoryGuidance },
       { name: 'weftmate:progress-guidance', text: progressGuidance },
       { name: 'weftmate:shared-decisions', text: personalMemoryGuidance + ' ' + personalMemoryToolsGuidance },
       { name: 'weftmate:approval-guidance', text: approvalGuidance + ' Work only on this conversation\'s computer. If a location could mean another computer, ask which one in the conversation. Never broadcast.' },
-      ...(directTools && ['edit', 'write', 'pwsh', 'bash'].some(name => toolNames.has(name)) ? [{ name: 'weftmate:coding-guidance', text: codingGuidance }] : []),
       ...(includeHealthGuidance && toolNames.has('health_query')&&assembly.tools.some(tool=>tool.name==='health_query')?[{name:'weftmate:health-guidance',text:'本人问自己的睡眠、恢复、训练负荷、压力、电能、体能年龄、健康趋势、电脑使用时段或熬夜关联时，先直接调用 health_query 查询最新汇总数字，再据返回结果回答；背景摘要不能替代这次查询。普通健康数值提问用 metric=overview（默认最近7天），明确问某项就用该指标id。不必读文件、写脚本或追问授权。使用分钟优先看 source=computer 的本机观察，无电脑记录才看 source=chat 的估算；问昨晚几点仍在用电脑时优先原样引用 usage.lastUsedAtLocal 的钟点和 lastUsedAtSource；当地时刻由工具按账号时区换算，不再用模型或系统时区转换。usageConnected=true 即使没有身体测量仍可回答电脑使用。stress.latest 是最近一次测量；stress.score 表示最近一次测量的分数，不是均值；stress.average 才是当日已有测量的平均值。metric=stress 时 items[].value 同样是当天最近一次测量的压力分数，不能说成当日均值。指标序列的 value 依指标含义，不能把最近一次测量说成均值；没有平均值时不自行补算。睡眠等时长换成几小时几分，例如 466 分钟说成 7 小时 46 分。工具返回还没接上／缺测时照实说，不编造。只相对本人平时，不提疾病名、不作诊断、不建议用药；使用与睡眠同时变化只能说有关联，不能说导致。'}]:[]),
       ...(['web_fetch', 'browser', 'web_search'].some(name => toolNames.has(name)) ? [{ name: 'weftmate:research-guidance', text: researchGuidance }] : []),
       ...(groups.subagent.some(name => toolNames.has(name)) || groups.jobs.some(name => toolNames.has(name)) ? [{ name: 'weftmate:delegation-guidance', text: delegationGuidance }] : [])],

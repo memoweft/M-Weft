@@ -16,6 +16,7 @@ const SKIP_SCAN_EXTS = new Set([
 ]);
 const MAX_SHELL_AUTO_ARTIFACTS = 16;
 const SHELL_MAY_WRITE = /(?:>|Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Rename-Item|Expand-Archive|Compress-Archive|ExtractToDirectory|WriteAll|writeFile|copyFile|tee\b|cp\b|mv\b|mkdir\b|touch\b|robocopy|xcopy|tar\b|unzip\b|7z\b|curl\b|wget\b|Invoke-WebRequest|Invoke-RestMethod|python|py\b|node\b|npm\b|npx\b|pnpm\b|pip\b|git\b|apktool|jadx|java\b|javac\b|adb\b|ffmpeg|soffice)/i;
+const SHELL_PURE_READ = /^\s*(?:git\s+(?:status|log|diff|show|branch|rev-parse|ls-files|ls-tree|remote|config\s+--(?:list|get)|--version)|(?:python|python3|py|node|npm|npx|pnpm|pip|pip3|uv|java|javac|adb)\s+(?:-v|-V|--version|devices|get-state))\b[^>|&;]*$/i;
 const additions = new WeakMap();
 const fileDigest = async file => { const hash=createHash('sha256'); for await(const chunk of createReadStream(file))hash.update(chunk); return hash.digest('hex'); };
 const fileKey = file => process.platform === 'win32' ? file.toLowerCase() : file;
@@ -58,14 +59,14 @@ export function conversationCreatedFiles(session) {
 /** Observe ordinary files, without following links into another directory. */
 export async function snapshotFiles(directory, issues = []) {
   const files = new Map();
-  const deadline=Date.now()+1000;let entriesSeen=0;
+  const deadline=Date.now()+350;let entriesSeen=0;
   async function visit(root) {
-    if (Date.now()>deadline || entriesSeen>=10000) { if(!issues.includes('OBSERVATION_LIMIT'))issues.push('OBSERVATION_LIMIT');return; }
+    if (Date.now()>deadline || entriesSeen>=3000) { if(!issues.includes('OBSERVATION_LIMIT'))issues.push('OBSERVATION_LIMIT');return; }
     let entries;
     try { entries = await readdir(root, { withFileTypes: true }); }
     catch (error) { if (error.code !== 'ENOENT') issues.push(error.code ?? 'OBSERVATION_FAILED'); return; }
     for (const entry of entries) {
-      if (++entriesSeen>10000 || Date.now()>deadline) { if(!issues.includes('OBSERVATION_LIMIT'))issues.push('OBSERVATION_LIMIT');return; }
+      if (++entriesSeen>3000 || Date.now()>deadline) { if(!issues.includes('OBSERVATION_LIMIT'))issues.push('OBSERVATION_LIMIT');return; }
       const file = path.join(root, entry.name);
       // Browser captures are host-owned research inputs. Registering them as
       // user deliverables races concurrent reads and creates uncertain write
@@ -119,7 +120,7 @@ export async function trackNativeFiles(bridge, exec, next, identity) {
   const scriptFiles = isShell
     ? shellScriptInvocations(commandText, workdir, exec.name !== 'bash')
       .flatMap(scriptWriteTargets) : [];
-  if (isShell && !scriptFiles.length && !shellWriteTargets(commandText, workdir, exec.name !== 'bash').length && !SHELL_MAY_WRITE.test(commandText)) {
+  if (isShell && commandText.trim() && !scriptFiles.length && !shellWriteTargets(commandText, workdir, exec.name !== 'bash').length && (SHELL_PURE_READ.test(commandText) || !SHELL_MAY_WRITE.test(commandText))) {
     return next();
   }
   const issues = [];

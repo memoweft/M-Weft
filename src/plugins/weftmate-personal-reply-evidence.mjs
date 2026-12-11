@@ -20,13 +20,22 @@ export async function savedDocumentReplyHint(ctx, payload, decision, messageFact
   const start = events.findLastIndex((event) => event?.type === 'turn/start' &&
     event.data?.turn === payload.turn)
   if (start < 0) return decision
-  const users = events.slice(start + 1).filter((event) => event?.type === 'user/message' &&
+  const turnEvents = events.slice(start + 1)
+  const users = turnEvents.filter((event) => event?.type === 'user/message' &&
     event.data?.source?.kind === 'user')
   if (users.length !== 1 || typeof users[0].data.source.rpcId !== 'string' ||
       !RECEIPT.test(users[0].data.source.rpcId) ||
-      events.slice(start + 1).some((event) => event?.type === 'user/message' &&
+      turnEvents.some((event) => event?.type === 'user/message' &&
         (event.data?.source?.kind === name || event.data?.source?.kind === `plugin:${name}` ||
           event.data?.source?.kind === 'plugin' && event.data.source.plugin === name))) return decision
+  // Fast-path: avoid opening and decompressing the durable session log from disk
+  // on every tool step unless this turn actually has a tool/result containing a
+  // legacy observed-artifact receipt ("artifactId").
+  const hasPossibleArtifactReceipt = turnEvents.some((event) => event?.type === 'tool/result' &&
+    (event.data?.message?.content ?? []).some((block) => block?.type === 'tool-result' &&
+      (block.content ?? []).some((part) => part?.type === 'text' && typeof part.text === 'string' &&
+        part.text.includes('"artifactId"'))))
+  if (!hasPossibleArtifactReceipt) return decision
   let deadlineTimer
   let artifact
   try {
