@@ -254,3 +254,97 @@ test('scoped approval and upload locks only hold their own conversation', async 
     c.state[flag]={};assert.equal(c.composerState('draft').mayHold,true);
   }
 });
+
+test('new conversation requests creationReceipt on session.create and chains session.message immediately', async () => {
+  const apiCalls: Array<{ path: string; options: any }> = [];
+  const f = fixture();
+  f.core.state.personalCapabilities = { creationReceipt: 1 };
+  f.core.refreshSessions = async () => {};
+  f.core.refreshTasks = async () => {};
+  f.core.refreshHistory = async () => f.core.historyReadResult('unchanged');
+  f.core.refreshNewConversationApprovalMode = async () => {};
+  f.core.selectSession = async (id: string) => { f.core.state.selectedSessionId = id; f.core.state.newConversation = false; };
+  f.core.accessApi = async (path: string, options: any = {}) => {
+    apiCalls.push({ path, options });
+    if (path === '/commands' && options.body?.kind === 'session.create') {
+      return { command: { commandId: 'cmd-create', requestId: options.body.requestId, kind: 'session.create', sessionId: 'session-created', state: 'accepted_by_dsh' } };
+    }
+    if (path === '/commands' && options.body?.kind === 'session.message') {
+      return { command: { commandId: 'cmd-msg', requestId: options.body.requestId, kind: 'session.message', sessionId: options.body.sessionId, state: 'accepted_by_dsh', receiptId: 'rcpt-1' } };
+    }
+    return {};
+  };
+  f.core.startNewConversation();
+  await f.core.sendDraft('设置一个定时提醒');
+  const posts = apiCalls.filter(call => call.path === '/commands' && call.options.method === 'POST');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].options.body.kind, 'session.create');
+  assert.equal(posts[0].options.body.waitForReceipt, true);
+  assert.equal(posts[0].options.timeoutMs, 45000);
+  assert.equal(posts[1].options.body.kind, 'session.message');
+  assert.equal(posts[1].options.body.sessionId, 'session-created');
+  assert.equal(f.core.state.unresolvedSubmission, false);
+  assert.equal(f.core.optimisticMessages()[0]?.status, 'accepted');
+});
+
+test('startNewConversation aborts prior history wait and pending session.create is never starved or locked by liveRefreshing', async () => {
+  let creationAccepted = false;
+  let createRequestId = '';
+  const postedKinds: string[] = [];
+  const f = fixture((path, options) => {
+    if (path.endsWith('/commands') && options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      postedKinds.push(body.kind);
+      if (body.kind === 'session.create') {
+        createRequestId = body.requestId;
+        return response({ command: { commandId: 'cmd-create', requestId: body.requestId, kind: 'session.create', state: 'pending' } });
+      }
+      if (body.kind === 'session.message') {
+        return response({ command: { commandId: 'cmd-msg', requestId: body.requestId, kind: 'session.message', sessionId: body.sessionId, state: 'accepted_by_dsh', receiptId: 'rcpt-2' } });
+      }
+    }
+    if (path.includes('/commands/by-request/')) {
+      return response({ command: creationAccepted
+        ? { commandId: 'cmd-create', requestId: createRequestId, kind: 'session.create', sessionId: 'session-late', state: 'accepted_by_dsh' }
+        : { commandId: 'cmd-create', requestId: createRequestId, kind: 'session.create', state: 'pending' } });
+    }
+    return response({});
+  });
+  f.core.refreshSessions = async () => {};
+  f.core.refreshTasks = async () => {};
+  f.core.refreshNewConversationApprovalMode = async () => {};
+  f.core.selectSession = async (id: string) => { f.core.state.selectedSessionId = id; f.core.state.newConversation = false; };
+
+  const previousWait = new AbortController();
+  f.core.historyWaitAbort = previousWait;
+  f.core.startNewConversation();
+  assert.equal(previousWait.signal.aborted, true, 'starting a new conversation must cancel any prior history long-poll');
+
+  await f.core.sendDraft('异步建会话后的首条消息');
+  assert.deepEqual(postedKinds, ['session.create']);
+  assert.equal(f.core.state.unresolvedSubmission, true);
+
+  // Simulate an active 30s history long-poll holding liveRefreshing = true.
+  let releaseLongPoll!: () => void;
+  const longPoll = new Promise(resolve => { releaseLongPoll = () => resolve(f.core.historyReadResult('unchanged')); });
+  f.core.refreshHistory = () => longPoll;
+  const liveInFlight = f.core.refreshLiveConversation();
+  assert.equal(f.core.state.liveRefreshing, true);
+  // Let the initial in-flight marker lookup (still pending) settle while the 30s long-poll remains hung.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.core.state.liveRefreshing, true);
+
+  // Now the creation completes on the backend while liveRefreshing is still true.
+  creationAccepted = true;
+  // Also make refreshHistory synchronous once message is accepted so deliverOptimistic completes cleanly.
+  f.core.refreshHistory = async () => f.core.historyReadResult('unchanged');
+  await f.core.refreshLiveConversation();
+  for (let i = 0; i < 20 && f.core.optimisticMessages()[0]?.status !== 'accepted'; i++) await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(postedKinds, ['session.create', 'session.message']);
+  assert.equal(f.core.state.selectedSessionId, 'session-late');
+  assert.equal(f.core.state.unresolvedSubmission, false);
+  assert.equal(f.core.optimisticMessages()[0]?.status, 'accepted');
+  releaseLongPoll();
+  await liveInFlight;
+});

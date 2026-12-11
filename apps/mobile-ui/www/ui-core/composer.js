@@ -262,6 +262,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         core.state.selectedChatId = null;
         if (core.state.submitting || core.state.unresolvedSubmission) return;
         core.cancelSessionSelection?.();
+        core.historyWaitAbort?.abort();
         const fromPhone = core.state.activeChatSource === 'phone';
         if (fromPhone && core.state.selectedPhoneConversationId && !core.readPhoneOutbox())
             core.state.phoneDrafts.set(core.state.selectedPhoneConversationId, effects.readMessageDraft());
@@ -304,11 +305,21 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         if (!row.sessionId) {
             row.creating = true;
             core.creatingOptimisticSession = true;
-            const submitted = row.creationCommand?.state === 'accepted_by_dsh' ? row.creationCommand
-                : await core.submitCommand('session.create', {modelProfileId: row.modelProfileId, ...(row.temporary ? {temporary: true} : {})}, null, row.createRequestId);
-            const created = row.creationCommand || core.state.tasks.find(command=>command.requestId===row.createRequestId) || submitted;
-            core.creatingOptimisticSession = false;
-            row.creating = false;
+            let submitted;
+            try {
+                submitted = row.creationCommand?.state === 'accepted_by_dsh' ? row.creationCommand
+                    : await core.submitCommand('session.create', {
+                        modelProfileId: row.modelProfileId,
+                        ...(row.temporary ? {temporary: true} : {}),
+                        ...(core.state.personalCapabilities?.creationReceipt === 1 ? {waitForReceipt: true} : {}),
+                    }, null, row.createRequestId);
+            } finally {
+                core.creatingOptimisticSession = false;
+                row.creating = false;
+            }
+            const taskCreated = core.state.tasks.find(command=>command.requestId===row.createRequestId);
+            const created = [row.creationCommand, taskCreated, submitted].find(command => command?.state === 'accepted_by_dsh')
+                || row.creationCommand || taskCreated || submitted;
             if (heldTargetLost()) {retainDraft(row);return;}
             if (!current()) return;
             if (!created?.sessionId || created.state !== 'accepted_by_dsh') { row.status = created && ['pending','dispatching'].includes(created.state) ? 'sending' : 'failed';row.failureCode=created?.errorCode || core.submissionFailure?.(row.createRequestId); effects.renderOptimisticMessages?.(); return; }
@@ -365,6 +376,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     }
     function deliverSafely(row) {
         return deliverOptimistic(row).catch(()=>{
+            core.creatingOptimisticSession=false;
             row.creating=false;
             if(row.ownerId!==core.state.ownerId||row.identity!==core.state.identityGeneration)return;
             if(row.status!=='accepted')row.status='failed';
@@ -378,7 +390,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         if (!row.creating && !row.sessionId && command.state==='accepted_by_dsh') {
             row.creating=true;
             void deliverSafely(row);
-        } else if (['rejected','failed','uncertain'].includes(command.state)) {row.status='failed';effects.renderOptimisticMessages?.();}
+        } else if (['rejected','failed','uncertain'].includes(command.state)) {row.status='failed';effects.renderOptimisticMessages?.();core.refreshHeld?.();}
         return true;
     }
     async function retryOptimistic(requestId) {

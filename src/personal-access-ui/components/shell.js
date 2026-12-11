@@ -517,7 +517,8 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             }).catch(() => {});
         };
         core.state.liveRefreshTimer = setInterval(() => {
-            if (document.visibilityState === 'visible' && core.foreground() && core.historyReadAllowed() && core.state.currentView === 'assistant' && !ui.byId('conversation-pane').hidden && (core.state.personalCapabilities?.replyStreaming===1 && (core.mainReplyActive?.() || core.state.turnStatus==='running' || (core.state.selectedChatId||core.state.selectedSessionId)&&Date.now()-lastLiveRead>=core.polling.idle) || core.state.unresolvedSubmission ||
+            const hasPendingSubmission = core.state.unresolvedSubmission || core.optimisticMessages().some(row => row.status === 'sending');
+            if (document.visibilityState === 'visible' && core.foreground() && (core.historyReadAllowed() || hasPendingSubmission) && core.state.currentView === 'assistant' && !ui.byId('conversation-pane').hidden && (core.state.personalCapabilities?.replyStreaming===1 && (core.mainReplyActive?.() || core.state.turnStatus==='running' || (core.state.selectedChatId||core.state.selectedSessionId)&&Date.now()-lastLiveRead>=core.polling.idle) || core.state.unresolvedSubmission ||
                 core.state.submitting || core.conversationRunning(core.state.selectedSessionId) ||
                 core.optimisticMessages().some(row => ['sending', 'accepted'].includes(row.status))))
                 readLive();

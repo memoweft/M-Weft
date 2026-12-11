@@ -373,16 +373,28 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
         clearInterval(core.state.liveRefreshTimer);
         core.state.liveRefreshTimer = null;
     }
+    let markersRefreshing = false;
+    async function refreshPendingMarkers() {
+        if (markersRefreshing || !core.state.csrfToken || !core.state.online) return;
+        const markers = core.readMarkers()
+            // Let the original POST own its receipt until it returns.
+            .filter(marker => !core.state.submitting && !core.state.cancelSubmitting && core.state.sideCreating?.requestId !== marker.requestId && ['session.create', 'session.message', 'session.cancel', 'session.side.create'].includes(marker.kind));
+        if (!markers.length) return;
+        markersRefreshing = true;
+        try {
+            await Promise.all(markers.map(marker => core.lookupRequest(marker)));
+        } finally { markersRefreshing = false; }
+    }
     async function refreshLiveConversation() {
-        if (core.state.liveRefreshing || !core.state.csrfToken || !core.state.online || !historyReadAllowed()) return;
+        if (!core.state.csrfToken || !core.state.online) return;
+        // Pending command receipts must never be starved by a 30s history long-poll.
+        const markersPromise = refreshPendingMarkers();
+        if (core.state.liveRefreshing || !historyReadAllowed()) { await markersPromise; return; }
         core.state.liveRefreshing = true;
         try {
             // Receipts and native history control the composer. Model settings,
             // host diagnostics and the complete session list must not delay them.
-            const [result] = await Promise.all([core.refreshHistory(false,false,true), ...core.readMarkers()
-                // Let the original POST own its receipt until it returns.
-                .filter(marker => !core.state.submitting && !core.state.cancelSubmitting && core.state.sideCreating?.requestId !== marker.requestId && ['session.create', 'session.message', 'session.cancel', 'session.side.create'].includes(marker.kind))
-                .map(marker => core.lookupRequest(marker))]);
+            const [result] = await Promise.all([core.refreshHistory(false,false,true), markersPromise]);
             return result;
         } finally { core.state.liveRefreshing = false; }
     }
