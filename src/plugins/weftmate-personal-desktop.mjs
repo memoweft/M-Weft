@@ -855,8 +855,15 @@ export function apply(ctx) {
     if (step.agent.session.header.origin === 'subagent') {
       const decision = await next(), notice = projectContextNotice(step.agent.session);
       if (decision.kind !== 'enter' || !notice) return decision;
+      const filtered = decision.messages.filter(message => message.source?.plugin !== 'weftmate-project' && message.source?.kind !== 'weftmate-project');
+      const visible = typeof step.agent.session?.deriveMessages === 'function'
+        ? step.agent.session.deriveMessages()
+        : sessionEvents(step.agent.session).filter(event => event?.type === 'user/message').map(event => event.data);
+      const lastProject = visible.findLast(message => message?.source?.plugin === 'weftmate-project' || message?.source?.kind === 'weftmate-project');
+      const lastProjectText = lastProject?.content?.filter(part => part?.type === 'text').map(part => part.text).join('\n') ?? null;
+      if (lastProjectText === notice) return { ...decision, messages: filtered };
       const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
-      return { ...decision, messages: [...decision.messages.filter(message => message.source?.plugin !== 'weftmate-project' && message.source?.kind !== 'weftmate-project'),
+      return { ...decision, messages: [...filtered,
         createUserMessage({ content: [{ type: 'text', text: notice }], source: { kind: 'weftmate-project' } })] };
     }
     const newUserMessage = step.messages?.some(message => message.source?.kind === 'user');
@@ -871,7 +878,6 @@ export function apply(ctx) {
     }
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
-    const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
     const ownSources = ['weftmate-approval-mode', 'weftmate-project', 'weftmate-work-mode', 'weftmate-session-context'];
     const effectiveMode = policy.mode === 'plan' && !foldPlanMode(sessionEvents(step.agent.session)) ? 'auto' : policy.mode;
     const parts = [
@@ -880,24 +886,34 @@ export function apply(ctx) {
       projectNotice || '',
     ].filter(Boolean);
     const contextText = parts.join('\n\n');
-    let cachedContext = contextCache.get(step.agent);
-    if (!cachedContext || cachedContext.text !== contextText) {
-      cachedContext = {
-        text: contextText,
-        message: createUserMessage({
-          content: [{ type: 'text', text: contextText }],
-          source: { kind: 'weftmate-session-context' },
-        }),
-      };
-      contextCache.set(step.agent, cachedContext);
-    }
-    // Keep the context block stably placed right before the latest user message
-    // (preserving the exact message ID across tool steps for KV prompt-cache hits).
     const filtered = decision.messages.filter(message => !ownSources.includes(message.source?.plugin) && !ownSources.includes(message.source?.kind));
+    // DSH appends every message returned by agent/pre-step into session.events.
+    // If an identical session-context message is already the latest committed
+    // context visible in this session, skip re-emitting it so tool steps do not
+    // accumulate duplicates or shift the prompt prefix and bust KV prompt cache.
+    const visibleMessages = typeof step.agent.session?.deriveMessages === 'function'
+      ? step.agent.session.deriveMessages()
+      : sessionEvents(step.agent.session).filter(event => event?.type === 'user/message').map(event => event.data);
+    const lastCommittedContext = visibleMessages.findLast(
+      message => message?.source?.kind === 'weftmate-session-context' || message?.source?.plugin === 'weftmate-session-context'
+    );
+    const lastCommittedText = lastCommittedContext?.content
+      ?.filter(part => part?.type === 'text')
+      .map(part => part.text)
+      .join('\n') ?? null;
+    if (!contextText || lastCommittedText === contextText) {
+      return { ...decision, messages: filtered };
+    }
+    const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
+    const contextMessage = createUserMessage({
+      content: [{ type: 'text', text: contextText }],
+      source: { kind: 'weftmate-session-context' },
+    });
+    contextCache.set(step.agent, { text: contextText, message: contextMessage });
     const userIndex = filtered.findLastIndex(message => message?.source?.kind === 'user');
     const messages = userIndex < 0
-      ? [...filtered, cachedContext.message]
-      : [...filtered.slice(0, userIndex), cachedContext.message, ...filtered.slice(userIndex)];
+      ? [...filtered, contextMessage]
+      : [...filtered.slice(0, userIndex), contextMessage, ...filtered.slice(userIndex)];
     return { ...decision, messages };
   }, { prepend: true });
   // A work proposal is a completed chat reply. Never publish or execute the

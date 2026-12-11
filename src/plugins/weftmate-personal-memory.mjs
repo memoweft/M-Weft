@@ -457,12 +457,27 @@ export function apply(ctx) {
     // eliminating redundant memory IPC calls on every tool-loop iteration.
     const cachedRecall = turnRecallCache.get(session);
     const hasMemoryAction = actionReplies.get(payload.agent)?.turn === turn;
-    if (claimed.length === 0 && !hasMemoryAction && cachedRecall?.key === recallKey && !explicit?.message && !explicit?.context) {
+    if (Number.isSafeInteger(payload.step) && payload.step >= 2 &&
+        claimed.length === 0 && !hasMemoryAction &&
+        cachedRecall?.key === recallKey && !explicit?.message && !explicit?.context) {
       if (cachedRecall.resetContext && session[Symbol.for('weftmate.privateContextStart')] !== undefined) {
         messages = ordinaryContextAfterTemporary(messages, sessionEvents(session) ?? [], session[Symbol.for('weftmate.privateContextStart')]);
         clearedDecision.messages = messages;
       }
       if (!cachedRecall.message) return clearedDecision;
+      // DSH persists every message returned by agent/pre-step into session.events.
+      // When the exact recall message is already committed and visible in the
+      // session, do NOT re-emit it in decision.messages — otherwise every tool
+      // step appends a duplicate copy that backgroundBeforeUser hoists before
+      // the user message, shifting the prompt and busting the entire KV cache.
+      const rawDerive = session[Symbol.for('weftmate.rawDeriveMessages')];
+      const alreadyVisible = typeof rawDerive === 'function'
+        ? rawDerive().some(message => message?.id === cachedRecall.message.id)
+        : Boolean(sessionEvents(session)?.some(event => event?.type === 'user/message' && event.data?.id === cachedRecall.message.id));
+      if (alreadyVisible) {
+        (session[Symbol.for('weftmate.memoryRecall')] ??= { turn, memories: [] }).messageId = cachedRecall.message.id;
+        return clearedDecision;
+      }
       return { ...clearedDecision, messages: backgroundBeforeUser(messages, [cachedRecall.message]) };
     }
     let text = null;
@@ -529,9 +544,28 @@ export function apply(ctx) {
       turnRecallCache.set(session, { key: recallKey, message: null, resetContext });
       return clearedDecision;
     }
+    const background = `${BACKGROUND_NOTE}\n\n${text}`;
+    // If an identical personal-memory snapshot is already committed and visible
+    // in the session (e.g., unchanged across turns or steps), reuse it in place
+    // instead of deleting the earlier message and appending a duplicate —
+    // preserving prompt prefix continuity and KV cache hits across turns.
+    if (!resetContext && !explicit?.message && !explicit?.context) {
+      const rawDerive = session[Symbol.for('weftmate.rawDeriveMessages')];
+      const visibleMessages = typeof rawDerive === 'function'
+        ? rawDerive()
+        : (sessionEvents(session) ?? []).filter(event => event?.type === 'user/message').map(event => event.data);
+      const existing = visibleMessages.findLast(
+        message => sourceKind(message?.source) === name && contentText(message?.content) === background
+      );
+      if (existing && typeof existing.id === 'string') {
+        (session[Symbol.for('weftmate.memoryRecall')] ??= { turn, memories: [] }).messageId = existing.id;
+        turnRecallCache.set(session, { key: recallKey, message: existing, resetContext });
+        diagnostic('prestep-message-reused');
+        return clearedDecision;
+      }
+    }
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
     diagnostic('prestep-factory-ready');
-    const background = `${BACKGROUND_NOTE}\n\n${text}`;
     const memoryMessage = createUserMessage({
       content: [{ type: 'text', text: background }],
       source: { kind: name, form: 'snapshot',
@@ -558,14 +592,27 @@ export function apply(ctx) {
   ctx.on('session/created', session => {
     if (!PRESETS.has(session.header?.agentPreset)) return;
     const deriveMessages = session.deriveMessages?.bind(session);
-    if (deriveMessages) session.deriveMessages = () => {
-      const current = session[Symbol.for('weftmate.memoryRecall')]?.messageId;
-      const messages = deriveMessages().filter(message => sourceKind(message?.source) !== name || message.id === current);
-      const firstTurn = session[Symbol.for('weftmate.privateContextStart')];
-      const ordinary = firstTurn === undefined ? messages : ordinaryContextAfterTemporary(messages, sessionEvents(session) ?? [], firstTurn);
-      const memory = firstTurn === undefined ? [] : messages.filter(message => message.id === current);
-      return backgroundBeforeUser(ordinary, memory);
-    };
+    if (deriveMessages) {
+      session[Symbol.for('weftmate.rawDeriveMessages')] = deriveMessages;
+      session.deriveMessages = () => {
+        const current = session[Symbol.for('weftmate.memoryRecall')]?.messageId;
+        const seenPluginIds = new Set();
+        const messages = deriveMessages().filter(message => {
+          if (sourceKind(message?.source) === name && message.id !== current) return false;
+          // Deduplicate repeated plugin-context messages sharing the same ID
+          // (including legacy sessions persisted before the pre-step fix).
+          if (isPluginContext(message) && typeof message.id === 'string') {
+            if (seenPluginIds.has(message.id)) return false;
+            seenPluginIds.add(message.id);
+          }
+          return true;
+        });
+        const firstTurn = session[Symbol.for('weftmate.privateContextStart')];
+        const ordinary = firstTurn === undefined ? messages : ordinaryContextAfterTemporary(messages, sessionEvents(session) ?? [], firstTurn);
+        const memory = firstTurn === undefined ? [] : messages.filter(message => message.id === current);
+        return backgroundBeforeUser(ordinary, memory);
+      };
+    }
     const append = session.append.bind(session);
     const streams = new Map();
     session.append = (type, data, ...rest) => {

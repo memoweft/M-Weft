@@ -164,11 +164,66 @@ function extractMessageUsage(rawData) {
   return { inputTokens, outputTokens, cacheReadTokens, promptTokens, totalTokens }
 }
 
+function isStreamTokenDelta(chunk) {
+  if (!chunk || typeof chunk !== 'object') return false
+  if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') return chunk.text !== ''
+  if (chunk.type === 'tool-call-delta') return chunk.argumentsDelta !== '' || chunk.name !== undefined
+  return false
+}
+
+function streamRecordFirstTokenTime(record) {
+  if (!record || typeof record !== 'object') return null
+  if (record.type === 'chunk') {
+    return isStreamTokenDelta(record.chunk) && Number.isFinite(record.time) ? Number(record.time) : null
+  }
+  if (!Number.isFinite(record.time0)) return null
+  if (record.type === 'tool-call-chunks' && record.name !== undefined) return Number(record.time0)
+  const fragments = record.type === 'tool-call-chunks' ? record.args : record.texts
+  if (!Array.isArray(fragments)) return null
+  const dt = Array.isArray(record.dt) ? record.dt : []
+  let time = Number(record.time0)
+  for (let i = 0; i < fragments.length; i++) {
+    if (i > 0 && Number.isFinite(dt[i - 1])) time += Number(dt[i - 1])
+    if (fragments[i] !== '') return time
+  }
+  return null
+}
+
+function streamFirstTokenTime(stream) {
+  if (!Array.isArray(stream)) return null
+  for (const record of stream) {
+    const t = streamRecordFirstTokenTime(record)
+    if (t !== null) return t
+  }
+  return null
+}
+
+function streamLastTokenTime(stream) {
+  if (!Array.isArray(stream)) return null
+  let latest = null
+  for (const record of stream) {
+    if (!record || typeof record !== 'object') continue
+    if (record.type === 'chunk' && Number.isFinite(record.time)) {
+      const t = Number(record.time)
+      if (latest === null || t > latest) latest = t
+    } else if (Number.isFinite(record.time0)) {
+      let t = Number(record.time0)
+      if (Array.isArray(record.dt)) {
+        for (const d of record.dt) if (Number.isFinite(d) && d >= 0) t += Number(d)
+      }
+      if (latest === null || t > latest) latest = t
+    }
+  }
+  return latest
+}
+
 export function summarizeSessionTelemetry(entries) {
   if (!Array.isArray(entries) || !entries.length) return null
   let turns = 0, stepStarts = 0, assistantSteps = 0
   let totalTokens = 0, promptTokens = 0, cacheReadTokens = 0, outputTokens = 0
-  let tokensPerSecond = null, lastStepStartMs = null
+  let decodeMs = 0, decodeTokens = 0
+  let fallbackDurationMs = 0, fallbackOutputTokens = 0
+  let openStep = null, lastStepStartMs = null
   for (let i = 0; i < entries.length; i++) {
     const event = entries[i]?.event ?? entries[i]
     if (!event || typeof event !== 'object') continue
@@ -177,41 +232,70 @@ export function summarizeSessionTelemetry(entries) {
       : typeof event.at === 'string' && Number.isFinite(Date.parse(event.at))
         ? Date.parse(event.at) : null
     if (event.type === 'turn/start') turns++
-    else if (event.type === 'step/start' || event.type === 'request/header') {
-      if (event.type === 'step/start') stepStarts++
+    else if (event.type === 'step/start') {
+      stepStarts++
       if (timeMs !== null) lastStepStartMs = timeMs
+      openStep = {
+        turn: event.data?.turn,
+        step: event.data?.step,
+        startTime: timeMs,
+        firstTokenTime: null,
+      }
+    } else if (event.type === 'request/header') {
+      if (timeMs !== null) lastStepStartMs = timeMs
+    } else if (event.type === 'assistant/attempt') {
+      if (openStep && openStep.firstTokenTime === null
+        && openStep.turn === event.data?.turn && openStep.step === event.data?.step) {
+        const first = streamFirstTokenTime(event.data?.stream)
+        if (first !== null) openStep.firstTokenTime = first
+      }
     } else if (event.type === 'assistant/message') {
       assistantSteps++
       const usage = extractMessageUsage(event.data)
+      const sameOpenStep = openStep !== null
+        && (event.data?.turn === undefined || openStep.turn === event.data?.turn)
+        && (event.data?.step === undefined || openStep.step === event.data?.step)
+      const firstToken = (sameOpenStep ? openStep.firstTokenTime : null)
+        ?? streamFirstTokenTime(event.data?.stream)
+      const lastToken = streamLastTokenTime(event.data?.stream)
       if (usage) {
         totalTokens += usage.totalTokens
         promptTokens += usage.promptTokens
         cacheReadTokens += usage.cacheReadTokens
         outputTokens += usage.outputTokens
         if (usage.outputTokens > 0) {
-          let durationMs = null
-          const stream = event.data?.stream
-          if (Array.isArray(stream) && stream.length > 1) {
-            let dtSum = 0, hasDt = false
-            for (const chunk of stream) {
-              if (Number.isFinite(chunk?.dt) && chunk.dt >= 0) { dtSum += chunk.dt; hasDt = true }
-            }
-            if (hasDt && dtSum >= 40) durationMs = dtSum
-          }
-          if (durationMs === null && timeMs !== null && lastStepStartMs !== null && timeMs > lastStepStartMs) {
-            durationMs = timeMs - lastStepStartMs
-          }
-          if (durationMs !== null && durationMs >= 40) {
-            const tps = Math.round((usage.outputTokens * 1000) / durationMs)
-            if (tps > 0 && tps < 10000) tokensPerSecond = tps
+          // Match official @deepseek-ai/dsh-session-stats: decode speed = outputTokens / (endTime - firstTokenTime),
+          // excluding TTFT / prompt prefill / tool execution wait so multi-step turns reflect true generation speed.
+          const decodeEnd = timeMs !== null && firstToken !== null && timeMs > firstToken
+            ? timeMs
+            : lastToken !== null && firstToken !== null && lastToken > firstToken
+              ? lastToken
+              : null
+          if (firstToken !== null && decodeEnd !== null) {
+            decodeMs += Math.max(0, decodeEnd - firstToken)
+            decodeTokens += usage.outputTokens
+          } else if (timeMs !== null && lastStepStartMs !== null && timeMs > lastStepStartMs) {
+            fallbackDurationMs += (timeMs - lastStepStartMs)
+            fallbackOutputTokens += usage.outputTokens
           }
         }
       }
+      openStep = null
+    } else if (event.type === 'step/end') {
+      openStep = null
     }
   }
   const steps = stepStarts || assistantSteps
   if (!turns && !steps && !totalTokens) return null
   const cacheHitRate = promptTokens > 0 ? Math.min(100, Math.max(0, Math.round((cacheReadTokens / promptTokens) * 100))) : null
+  let tokensPerSecond = null
+  if (decodeMs >= 40 && decodeTokens > 0) {
+    const tps = Math.round((decodeTokens * 1000) / decodeMs)
+    if (tps > 0 && tps < 10000) tokensPerSecond = tps
+  } else if (fallbackDurationMs >= 40 && fallbackOutputTokens > 0) {
+    const tps = Math.round((fallbackOutputTokens * 1000) / fallbackDurationMs)
+    if (tps > 0 && tps < 10000) tokensPerSecond = tps
+  }
   return {
     turns,
     steps,

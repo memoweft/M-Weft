@@ -68,6 +68,7 @@ export function createNextSuggestions(context, { timeoutMs = 5000, watchMs = 150
     for (const row of pending.values()) if (row.ownerId === ownerId) {
       const session = account.sessions[row.sessionId];
       if (!enabled(ownerId, row.kind) || !session || session.deleting || session.archived || !context.messageModelUsable(ownerId, session) || session.modelProfileId !== row.profileId ||
+          (account.backgroundModelProfileId ?? null) !== row.backgroundProfileId ||
           Object.values(account.commands).some(command => command.kind === 'session.message' &&
             ['pending', 'dispatching'].includes(command.state))) row.controller.abort();
     }
@@ -97,7 +98,7 @@ export function createNextSuggestions(context, { timeoutMs = 5000, watchMs = 150
     const controller = new AbortController();
     let settled;
     const done = new Promise(resolve => { settled = resolve; });
-    const row = { ownerId, sessionId, kind: body.kind, profileId: session.modelProfileId, deviceId: auth.deviceId, requestId: body.requestId, controller, done };
+    const row = { ownerId, sessionId, kind: body.kind, profileId: session.modelProfileId, backgroundProfileId: account.backgroundModelProfileId ?? null, deviceId: auth.deviceId, requestId: body.requestId, controller, done };
     pending.set(key(ownerId, sessionId), row);
     const disconnect = () => controller.abort();
     response.once('close', disconnect);
@@ -122,14 +123,24 @@ export function createNextSuggestions(context, { timeoutMs = 5000, watchMs = 150
       let messages = suggestionContext(events, session.forgottenSeqs);
       if (body.kind === 'completion') messages = messages.slice(-2).map(row => ({ ...row, content: clip(row.content, row.role === 'assistant' ? 320 : 200) }));
       if (!messages.length || body.kind === 'replies' && messages.at(-1).role !== 'assistant') return context.json(response, 200, result);
-      const model = (await context.backend.listModels({ ownerId })).find(model => model.id === session.modelProfileId);
+      const models = await context.backend.listModels({ ownerId });
+      // Prefer the account's dedicated background model when configured so
+      // speculative next-suggestions never evict the foreground chat model's
+      // KV prompt cache (especially on single-slot or self-hosted servers).
+      const bgId = account.backgroundModelProfileId;
+      const bgModel = bgId && bgId !== session.modelProfileId
+        ? models.find(item => item.id === bgId && item.configured !== false && (!context.modelSelectable || context.modelSelectable(ownerId, item.id)))
+        : null;
+      const model = bgModel ?? models.find(item => item.id === session.modelProfileId);
+      if (!model) return context.json(response, 200, result);
+      const targetProfileId = model.id;
       reconcile(ownerId); controller.signal.throwIfAborted();
       const instruction = body.kind === 'replies'
         ? '预测用户在这段对话之后可能想说或做的下一步。只给与当前回复直接相关且有把握的0–3条短句，每条约20个汉字，绝不超过24字，用用户口吻。不要泛泛询问，不虚构已经执行的动作。只输出JSON {"suggestions":["..."]}，没把握输出空数组。'
         : '续写用户草稿，只输出接下来的一个短语（2–12字）。不重复草稿，不解释，不新增任务。没把握输出空。';
       controller.signal.throwIfAborted();
-      const upstream = await context.backend.modelCompletion({ ownerId, profileId: session.modelProfileId, priority: 'suggestion', signal: controller.signal,
-        onStart: async () => { controller.signal.throwIfAborted(); ticket = await context.usage.begin(ownerId, { sessionId, profileId: session.modelProfileId, model, category: 'next-suggestions' }); controller.signal.throwIfAborted(); },
+      const upstream = await context.backend.modelCompletion({ ownerId, profileId: targetProfileId, priority: 'suggestion', signal: controller.signal,
+        onStart: async () => { controller.signal.throwIfAborted(); ticket = await context.usage.begin(ownerId, { sessionId, profileId: targetProfileId, model, category: 'next-suggestions' }); controller.signal.throwIfAborted(); },
         body: { model: model.model, stream: body.kind === 'completion', ...(body.kind === 'completion' ? {stream_options:{include_usage:true}} : {}), max_tokens: body.kind === 'completion' ? 24 : 160, temperature: 0.3,
           messages: [{ role: 'system', content: instruction }, ...messages,
             { role: 'user', content: body.kind === 'completion' ? `草稿：${[...body.draft].slice(-400).join('')}`

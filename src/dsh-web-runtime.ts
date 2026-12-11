@@ -18,9 +18,10 @@
 import { parseOfficialDshLoopbackUrl } from './dsh-settings-migration.ts'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { dirname, join, isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { artifactContentType, validArtifactFileName } from './personal-artifacts/index.mjs'
@@ -1071,6 +1072,79 @@ function taskkillProcessTree(pid: number): Promise<void> {
   })
 }
 
+/** Append common local Python/uv locations and bundled WeftMate Python as fallback on Windows without overriding existing PATH. */
+export function augmentWindowsToolPath(
+  env: NodeJS.ProcessEnv,
+  {
+    platform = process.platform,
+    home = homedir(),
+    localAppData = env.LOCALAPPDATA || process.env.LOCALAPPDATA || '',
+    resourcesPath = typeof (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath === 'string'
+      ? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath! : '',
+  }: { platform?: string, home?: string, localAppData?: string, resourcesPath?: string } = {},
+): void {
+  if (platform !== 'win32') return
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'Path'
+  const currentEntries = (env[pathKey] ?? '').split(';').map((item) => item.trim()).filter(Boolean)
+  const seen = new Set(currentEntries.map((item) => item.replace(/[\\/]+$/, '').toLowerCase()))
+  const additions: string[] = []
+  const addIfExists = (dir: string, requiredFile?: string): void => {
+    if (!dir) return
+    const normalized = dir.replace(/[\\/]+$/, '').toLowerCase()
+    if (seen.has(normalized)) return
+    if (requiredFile ? !existsSync(join(dir, requiredFile)) : !existsSync(dir)) return
+    seen.add(normalized)
+    additions.push(dir)
+  }
+
+  // 1. User-installed uv (~/.local/bin)
+  if (home) addIfExists(join(home, '.local', 'bin'), 'uv.exe')
+
+  // 2. Standard Windows Python installations (newest version first, e.g. Python313 -> Python312 -> Python311)
+  const pyRoots: string[] = []
+  if (localAppData) {
+    const programsPython = join(localAppData, 'Programs', 'Python')
+    try {
+      if (existsSync(programsPython)) {
+        const dirs = readdirSync(programsPython, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && /^Python3\d+$/i.test(entry.name))
+          .map((entry) => entry.name)
+          .sort((a, b) => Number(b.slice(7)) - Number(a.slice(7)))
+        for (const name of dirs) pyRoots.push(join(programsPython, name))
+      }
+    } catch { /* ignore inaccessible directory */ }
+  }
+  for (const name of ['Python313', 'Python312', 'Python311', 'Python310']) pyRoots.push(`C:\\${name}`)
+  for (const root of pyRoots) {
+    if (existsSync(join(root, 'python.exe'))) {
+      addIfExists(root, 'python.exe')
+      addIfExists(join(root, 'Scripts'))
+    }
+  }
+
+  // 3. Fallback: WeftMate's own bundled memory-runtime Python so fresh PCs without system Python still work
+  if (resourcesPath) {
+    try {
+      let memoryRoot = join(resourcesPath, 'memory-runtime')
+      const descriptor = join(resourcesPath, 'runtime-components.json')
+      if (existsSync(descriptor)) {
+        const manifest = JSON.parse(readFileSync(descriptor, 'utf8')) as { schemaVersion?: number, components?: Record<string, string> }
+        const version = manifest.components?.['memory-runtime']
+        if (manifest.schemaVersion === 1 && typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)) {
+          memoryRoot = join(dirname(resourcesPath) + '.components', 'memory', version.slice(0, 16))
+        }
+      }
+      const bundledPyDir = join(memoryRoot, 'python')
+      addIfExists(bundledPyDir, 'python.exe')
+      addIfExists(join(bundledPyDir, 'Scripts'))
+    } catch { /* optional bundled runtime */ }
+  }
+
+  if (additions.length) {
+    env[pathKey] = [...currentEntries, ...additions].join(';')
+  }
+}
+
 export class DshWebRuntime {
   private readonly opts: {
     homeDir: string
@@ -1418,6 +1492,7 @@ export class DshWebRuntime {
     // 官方 session-telemetry 行默认 DISABLED；桌面壳再显式关掉整行（隐私默认关，官方开关语义）。
     env.DSH_TELEMETRY_DISABLED = '1'
     if (this.opts.nodeElectron) env.ELECTRON_RUN_AS_NODE = '1'
+    augmentWindowsToolPath(env)
     // Main 逐步切到 credentialRequestHandler 前，保持老调用方的可运行性；一旦安全 IPC
     // 接缝已给出，即使 legacy callback 仍存在也不得把其任何值带进 child 环境。
     return !secureBridge
