@@ -148,6 +148,8 @@ export function modelProjection(value) {
     ...(model.source === 'host' ? { source: 'host' } : {}),
     ...(['auto', 'local', 'cloud'].includes(model.modelTier) ? { modelTier: model.modelTier } : {}),
     ...(['local', 'cloud'].includes(model.sourceKind) ? { sourceKind: model.sourceKind } : {}),
+    ...(typeof model.selfHostedEndpointId === 'string' && /^[a-f0-9]{16}$/.test(model.selfHostedEndpointId)
+      ? { selfHostedEndpointId: model.selfHostedEndpointId } : {}),
   })).filter((model) => model.id && MODEL_PROFILE_ID.test(model.id));
 }
 

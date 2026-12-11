@@ -194,6 +194,11 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
             if (generation !== selectionGeneration || identity !== core.state.identityGeneration) return;
             const chat = core.state.chats?.find(row => row.activeSessionId === id);
             core.state.selectedChatId = chat?.chatId || null;
+            const sessionModel = chat?.selectedModelProfileId || chat?.modelProfileId;
+            if (sessionModel && core.state.models.some(model => model.id === sessionModel) && core.state.modelProfileId !== sessionModel) {
+                core.state.modelProfileId = sessionModel;
+                effects.paintModels?.();
+            }
             if (!creating) effects.restoreMainChatDraft?.(drafts.get(chat?.chatId || id) || '');
             effects.renderChatOrigin?.(chat);
         } finally {

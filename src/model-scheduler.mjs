@@ -7,6 +7,13 @@ import { pipeline } from 'node:stream/promises';
 import { openAICompatibleEndpoint } from './openai-compatible-client.ts';
 import { usageResponse } from './personal-access/usage-response.mjs';
 import { anthropicCompletionBody, openAIAnthropicResponse } from './anthropic-compatible-client.mjs';
+import {
+  clearNonSwitcherOrigin,
+  isLoopbackHost,
+  isNonSwitcherOrigin,
+  isSelfHostedModelUrl,
+  noteNonSwitcherOrigin,
+} from './background-model-selection.mjs';
 
 const suggestionBusy = () => Object.assign(new Error('MODEL_SUGGESTION_BUSY'), { code: 'MODEL_SUGGESTION_BUSY' });
 
@@ -121,7 +128,9 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
     const baseUrl = profile?.baseUrl ?? destination.baseUrl;
     if (!baseUrl) return null;
     const endpoint = new URL(baseUrl);
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) return null;
+    if (!isSelfHostedModelUrl(endpoint.href)) return null;
+    const loopback = isLoopbackHost(endpoint.hostname);
+    if (!loopback && isNonSwitcherOrigin(endpoint.origin)) return null;
     endpoint.pathname = endpoint.pathname.replace(/\/?(?:v1\/?)?$/, '/props');
     endpoint.search = ''; endpoint.hash = '';
     let slots;
@@ -130,7 +139,13 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
       const timeout = AbortSignal.timeout(2000);
       const response = await fetchImpl(endpoint, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: key ? { authorization: `Bearer ${key}` } : {} });
-      if (response.ok) slots = (await response.json()).total_slots;
+      if (response.ok) {
+        slots = (await response.json()).total_slots;
+        if (Number.isInteger(slots)) clearNonSwitcherOrigin(endpoint.origin);
+        else if (!loopback) noteNonSwitcherOrigin(endpoint.origin);
+      } else if (!loopback && [404, 405, 501].includes(response.status)) {
+        noteNonSwitcherOrigin(endpoint.origin);
+      }
     } catch { /* Unknown capacity does not establish a single-slot service. */ }
     if (slots !== 1) return slots === undefined ? queues.get(endpoint.href) ?? null : null;
     const identity = endpoint.href;
@@ -393,9 +408,9 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
       const profile = profileFor(state.profileId);
       const result = { phase: state.phase, ...(state.phase === 'queued' ? { ahead: state.ahead } : {}),
         modelName: profile?.name ?? null };
-      if (state.phase === 'waiting' && profile?.baseUrl) {
+      if (state.phase === 'waiting' && profile?.baseUrl && isSelfHostedModelUrl(profile.baseUrl)) {
         const endpoint = new URL(profile.baseUrl.replace(/\/?v1\/?$/, '/switch/status'));
-        if (['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) {
+        if (isLoopbackHost(endpoint.hostname) || !isNonSwitcherOrigin(endpoint.origin)) {
           try {
             const key = credentialFor(profile);
             const response = await fetchImpl(endpoint, { signal: AbortSignal.timeout(1000),

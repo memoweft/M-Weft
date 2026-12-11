@@ -61,7 +61,11 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         return `${Math.floor(minutes / 1440)} 天前`;
     }
     function appendStatus(row, session) {
-        const state = WeftUiCore.sessionStatus(session);
+        const effective = session?.sessionId && session.sessionId === core.state.selectedSessionId &&
+            core.state.activeChatSource === 'desktop' && !core.state.newConversation &&
+            session.running === true && core.conversationRunning && !core.conversationRunning(session.sessionId)
+            ? { ...session, running: false } : session;
+        const state = WeftUiCore.sessionStatus(effective);
         const status = ui.element('span', 'session-status');
         if (state.rank) {
             const dot = ui.element('span', state.kind === 'running' ? 'session-running-dot' : `session-unread-dot is-${state.kind}`);
@@ -530,6 +534,7 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         const phonesBySession = new Map(phoneRecords.map((record, index) => [bindings[index][1]?.sessionId, record]).filter(([sessionId]) => sessionId));
         const signature = JSON.stringify([core.state.ownerId, core.state.identityGeneration, core.state.selectedSessionId,
             core.state.activeChatSource, core.state.selectedPhoneConversationId, core.state.models.length,
+            core.state.selectedSessionId ? core.conversationRunning?.(core.state.selectedSessionId) === true : false,
             core.state.projectCanManage, core.state.projectsError, core.state.sessions, core.state.projects,
             core.state.sessionGroups, core.state.sessionListNextCursor, core.state.sessionListCursor, core.state.sessionStatusSummary, phoneRecords, bindings, core.state.sessionListQuery, core.sidebarConversationMode?.(),
             [...collapsedGroups], [...collapsedProjects], [...collapsedSections], recentFilter, expandedProjectList, (core.state.projects || []).map(p => core.projectPinned(p.projectId)), (core.state.projects || []).map(p => core.projectExpanded(p.projectId))]);

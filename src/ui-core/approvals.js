@@ -131,6 +131,13 @@ globalThis.WeftUiCore.factories.approvals = (core, effects, environment) => {
         core.state.selectedSessionId = sessionId;
         core.state.newConversation = false;
         core.state.newConversationTemporary = false;
+        const selectedRow = core.state.sessions.find(item => item.sessionId === sessionId);
+        const selectedChat = core.state.chats?.find(item => item.activeSessionId === sessionId);
+        const sessionModel = selectedRow?.selectedModelProfileId || selectedChat?.selectedModelProfileId || selectedRow?.modelProfileId || selectedChat?.modelProfileId;
+        if (sessionModel && core.state.models.some(model => model.id === sessionModel) && core.state.modelProfileId !== sessionModel) {
+            core.state.modelProfileId = sessionModel;
+            effects.paintModels?.();
+        }
         void core.updateSession(sessionId, { unread: false }).catch(error => effects.historyNotice(core.failureMessage(error)));
         void core.refreshApprovalMode(sessionId);
         core.state.turnStatus = null;

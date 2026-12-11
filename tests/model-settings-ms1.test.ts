@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { currentChatProfile, selectBackgroundProfile, backgroundModelReady } from '../src/background-model-selection.mjs';
+import { currentChatProfile, selectBackgroundProfile, backgroundModelReady, suggestionModelReady, clearNonSwitcherOrigin } from '../src/background-model-selection.mjs';
 import { checkModelConnection, canonicalProviderModelId } from '../src/model-connection-check.mjs';
 import { createHostLog } from '../src/host-log.mjs';
 import { createModelScheduler } from '../src/model-scheduler.mjs';
@@ -134,4 +134,67 @@ test('account model settings persist per account and draft check does not store 
     assert.equal(checked.status, 200); assert.equal((await checked.json()).modelListed, true);
     for (const file of readdirSync(root).filter(name => name.endsWith('.json'))) assert.equal(readFileSync(join(root, file), 'utf8').includes('SECRET_NOT_ON_DISK'), false);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('self-hosted HTTPS/LAN background selection avoids VRAM swaps while known cloud hosts stay independent', () => {
+  const profiles = [
+    { id: 'local-qwen', model: 'local-fast', baseUrl: 'https://gpu-box.lan.internal/v1' },
+    { id: 'local-occamy', model: 'a-quality-uncensored', baseUrl: 'https://gpu-box.lan.internal/v1' },
+    { id: 'other-lan', model: 'helper', baseUrl: 'http://192.168.50.10:8081/v1' },
+    { id: 'cloud-bg', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1' },
+    { id: 'cloud-chat', model: 'deepseek-reasoner', baseUrl: 'https://api.deepseek.com/v1' },
+  ];
+  // Same self-hosted custom HTTPS server: reuse active foreground model instead of swapping VRAM.
+  assert.equal(
+    selectBackgroundProfile({ explicit: 'local-qwen', bound: 'local-occamy', current: 'local-occamy', profiles, allowed: () => true })?.id,
+    'local-occamy',
+  );
+  // Different self-hosted server: independent GPU, so explicit background model is allowed.
+  assert.equal(
+    selectBackgroundProfile({ explicit: 'other-lan', bound: 'local-occamy', current: 'local-occamy', profiles, allowed: () => true })?.id,
+    'other-lan',
+  );
+  // Same multi-tenant cloud provider: independent routing, so explicit background model is allowed.
+  assert.equal(
+    selectBackgroundProfile({ explicit: 'cloud-bg', bound: 'cloud-chat', current: 'cloud-chat', profiles, allowed: () => true })?.id,
+    'cloud-bg',
+  );
+});
+
+test('non-loopback self-hosted ModelSwitcher probes readiness (even multi-slot), caches non-switchers, and never probes cloud', async () => {
+  const switcherProfile = { id: 'sw', model: 'qwen-fast', baseUrl: 'https://gpu-box.lan.internal/v1' };
+  clearNonSwitcherOrigin('https://gpu-box.lan.internal');
+  let loaded = 'occamy-chat', switching = false, slots = 4;
+  const switcherFetch = async (url: any) => {
+    const href = String(url);
+    if (href.endsWith('/props')) return Response.json({ total_slots: slots });
+    if (href.endsWith('/switch/status')) return Response.json({ switching, currentModelId: loaded, activeLeases: 0, queuedLeases: 0, maintenanceQueued: 0 });
+    if (href.endsWith('/models')) return Response.json({ data: [{ id: 'qwen-fast' }, { id: 'occamy-chat' }] });
+    return Response.json({});
+  };
+  // Even with total_slots > 1, a ModelSwitcher holding a different model must not swap VRAM for background/suggestions.
+  assert.equal(await backgroundModelReady(switcherProfile, { credentialFor: () => 'synthetic', fetchImpl: switcherFetch }), false);
+  assert.equal(await suggestionModelReady(switcherProfile, { credentialFor: () => 'synthetic', fetchImpl: switcherFetch }), false);
+  loaded = 'qwen-fast';
+  assert.equal(await backgroundModelReady(switcherProfile, { credentialFor: () => 'synthetic', fetchImpl: switcherFetch }), true);
+  assert.equal(await suggestionModelReady(switcherProfile, { credentialFor: () => 'synthetic', fetchImpl: switcherFetch }), true);
+  switching = true;
+  assert.equal(await backgroundModelReady(switcherProfile, { credentialFor: () => 'synthetic', fetchImpl: switcherFetch }), false);
+  assert.equal(await suggestionModelReady(switcherProfile, { credentialFor: () => 'synthetic', fetchImpl: switcherFetch }), false);
+
+  // Non-switcher custom HTTPS proxy returns 404 on /props & /switch/status -> cached and non-blocking.
+  const proxyProfile = { id: 'proxy', model: 'custom', baseUrl: 'https://custom-proxy.lan.internal/v1' };
+  clearNonSwitcherOrigin('https://custom-proxy.lan.internal');
+  let proxyCalls = 0;
+  const proxyFetch = async () => { proxyCalls++; return new Response('not found', { status: 404 }); };
+  assert.equal(await backgroundModelReady(proxyProfile, { credentialFor: () => 'synthetic', fetchImpl: proxyFetch }), true);
+  const afterFirst = proxyCalls;
+  assert.ok(afterFirst >= 1);
+  assert.equal(await backgroundModelReady(proxyProfile, { credentialFor: () => 'synthetic', fetchImpl: proxyFetch }), true);
+  assert.equal(proxyCalls, afterFirst, 'non-switcher origin is negatively cached without repeated probes');
+
+  // Known cloud host is never probed.
+  const cloudProfile = { id: 'cloud', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1' };
+  assert.equal(await backgroundModelReady(cloudProfile, { fetchImpl: async () => assert.fail('known cloud host must never be probed') }), true);
+  assert.equal(await suggestionModelReady(cloudProfile, { fetchImpl: async () => assert.fail('known cloud host must never be probed') }), true);
 });

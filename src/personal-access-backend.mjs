@@ -6,6 +6,7 @@ import { modelRouteFingerprint } from './model-route-fingerprint.mjs'
 import { reasoningCapability, modelReasoning } from './model-reasoning.mjs'
 import { anthropicCompletionBody, openAIAnthropicResponse } from './anthropic-compatible-client.mjs';
 import { queryServiceCatalog } from './model-service-catalog.mjs';
+import { selfHostedEndpointId } from './background-model-selection.mjs';
 import path from 'node:path'
 import { mkdir, rm, cp, access } from 'node:fs/promises'
 import { sessionWorkspace } from './personal-access/session-workspace.mjs'
@@ -167,6 +168,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
         openAICompatibleEndpoint(profile.baseUrl, 'chat/completions').href, profile.model) }
       catch { return null } })(),
       modelTier: profile.modelTier ?? 'auto', sourceKind: modelTierFor(profile),
+      ...(selfHostedEndpointId(profile.baseUrl) ? { selfHostedEndpointId: selfHostedEndpointId(profile.baseUrl) } : {}),
       location: modelTierFor(profile) === 'cloud' ? 'cloud' : ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(profile.baseUrl).hostname) ? 'computer' : 'lan' })) };
       return reasoningSettings && currentOrigin() ? Promise.resolve().then(reasoningSettings).then(project, () => project()) : project();
     },

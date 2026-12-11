@@ -164,6 +164,10 @@ globalThis.WeftUiCore.factories.resources = (core, effects, environment) => {
         const optimisticCreate = core.handleOptimisticCreation?.(command);
         core.reconcileOptimistic?.(command);
         core.finishAttachmentCommand(command);
+        if (hasMarker && command.kind === 'session.cancel' && command.state === 'accepted_by_dsh') {
+            core.historyWaitAbort?.abort();
+            void Promise.allSettled([core.refreshSessions?.(), core.refreshHistory?.(false)]);
+        }
         if (hasMarker && command.kind === 'session.create' && command.state === 'accepted_by_dsh' && command.sessionId && !core.creatingOptimisticSession && !optimisticCreate) {
             void core.refreshSessions().then(() => core.selectSession(command.sessionId));
         }

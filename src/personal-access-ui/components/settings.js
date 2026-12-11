@@ -182,14 +182,24 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         catalog={...catalog,models:catalog.models.map(model=>{const found=services.flatMap(s=>s.models).find(row=>row.profileId===model.id||row.profileIds?.includes(model.id));return found?{...model,name:found.name}:model;})};
         const select = ui.byId('background-model-select');
         const currentId = settings.currentChatModelProfileId ?? core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId)?.modelProfileId;
-        const currentName = catalog.models.find(row => row.id === currentId)?.name;
-        ui.byId('background-current-model').textContent = currentName ? `当前主模型：${currentName}` : '当前主模型：最近聊天的模型（尚无可用记录）';
+        const currentModel = catalog.models.find(row => row.id === currentId);
+        const currentName = currentModel?.name;
+        const bgModel = settings.backgroundModelProfileId ? catalog.models.find(row => row.id === settings.backgroundModelProfileId) : null;
+        const sharedSelfHosted = Boolean(currentModel && bgModel && currentModel.id !== bgModel.id &&
+            currentModel.model !== bgModel.model && currentModel.selfHostedEndpointId &&
+            currentModel.selfHostedEndpointId === bgModel.selfHostedEndpointId);
+        ui.byId('background-current-model').textContent = currentName
+            ? (sharedSelfHosted
+                ? `当前主模型：${currentName} · 后台模型与主模型共用同一自建服务，对话期间会自动沿用已加载模型，避免反复切模型。`
+                : `当前主模型：${currentName}`)
+            : '当前主模型：最近聊天的模型（尚无可用记录）';
         select.replaceChildren(new Option(currentName ? `跟随主模型（当前：${currentName}）` : '跟随主模型（最近聊天的模型）', ''));
         const defaults = ui.byId('default-model-select');
         defaults.replaceChildren(new Option('沿用对话选择', ''));
         for (const model of catalog.models.filter(model => model.configured)) defaults.append(new Option(model.name, model.id));
         defaults.value = settings.defaultModelProfileId ?? '';
         defaults.disabled = false;
+        defaults.dispatchEvent(new Event('weft:sync'));
         core.state.allModels = catalog.models;
         ui.renderAccountModels();
         for (const model of catalog.models.filter(model => model.configured))
@@ -199,6 +209,7 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         }
         select.value = settings.backgroundModelProfileId ?? '';
         select.disabled = false;
+        select.dispatchEvent(new Event('weft:sync'));
     }
     function paintPerformance(metrics) {
         const section = ui.byId('system-metrics');
@@ -337,6 +348,7 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
                 if (core.accountCurrent(token)) {
                     core.state.modelSettings={...core.state.modelSettings,backgroundModelProfileId:select.value||null};
                     ui.byId('background-model-notice').textContent = '后台模型已保存';
+                    void core.refreshModelSettings?.().catch(() => {});
                 }
             }
             catch {
@@ -354,7 +366,7 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         document.addEventListener('change', async event => {
             if (event.target.id !== 'default-model-select') return;
             const token = core.accountToken(),previous=core.state.modelSettings?.defaultModelProfileId??''; event.target.disabled = true;
-            try { await core.saveDefaultModel(event.target.value || null); if (core.accountCurrent(token)) ui.byId('background-model-notice').textContent = '对话默认模型已保存'; }
+            try { await core.saveDefaultModel(event.target.value || null); if (core.accountCurrent(token)) { core.state.modelSettings={...core.state.modelSettings,defaultModelProfileId:event.target.value||null}; ui.byId('background-model-notice').textContent = '对话默认模型已保存'; void core.refreshModelSettings?.().catch(() => {}); } }
             catch { if (core.accountCurrent(token)) {event.target.value=previous;event.target.dispatchEvent(new Event('weft:sync'));ui.byId('background-model-notice').textContent = '保存失败，已恢复原来的默认模型。请重试。';} }
             finally { if (core.accountCurrent(token)) event.target.disabled = false; }
         });

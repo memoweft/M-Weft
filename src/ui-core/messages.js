@@ -89,15 +89,42 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             if (JSON.stringify(previousLive.get(event.seq)) !== JSON.stringify(message)) accepted.push(message);
         }
         const terminal = [...core.state.historyEvents.values()].filter(e => ['turn.started', 'turn.ended'].includes(e.type)).sort((a, b) => a.seq - b.seq).at(-1);
+        let sessionStatusSynced = false, clearedRunning = false;
         if (terminal) {
             core.state.turnStatus = terminal.type === 'turn.started' ? 'running' : ['completed', 'aborted', 'error', 'blocked'].includes(terminal.data?.reason) ? terminal.data.reason : 'unknown';
             core.state.turnEndReasonKind = core.state.turnStatus === 'error' && terminal.data?.endReasonKind === 'max-tokens' ? 'max-tokens' : null;
             core.state.turnEndError = core.state.turnStatus === 'error' && typeof terminal.data?.errorDetail === 'string' && terminal.data.errorDetail.trim() ? terminal.data.errorDetail.trim() : null;
+            if (sessionId && terminal.type === 'turn.ended') {
+                const snapshot = Date.parse(core.state.sessionSnapshotAt);
+                const terminalAt = Date.parse(terminal.at);
+                const boundaryIsNewer = !Number.isFinite(snapshot) || (Number.isFinite(terminalAt) && terminalAt >= snapshot);
+                if (boundaryIsNewer) {
+                    for (const row of core.state.sessions || []) {
+                        if (row.sessionId !== sessionId) continue;
+                        if (row.running === true) {
+                            clearedRunning = true;
+                            row.running = false;
+                            delete row.processing;
+                            sessionStatusSynced = true;
+                        }
+                    }
+                    for (const chat of core.state.chats || []) {
+                        if (chat.activeSessionId !== sessionId) continue;
+                        if (chat.running === true) {
+                            chat.running = false;
+                            delete chat.processing;
+                            sessionStatusSynced = true;
+                        }
+                    }
+                }
+            }
         }
         core.observeOptimistic?.(accepted);
         const removedLive=[...previousLive.keys()].some(seq=>!core.state.historyEvents.has(seq));
         if(accepted.length||removedLive)effects.paintHistoryMessages(accepted);
-        if(accepted.some(event=>!event.data?.live)||removedLive||accepted.some(event=>!previousLive.has(event.seq)))effects.updateAvailability();
+        if(sessionStatusSynced)effects.renderSessions?.();
+        if(clearedRunning)void core.refreshSessions?.().catch(() => {});
+        if(accepted.some(event=>!event.data?.live)||removedLive||accepted.some(event=>!previousLive.has(event.seq))||sessionStatusSynced)effects.updateAvailability();
         if (accepted.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type) ||
             ['step.started', 'step.completed'].includes(event.type) && event.data?.toolName === 'exit_plan_mode'))
             void Promise.all([core.refreshConversationApprovals(), core.refreshConversationQuestions()]).catch(() => {});

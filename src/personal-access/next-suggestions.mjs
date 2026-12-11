@@ -1,5 +1,6 @@
 import { accountPersonalization } from './personalization.mjs';
 import { boundedUpstreamBody, exactKeys, failure } from './common.mjs';
+import { sameSelfHostedEndpoint } from '../background-model-selection.mjs';
 import { REQUEST_ID } from './constants.mjs';
 
 const empty = requestId => ({ requestId, suggestions: [], completion: '' });
@@ -124,14 +125,25 @@ export function createNextSuggestions(context, { timeoutMs = 5000, watchMs = 150
       if (body.kind === 'completion') messages = messages.slice(-2).map(row => ({ ...row, content: clip(row.content, row.role === 'assistant' ? 320 : 200) }));
       if (!messages.length || body.kind === 'replies' && messages.at(-1).role !== 'assistant') return context.json(response, 200, result);
       const models = await context.backend.listModels({ ownerId });
-      // Prefer the account's dedicated background model when configured so
-      // speculative next-suggestions never evict the foreground chat model's
-      // KV prompt cache (especially on single-slot or self-hosted servers).
+      // Prefer the account's dedicated background model when configured on an
+      // independent server (e.g. cloud API or another host) so speculative
+      // next-suggestions never evict the foreground chat model's KV cache.
+      // When the background model lives on the SAME self-hosted GPU endpoint
+      // with a different model ID, stay on the already-loaded session model
+      // instead of triggering a 50s+ VRAM swap just for reply chips.
+      const sessionModel = models.find(item => item.id === session.modelProfileId);
       const bgId = account.backgroundModelProfileId;
-      const bgModel = bgId && bgId !== session.modelProfileId
+      const bgCandidate = bgId && bgId !== session.modelProfileId
         ? models.find(item => item.id === bgId && item.configured !== false && (!context.modelSelectable || context.modelSelectable(ownerId, item.id)))
         : null;
-      const model = bgModel ?? models.find(item => item.id === session.modelProfileId);
+      const sameSelfHostedGpu = Boolean(
+        bgCandidate && sessionModel &&
+        bgCandidate.model !== sessionModel.model &&
+        ((bgCandidate.selfHostedEndpointId && bgCandidate.selfHostedEndpointId === sessionModel.selfHostedEndpointId) ||
+          sameSelfHostedEndpoint(bgCandidate.baseUrl, sessionModel.baseUrl))
+      );
+      const bgModel = sameSelfHostedGpu ? null : bgCandidate;
+      const model = bgModel ?? sessionModel;
       if (!model) return context.json(response, 200, result);
       const targetProfileId = model.id;
       reconcile(ownerId); controller.signal.throwIfAborted();

@@ -103,3 +103,30 @@ test('refreshModelServices notifies updateAvailability and composerState prefers
   assert.equal(availabilityUpdates, 1, 'refreshModelServices triggers updateAvailability to repaint composer model label');
   assert.equal(core.composerState('').modelName, 'New Refreshed Name', 'composerState uses refreshed modelServices display name');
 });
+
+test('selectServiceModel uses 30s timeout and does not overwrite composer model after switching to another conversation', async () => {
+  const { core, calls, service } = setup();
+  core.state.modelServices = [service];
+  core.state.models = [{ id: 'route-a', name: 'A', configured: true }, { id: 'route-b', name: 'B', configured: true }];
+  core.state.sessions = [
+    { sessionId: 'synthetic-session', selectedModelProfileId: 'route-a' },
+    { sessionId: 'other-session', selectedModelProfileId: 'route-a' },
+  ];
+  core.state.modelProfileId = 'route-a';
+  let release!: (value: any) => void;
+  core.accessApi = (path: string, options: any) => {
+    calls.push({ path, options });
+    return new Promise(resolve => { release = resolve; });
+  };
+  const pending = core.selectServiceModel({ serviceId: 'synthetic-service', modelId: 'b' });
+  await new Promise(resolve => setImmediate(resolve));
+  const selectCall = calls.find(c => c.path.endsWith('/select'));
+  assert.equal(selectCall.options.timeoutMs, 30000);
+  // User switches to another conversation while the model select call is still in flight.
+  core.state.selectedSessionId = 'other-session';
+  core.state.modelProfileId = 'route-a';
+  release({ profileId: 'route-b', service, models: core.state.models });
+  assert.equal(await pending, true);
+  assert.equal(core.state.sessions[0].selectedModelProfileId, 'route-b', 'targeted session records its selected model');
+  assert.equal(core.state.modelProfileId, 'route-a', 'active other conversation keeps its own model label');
+});

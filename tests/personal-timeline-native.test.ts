@@ -51,3 +51,42 @@ test('human tool descriptions use tool names/parameters and retain a bounded gen
   assert.equal(describeTool('custom-tool', 'not-json'), '调用扩展服务')
   assert.equal(describeTool('load_tools'), '准备可用工具')
 })
+
+test('timeline session index tracks agent/status and turn/end so running flags never stay stale', async () => {
+  const listeners = new Map<string, Array<(...args: any[]) => void>>()
+  let liveSession: any = undefined
+  let liveRunning = true
+  const ctx: any = {
+    on(name: string, fn: (...args: any[]) => void) {
+      const list = listeners.get(name) ?? []
+      list.push(fn)
+      listeners.set(name, list)
+    },
+    get(name: string) {
+      if (name === 'agents') return { get: () => ({ status: liveRunning ? 'running' : 'idle' }) }
+      if (name === 'sessions') return { get: () => liveSession }
+      return undefined
+    },
+  }
+  const emit = (name: string, ...args: any[]) => { for (const fn of listeners.get(name) ?? []) fn(...args) }
+  const read: any = nativeTimelineLog(ctx)
+  const listed = await read.listSessions(async () => ({ items: [{ sessionId: 's-live', running: true }] }))
+  assert.equal(listed.items[0].running, true)
+
+  emit('agent/status', { agent: { id: 's-live' }, status: 'idle' })
+  assert.equal((await read.listSessions(async () => ({ items: [] }))).items[0].running, false)
+
+  emit('agent/status', { agent: { id: 's-live' }, status: 'running' })
+  assert.equal((await read.listSessions(async () => ({ items: [] }))).items[0].running, true)
+
+  emit('session/event', { id: 's-live' }, { seq: 4, type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.equal((await read.listSessions(async () => ({ items: [] }))).items[0].running, false)
+
+  emit('agent/status', { agent: { id: 's-live' }, status: 'running' })
+  liveSession = { id: 's-live', header: { agentPreset: 'personal-remote' } }
+  liveRunning = false
+  const single = await read.sessionSummary('s-live', async () => ({ items: [] }))
+  assert.equal(single.running, false)
+  liveSession = undefined
+  assert.equal((await read.listSessions(async () => ({ items: [] }))).items[0].running, false)
+})

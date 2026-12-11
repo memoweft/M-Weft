@@ -348,3 +348,58 @@ test('startNewConversation aborts prior history wait and pending session.create 
   releaseLongPoll();
   await liveInFlight;
 });
+
+test('selectNativeSession syncs composer model, turn.ended clears stale sidebar spinner, and session.cancel refreshes state', async () => {
+  const f = fixture((path, options) => {
+    if (path.endsWith('/commands') && options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      return response({ command: { commandId: 'cmd-cancel', requestId: body.requestId, kind: body.kind, sessionId: body.sessionId, state: 'accepted_by_dsh' } });
+    }
+    return response({ events: [], nextSeq: 0, hasMore: false });
+  });
+  f.core.state.models = [
+    { id: 'qwen', name: 'Qwen', configured: true },
+    { id: 'occamy', name: 'Occamy', configured: true },
+  ];
+  f.core.state.modelProfileId = 'qwen';
+  f.core.state.sessions = [
+    { sessionId: 's-qwen', running: false, sendAvailable: true, modelProfileId: 'qwen' },
+    { sessionId: 's-occamy', running: true, processing: { phase: 'loading' }, sendAvailable: true, modelProfileId: 'occamy' },
+  ];
+  f.core.state.chats = [
+    { chatId: 'chat-occamy', activeSessionId: 's-occamy', running: true, processing: { phase: 'loading' }, selectedModelProfileId: 'occamy' },
+  ];
+  let refreshedSessions = 0, refreshedHistory = 0;
+  f.core.refreshSessions = async () => { refreshedSessions++; };
+  f.core.refreshHistory = async () => { refreshedHistory++; return f.core.historyReadResult('unchanged'); };
+  f.core.refreshTasks = async () => {};
+  f.core.refreshConversationApprovals = async () => {};
+  f.core.refreshConversationQuestions = async () => {};
+  f.core.refreshConversationTasks = async () => {};
+
+  await f.core.selectNativeSession('s-occamy', { restore: true });
+  assert.equal(f.core.state.modelProfileId, 'occamy', 'selecting a conversation updates composer modelProfileId to that session');
+  assert.ok(f.paints.some(p => p.name === 'paintModels'));
+
+  // Clicking stop submits session.cancel -> updateFromCommand aborts history wait & refreshes sessions + history.
+  const waitAbort = new AbortController();
+  f.core.historyWaitAbort = waitAbort;
+  await f.core.stopCurrentTurn();
+  assert.equal(waitAbort.signal.aborted, true, 'session.cancel aborts active history long-poll');
+  assert.ok(refreshedSessions >= 1, 'session.cancel triggers session list refresh');
+  assert.ok(refreshedHistory >= 2, 'session.cancel triggers history refresh');
+
+  // Observing turn.ended clears stale session.running and chat.running immediately and repaints sidebar.
+  f.core.state.sessions[1].running = true;
+  f.core.state.sessions[1].processing = { phase: 'reasoning' };
+  f.core.state.chats[0].running = true;
+  f.core.state.sessionSnapshotAt = '2026-12-11T08:48:00.000Z';
+  const beforeRenderSessions = f.paints.filter(p => p.name === 'renderSessions').length;
+  const beforeRefreshSessions = refreshedSessions;
+  f.core.appendHistory([{ sessionId: 's-occamy', seq: 5, at: '2026-12-11T08:49:32.000Z', type: 'turn.ended', data: { reason: 'completed' } }]);
+  assert.equal(f.core.state.sessions[1].running, false);
+  assert.equal(f.core.state.sessions[1].processing, undefined);
+  assert.equal(f.core.state.chats[0].running, false);
+  assert.ok(f.paints.filter(p => p.name === 'renderSessions').length > beforeRenderSessions);
+  assert.ok(refreshedSessions > beforeRefreshSessions);
+});

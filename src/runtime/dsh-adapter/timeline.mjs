@@ -43,12 +43,17 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
     if (next >= 0) liveSeqs.set(sessionId, next);
     return next;
   };
+  const index = new Map(), changed = new Map(); let initialized;
   ctx.on?.('session/event', (session, event) => {
     const attempt = liveAttempts.get(session.id);
     if (attempt && (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'turn/end') &&
         event.seq > attempt.startedAfterSeq) {
       if (event.type === 'assistant/message') recordSettledStream(session.id, event.seq, attempt.anchorSeq);
       liveAttempts.delete(session.id);
+    }
+    if (event.type === 'turn/end') {
+      const row = index.get(session.id);
+      if (row && row.running) { row.running = false; changed.set(session.id, row); }
     }
     const next = bumpLiveSeq(session.id, event.seq);
     wakeSession(session.id, next);
@@ -141,7 +146,6 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
       }
     }
   });
-  const index = new Map(), changed = new Map(); let initialized;
   const summary = (session, prior = {}) => ({ ...prior, sessionId:session.id,
     agentPreset:session.header.agentPreset, ...(session.header.origin ? {origin:session.header.origin} : {}),
     ...(session.header.parentSession ? {parentSessionId:session.header.parentSession} : {}),
@@ -153,6 +157,12 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
     liveAttempts.delete(session.id); clearWakeTimer(session.id);
     const row=index.get(session.id);if(row){row.running=false;changed.set(session.id,row);}
   });
+  ctx.on?.('agent/status', ({ agent, status } = {}) => {
+    const sessionId = agent?.id ?? agent?.session?.id;
+    if (!sessionId) return;
+    const row = index.get(sessionId);
+    if (row) { row.running = status === 'running'; changed.set(sessionId, row); }
+  });
   const ensureIndex = async load => {
     initialized ||= Promise.resolve().then(load).then(value => {
       for (const row of value.items ?? []) index.set(row.sessionId,row);
@@ -160,7 +170,13 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
     }).catch(error => { initialized=null;throw error; });
     await initialized;
   };
-  const one = id => {const row=index.get(id),live=ctx.get('sessions')?.get(id);return live?summary(live,row):row;};
+  const one = id => {
+    const row = index.get(id), live = ctx.get('sessions')?.get(id);
+    if (!live) return row;
+    const next = summary(live, row);
+    if (row) row.running = next.running;
+    return next;
+  };
   const listSessions = async load => {
     await ensureIndex(load);
     const rows=[];

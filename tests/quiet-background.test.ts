@@ -82,3 +82,15 @@ test('FIX-24 hourly timer followed by a route poll produces only one summary at 
  let now=0;const rows:any[]=[];const recorder=createBackgroundRouteRecorder((_event:string,data:any)=>rows.push(data),{clock:()=>now});
  try{recorder.record('o',{profileId:'chat',configured:true});recorder.record('o',{profileId:'chat',configured:true});now=3600000;recorder.flush();now++;recorder.record('o',{profileId:'chat',configured:true});assert.equal(rows.filter(row=>row.phase==='summary').length,1);now+=3600000;recorder.record('o',{profileId:'chat',configured:true});assert.equal(rows.filter(row=>row.phase==='summary').length,2);}finally{recorder.close();}
 });
+test('background model resolver reuses loaded chat model on the same self-hosted GPU while cloud background stays independent',async()=>{
+ const f=modelsFixture();
+ f.models.splice(0,f.models.length,
+  {id:'background',model:'qwen-fast',baseUrl:'https://home-gpu.local.internal/v1',selfHostedEndpointId:'0123456789abcdef',configured:true},
+  {id:'chat',model:'occamy-chat',baseUrl:'https://home-gpu.local.internal/v1',selfHostedEndpointId:'0123456789abcdef',configured:true},
+  {id:'cloud-bg',model:'deepseek-chat',baseUrl:'https://api.deepseek.com/v1',configured:true},
+  {id:'cloud-chat',model:'deepseek-reasoner',baseUrl:'https://api.deepseek.com/v1',configured:true});
+ assert.equal(await f.service.resolve('o',f.models),'chat');
+ f.accounts.o.backgroundModelProfileId='cloud-bg';
+ f.accounts.o.lastChatModelProfileId='cloud-chat';
+ assert.equal(await f.service.resolve('o',f.models),'cloud-bg');
+});

@@ -651,6 +651,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             };
             const result = await core.submitCommand('session.cancel', { sessionId: session }, session);
             if (result?.state === 'accepted_by_dsh') stoppedNotice();
+            if (result) core.historyWaitAbort?.abort();
             return result;
         }
     }

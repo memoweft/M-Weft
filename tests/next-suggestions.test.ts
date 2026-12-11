@@ -193,3 +193,25 @@ test('FIX-24 abort during asynchronous provider admission completes before cance
   admit();await finishStarted;assert.equal(f.aborted,true);assert.equal(done,false);
   finish();await cancelling;assert.equal(done,true);assert.deepEqual((await work).suggestions,[]);
 });
+
+test('next-suggestions avoids VRAM swap when background model shares the same self-hosted GPU, while cloud background still applies',async()=>{
+  const used:string[]=[];
+  const f=fixture();
+  f.account.backgroundModelProfileId='bg';
+  f.context.backend.listModels=async()=>[
+    {id:'m',model:'occamy-chat',configured:true,selfHostedEndpointId:'fedcba9876543210'},
+    {id:'bg',model:'qwen-fast',configured:true,selfHostedEndpointId:'fedcba9876543210'},
+    {id:'cloud-bg',model:'deepseek-flash',configured:true,baseUrl:'https://api.deepseek.com/v1'}
+  ];
+  f.context.backend.modelCompletion=async(input:any)=>{
+    used.push(input.profileId);await input.onStart();
+    return Response.json({choices:[{message:{content:'{"suggestions":["继续写方法部分"]}'}}]});
+  };
+  const sameGpu=await f.run(body);
+  assert.deepEqual(sameGpu.suggestions,['继续写方法部分']);
+  assert.deepEqual(used,['m']);
+  f.account.backgroundModelProfileId='cloud-bg';
+  const cloudBg=await f.run({...body,requestId:'r-cloud'});
+  assert.deepEqual(cloudBg.suggestions,['继续写方法部分']);
+  assert.deepEqual(used,['m','cloud-bg']);
+});
