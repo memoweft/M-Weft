@@ -459,3 +459,160 @@ test('DSH 0.2.2 Host ScheduleService bridge exposes schedule_create/list/delete,
   assert.equal(hostTasks.size, 0);
   await manager.close();
 });
+
+test('schedule_create supports 60s intervals, RFC 5545 rrule, and target=new/new_once with cross-session adoption', nativeFixture, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'weft-schedule-advanced-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-12T00:18:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+
+  // 60s interval repeat is allowed in scheduleContent; <60s still rejected.
+  assert.equal(scheduleContent(JSON.stringify({ weftmate: 1, kind: 'task', text: '巡检', repeat: { kind: 'interval', seconds: 60 } })).repeat.seconds, 60);
+  assert.throws(() => scheduleContent(JSON.stringify({ weftmate: 1, kind: 'task', text: '过快', repeat: { kind: 'interval', seconds: 30 } })), { code: 'INVALID_REQUEST' });
+
+  const staged = stagePersonalPlugins(join(root, 'staged'));
+  const { registerHostScheduleTools } = await import(pathToFileURL(staged.stageFile(resolve('src/plugins/weftmate-personal-schedules.mjs'))).href);
+  const rawNative = await import(new URL('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-schedule/lib/index.js', import.meta.url).href);
+
+  const createdReqs: any[] = [];
+  const hostTasks = new Map<string, any>();
+  let seqId = 0;
+  const hostScheduleService = {
+    async create(req: any) {
+      createdReqs.push(req);
+      const id = rawNative.ScheduleId(`schedule-adv-${++seqId}`);
+      const record = req.timing.kind === 'rrule'
+        ? { id, kind: 'rrule', title: req.title, prompt: req.prompt, rrule: req.timing.rrule, scheduledAt: '2026-12-12T00:20:00.000Z' }
+        : rawNative.createEveryScheduleRecord(id, req.prompt, req.timing.every_seconds, now, req.title);
+      const entry = { ...record, target: req.target, status: 'active' };
+      hostTasks.set(id, entry);
+      return entry;
+    },
+    async view({ id }: any) { return hostTasks.get(id) ?? { id, code: 'schedule_not_found' }; },
+    async edit(req: any) {
+      if (req.action === 'delete') { hostTasks.delete(req.id); return { id: req.id, deleted: true }; }
+      return { id: req.id, code: 'schedule_not_found' };
+    },
+  };
+
+  const definitions = new Map<string, any>();
+  const tools = {
+    register(def: any) { definitions.set(def.name, def); return () => definitions.delete(def.name); },
+    get(name: string) { return definitions.get(name); },
+  };
+  const makeAgent = (id: string) => {
+    const events: any[] = [];
+    return {
+      id,
+      ctx: { tools },
+      session: {
+        id,
+        header: { agentPreset: 'personal-remote', cwd: 'C:\\synthetic\\work', seedLength: 0 },
+        events,
+        append(type: string, data: unknown) { const event = { type, data, seq: events.length }; events.push(event); return event; },
+      },
+    };
+  };
+  const originAgent: any = makeAgent('session-origin-1');
+  const newAgent: any = makeAgent('session-new-1');
+  const ctx: any = { tools, sessions: { flush: async () => true }, get: (name: string) => name === 'schedule' ? hostScheduleService : undefined };
+
+  registerHostScheduleTools(ctx, originAgent, rawNative);
+  const ipcCalls: any[] = [];
+  const manager = await createNativeScheduleManager({
+    ctx,
+    native: { ...rawNative, createUserMessage },
+    file: join(root, 'personal-schedules.json'),
+    request: async (input: any) => {
+      ipcCalls.push(input);
+      if (input.action === 'context') return { timeZone: 'Asia/Shanghai', approvalMode: 'auto' };
+      if (input.action === 'execute') return { accepted: true, commandId: 'cmd-new-1' };
+      return { adopted: true };
+    },
+    clock: () => now,
+  });
+  manager.bindNativeTools(originAgent);
+
+  // Create rrule task targeting a fresh new session on every run.
+  const rrulePrompt = JSON.stringify({ weftmate: 1, kind: 'task', text: '每日写日报' });
+  const created = await definitions.get('schedule_create').execute({
+    prompt: rrulePrompt,
+    rrule: 'DTSTART;TZID=Asia/Shanghai:20261212T082000\nRRULE:FREQ=DAILY',
+    target: 'new',
+    title: '每日日报',
+  }, { agent: originAgent, signal: new AbortController().signal });
+  assert.equal(createdReqs[0].timing.kind, 'rrule');
+  assert.deepEqual(createdReqs[0].target, { kind: 'new', create: { cwd: 'C:\\synthetic\\work', agentPreset: 'personal-remote' } });
+  await manager.register(originAgent, created, 'origin-receipt-1');
+
+  // DSH fires the rrule task in a brand-new session and advances scheduledAt to tomorrow.
+  now = Date.parse('2026-12-12T00:20:00.000Z');
+  t.mock.timers.setTime(now);
+  hostTasks.get(created.id).scheduledAt = '2026-12-13T00:20:00.000Z';
+  const wakeMessage = {
+    id: 'wake-new-1',
+    source: { kind: 'schedule' },
+    content: [{ type: 'text', text: rawNative.renderReminderFraming(created) }],
+  };
+  await manager.due(newAgent, [wakeMessage]);
+
+  assert.ok(ipcCalls.some(c => c.action === 'adopt_session' && c.sessionId === 'session-new-1' && c.originSessionId === 'session-origin-1'));
+  assert.ok(ipcCalls.some(c => c.action === 'execute' && c.sessionId === 'session-new-1' && c.originSessionId === 'session-origin-1' && c.sourceReceiptId === 'origin-receipt-1'));
+  const listed = await manager.manage(originAgent, 'list');
+  assert.equal(listed.items[0].nextRunAt, '2026-12-13T00:20:00.000Z', 'rrule retains DSH advanced nextRunAt');
+  assert.equal(listed.items[0].target, 'new');
+  await manager.close();
+
+  // Verify createScheduleOperations.handleRuntime adopts the new session under the origin owner and dispatches into it.
+  const adoptedBackendCalls: any[] = [];
+  const scheduledCommands: any[] = [];
+  const account: any = {
+    ownerId: 'owner-1',
+    hostId: 'host-1',
+    defaultApprovalMode: 'auto',
+    projects: { 'proj-1': { projectId: 'proj-1', revision: 3, revoked: false } },
+    devices: { 'dev-1': { authEpoch: 1, scopes: ['sessions:read', 'commands:write'], revoked: false } },
+    sessions: {
+      'session-origin-1': { ownerId: 'owner-1', origin: 'personal-remote', modelProfileId: 'model-a', projectId: 'proj-1', projectRevision: 3, mode: 'work', approvalMode: 'allow-all' },
+      'session-unrelated': { ownerId: 'owner-1', origin: 'personal-remote', modelProfileId: 'model-a', mode: 'chat', approvalMode: 'auto' },
+    },
+    commands: {
+      'cmd-origin': { commandId: 'cmd-origin', ownerId: 'owner-1', kind: 'session.message', sessionId: 'session-origin-1', receiptId: 'origin-receipt-1', state: 'accepted_by_dsh', sourceDeviceId: 'dev-1', sourceAuthEpoch: 1, requestId: 'req-origin', createdAt: '2026-12-12T00:18:00.000Z' },
+    },
+  };
+  const ops = createScheduleOperations({
+    sessionOperations: { ownerForSession: (sid: string) => account.sessions[sid] ? { ownerId: 'owner-1' } : null },
+    hostOwner: () => true,
+    accountState: () => account,
+    usage: { settings: () => ({ timeZone: 'Asia/Shanghai' }) },
+    timestamp: () => now,
+    serial: async (fn: any) => fn(),
+    mutate: async (_owner: string, fn: any) => fn(account),
+    schedule: (ownerId: string, commandId: string) => scheduledCommands.push({ ownerId, commandId }),
+    backend: {
+      adoptSession: async (args: any) => { adoptedBackendCalls.push(args); return { sessionId: args.sessionId, modelProfileId: args.modelProfileId }; },
+    },
+  });
+  const execResult = await ops.handleRuntime({
+    action: 'execute',
+    sessionId: 'session-new-1',
+    originSessionId: 'session-origin-1',
+    title: '每日写日报',
+    text: '现在执行定时任务：每日写日报',
+    deliveryId: 'deliv-new-1',
+    sourceReceiptId: 'origin-receipt-1',
+  });
+  assert.equal(execResult.accepted, true);
+  assert.equal(adoptedBackendCalls.length, 1);
+  assert.equal(adoptedBackendCalls[0].modelProfileId, 'model-a');
+  assert.equal(account.sessions['session-new-1'].modelProfileId, 'model-a');
+  assert.equal(account.sessions['session-new-1'].projectId, 'proj-1');
+  assert.equal(account.sessions['session-new-1'].projectRevision, 3);
+  assert.equal(account.sessions['session-new-1'].parentSessionId, 'session-origin-1');
+  assert.equal(account.sessions['session-new-1'].approvalMode, 'allow-all');
+  assert.equal(scheduledCommands.length, 1);
+  const queuedCmd = account.commands[execResult.commandId];
+  assert.equal(queuedCmd.sessionId, 'session-new-1');
+  assert.equal(scheduledCommandSource(account, queuedCmd), true, 'cross-session adopted scheduled command passes store authorization');
+  assert.equal(scheduledCommandSource(account, { ...queuedCmd, sessionId: 'session-unrelated' }), false, 'unrelated session cannot borrow origin schedule authorization');
+});

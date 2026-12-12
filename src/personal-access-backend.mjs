@@ -296,6 +296,22 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
         return { modelProfileId: profile.id };
       });
     },
+    async adoptSession({ sessionId, ownerId, modelProfileId, title }) {
+      requireRuntime();
+      return sessionQueue(sessionId, async () => {
+        await requireSessionRecord(sessionId, ownerId);
+        requireModelAllowed(ownerId, modelProfileId, 'new');
+        const profile = modelProfile(modelProfileId);
+        await requireCatalogRoute(profile);
+        bindSession(sessionId, profile.id);
+        await gateway(`/sessions/${encodeURIComponent(sessionId)}/resume`, { method: 'POST', body: '{}' });
+        const route = routeForProfile(profile.id);
+        await gateway(`/sessions/${encodeURIComponent(sessionId)}/models`, { method: 'PUT',
+          body: JSON.stringify({ provider: route.provider, model: profile.model }) });
+        if (title) await gateway(`/sessions/${encodeURIComponent(sessionId)}/rename`, { method: 'POST', body: JSON.stringify({ title }) }).catch(() => {});
+        return { sessionId, modelProfileId: profile.id };
+      });
+    },
     async renameSession({ sessionId, ownerId, title }) {
       await requireSession(sessionId, ownerId)
       return gateway(`/sessions/${encodeURIComponent(sessionId)}/rename`, { method: 'POST', body: JSON.stringify({ title }) })

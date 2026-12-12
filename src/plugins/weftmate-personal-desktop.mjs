@@ -79,8 +79,23 @@ const sessionEvents = s => typeof s?.snapshotEvents === 'function' ? s.snapshotE
 
 const LIVE_TURN = Symbol('weftmate.liveTurn');
 const CONTINUATION_NOTICES = new Set(['tool-jobs', 'subagent-settled']);
-const isContinuationNotice = event => event?.type === 'user/message' && event.data?.source?.form === 'notice' &&
-  (CONTINUATION_NOTICES.has(event.data?.source?.kind) || CONTINUATION_NOTICES.has(event.data?.source?.plugin));
+const isContinuationNotice = (event, events, beforeIndex) => {
+  if (event?.type !== 'user/message') return false;
+  const source = event.data?.source;
+  if (!source) return false;
+  if (source.form === 'notice' && (CONTINUATION_NOTICES.has(source.kind) || CONTINUATION_NOTICES.has(source.plugin))) return true;
+  if (source.kind === 'agent-message' && source.form === 'relay') return true;
+  if (source.kind === 'goal') {
+    if (typeof source.goalId !== 'string' || !source.goalId ||
+        !Number.isSafeInteger(source.revision) || source.revision < 1 ||
+        !Number.isSafeInteger(source.round) || source.round < 1) return false;
+    const prior = Array.isArray(events) && Number.isSafeInteger(beforeIndex) && beforeIndex > 0
+      ? events.slice(0, beforeIndex) : [];
+    const lastGoal = prior.findLast(item => item?.type === 'goal/change')?.data?.goal;
+    return Boolean(lastGoal && lastGoal.id === source.goalId && lastGoal.revision === source.revision && lastGoal.phase === 'active');
+  }
+  return false;
+};
 
 /** Nested script calls inherit only their real root tool call and original user receipt. */
 export function personalExecutionIdentity(exec) {
@@ -104,7 +119,7 @@ export function personalExecutionIdentity(exec) {
   let users = events.slice(start + 1, callIndex).filter((event) =>
     event?.type === 'user/message' && event.data?.source?.kind === 'user');
   let sourceTurn = turn;
-  if (users.length === 0 && events.slice(start + 1, callIndex).some(isContinuationNotice)) {
+  if (users.length === 0 && events.slice(start + 1, callIndex).some(event => isContinuationNotice(event, events, start))) {
     const priorUserIndex = events.findLastIndex((event, index) => index < start &&
       event?.type === 'user/message' && event.data?.source?.kind === 'user');
     if (priorUserIndex >= 0) {
@@ -871,6 +886,8 @@ export function apply(ctx) {
         createUserMessage({ content: [{ type: 'text', text: notice }], source: { kind: 'weftmate-project' } })] };
     }
     const newUserMessage = step.messages?.some(message => message.source?.kind === 'user');
+    const pureScheduleWake = !newUserMessage && step.messages?.some(message => message.source?.plugin === 'schedule' || message.source?.kind === 'schedule');
+    if (pureScheduleWake) return next();
     const policy = await policyFor(step.agent, { fresh: newUserMessage });
     const projectNotice = await selectProjectContext(step.agent, policy);
     const prior = selectedModes.get(step.agent);

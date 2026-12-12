@@ -118,9 +118,12 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
   async function register(agent, record, sourceReceiptId) {
     const policy = await request({ action: 'context', sessionId: agent.id });
     const content = scheduleContent(record.prompt);
+    const targetKind = record?.target?.kind ?? 'session';
+    const targetChoice = targetKind === 'new' || targetKind === 'new_once' ? targetKind : 'this_session';
     return serial(async () => {
-      const row = { id: record.id, nativeId: record.id, prompt: record.prompt, ...content, timeZone: policy.timeZone,
-        approvalMode: policy.approvalMode, ...(sourceReceiptId ? { sourceReceiptId } : {}), state: 'scheduled', record, createdAt: new Date(clock()).toISOString() };
+      const row = { id: record.id, nativeId: record.id, originSessionId: agent.id, targetKind, targetChoice,
+        prompt: record.prompt, ...content, timeZone: policy.timeZone,
+        approvalMode: policy.approvalMode, ...(sourceReceiptId ? { sourceReceiptId } : {}), state: 'scheduled', record, nextRecord: record, createdAt: new Date(clock()).toISOString() };
       bucket(agent.id).items[row.id] = row; await save(); return row;
     });
   }
@@ -131,6 +134,8 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
       return { id: row.id, nativeId: row.nativeId, text: row.text, kind: row.kind, timeZone: row.timeZone,
         createdAt: row.createdAt, revision: row.revision ?? 1, lastResult: row.lastResult ?? null,
         repeat: row.repeat ?? (row.record.kind === 'every' ? { kind: 'interval', seconds: row.record.everySeconds } : null),
+        ...(row.record?.kind === 'rrule' ? { rrule: row.record.rrule } : {}),
+        ...(row.targetChoice && row.targetChoice !== 'this_session' ? { target: row.targetChoice } : {}),
         state: row.state === 'paused' ? 'paused' : current ? 'scheduled' : row.state,
         nextRunAt: row.state === 'paused' ? null : (hasLegacyFold ? current?.scheduledAt : (row.state === 'scheduled' ? (row.nextRecord ?? row.record)?.scheduledAt : null)) ?? null, lastRunAt: row.lastRunAt ?? null,
         approvalMode: row.approvalMode };
@@ -139,7 +144,9 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
   async function renew(agent, row) {
     const now = clock();
     let args;
-    if (row.repeat && row.repeat.kind !== 'interval') {
+    if (row.record?.kind === 'rrule' && row.record.rrule) {
+      args = { prompt: row.prompt, rrule: row.record.rrule, ...(row.record.title ? { title: row.record.title } : {}) };
+    } else if (row.repeat && row.repeat.kind !== 'interval') {
       let at = nextCalendarInput(row.repeat, row.timeZone, now);
       // A recurring local time may disappear at spring DST. Skip that calendar
       // occurrence instead of letting one rejected native at end the series.
@@ -159,21 +166,49 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
       // native one-shot, renewing anchor-aligned native targets after delivery.
       args = { prompt: row.prompt, at: new Date(next).toISOString() };
     } else args = { prompt: row.prompt, at: new Date(Math.max(now + 1000, Date.parse(row.record.scheduledAt))).toISOString() };
+    if (row.targetChoice === 'new') args.target = 'new';
     const result = requireSuccess(await call(agent, 'schedule_create', args));
     row.nativeId = result.id; row.state = 'scheduled'; row.nextRecord = result;
   }
-  async function deliver(agent, row, occurrenceAt, deliveryId, manual = false) {
+  const adoptedSessions = new Set();
+  async function ensureAdopted(agent) {
+    if (!agent?.id || adoptedSessions.has(agent.id)) return false;
+    const events = sessionEvents(agent.session);
+    const inboxMessages = [];
+    for (const event of events) {
+      if (event?.type === 'agent/inbox/spliced' && Array.isArray(event.data?.inserted)) {
+        for (const msg of event.data.inserted) inboxMessages.push(msg);
+      }
+    }
+    const wakeItems = parseScheduleWakeMessages(inboxMessages);
+    for (const item of wakeItems) {
+      const found = findScheduledByNativeId(agent.id, item.id);
+      if (!found || !found.originSessionId || found.originSessionId === agent.id) continue;
+      await request({ action: 'adopt_session', sessionId: agent.id, originSessionId: found.originSessionId,
+        title: found.row.text, sourceReceiptId: found.row.sourceReceiptId });
+      adoptedSessions.add(agent.id);
+      return true;
+    }
+    return false;
+  }
+  async function deliver(agent, row, occurrenceAt, deliveryId, manual = false, originSessionId = agent.id) {
     if(row.internal==='memory_digest'){
-      await request({action:'memory_digest',sessionId:agent.id});row.lastRunAt=new Date(clock()).toISOString();return;
+      await request({action:'memory_digest',sessionId:originSessionId});row.lastRunAt=new Date(clock()).toISOString();return;
     }
     const notificationId = `${agent.id}:${deliveryId}`;
     if (bucket(agent.id).notifications.some(n => n.id === notificationId)) return;
+    if (originSessionId && originSessionId !== agent.id && !adoptedSessions.has(agent.id)) {
+      await request({ action: 'adopt_session', sessionId: agent.id, originSessionId, title: row.text, sourceReceiptId: row.sourceReceiptId });
+      adoptedSessions.add(agent.id);
+    }
     const missed = !manual && clock() - Date.parse(occurrenceAt) >= 60000;
     const local = new Date(occurrenceAt).toLocaleString('zh-CN', { timeZone: row.timeZone });
     const text = `${missed ? `错过了 ${local} 的${row.kind === 'task' ? '定时任务' : '提醒'}，现在补${row.kind === 'task' ? '执行' : '提醒'}：` : row.kind === 'task' ? '定时任务：' : '提醒：'}${row.text}`;
-    const authorization = await request({ action: 'context', sessionId: agent.id });
+    await request({ action: 'context', sessionId: originSessionId });
     if (row.kind === 'task') {
-      const accepted = await request({ action: 'execute', sessionId: agent.id, text: `现在执行定时任务：${row.text}`, deliveryId, sourceReceiptId: row.sourceReceiptId });
+      const accepted = await request({ action: 'execute', sessionId: agent.id,
+        ...(originSessionId && originSessionId !== agent.id ? { originSessionId, title: row.text } : {}),
+        text: `现在执行定时任务：${row.text}`, deliveryId, sourceReceiptId: row.sourceReceiptId });
       row.lastResult = { state: 'queued', commandId: accepted.commandId };
     } else row.lastResult = { state: 'delivered' };
     const message = native.createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'weftmate-reminder' } });
@@ -186,29 +221,48 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
       ...(Number.isSafeInteger(messageSeq) ? { seq: messageSeq } : {}) });
     row.lastRunAt = new Date(clock()).toISOString();
   }
+  function findScheduledByNativeId(sessionId, nativeId) {
+    const local = Object.values(bucket(sessionId).items).find(candidate => candidate.state === 'scheduled' && candidate.nativeId === nativeId);
+    if (local) return { row: local, originSessionId: local.originSessionId ?? sessionId };
+    for (const [sid, sessionBucket] of Object.entries(state.sessions)) {
+      const match = Object.values(sessionBucket.items ?? {}).find(candidate => candidate.state === 'scheduled' && candidate.nativeId === nativeId);
+      if (match) return { row: match, originSessionId: match.originSessionId ?? sid };
+    }
+    return null;
+  }
   async function due(agent, wakeMessages = []) {
     return serial(async () => {
       const rows = bucket(agent.id).items;
       const wakeItems = parseScheduleWakeMessages(wakeMessages);
       if (wakeItems.length > 0) {
         for (const item of wakeItems) {
-          const row = Object.values(rows).find(candidate => candidate.state === 'scheduled' && candidate.nativeId === item.id);
-          if (!row) continue;
+          const found = findScheduledByNativeId(agent.id, item.id);
+          if (!found) continue;
+          const { row, originSessionId } = found;
           const occurrence = item.occurrenceAt ?? (row.nextRecord ?? row.record)?.scheduledAt ?? new Date(clock()).toISOString();
           const deliveryId = `${row.nativeId}-${occurrence}`;
           if (row.lastDeliveryKey === deliveryId) continue;
-          await deliver(agent, row, occurrence, deliveryId);
+          await deliver(agent, row, occurrence, deliveryId, false, originSessionId);
           if (row.state === 'deleted') { await save(); continue; }
-          if (row.repeat && row.repeat.kind !== 'interval') {
+          if (['rrule', 'every', 'cron', 'daily', 'weekly'].includes(row.record?.kind)) {
+            const current = await nativeActiveRecord(agent, row.nativeId);
+            if (current) { row.record = current; row.nextRecord = current; }
+            else if (row.repeat && row.repeat.kind !== 'interval') {
+              const oldNativeId = row.nativeId;
+              await renew(agent, row);
+              if (oldNativeId && oldNativeId !== row.nativeId) {
+                await call(agent, 'schedule_delete', { id: oldNativeId }).catch(() => {});
+              }
+            } else {
+              row.state = 'completed';
+              await call(agent, 'schedule_delete', { id: row.nativeId }).catch(() => {});
+            }
+          } else if (row.repeat && row.repeat.kind !== 'interval') {
             const oldNativeId = row.nativeId;
             await renew(agent, row);
             if (oldNativeId && oldNativeId !== row.nativeId) {
               await call(agent, 'schedule_delete', { id: oldNativeId }).catch(() => {});
             }
-          } else if (row.record?.kind === 'every') {
-            const current = await nativeActiveRecord(agent, row.nativeId);
-            if (current) { row.record = current; row.nextRecord = current; }
-            else await renew(agent, row);
           } else {
             row.state = 'completed';
             await call(agent, 'schedule_delete', { id: row.nativeId }).catch(() => {});
@@ -335,7 +389,7 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
     });
   }
   const eraseStoredSession=id=>serial(async()=>{delete state.sessions[id];await save();return {ok:true,removedNativeIds:[]};});
-  return { register, due, manage, deleted, bindNativeTools, eraseStoredSession, close: () => queue,
+  return { register, due, ensureAdopted, manage, deleted, bindNativeTools, eraseStoredSession, close: () => queue,
     // An empty bucket, such as one an earlier forget left behind, has nothing to list or forget.
     hasSession: id => { const b = state.sessions[id];
       return !!b && (Object.keys(b.items).length > 0 || b.notifications.length > 0 || Object.keys(b.operations ?? {}).length > 0); },

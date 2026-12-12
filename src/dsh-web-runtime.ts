@@ -2342,10 +2342,12 @@ export class DshWebRuntime {
     const row = message as Record<string, unknown>
     if (row.protocol !== 'weftmate.personal-schedules.v1' || typeof row.id !== 'string' ||
         !/^schedule-[0-9a-f-]{36}$/.test(row.id) || typeof row.sessionId !== 'string' ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(row.sessionId) || !['context', 'execute', 'health_query', 'schedule_list','schedule_manage'].includes(String(row.action))) return
+        !/^[A-Za-z0-9_-]{1,128}$/.test(row.sessionId) || !['context', 'execute', 'adopt_session', 'health_query', 'schedule_list','schedule_manage'].includes(String(row.action))) return
     if (this.closed || this.child !== child || this.closedChildren.has(child) || !this.opts.personalScheduleHandler) return
     const respond = (value: object) => { if (child.connected && this.child === child) child.send({ protocol: row.protocol, id: row.id, ...value }) }
     const input = { action: row.action as string, sessionId: row.sessionId,
+      ...(typeof row.originSessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(row.originSessionId) ? { originSessionId: row.originSessionId } : {}),
+      ...(typeof row.title === 'string' ? { title: row.title.slice(0, 120) } : {}),
       ...(typeof row.text === 'string' ? { text: row.text } : {}),
       ...(typeof row.deliveryId === 'string' ? { deliveryId: row.deliveryId } : {}),
       ...(row.action === 'schedule_manage' ? {operation:row.operation,targetSessionId:row.targetSessionId,scheduleId:row.scheduleId} : {}),

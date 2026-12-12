@@ -12,8 +12,7 @@ import { isHealthQuestion } from './personal-prompt.mjs';
 import { installAccountScheduleQuery, installAccountScheduleDelete } from './personal-schedule-query.mjs';
 import { inspectSessionLog, readSessionRaw } from '../runtime/dsh-adapter/persistence-compat.mjs';
 /** Goal-only model guidance; native transitions, round admission and budgets stay in DSH. */
-const guidance = 'Follow the objective\'s actual completion conditions. Native goal continuations support reasoning and session tools such as goal state and todo_write; they do not inherit a human turn\'s computer authorization. When the user requires multiple rounds that can be done with these supported capabilities, each requested round must be a distinct native <goal_round> continuation with its own recorded result. Multiple calculations, planned todos, or results narrated in the creating human turn cannot substitute for those rounds. For such a supported multi-round goal, create its plan, keep it active and end the human reply so the native driver can admit round 1; do not call complete in that setup turn. In each admitted goal round, do and record the next supported work. If supported rounds remain, keep the goal active and end this reply for the next continuation. Before completing, call get_goal and verify that its admitted rounds and actual records satisfy the user\'s requested rounds and every other condition. max_goal_rounds is only a continuation budget cap, never a required minimum: a single-step or already achieved objective may complete in the human turn or before the cap; do not pad rounds. Pause, cancellation, failure and unmet waiting conditions must use native controls, without forcing progress or claiming completion.'
-  + '\n\nComputer-tool boundary: For objectives requiring computer tools (read/write files, commands or application actions), continue the current authorized human turn to perform the work currently possible under its existing project, permissions and approvals. Creating a goal must not force an early end before those actions. Native goal rounds cannot execute these computer actions without an authorized human continuation. If remaining independent rounds require computer actions, first do the currently authorized work, then pause the goal and explain that the remaining work needs human continuation. Do not promise automatic background computer actions or claim those rounds complete. Repeating actions in one human turn does not count as independent goal rounds. Never forge human provenance, bypass approval or retry rejected work.';
+const guidance = 'Follow the objective\'s actual completion conditions. Native goal continuations inherit the creating human turn\'s project, permissions and approvals and support both reasoning/session tools and authorized computer tools (read/write/edit/pwsh/browser). When the user requires multiple rounds, each requested round must be a distinct native <goal_round> continuation with its own recorded result. Multiple calculations, planned todos, or results narrated in the creating human turn cannot substitute for those rounds. For a multi-round goal, create its plan, keep it active and end the human reply so the native driver can admit round 1; do not call complete in that setup turn. In each admitted goal round, do and record the next work. If remaining rounds still need work, keep the goal active and end this reply for the next continuation. Before completing, call get_goal and verify that its admitted rounds and actual records satisfy every condition. max_goal_rounds is only a continuation budget cap, never a required minimum: a single-step or already achieved objective may complete in the human turn or before the cap; do not pad rounds. Pause, cancellation, failure and unmet waiting conditions must use native controls, without forcing progress or claiming completion. Never forge human provenance, bypass approval or retry rejected work.';
 
 export function presentPersonalGoalWorkflow(assembly) {
   return { ...assembly, sections: assembly.sections.map(section => section.name === 'tool:goal' && !section.text.endsWith(guidance)
@@ -41,6 +40,7 @@ export function registerHostScheduleTools(ctx, agent, scheduleMod = schedule) {
       description: 'Create a durable scheduled reminder or task.',
       parameters: {
         prompt: { type: 'string', required: true, description: 'WeftMate schedule JSON string.' },
+        title: { type: 'string', description: 'Optional short task name (<=120 chars). Derived from prompt text when omitted.' },
         at: {
           oneOf: [
             { type: 'string', description: 'ISO-8601 timestamp with explicit UTC offset.' },
@@ -55,8 +55,10 @@ export function registerHostScheduleTools(ctx, agent, scheduleMod = schedule) {
             },
           ],
         },
-        after_seconds: { type: 'integer', description: 'Delay in seconds before the first occurrence.' },
-        every_seconds: { type: 'integer', description: 'Fixed repeat interval in seconds.' },
+        after_seconds: { type: 'integer', description: 'Delay in seconds before the first occurrence (minimum 1).' },
+        every_seconds: { type: 'integer', description: 'Fixed repeat interval in seconds (minimum 60).' },
+        rrule: { type: 'string', description: 'RFC 5545 two-line recurrence: DTSTART;TZID=Asia/Shanghai:YYYYMMDDTHHMMSS\\nRRULE:FREQ=...' },
+        target: { type: 'string', enum: ['this_session', 'new_once', 'new'], description: 'this_session (default) delivers here; new_once opens one dedicated new session and reuses it; new opens a fresh session every time.' },
       },
       output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: async (args, exec) => {
@@ -64,26 +66,45 @@ export function registerHostScheduleTools(ctx, agent, scheduleMod = schedule) {
         if (!service || typeof service.create !== 'function') {
           return { code: 'schedule_unavailable', message: 'Schedule service is unavailable.' };
         }
-        const modes = [args.at !== undefined, args.after_seconds !== undefined, args.every_seconds !== undefined].filter(Boolean).length;
+        const modes = [args.at !== undefined, args.after_seconds !== undefined, args.every_seconds !== undefined, args.rrule !== undefined].filter(Boolean).length;
         if (modes !== 1) {
-          return { code: 'invalid_rule', message: 'Provide exactly one of at, after_seconds, or every_seconds.' };
+          return { code: 'invalid_rule', message: 'Provide exactly one of at, after_seconds, every_seconds, or rrule.' };
         }
         const timing = args.at !== undefined
           ? { kind: 'at', at: args.at }
           : args.after_seconds !== undefined
             ? { kind: 'after', after_seconds: args.after_seconds }
-            : { kind: 'every', every_seconds: args.every_seconds };
-        let title = 'WeftMate 提醒';
+            : args.every_seconds !== undefined
+              ? { kind: 'every', every_seconds: args.every_seconds }
+              : { kind: 'rrule', rrule: args.rrule };
+        let title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 120) : 'WeftMate 提醒';
         try {
           const parsed = scheduleContent(args.prompt);
-          if (typeof parsed.text === 'string' && parsed.text.trim()) title = parsed.text.trim().slice(0, 120);
+          if (!(typeof args.title === 'string' && args.title.trim()) && typeof parsed.text === 'string' && parsed.text.trim()) {
+            title = parsed.text.trim().slice(0, 120);
+          }
         } catch (error) {
           return formatError(error);
         }
         try {
           const sessionId = exec.agent?.session?.id ?? exec.agent?.id;
+          const targetChoice = args.target ?? 'this_session';
+          let target;
+          if (targetChoice === 'this_session') {
+            target = { kind: 'session', sessionId };
+          } else {
+            const cwd = exec.agent?.session?.header?.cwd;
+            const agentPreset = exec.agent?.ctx?.get?.('agentPresets')?.composedPreset?.(exec.agent.ctx) ?? exec.agent?.session?.header?.agentPreset;
+            target = {
+              kind: targetChoice,
+              create: {
+                ...(cwd ? { cwd } : {}),
+                ...(agentPreset ? { agentPreset } : {}),
+              },
+            };
+          }
           return await service.create(
-            { title, prompt: args.prompt, timing, target: { kind: 'session', sessionId } },
+            { title, prompt: args.prompt, timing, target },
             sessionId,
             exec.signal,
           );
@@ -130,10 +151,6 @@ export function registerHostScheduleTools(ctx, agent, scheduleMod = schedule) {
 }
 
 export async function apply(ctx) {
-  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
-    const assembly = await next();
-    return personal(context.scope) ? presentPersonalGoalWorkflow(assembly) : assembly;
-  });
   const pending = new Map();
   const onMessage = frame => {
     if (frame?.protocol !== PROTOCOL || !pending.has(frame.id)) return;
@@ -150,6 +167,11 @@ export async function apply(ctx) {
   });
   const manager = await createNativeScheduleManager({ ctx, native: { ...schedule, createUserMessage }, request,
     file: path.join(process.env.DSH_HOME, 'personal-schedules.json') });
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    if (personal(context.scope)) await manager.ensureAdopted(context.scope);
+    const assembly = await next();
+    return personal(context.scope) ? presentPersonalGoalWorkflow(assembly) : assembly;
+  });
   const goalManager = await createNativeGoalManager({ ctx, foldGoal, file: path.join(process.env.DSH_HOME, 'personal-goal-requests.json') });
   // Use the official runtime, including its transaction and durability barriers.
   if (typeof schedule.apply === 'function') schedule.apply(ctx);
@@ -202,15 +224,23 @@ export async function apply(ctx) {
   }
   ctx.on('agent/pre-step', async (payload, next) => {
     if (!personal(payload.agent)) return next();
-    const decision = await next();
-    if (decision.kind !== 'enter') return decision;
     if (payload.messages?.some(m => m.source?.plugin === 'schedule' || m.source?.kind === 'schedule')) {
       const wakeMessages = payload.messages.filter(m => m.source?.plugin === 'schedule' || m.source?.kind === 'schedule');
       await manager.due(payload.agent, wakeMessages);
       // Reminder text is appended without inference. Executable work is queued
       // through the owner's ordinary command path, so native approval applies.
+      // Return empty directly when no human message shares this batch so
+      // newly created target="new"/"new_once" sessions complete adoption before
+      // downstream pre-step hooks query host policy.
+      if (!payload.messages.some(m => m.source?.kind === 'user')) {
+        return { kind: 'enter', messages: [] };
+      }
+      const decision = await next();
+      if (decision.kind !== 'enter') return decision;
       return { kind: 'enter', messages: decision.messages.filter(m => m.source?.kind === 'user') };
     }
+    const decision = await next();
+    if (decision.kind !== 'enter') return decision;
     if (!payload.messages?.some(m => m.source?.kind === 'user')) return decision;
     const latest=payload.messages.findLast(m=>m.source?.kind==='user'),question=(latest?.content??[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');
     const healthGuidance=isHealthQuestion(question)?'\n本人正在查询自己的健康记录：直接调用 health_query（metric=overview，默认最近7天）取得最新数据后回答。不要只根据背景摘要回答；stress.latest 是最近一次测量；stress.score 表示最近一次测量的分数，不是均值；stress.average 才是当日已有测量的平均值。metric=stress 时 items[].value 同样是当天最近一次测量的压力分数，不能说成当日均值。指标序列的 value 依指标含义，不能把最近一次测量说成均值；没有平均值时不自行补算。睡眠等时长换成几小时几分，例如 466 分钟说成 7 小时 46 分。工具返回还没接上／缺测就照实说。只比本人平时，不诊断、不提疾病名、不建议用药，使用与睡眠的同时变化不能说成因果。':'';
@@ -223,11 +253,47 @@ export async function apply(ctx) {
     const timeZone = await cachedTimeZone(payload.agent.id);
     const clock = `当前时间 ${new Date().toISOString()}；账号时区 ${timeZone}；账号本地时间 ${new Date().toLocaleString('sv-SE', { timeZone })}。`;
     const scheduleGuidance = isScheduleQuestion
-      ? '每天、每周、每月的安排优先用账号本地 at 指定下一次日期与时间，不用 after_seconds 计算时差（除非用户明确要求延迟后开始）。消息以“现在执行定时任务”开头时，这是已到点的任务，直接执行内容；只有用户明确指定时间或周期的提醒/定时执行才调用 schedule_create；“以后想组队时提醒我找某人”属于情境记忆，由 MemoWeft 自动形成，不调用调度工具。用户交代有明确时间的提醒/定时执行时直接调用 schedule_create，prompt 是完整 JSON 字符串，例如 {"weftmate":1,"kind":"reminder","text":"交报告"} 或 {"weftmate":1,"kind":"task","text":"生成周报文件","repeat":{"kind":"weekly","time":"08:00:00","weekday":1}}。取消/暂停/恢复先 schedule_manage list，再传 sessionId 和 id。'
+      ? '每天、每周、每月的安排优先用账号本地 at 或标准 RFC 5545 rrule 指定时间，固定间隔 every_seconds 最低 60 秒；也可用 target="new_once" 或 "new" 到点自动开新对话执行。消息以“现在执行定时任务”开头时，这是已到点的任务，直接执行内容；当用户安排定时提醒/任务，或当前长任务确需延后自唤醒复查（after_seconds + kind:"task"）时，直接调用 schedule_create，prompt 是完整 JSON 字符串，例如 {"weftmate":1,"kind":"reminder","text":"交报告"} 或 {"weftmate":1,"kind":"task","text":"生成周报文件","repeat":{"kind":"weekly","time":"08:00:00","weekday":1}}。“以后想组队时提醒我找某人”属于情境记忆，由 MemoWeft 自动形成，不调用调度工具。取消/暂停/恢复先 schedule_manage list，再传 sessionId 和 id。'
       : '';
     return { ...decision, messages: [...decision.messages, createUserMessage({ source: { kind: name }, content: [{ type: 'text', text: clock + scheduleGuidance + healthGuidance }] })] };
   }, { prepend: true });
   const lifecycle = ctx.get('weftmateSessionLifecycle');
+  // Ensure scheduled deliveries (both existing-session resumes and target="new"/"new_once"
+  // creations) always go through nativeSessionLifecycle so handles, adapter ownership,
+  // model selection, messaging, and deletion work identically to user-created sessions.
+  ctx.on('schedule/resolve-agent', async (sessionId, next) => {
+    const existing = ctx.agents.get(sessionId);
+    if (existing) return existing;
+    try {
+      const stored = await readSessionRaw(ctx.sessionPersistence, sessionId);
+      if (stored?.meta?.agentPreset === 'personal-remote' && stored.meta.origin !== 'subagent') {
+        await lifecycle.resume(sessionId);
+        const resumed = ctx.agents.get(sessionId);
+        if (resumed) return resumed;
+      }
+    } catch { /* Fall through to DSH's default resolver (e.g. reserved new_once session not yet created). */ }
+    return next();
+  });
+  ctx.inject(['sessionController'], webCtx => {
+    const controller = webCtx.sessionController;
+    if (!controller || typeof controller.create !== 'function') return;
+    const originalCreate = controller.create;
+    const wrappedCreate = async function (request, ...rest) {
+      if (request?.sessionId && request?.cwd && request?.agentPreset === 'personal-remote' && !ctx.agents.get(request.sessionId)) {
+        await lifecycle.create({ sessionId: request.sessionId, cwd: request.cwd, agentPreset: request.agentPreset });
+        const createdAgent = ctx.agents.get(request.sessionId);
+        const fallbackModel = webCtx.get?.('agentDefaultModel')?.currentSelection?.();
+        if (createdAgent?.model && !createdAgent.model.current?.() && fallbackModel?.provider && fallbackModel?.model) {
+          try { await createdAgent.model.select({ provider: fallbackModel.provider, model: fallbackModel.model }); } catch { /* ignore */ }
+        }
+      }
+      return originalCreate.call(this, request, ...rest);
+    };
+    controller.create = wrappedCreate;
+    webCtx.effect(() => () => {
+      if (controller.create === wrappedCreate) controller.create = originalCreate;
+    }, 'weftmate schedule session lifecycle ownership');
+  });
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/weftmate/schedules', handler: async (req, res) => {
     try {
       const pathname = new URL(req.url, 'http://runtime').pathname;
