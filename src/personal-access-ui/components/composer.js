@@ -82,8 +82,11 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
             thinkingBadge.title = thinking.enabled ? '已开启深入思考（点击关闭）' : '点击开启深入思考';
         }
         if (value.attachmentsDisabled) closeComposerMenu();
+        const activeSubagents = core.inLogicalTimeline?.()
+            ? (core.state.chatWindow?.subagents || [])
+            : (core.state.sessionSubagents?.[core.state.selectedSessionId] || []);
         globalThis.WeftComposerSubtasks?.paint(ui.byId('composer-subtasks'),
-            globalThis.WeftUiCore.composerSubtasks(core.timelineEventsForContext(), Date.now(), {includeSettled:true}),
+            globalThis.WeftUiCore.composerSubtasks(core.timelineEventsForContext(), Date.now(), { includeSettled: true, subagents: activeSubagents }),
             {scope:`${core.state.ownerId}/${core.state.identityGeneration}/${core.state.selectedSessionId}`, root:ui.byId('transcript')});
         ui.nextSuggestions?.sync();
         renderContextUsage();

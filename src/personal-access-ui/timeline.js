@@ -140,6 +140,14 @@
       minutes && (english ? `${minutes}m` : `${minutes} 分钟`),
       seconds % 60 && (english ? `${seconds % 60}s` : `${seconds % 60} 秒`)].filter(Boolean).join(' ');
   }
+  function elapsedText(ms, english) {
+    if (!Number.isFinite(ms) || ms < 0) return '';
+    const seconds = Math.max(0, Math.floor(ms / 1000));
+    if (seconds < 60) return english ? `${seconds} s` : `${seconds} 秒`;
+    const hours = Math.floor(seconds / 3600), minutes = Math.floor((seconds % 3600) / 60);
+    if (hours > 0) return english ? `${hours}h ${minutes}m` : `${hours} 小时 ${minutes} 分`;
+    return english ? `${minutes}m ${seconds % 60}s` : `${minutes} 分 ${seconds % 60} 秒`;
+  }
   function processSegments(steps) {
     const segments = [];
     for (const step of steps) {
@@ -181,7 +189,12 @@
     const excerpt = thinkingExcerpt(step.modelThinking);
     if (preview) { preview.textContent = excerpt; preview.hidden = !excerpt; }
     const body=detail.querySelector('p');
-    if(body.textContent!==step.modelThinking)body.textContent = step.modelThinking;
+    const scroller=detail.querySelector('.thinking-body');
+    const nearBottom=!scroller || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 48);
+    if(body.textContent!==step.modelThinking){
+      body.textContent = step.modelThinking;
+      if(step.thinkingActive && scroller && nearBottom) scroller.scrollTop = scroller.scrollHeight;
+    }
     if(globalThis.WeftMotion?.visibility)WeftMotion.details(detail);
     return detail;
   }
@@ -285,9 +298,10 @@
       }
       const running = view.running
       const startedAt=Date.parse(started?.at || current?.at);
-      const elapsed = running ? Number.isFinite(startedAt) ? `${Math.max(0,Math.floor((Date.now()-startedAt)/1000))} ${block.language==='en'?'s':'秒'}`
-        : /\d+ (?:秒|s)$/.exec(waiting || '')?.[0] || '' : ''
-      if (running) view.text = view.text.replace(/\s*\d+ (?:秒|s)$/, '')
+      const elapsedSuffix = /(?:\d+ (?:小时|h) \d+ (?:分|m)|\d+ (?:分|m) \d+ (?:秒|s)|\d+ (?:秒|s))$/;
+      const elapsed = running ? Number.isFinite(startedAt) ? elapsedText(Date.now()-startedAt, block.language==='en')
+        : elapsedSuffix.exec(waiting || '')?.[0] || '' : ''
+      if (running) view.text = view.text.replace(new RegExp(`\\s*${elapsedSuffix.source}`), '')
       const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay])
       row.dataset.running = String(running)
       if (row.dataset.signature === signature) {

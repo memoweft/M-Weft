@@ -93,7 +93,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         observer?.unobserve(row); mounted.delete(row.dataset.eventId); row.remove();
     }
     function renderVisible() {
-        if (!main() || !top) return;
+        if (!main() || !top || top.parentNode !== list()) return;
         if (restoring && !restoring.pinned) ui.conversationScroll?.hold();
         const total = measureOffsets(), scroll = box().scrollTop - listStart(), viewport = box().clientHeight;
         const from = Math.max(0, scroll - viewport), to = scroll + viewport * 2;
@@ -101,10 +101,20 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         if (first < 0) first = Math.max(0, rows.length - 1);
         let end = first; while (end < rows.length && offsets[end] < to) end++;
         const visible = rows.slice(first, end), keys = new Set(visible.map(row => row.key));
-        // A keyboard-focused row stays mounted until focus moves.
-        const focused = document.activeElement?.closest?.('[data-event-id]'); if (focused && list().contains(focused) && rows.some(row => row.key === focused.dataset.eventId)) keys.add(focused.dataset.eventId);
+        // A keyboard-focused row stays mounted until focus moves, positioned on its
+        // own side of the spacers so an off-screen focused row never teleports past
+        // the bottom spacer (or above the top spacer).
+        const focused = document.activeElement?.closest?.('[data-event-id]');
+        const focusedIndex = focused && list().contains(focused) ? rows.findIndex(row => row.key === focused.dataset.eventId) : -1;
+        const focusedKey = focusedIndex >= 0 ? rows[focusedIndex].key : null;
+        if (focusedKey) keys.add(focusedKey);
         for (const [key, node] of mounted) if (!keys.has(key)) rememberRow(node);
-        top.style.height = `${offsets[first] || 0}px`; bottom.style.height = `${Math.max(0, total - (offsets[end] ?? total))}px`;
+        const focusedRow = focusedKey ? mounted.get(focusedKey) : null;
+        const focusedAbove = focusedRow && focusedIndex < first ? focusedRow : null;
+        const focusedBelow = focusedRow && focusedIndex >= end ? focusedRow : null;
+        const focusedHeight = focusedKey ? (heights.get(focusedKey) ?? rows[focusedIndex].estimate ?? 0) : 0;
+        top.style.height = `${Math.max(0, (offsets[first] || 0) - (focusedAbove ? focusedHeight : 0))}px`;
+        bottom.style.height = `${Math.max(0, total - (offsets[end] ?? total) - (focusedBelow ? focusedHeight : 0))}px`;
         for (const spec of visible) {
             let row = mounted.get(spec.key);
             if (!row) { row = buildRow(spec); row.dataset.eventId = spec.key; row.tabIndex = -1; mounted.set(spec.key, row); observer?.observe(row); }
@@ -116,13 +126,38 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             row.classList.toggle('is-last-assistant', !historyState().hasNewer && spec.event?.type === 'assistant.message' && spec.key === rows.findLast(item => item.event?.type === 'assistant.message')?.key);
         }
         // Move only rows out of order; never detach the focused control on a stream update.
-        let previous = top;
+        const desired = [
+            ...(focusedAbove ? [focusedAbove] : []),
+            top,
+            ...visible.map(spec => mounted.get(spec.key)),
+            bottom,
+            ...(focusedBelow ? [focusedBelow] : []),
+        ];
+        const anchorIndex = focusedRow && focusedRow.parentNode === list() ? desired.indexOf(focusedRow) : -1;
+        if (anchorIndex >= 0) {
+            let next = focusedRow;
+            for (let i = anchorIndex - 1; i >= 0; i--) {
+                if (desired[i].nextSibling !== next) next.before(desired[i]);
+                next = desired[i];
+            }
+            let prev = focusedRow;
+            for (let i = anchorIndex + 1; i < desired.length; i++) {
+                if (prev.nextSibling !== desired[i]) prev.after(desired[i]);
+                prev = desired[i];
+            }
+        } else if (desired.length) {
+            if (list().firstChild !== desired[0]) list().prepend(desired[0]);
+            let prev = desired[0];
+            for (let i = 1; i < desired.length; i++) {
+                if (prev.nextSibling !== desired[i]) prev.after(desired[i]);
+                prev = desired[i];
+            }
+        }
         for (const spec of visible) {
-            const row = mounted.get(spec.key); if (previous.nextSibling !== row) previous.after(row); previous = row;
+            const row = mounted.get(spec.key);
             const entrance=row.dataset.motionSent;
             if(entrance==='pending'||entrance==='pending-first'){row.dataset.motionSent='true';globalThis.WeftReplyMotion?.reveal(row,entrance==='pending-first'?'status':'send');}
         }
-        if (previous.nextSibling !== bottom) previous.after(bottom);
         globalThis.WeftTimeline?.placeDecisions(list());
         if (restoring && !restoring.pinned) restoreAnchor(restoring.anchor);
         ui.conversationScroll?.follow();
@@ -272,7 +307,12 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                         if(changed)updateRow(progressRow,progress);
                         else {
                             const text=detail.querySelector('p');
-                            if(text.textContent!==event.data.modelThinking)text.textContent=event.data.modelThinking;
+                            const scroller=detail.querySelector('.thinking-body');
+                            const nearBottom=!scroller || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 48);
+                            if(text.textContent!==event.data.modelThinking){
+                                text.textContent=event.data.modelThinking;
+                                if(active && scroller && nearBottom) scroller.scrollTop = scroller.scrollHeight;
+                            }
                             const excerpt=String(event.data.modelThinking || '').replace(/\s+/g,' ').trim().slice(0,120);
                             const preview=detail.querySelector(':scope > summary .thinking-preview');
                             if(preview && preview.textContent!==excerpt)preview.textContent=excerpt;

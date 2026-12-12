@@ -276,7 +276,10 @@
         const at=new Date(step.at),ms=Date.parse(step.endAt)-Date.parse(step.at),time=detail.querySelector('time');
         const recorded=Number.isFinite(at.getTime());
         const stamp=recorded?new Intl.DateTimeFormat(english?'en-GB':'zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(at):english?'Time unavailable':'时间未记录';
-        const duration=step.startRecorded!==false&&Number.isFinite(ms)&&ms>=0?`${Math.round(ms/100)/10} ${english?'s':'秒'}`:'';
+        const duration = step.startRecorded!==false&&Number.isFinite(ms)&&ms>=0
+            ? (ms < 60000 ? `${Math.round(ms/100)/10} ${english?'s':'秒'}`
+                : `${Math.floor(ms/60000)}${english?'m ':' 分 '}${Math.floor((ms%60000)/1000)}${english?'s':' 秒'}`)
+            : '';
         time.textContent=duration || (recorded?new Intl.DateTimeFormat(english?'en-GB':'zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(at):'');
         if(recorded)time.dateTime=at.toISOString();
         detail.querySelector('summary').title=[stamp,duration].filter(Boolean).join(' · ');

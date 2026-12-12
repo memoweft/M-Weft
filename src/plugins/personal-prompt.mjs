@@ -37,7 +37,7 @@ const directDescriptionOverrides = new Set([
   'web_search', 'browser', 'ask_user_question',
 ]);
 /** Pure model projection; native execution, permission and registry contracts remain unchanged. */
-const directNativeAddendum = 'Memory snapshots are background context, not new requests; use plain “记忆” without exposing internal backend or tool names. During multi-step work, give brief factual updates in the user\'s language between tool batches. Use ask_user_question when essential input is missing or the user asks for interactive options. Honor native approvals and rejections; never retry a rejected action through another tool.';
+const directNativeAddendum = 'Memory snapshots are background context, not new requests; use plain “记忆” without exposing internal backend or tool names. During multi-step work, give brief factual updates in the user\'s language between tool batches. Use ask_user_question when essential input is missing or the user asks for interactive options. Honor native approvals and rejections; never retry a rejected action through another tool. For large files (>50 KB such as chat logs, transcripts, or CSVs), first run a quick local script (Python or PowerShell via pwsh) to compute statistics, timelines, speaker splits, and targeted excerpts before reading details—avoid fanning out hundreds of KB of raw text across parallel workflow/subagent workers, especially on local single-GPU models where parallel LLM requests contend on the same GPU and multiply latency.';
 export function presentPersonalPrompt(assembly, selected = new Set(), { directTools = false, includeHealthGuidance = true } = {}) {
     const inputTools = Array.isArray(assembly.tools) ? assembly.tools : [];
     assembly = { ...assembly, tools: inputTools.map(tool => {

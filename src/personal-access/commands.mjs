@@ -229,8 +229,10 @@ export function createCommandOperations(context) {
         return;
       }
       if (context.closing) return;
-      const defaultThinking = snapshot.kind === 'session.create' && context.accountState(ownerId).personalization?.defaultDeepThinking === true &&
-        (await context.callBackend(() => context.backend.listModels({ ownerId }))).find(model => model.id === snapshot.payload.modelProfileId)?.deepThinking?.supported === true;
+      const rawModels = snapshot.kind === 'session.create' && context.accountState(ownerId).personalization?.defaultDeepThinking === true
+        ? await context.callBackend(() => context.backend.listModels({ ownerId })) : [];
+      const effectiveModels = typeof context.visibleModels === 'function' ? context.visibleModels(ownerId, rawModels) : rawModels;
+      const defaultThinking = effectiveModels.find(model => model.id === snapshot.payload.modelProfileId)?.deepThinking?.supported === true;
       if (context.closing) return;
       await context.serial(() => context.mutate(ownerId, (next) => {
         const command = next.commands[commandId];

@@ -353,7 +353,15 @@ export function createApprovalOperations(context) {
           return id;
         });
       });
-      if (commandId) context.schedule(ownerId, commandId);
+      if (commandId) {
+        const attachmentName = !String(sourceCommand?.payload?.text || '').trim()
+          ? (sourceCommand?.payload?.originalAttachments?.[0]?.name || sourceCommand?.payload?.attachments?.[0]?.name || '')
+          : '';
+        if (attachmentName && typeof context.backend.renameSession === 'function') {
+          void context.callBackend(() => context.backend.renameSession({ ownerId, sessionId, title: attachmentName })).catch(() => {});
+        }
+        context.schedule(ownerId, commandId);
+      }
     } finally {
       if (copiedAttachments && !committed) {
         try { await context.sharedAttachmentStores?.get(ownerId)?.removeSession(sessionId); } catch {}

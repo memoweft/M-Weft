@@ -178,6 +178,15 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                         core.state.sessionTelemetry ||= {};
                         core.state.sessionTelemetry[sessionId] = page.telemetry;
                     }
+                    if (Array.isArray(page.subagents)) {
+                        core.state.sessionSubagents ||= {};
+                        if (JSON.stringify(core.state.sessionSubagents[sessionId] || []) !== JSON.stringify(page.subagents)) {
+                            core.state.sessionSubagents[sessionId] = page.subagents;
+                            changed = true;
+                        }
+                    } else if (reset && core.state.sessionSubagents?.[sessionId]?.length) {
+                        core.state.sessionSubagents[sessionId] = [];
+                    }
                     if (reset && pageNo === 0) {
                         core.state.nextBeforeSeq = page.nextBeforeSeq;
                         core.state.hasOlder = page.hasOlder === true;

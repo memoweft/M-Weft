@@ -300,16 +300,25 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     core.acceptAccountChanges?.(page.accountChanges);
                     const upserts = page.upserts || [];
                     let changed = false;
+                    if (Array.isArray(page.subagents)) {
+                        core.state.sessionSubagents ||= {};
+                        const sid = core.state.selectedSessionId;
+                        if (sid && JSON.stringify(core.state.sessionSubagents[sid] || []) !== JSON.stringify(page.subagents)) {
+                            core.state.sessionSubagents[sid] = page.subagents;
+                            changed = true;
+                        }
+                    }
                     if (page.removals?.length || upserts.some(event => !event.data?.live || /^turn\./.test(event.type))) {
                         const history = await legacy.refreshHistory(false, true);
                         if (['failed','reset','cancelled'].includes(history?.kind)) return history;
-                        changed = history?.kind === 'changed' || !!(upserts.length || page.removals?.length);
+                        changed = changed || history?.kind === 'changed' || !!(upserts.length || page.removals?.length);
                     } else if (upserts.length || liveChanged && page.liveEvents !== undefined) {
                         const live = (page.liveEvents ?? upserts).filter(event =>
                             (event.sourceRef?.sessionId ?? event.sessionId ?? core.state.selectedSessionId) === core.state.selectedSessionId)
                             .map(event => ({...event, seq:event.sourceRef?.seq ?? event.seq}));
-                        changed = core.appendHistory([], live);
+                        changed = core.appendHistory([], live) || changed;
                     }
+                    if (changed) effects.updateAvailability?.();
                     resetAttempted = false;
                     return core.historyReadResult(changed ? 'changed' : 'unchanged',
                         {immediateRenew:['timeout','changed'].includes(page.waitOutcome)});

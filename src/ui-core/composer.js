@@ -198,7 +198,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     }
     async function setDeepThinking(enabled) {
         if (typeof enabled !== 'boolean' || !thinkingView().supported || thinkingView().busy) return;
-        if (core.state.newConversation) { core.state.newConversationThinking = enabled; core.refreshHeld?.(); effects.updateAvailability(); return; }
+        if (core.state.newConversation) { core.state.newConversationThinking = enabled; core.state.newConversationThinkingTouched = true; core.refreshHeld?.(); effects.updateAvailability(); return; }
         const context = core.conversationTaskContext(), key = `${context.ownerId}/${context.sessionId}`;
         const write = core.accessApi(`/sessions/${encodeURIComponent(context.sessionId)}/thinking`,
             { method: 'PATCH', protectedWrite: true, body: { enabled } });
@@ -280,6 +280,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         core.state.newConversationId = environment.crypto.randomUUID();
         core.state.newConversationApprovalMode = null;
         core.state.newConversationThinking = core.state.personalization?.defaultDeepThinking === true;
+        core.state.newConversationThinkingTouched = false;
         core.state.selectedSessionId = null;
         core.state.historyGeneration++;
         core.state.historyEvents.clear(); core.state.seenSeq.clear(); core.state.afterSeq = -1;
@@ -731,11 +732,19 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         } catch { /* keep this origin's account preference when native storage is unavailable */ }
         return core.state.messageMode;
     }
+    function formatStageElapsed(ms) {
+        if (!Number.isFinite(ms) || ms < 0) return '';
+        const seconds = Math.floor(ms / 1000);
+        if (seconds < 60) return `${seconds} 秒`;
+        if (seconds < 3600) return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+        return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
+    }
     function processingStageLabel(value, events = [...core.state.historyEvents.values()], now = Date.now()) {
         if (core.state.connection && core.state.connection.kind !== 'online') return `${core.state.connection.label} · 等待接续`;
         const started = [...events].filter(event => event.type === 'turn.started').sort((a, b) => a.seq - b.seq).at(-1);
         const elapsed = now - Date.parse(started?.at);
-        return processingLabel(value) + (Number.isFinite(elapsed) && elapsed >= 0 ? ` ${Math.floor(elapsed / 1000)} 秒` : '');
+        const formatted = formatStageElapsed(elapsed);
+        return processingLabel(value) + (formatted ? ` ${formatted}` : '');
     }
     function processingLabel(value) {
         if (core.state.connection && core.state.connection.kind !== 'online') return `${core.state.connection.label} · 等待接续`;

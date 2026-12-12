@@ -385,19 +385,19 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
       const asked = toolName === 'ask_user_question'
       const args = toolArguments(data.arguments ?? call?.data?.arguments)
       const output = part?.content?.filter(p => p.type === 'text').map(p => p.text).join('\n') ?? ''
-      const taskTool = ['subagent','pwsh','bash','shell','run_code'].includes(toolName)
+      const taskTool = ['subagent','spawn_agent','workflow','run_workflow','pwsh','bash','shell','run_code'].includes(toolName)
       const value = toolArguments(output), nativeValue = value?.value ?? value
-      const backgroundText = taskTool && /started background (?:subagent task|job) ([A-Za-z0-9._:-]+)/.exec(output)
+      const backgroundText = taskTool && /started background (?:subagent task|job|workflow) ([A-Za-z0-9._:-]+)/.exec(output)
       const childText = taskTool && /started subagent ([A-Za-z0-9._:-]+)/.exec(output)
       const background = backgroundText || (taskTool && nativeValue?.kind === 'background' && typeof nativeValue.jobId === 'string' ? [null,nativeValue.jobId] : null)
       const child = childText || (taskTool && nativeValue?.kind === 'continuable' && typeof nativeValue.subagentId === 'string' ? [null,nativeValue.subagentId] : null)
-      const subtask = toolName === 'subagent' || background || child || ['pwsh','bash','shell'].includes(toolName) && args.run_in_background === true
+      const subtask = ['subagent','spawn_agent','workflow','run_workflow'].includes(toolName) || background || child || ['pwsh','bash','shell'].includes(toolName) && args.run_in_background === true
       projected = { seq, type: asked ? type === 'tool/call' ? 'question.asked' : 'question.answered'
         : type === 'tool/call' ? 'step.started' : 'step.completed', data: {
         taskId, stepId, callId: stepId, toolName,
         summary: safeHistoryText(describeTool(toolName, data.arguments ?? call?.data?.arguments)).text,
         groupHint: toolName, detailRef: { seq },
-        ...(subtask ? { subtask: { name: safeHistoryText(String(args.description ?? args.command ?? '子任务').slice(0, 180)).text,
+        ...(subtask ? { subtask: { name: safeHistoryText(String(args.description ?? args.command ?? (['workflow','run_workflow'].includes(toolName) ? '工作流子任务' : '子任务')).slice(0, 180)).text,
           ...(background ? { id: background[1], background: true } : child ? { id: child[1], background: true } : {}) } } : {}),
         ...(Number.isSafeInteger(data.turn) ? { turn: data.turn } : {}),
         ...(type === 'tool/result' ? { state: executionResultState([data.result, data.value, data.message, part]) ?? (data.error ? 'failed' : 'completed') } : { state: 'running' }),
@@ -679,10 +679,20 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
   }
   readLog?.setProjector?.(projectedPage);
 
+  const sanitizeTitle = (value) => {
+    if (typeof value !== 'string' || !value.trim()) return '新对话';
+    const trimmed = value.trim();
+    if (/^\[(?:The following delimited|BEGIN REFERENCE FILE|Attached files retained)/i.test(trimmed)) {
+      const nameMatch = /"name"\s*:\s*"([^"]{1,80})"/.exec(trimmed);
+      return nameMatch?.[1] || '附件分析';
+    }
+    return trimmed;
+  };
+
   return {
     async describe(sessionId) {
       const item = await ordinaryNative(sessionId)
-      return { sessionId: sessionIdOf(item), title: typeof item.title === 'string' ? item.title : '新对话',
+      return { sessionId: sessionIdOf(item), title: sanitizeTitle(item.title),
         running: item.running === true, agentPreset: item.agentPreset,
         ...(contextUsage(item.projections?.values?.contextPressure) ? { contextUsage: contextUsage(item.projections.values.contextPressure) } : {}) }
     },
@@ -698,7 +708,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         .filter((item) => item?.origin !== 'subagent' && sessionIdOf(item) !== null)
         .map((item) => ({
           sessionId: sessionIdOf(item),
-          title: typeof item.title === 'string' ? item.title : '新对话',
+          title: sanitizeTitle(item.title),
           running: item.running === true,
           ...(contextUsage(item.projections?.values?.contextPressure) ? { contextUsage: contextUsage(item.projections.values.contextPressure) } : {}),
           ...(typeof (item.agentPreset ?? item.projections?.values?.agentPreset) === 'string' ? { agentPreset: item.agentPreset ?? item.projections.values.agentPreset } : {}),
@@ -801,20 +811,24 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
           const entries = beforeSeq === undefined ? await logFor(sessionId) : [];
           const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
           const telemetry = beforeSeq === undefined ? summarizeSessionTelemetry(entries) : null;
+          const subagents = beforeSeq === undefined ? (readLog?.subagents?.(sessionId) ?? []) : [];
           return { ...page, ...(beforeSeq === undefined ? {
             liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
             liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
             ...(telemetry ? { telemetry } : {}),
+            ...(subagents.length ? { subagents } : {}),
           } : {}) };
         }
       }
       const entries = await logFor(sessionId);
       const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
       const telemetry = beforeSeq === undefined ? summarizeSessionTelemetry(entries) : null;
+      const subagents = beforeSeq === undefined ? (readLog?.subagents?.(sessionId) ?? []) : [];
       return { ...projectedPage(sessionId, entries, options), ...(beforeSeq === undefined ? {
         liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
         liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
         ...(telemetry ? { telemetry } : {}),
+        ...(subagents.length ? { subagents } : {}),
       } : {}) };
     },
 

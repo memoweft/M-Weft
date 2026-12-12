@@ -11,6 +11,7 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
   let closed = false, closePromise, history;
   const STREAM_WAKE_MS = 40;
   const liveAttempts = new Map(), liveSeqs = new Map(), settledStreamSeqs = new Map(), wakeTimers = new Map();
+  const subagentRecords = new Map();
   const clearWakeTimer = (sessionId) => {
     const timer = wakeTimers.get(sessionId);
     if (timer !== undefined) { clearTimeout(timer); wakeTimers.delete(sessionId); }
@@ -43,6 +44,43 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
     if (next >= 0) liveSeqs.set(sessionId, next);
     return next;
   };
+  const cleanSubagentText = (value, max = 180) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const subagentTitleFromPrompt = (value) => {
+    const text = cleanSubagentText(value, 240);
+    if (!text) return '';
+    const cleaned = text.replace(/^<[^>]+>[\s\S]*?<\/[^>]+>\s*/g, '').replace(/^\[[^\]]+\]\s*/g, '').trim();
+    return cleaned.slice(0, 48);
+  };
+  const ensureSubagentRecord = (session) => {
+    const parentId = session?.header?.parentSession;
+    if (!session?.id || session?.header?.origin !== 'subagent' || typeof parentId !== 'string' || !parentId) return null;
+    let rec = subagentRecords.get(session.id);
+    if (!rec) {
+      rec = {
+        sessionId: session.id,
+        parentSessionId: parentId,
+        title: cleanSubagentText(ctx.get('sessionTitle')?.get(session)?.title || session.header.title || '', 48) || '',
+        status: 'running',
+        startedAt: Number.isFinite(session.header.createdAt) ? new Date(session.header.createdAt).toISOString() : new Date().toISOString(),
+        endedAt: null,
+        currentTool: null,
+        stepCount: 0,
+        livePreview: '',
+        recentSteps: [],
+      };
+      subagentRecords.set(session.id, rec);
+      if (subagentRecords.size > 120) {
+        const oldest = [...subagentRecords.values()].find(item => item.status !== 'running');
+        if (oldest) subagentRecords.delete(oldest.sessionId);
+      }
+    }
+    return rec;
+  };
+  const wakeParentForSubagent = (rec, immediate = false) => {
+    if (!rec?.parentSessionId) return;
+    bumpLiveSeq(rec.parentSessionId, 0);
+    scheduleStreamWake(rec.parentSessionId, immediate);
+  };
   const index = new Map(), changed = new Map(); let initialized;
   ctx.on?.('session/event', (session, event) => {
     const attempt = liveAttempts.get(session.id);
@@ -55,11 +93,50 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
       const row = index.get(session.id);
       if (row && row.running) { row.running = false; changed.set(session.id, row); }
     }
+    const sub = ensureSubagentRecord(session);
+    if (sub) {
+      const evTime = Number.isFinite(event.time) ? new Date(event.time).toISOString() : new Date().toISOString();
+      if (event.type === 'user/message' && !sub.title) {
+        const parts = event.data?.message?.content ?? event.data?.content ?? [];
+        const raw = Array.isArray(parts) ? parts.filter(p => p?.type === 'text').map(p => p.text).join(' ') : '';
+        const candidate = subagentTitleFromPrompt(raw);
+        if (candidate) sub.title = candidate;
+      } else if (event.type === 'turn/start') {
+        sub.status = 'running';
+        sub.endedAt = null;
+      } else if (event.type === 'tool/call') {
+        const toolName = typeof event.data?.name === 'string' ? event.data.name : 'tool';
+        const summary = describeTool(toolName, event.data?.arguments);
+        sub.stepCount++;
+        sub.currentTool = { callId: event.data?.callId ?? null, toolName, summary };
+        sub.recentSteps.push({ callId: event.data?.callId ?? null, toolName, summary, state: 'running' });
+        if (sub.recentSteps.length > 6) sub.recentSteps.shift();
+      } else if (event.type === 'tool/result') {
+        const callId = event.data?.message?.source?.callId ?? event.data?.message?.content?.find(p => p?.type === 'tool-result')?.toolCallId;
+        const failed = event.data?.error !== undefined || event.data?.message?.content?.some(p => p?.type === 'tool-result' && p.isError === true);
+        const match = callId ? sub.recentSteps.findLast(s => s.callId === callId) : sub.recentSteps.at(-1);
+        if (match) match.state = failed ? 'failed' : 'completed';
+        if (!callId || sub.currentTool?.callId === callId) sub.currentTool = null;
+      } else if (event.type === 'assistant/message') {
+        const parts = event.data?.message?.content ?? event.data?.content ?? [];
+        const text = Array.isArray(parts) ? parts.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join(' ') : '';
+        const reasoning = Array.isArray(parts) ? parts.filter(p => p?.type === 'reasoning' && typeof p.text === 'string').map(p => p.text).join(' ') : '';
+        const preview = cleanSubagentText(text || reasoning, 220);
+        if (preview) sub.livePreview = preview;
+      } else if (event.type === 'turn/end') {
+        const kind = event.data?.reason?.kind;
+        sub.status = kind === 'error' || kind === 'blocked' ? 'failed' : kind === 'aborted' ? 'aborted' : 'completed';
+        sub.endedAt = evTime;
+        sub.currentTool = null;
+      }
+      wakeParentForSubagent(sub, ['turn/start', 'turn/end', 'tool/call'].includes(event.type));
+    }
     const next = bumpLiveSeq(session.id, event.seq);
     wakeSession(session.id, next);
   });
   ctx.on?.('agent/assistant-stream', ({ agent, frame } = {}) => {
-    const session = agent?.session, sessionId = session?.id;
+    const session = agent?.session ?? (frame?.sessionId ? ctx.get?.('sessions')?.get(frame.sessionId) : null);
+    const sessionId = session?.id;
     if (!sessionId || !frame) return;
     if (frame.type === 'start') {
       const events = sessionEvents(session);
@@ -129,6 +206,12 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
         immediate = true;
       }
       if (changed) {
+        const sub = ensureSubagentRecord(session);
+        if (sub) {
+          const preview = cleanSubagentText((attempt.text || attempt.modelThinking).slice(-240), 220);
+          if (preview) sub.livePreview = preview;
+          wakeParentForSubagent(sub, false);
+        }
         attempt.cursor = bumpLiveSeq(sessionId, attempt.anchorSeq);
         scheduleStreamWake(sessionId, immediate);
       }
@@ -145,24 +228,41 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
         wakeSession(sessionId, next);
       }
     }
-  });
+  }, { global: true });
   const summary = (session, prior = {}) => ({ ...prior, sessionId:session.id,
     agentPreset:session.header.agentPreset, ...(session.header.origin ? {origin:session.header.origin} : {}),
     ...(session.header.parentSession ? {parentSessionId:session.header.parentSession} : {}),
     title:ctx.get('sessionTitle')?.get(session)?.title ?? prior.title ?? '新对话',
     running:ctx.get('agents')?.get(session.id)?.status === 'running',
     projections:ctx.get('sessionProjections')?.snapshot(session) ?? prior.projections });
-  ctx.on?.('session/created', session => { const row=summary(session);index.set(session.id,row);changed.set(session.id,row); });
+  ctx.on?.('session/created', session => {
+    const row=summary(session);index.set(session.id,row);changed.set(session.id,row);
+    const sub = ensureSubagentRecord(session);
+    if (sub) wakeParentForSubagent(sub, true);
+  });
   ctx.on?.('session/disposed', session => {
     liveAttempts.delete(session.id); clearWakeTimer(session.id);
     const row=index.get(session.id);if(row){row.running=false;changed.set(session.id,row);}
+    const sub = subagentRecords.get(session.id);
+    if (sub && sub.status === 'running') {
+      sub.status = 'completed';
+      sub.endedAt = new Date().toISOString();
+      sub.currentTool = null;
+      wakeParentForSubagent(sub, true);
+    }
   });
   ctx.on?.('agent/status', ({ agent, status } = {}) => {
     const sessionId = agent?.id ?? agent?.session?.id;
     if (!sessionId) return;
     const row = index.get(sessionId);
     if (row) { row.running = status === 'running'; changed.set(sessionId, row); }
-  });
+    const sub = agent?.session ? ensureSubagentRecord(agent.session) : subagentRecords.get(sessionId);
+    if (sub) {
+      if (status === 'running') { sub.status = 'running'; sub.endedAt = null; }
+      else if (sub.status === 'running') { sub.status = 'completed'; sub.endedAt = new Date().toISOString(); sub.currentTool = null; }
+      wakeParentForSubagent(sub, true);
+    }
+  }, { global: true });
   const ensureIndex = async load => {
     initialized ||= Promise.resolve().then(load).then(value => {
       for (const row of value.items ?? []) index.set(row.sessionId,row);
@@ -249,6 +349,32 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
   };
   read.liveSeq = id => liveSeqs.get(id) ?? -1;
   read.settledStreamSeq = (id, committedSeq) => settledStreamSeqs.get(id)?.get(committedSeq);
+  read.subagents = (parentSessionId) => {
+    if (typeof parentSessionId !== 'string' || !parentSessionId) return [];
+    const sessions = ctx.get?.('sessions');
+    if (sessions && typeof sessions.values === 'function') {
+      for (const session of sessions.values()) {
+        if (session?.header?.origin === 'subagent' && session.header.parentSession === parentSessionId) {
+          ensureSubagentRecord(session);
+        }
+      }
+    }
+    return [...subagentRecords.values()]
+      .filter(item => item.parentSessionId === parentSessionId)
+      .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)))
+      .slice(-12)
+      .map((item, idx) => ({
+        sessionId: item.sessionId,
+        title: item.title || `子代理 #${idx + 1}`,
+        status: item.status,
+        startedAt: item.startedAt,
+        ...(item.endedAt ? { endedAt: item.endedAt } : {}),
+        ...(item.currentTool ? { currentTool: item.currentTool.summary } : {}),
+        stepCount: item.stepCount,
+        ...(item.livePreview ? { livePreview: item.livePreview } : {}),
+        recentSteps: item.recentSteps.map(s => ({ toolName: s.toolName, summary: s.summary, state: s.state })),
+      }));
+  };
   read.listSessions=listSessions;
   read.sessionSummary=async(id,load)=>{await ensureIndex(load);return one(id);};
   read.refreshSession=async(id,load)=>{
@@ -284,7 +410,7 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
       if (status !== 'idle' || agent.session.header.agentPreset !== 'personal-remote') return;
       // Native idle boundaries incrementally maintain a restart-ready cache.
       void history.read(agent.session.id, { limit: 1 }, (entries, options) => project(agent.session.id, entries, options)).catch(() => {});
-    });
+    }, { global: true });
   };
   return read;
 }
@@ -305,7 +431,9 @@ export function describeTool(name, value) {
     return host ? `打开网页 ${host}` : /search/.test(name) ? '搜索网页' : '读取网页'
   }
   return ({ write: '写入文件', write_file: '写入文件', edit: '修改文件', str_replace_editor: '修改文件',
-    glob: '查找文件', grep: '搜索内容', todo: '更新计划', todo_write: '更新计划', subagent: '启动子任务',
+    glob: '查找文件', grep: '搜索内容', todo: '更新计划', todo_write: '更新计划', subagent: '启动子代理',
+    spawn_agent: '启动子代理', subagent_fork: '分支子代理', workflow: '运行工作流', run_workflow: '运行工作流',
+    working_directory: '查看工作目录',
     ask_user_question: '请求补充信息', load_tools: '准备可用工具',
     get_goal: '查看任务目标', create_goal: '建立任务目标', update_goal: '更新任务目标',
     run_code: '运行脚本', job_output: '查看后台命令输出', job_list: '查看后台命令', job_kill: '结束后台命令',

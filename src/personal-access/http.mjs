@@ -1819,6 +1819,7 @@ export function createHttpHandler(context) {
           nextSeq: page.nextSeq, hasMore: page.hasMore,
           ...(Object.hasOwn(page, 'nextBeforeSeq') ? { nextBeforeSeq: page.nextBeforeSeq, hasOlder: page.hasOlder, latestSeq: page.latestSeq } : {}),
           ...(plainObject(page.telemetry) ? { telemetry: page.telemetry } : {}),
+          ...(Array.isArray(page.subagents) && page.subagents.length ? { subagents: page.subagents } : {}),
         };
         // Attachment-backed message restoration can grow the adapter's text.
         // Keep the same directional page semantics after the public projection.
