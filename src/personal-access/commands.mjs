@@ -2,7 +2,7 @@ import { dispatchSendRejection, dispatchDeviceRejection } from './send-gates.mjs
 import { isRemoteSession } from './backend-boundary.mjs';
 import { initialMemorySettings } from './temporary-chats.mjs';
 import { chatForSession } from './chat-identity.mjs';
-import { digest, failure, id, modelTextWithAttachments, safeCode, withDeadline } from './common.mjs';
+import { digest, failure, id, materializeTruncatedTextAttachments, modelTextWithAttachments, safeCode, withDeadline } from './common.mjs';
 import { TEXT_ATTACHMENT_TYPES } from '../personal-sync/attachments.mjs';
 import { DISPATCH_TIMEOUT_MS, ID, IMAGE_REASONS, MAX_COMMANDS } from './constants.mjs';
 import { canonicalCommand, explicitNotepadOpenIntent, publicCommand } from './command-policy.mjs';
@@ -195,9 +195,11 @@ export function createCommandOperations(context) {
             const staged = snapshot.payload.attachments
               ? await context.sharedAttachmentStores.get(ownerId).resolve({ sessionId: snapshot.sessionId,
                 requestId: snapshot.requestId, attachments: snapshot.payload.attachments }) : [];
+            const localPaths = await materializeTruncatedTextAttachments(context, ownerId, snapshot.sessionId, staged,
+              snapshot.payload.originalAttachments, snapshot.payload.attachmentMessageId);
             callback = Promise.resolve(context.backend.sendMessage({
               sessionId: snapshot.sessionId, text: modelTextWithAttachments(snapshot.payload.text, staged,
-                snapshot.payload.originalAttachments), mode: snapshot.payload.mode, ownerId,
+                snapshot.payload.originalAttachments, localPaths), mode: snapshot.payload.mode, ownerId,
               ...(snapshot.payload.modelProfileId ? { modelProfileId: snapshot.payload.modelProfileId } : {}),
               ...((chatForSession(context.accountState(ownerId),snapshot.sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[snapshot.sessionId]?.deepThinking) !== undefined ?
                 { deepThinking: chatForSession(context.accountState(ownerId),snapshot.sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[snapshot.sessionId].deepThinking } : {}),

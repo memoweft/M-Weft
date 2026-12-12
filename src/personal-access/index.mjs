@@ -756,7 +756,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     publishAccountChange(previousRoot, ownerId === undefined ? undefined : new Set([ownerId]));
     for (const ownerId of Object.keys(rootState.accounts)) {
       const previous = beforeDataAccounts?.[ownerId];
-      if (['sessions','commands','projects','personalization','defaultApprovalMode','permissionRules','notificationSettings','account'].some(key=>!isDeepStrictEqual(previous?.[key],rootState.accounts[ownerId][key]))) dataControls?.invalidate(ownerId);
+      if (['sessions','commands','projects','personalization','defaultApprovalMode','workSwitchMode','permissionRules','notificationSettings','account'].some(key=>!isDeepStrictEqual(previous?.[key],rootState.accounts[ownerId][key]))) dataControls?.invalidate(ownerId);
     }
     for (const ownerId of Object.keys(rootState.accounts)) nextSuggestions.reconcile(ownerId);
     hostCloudIdentity?.closeInvalidResponses();
@@ -1043,6 +1043,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
         personalization: accountPersonalization(account),
 
         conversationMode: conversationMode(session), workHostId: session.workHostId ?? account.hostId,
+        workSwitchMode: account.workSwitchMode ?? 'ask',
         mode,
         allowedCategories: mode === 'ask' ? [] : session.allowedApprovalCategories ?? [],
         permissionRules: rules(account.permissionRules),

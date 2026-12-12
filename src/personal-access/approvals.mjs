@@ -4,9 +4,11 @@ import { scheduledCommandSource } from './schedules-authorization.mjs';
 import { isWorkSwitch } from './work-and-chat.mjs';
 import { workHandoff } from './work-handoff.mjs';
 import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { hasPrivateContent } from './temporary-chats.mjs';
 import { readSourceEvents } from './source-history.mjs';
-import { digest, exactKeys, failure, validId, withDeadline } from './common.mjs';
+import { digest, exactKeys, failure, materializeTruncatedTextAttachments, modelTextWithAttachments, validId, withDeadline } from './common.mjs';
 import { canonicalCommand, sourceMessageHash } from './command-policy.mjs';
 import { approvalCategories } from '../plugins/personal-approval-policy.mjs';
 import { chatForSession } from './chat-identity.mjs';
@@ -228,39 +230,136 @@ export function createApprovalOperations(context) {
     return receipt;
   }
 
+  async function copyWorkAttachments(ownerId, source, targetSessionId, sendRequestId) {
+    const hasOriginals = Array.isArray(source?.payload?.originalAttachments) && source.payload.originalAttachments.length > 0;
+    const hasStaged = Array.isArray(source?.payload?.attachments) && source.payload.attachments.length > 0;
+    if (!hasOriginals && !hasStaged) return null;
+    const attachments = [], originalAttachments = [], stagedItems = [], copiedIds = new Map(), attachmentMessageId = randomUUID();
+    try {
+      if (hasOriginals && context.attachmentStores) {
+        const store = context.attachmentStores.get(ownerId);
+        for (const reference of source.payload.originalAttachments) {
+          const found = await store.get(reference.attachmentId);
+          const copy = await store.put({ ...reference, attachmentId: `attachment-${randomUUID()}`,
+            conversationId: targetSessionId, messageId: attachmentMessageId, expectedSize: reference.size,
+            stream: createReadStream(found.file, { start: found.offset }) });
+          originalAttachments.push(copy.attachment);
+          copiedIds.set(reference.attachmentId, copy.attachment.attachmentId);
+        }
+      }
+      if (hasStaged && context.sharedAttachmentStores) {
+        const store = context.sharedAttachmentStores.get(ownerId);
+        let staged;
+        try {
+          staged = await store.resolve({ sessionId: source.sessionId,
+            requestId: source.requestId, attachments: source.payload.attachments });
+        } catch (error) {
+          if (error?.code !== 'ATTACHMENT_NOT_FOUND') throw error;
+          let sourceImages = null;
+          let imageIndex = 0;
+          staged = [];
+          for (const item of source.payload.attachments) {
+            let bytes;
+            if (item.contentType.startsWith('image/')) {
+              if (sourceImages === null) {
+                const bound = await readSourceEvents(context, { ownerId, sessionId: source.sessionId, receiptId: source.receiptId },
+                  read => context.callBackend(read)).catch(() => ({ events: [] }));
+                const anchor = bound.events.find(event => event.type === 'user.message' && event.data?.receiptId === source.receiptId);
+                sourceImages = anchor?.data?.images ?? [];
+              }
+              const image = sourceImages[imageIndex++];
+              if (!image) throw failure('ATTACHMENT_NOT_FOUND', 404);
+              bytes = (await context.callBackend(() => context.backend.readAttachment({ ownerId,
+                sessionId: source.sessionId, attachmentId: image.attachmentId }))).bytes;
+            } else {
+              const found = await context.attachmentStores.get(ownerId).get(item.attachmentId);
+              const handle = await open(found.file, 'r');
+              try {
+                bytes = Buffer.alloc(item.size);
+                const read = await handle.read(bytes, 0, item.size, found.offset);
+                if (read.bytesRead !== item.size) throw failure('ATTACHMENT_NOT_FOUND', 404);
+              } finally { await handle.close(); }
+            }
+            if (digest(bytes) !== item.sha256) throw failure('ATTACHMENT_NOT_FOUND', 404);
+            staged.push({ ...item, bytes });
+          }
+        }
+        for (const item of staged) {
+          const targetId = copiedIds.get(item.attachmentId) ?? `attachment-${randomUUID()}`;
+          const saved = (await store.put({ ...item, attachmentId: targetId,
+            sessionId: targetSessionId, requestId: sendRequestId })).attachment;
+          attachments.push(saved);
+          stagedItems.push({ ...saved, bytes: item.bytes });
+        }
+      }
+      if (!attachments.length && !originalAttachments.length) return null;
+      const localPaths = await materializeTruncatedTextAttachments(context, ownerId, targetSessionId,
+        stagedItems, originalAttachments, originalAttachments.length ? attachmentMessageId : undefined);
+      const modelInputHash = digest(modelTextWithAttachments(source.payload.text ?? '', stagedItems, originalAttachments, localPaths));
+      return {
+        ...(attachments.length ? { attachments } : {}),
+        ...(originalAttachments.length ? { originalAttachments, attachmentMessageId } : {}),
+        modelInputHash,
+      };
+    } catch {
+      try { await context.sharedAttachmentStores?.get(ownerId)?.removeSession(targetSessionId); } catch {}
+      try { await context.attachmentStores?.get(ownerId)?.removeConversation(targetSessionId); } catch {}
+      return null;
+    }
+  }
+
   async function continueWorkProposal(ownerId, sessionId) {
     const account = context.accountState(ownerId);
     const row = toolApprovals(account).find(item => item.workSessionId === sessionId);
     if (!row || row.workCommandId || !context.accountState(ownerId).sessions[sessionId]) return;
     if (account.commands[row.workCreateCommandId]?.state !== 'accepted_by_dsh') return;
     const sourceChat = chatForSession(account, row.sessionId), sourceRevision = sourceChat?.contentRevision;
-    const handoff = await workHandoff(context, ownerId, row, account.commands[row.sourceCommandId]);
-    const commandId = await context.serial(async () => {
-      const live = context.accountState(ownerId), proposal = toolApprovals(live).find(item => item.approvalId === row.approvalId);
-      if (!proposal || !live.sessions[sessionId] || !live.sessions[row.sessionId] || live.memoryCleanupPending ||
-          chatForSession(live, row.sessionId)?.contentRevision !== sourceRevision) throw failure('SOURCE_UNAVAILABLE', 409);
-      if (proposal.workCommandId) return proposal.workCommandId;
-      if (handoff) await context.callBackend(() => context.backend.installChatHandoff({ ownerId, sessionId, handoff }));
-      return context.mutate(ownerId, next => {
-      const current = toolApprovals(next).find(item => item.approvalId === row.approvalId);
-      if (current.workCommandId) return current.workCommandId;
-      const source = next.commands[current.sourceCommandId], create = next.commands[current.workCreateCommandId];
-      if (create.state !== 'accepted_by_dsh') return null;
-      const session = next.sessions[sessionId];
-      const payload = canonicalCommand({ requestId: `work-message-${row.approvalId}`, kind: 'session.message', targetDeviceId: next.hostId,
-        sessionId, text: source.payload.text, mode: 'queue', projectId: session.projectId, projectRevision: session.projectRevision }, next.hostId, true);
-      if (Object.keys(next.commands).length >= MAX_COMMANDS) throw failure('CAPACITY_LIMIT', 429);
-      const id = `cmd-${randomUUID()}`, at = new Date(context.timestamp()).toISOString();
-      next.commands[id] = { commandId: id, ownerId, requestId: payload.requestId, payload, payloadHash: digest(JSON.stringify(payload)),
-        sourceDeviceId: create.sourceDeviceId, sourceAuthEpoch: create.sourceAuthEpoch, targetDeviceId: next.hostId,
-        kind: payload.kind, sessionId, state: 'pending', createdAt: at, updatedAt: at };
-      current.workCommandId = id;
-      const segment = next.chatIdentity?.segments[next.chatIdentity.sessionSegments[sessionId]];
-      if (handoff && segment) segment.handoffSourceRefs = handoff.sourceRefs;
-      return id;
+    const sourceCommand = account.commands[row.sourceCommandId];
+    const handoff = await workHandoff(context, ownerId, row, sourceCommand);
+    const sendRequestId = `work-message-${row.approvalId}`;
+    const copiedAttachments = await copyWorkAttachments(ownerId, sourceCommand, sessionId, sendRequestId);
+    let committed = false;
+    try {
+      const commandId = await context.serial(async () => {
+        const live = context.accountState(ownerId), proposal = toolApprovals(live).find(item => item.approvalId === row.approvalId);
+        if (!proposal || !live.sessions[sessionId] || !live.sessions[row.sessionId] || live.memoryCleanupPending ||
+            chatForSession(live, row.sessionId)?.contentRevision !== sourceRevision) throw failure('SOURCE_UNAVAILABLE', 409);
+        if (proposal.workCommandId) return proposal.workCommandId;
+        if (handoff) await context.callBackend(() => context.backend.installChatHandoff({ ownerId, sessionId, handoff }));
+        return context.mutate(ownerId, next => {
+          const current = toolApprovals(next).find(item => item.approvalId === row.approvalId);
+          if (current.workCommandId) return current.workCommandId;
+          const source = next.commands[current.sourceCommandId], create = next.commands[current.workCreateCommandId];
+          if (create.state !== 'accepted_by_dsh') return null;
+          const session = next.sessions[sessionId];
+          const rawText = typeof source.payload.text === 'string' ? source.payload.text : '';
+          let text = rawText;
+          if (!text.trim() && !copiedAttachments) {
+            const names = (source.payload.originalAttachments ?? source.payload.attachments ?? []).map(item => item?.name).filter(Boolean);
+            text = names.length ? `请继续处理原对话中发送的附件：${names.join('、')}` : '请继续完成原对话中的任务。';
+          }
+          const payload = canonicalCommand({ requestId: sendRequestId, kind: 'session.message', targetDeviceId: next.hostId,
+            sessionId, text, mode: 'queue', projectId: session.projectId, projectRevision: session.projectRevision,
+            ...(copiedAttachments ?? {}) }, next.hostId, true);
+          if (Object.keys(next.commands).length >= MAX_COMMANDS) throw failure('CAPACITY_LIMIT', 429);
+          const id = `cmd-${randomUUID()}`, at = new Date(context.timestamp()).toISOString();
+          next.commands[id] = { commandId: id, ownerId, requestId: payload.requestId, payload, payloadHash: digest(JSON.stringify(payload)),
+            sourceDeviceId: create.sourceDeviceId, sourceAuthEpoch: create.sourceAuthEpoch, targetDeviceId: next.hostId,
+            kind: payload.kind, sessionId, state: 'pending', createdAt: at, updatedAt: at };
+          current.workCommandId = id;
+          committed = true;
+          const segment = next.chatIdentity?.segments[next.chatIdentity.sessionSegments[sessionId]];
+          if (handoff && segment) segment.handoffSourceRefs = handoff.sourceRefs;
+          return id;
+        });
       });
-    });
-    if (commandId) context.schedule(ownerId, commandId);
+      if (commandId) context.schedule(ownerId, commandId);
+    } finally {
+      if (copiedAttachments && !committed) {
+        try { await context.sharedAttachmentStores?.get(ownerId)?.removeSession(sessionId); } catch {}
+        try { await context.attachmentStores?.get(ownerId)?.removeConversation(sessionId); } catch {}
+      }
+    }
   }
 
   const operations = {

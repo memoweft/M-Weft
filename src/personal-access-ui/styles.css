@@ -741,6 +741,8 @@ kbd { font: inherit; font-size: var(--wm-font-size-10); color: var(--ink-muted);
 .approval-mode-copy strong { font-size: var(--wm-font-size-13); font-weight: 600; }
 .approval-mode-copy .muted { font-size: var(--wm-font-size-12); line-height: var(--wm-line-height-1_5); }
 .approval-mode-option kbd { flex-shrink: 0; }
+.approval-mode-divider { height: 1px; margin: var(--wm-space-6) var(--wm-space-10); background: var(--line); }
+.approval-mode-section { padding: var(--wm-space-4) var(--wm-space-12) var(--wm-space-2); font-size: var(--wm-font-size-12); font-weight: 500; color: var(--ink-muted); }
 .conversation-plan .question-detail { max-height: 220px; overflow: auto; }
 
 .reply-memory { display: block; margin-top: var(--wm-space-10); color: var(--ink-muted); }

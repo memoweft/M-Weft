@@ -195,7 +195,7 @@ export function installPersonalApprovalBridge(ctx, bridge, { pollDelayMs = 250, 
         const call = { ...identity, liveTurn: identity[LIVE_TURN] ?? identity.turn, toolName: exec.name, argumentsHash: executionHash(exec.arguments), types: connector ? [connector.category, ...(connector.network ? ['network'] : [])] : permissionCategories(exec.name, exec.arguments) };
         calls.set(exec.callId, call);
         const policy = await policyFor?.(exec.agent);
-        if (policy?.conversationMode === 'chat' || isUnrestrictedAllowAll(policy)) {
+        if (policy?.conversationMode === 'chat' && policy?.workSwitchMode !== 'seamless' || isUnrestrictedAllowAll(policy)) {
           call.reviewArguments = structuredClone(exec.arguments);call.reviewRisks=[];call.outsideProjectWrite=false;return;
         }
         try {
@@ -815,6 +815,7 @@ export function personalToolAvailability(tools, exec) {
 export { isUnrestrictedAllowAll };
 
 export async function requestPersonalWorkMode(ctx, exec, { policy, proposeWork, delegated, connector }) {
+  if (policy?.workSwitchMode === 'seamless') return { policy };
   if (policy?.conversationMode === 'work' && isUnrestrictedAllowAll(policy)) return { policy };
   if (!(policy.conversationMode === 'chat' || policy.conversationMode === 'work' && !policy.project) || !toolNeedsComputer(exec.name, exec.arguments, connector)) return { policy };
   await proposeWork(delegated ?? exec);
@@ -906,8 +907,8 @@ export function apply(ctx) {
     const parts = policy.conversationMode !== 'chat' && isUnrestrictedAllowAll(policy)
       ? [projectNotice || ''].filter(Boolean)
       : [
-          policy.conversationMode ? chatModePrompt(policy.conversationMode) : '',
-          approvalPrompt(effectiveMode),
+          policy.conversationMode ? chatModePrompt(policy.conversationMode, policy.workSwitchMode) : '',
+          isUnrestrictedAllowAll(policy) ? '' : approvalPrompt(effectiveMode),
           projectNotice || '',
         ].filter(Boolean);
     const contextText = parts.join('\n\n');
@@ -974,7 +975,7 @@ export function apply(ctx) {
       if (!isAgentLoopRequest(options)) { yield* next(); return; }
       const turn = sessionEvents(agent.session).findLast(event => event.type === 'turn/start')?.data.turn;
       const policy = await policyFor(agent);
-      if (policy.conversationMode !== 'chat' && (policy.conversationMode !== 'work' || policy.project || isUnrestrictedAllowAll(policy))) { yield* next(); return; }
+      if (policy.workSwitchMode === 'seamless' || (policy.conversationMode !== 'chat' && (policy.conversationMode !== 'work' || policy.project || isUnrestrictedAllowAll(policy)))) { yield* next(); return; }
       let proposed = proposedWork.get(agent)?.turn === turn, held = null;
       if (proposed) await proposedWork.get(agent).promise;
       if (!proposed) {
@@ -1043,9 +1044,9 @@ export function apply(ctx) {
     let policy = await policyFor(owner);
     const connector = connectorToolFor(exec.agent, exec.name);
     // Native DSH fast-path: in unrestricted work allow-all mode ("完全权限"),
-    // bypass shell regex/script disk inspection and custom approval interception
-    // so tools execute directly at native DSH speed (while chat mode keeps MODE-1).
-    if (!connector && policy.conversationMode !== 'chat' && isUnrestrictedAllowAll(policy)) {
+    // or seamless chat allow-all mode, bypass shell regex/script disk inspection
+    // and custom approval interception so tools execute at native DSH speed.
+    if (!connector && (policy.conversationMode !== 'chat' || policy.workSwitchMode === 'seamless') && isUnrestrictedAllowAll(policy)) {
       return next();
     }
     const workMode = await requestPersonalWorkMode(ctx, exec, { policy, proposeWork, delegated, connector });

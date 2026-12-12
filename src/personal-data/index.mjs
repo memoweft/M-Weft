@@ -147,7 +147,7 @@ export function createDataControls(context) {
       yield {name:`conversations/phone-${id}.json`,content:{conversationId:id,title,events},category:'conversations'};
       yield {name:`conversations/phone-${id}.md`,content:[`# ${title}`,...events.filter(row=>row.kind==='message.created').map(row=>`\n## ${row.payload.role==='user'?'我':'WeftMate'}\n\n${row.payload.text}`)].join('\n'),category:'conversations'};
     }
-    const settings = Object.fromEntries(['personalization','appearance','defaultApprovalMode','defaultModelProfileId','backgroundModelProfileId','notificationSettings'].filter(key => state[key] !== undefined).map(key => [key, state[key]]));
+    const settings = Object.fromEntries(['personalization','appearance','defaultApprovalMode','workSwitchMode','defaultModelProfileId','backgroundModelProfileId','notificationSettings'].filter(key => state[key] !== undefined).map(key => [key, state[key]]));
     settings.models=Object.values(state.accountModels ?? {}).map(row=>({name:row.name,...Object.fromEntries(['baseUrl','modelId'].map(key=>[key,row.revisions[String(row.runtimeRevision)]?.[key]]))}));
     settings.profile={username:state.account.username,displayName:state.account.displayName,avatar:state.account.avatar};
     yield { name: 'settings/settings.json', content: settings, category: 'memory' };

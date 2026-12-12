@@ -50,6 +50,40 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             button.addEventListener('click', () => { void core.saveApprovalMode(mode); });
             menu.append(button);
         });
+        if (core.supportsWorkModes?.() && typeof core.saveWorkSwitchMode === 'function') {
+            const switchMode = core.state.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
+            menu.append(ui.element('div', 'approval-mode-divider'));
+            menu.append(ui.element('div', 'approval-mode-section', '对话转工作方式'));
+            for (const [mode, label, description] of [
+                ['seamless', '无感切换', '聊天中需要操作电脑或读完整附件时，直接在当前对话执行'],
+                ['ask', '选择切换', '需要操作电脑时先弹窗确认，让你选文件夹并交接到工作'],
+            ]) {
+                const button = ui.element('button', 'approval-mode-option');
+                button.type = 'button';
+                button.dataset.workSwitchMode = mode;
+                button.setAttribute('role', 'menuitemradio');
+                button.setAttribute('aria-checked', String(mode === switchMode));
+                const copy = ui.element('span', 'approval-mode-copy');
+                copy.append(ui.element('strong', '', label), ui.element('span', 'muted', description));
+                const check = ui.element('span', 'approval-mode-check');
+                if (mode === switchMode) check.append(window.WeftIcons.create('allow', 16));
+                button.append(check, copy);
+                button.addEventListener('click', async () => {
+                    if (core.state.workSwitchMode === mode) { ui.closeApprovalMenu(); return; }
+                    button.disabled = true;
+                    try {
+                        await core.saveWorkSwitchMode(mode);
+                        ui.toast?.(mode === 'seamless' ? '已切为无感切换' : '已切为选择切换');
+                        ui.closeApprovalMenu();
+                    } catch {
+                        ui.toast?.('切换方式未保存，请重试。');
+                    } finally {
+                        if (button.isConnected) button.disabled = false;
+                    }
+                });
+                menu.append(button);
+            }
+        }
     }
     function acceptApprovalRisk(mode) {
         return mode !== 'allow-all' || globalThis.WeftDialogs.allowAll();
@@ -246,8 +280,12 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             menu.hidden = !opening;
             if (opening) globalThis.WeftPopover?.position(menu, ui.byId('approval-mode-trigger'));
             ui.byId('approval-mode-trigger').setAttribute('aria-expanded', String(opening));
-            if (opening)
+            if (opening) {
                 menu.querySelector('[aria-checked="true"]')?.focus();
+                if (core.state.workSwitchMode === undefined && typeof core.readPermissionRules === 'function') {
+                    void core.readPermissionRules().catch(() => {});
+                }
+            }
         });
         ui.byId('plan-mode-toggle')?.addEventListener('click', () => {
             const currentMode = core.state.newConversation ? core.state.newConversationApprovalMode : core.currentApprovalMode;

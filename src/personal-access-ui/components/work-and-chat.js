@@ -167,7 +167,7 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     const heading=node('header','work-switch-heading'),copy=node('div','work-switch-copy');
     copy.append(node('h3', '', '这件事需要在电脑上做。要切换到工作吗？'));heading.append(WeftIcons.create('desktop',20),copy);card.append(heading);
     const hostId = core.currentExecutionComputer?.() || core.state.hostId, computers = core.workComputers(), online = computers.some(r => r.hostId === hostId && r.online);
-    copy.append(node('p', 'muted', online ? `在 ${computerName(hostId)} 上接续原请求和最近的文字对话，原消息保留。附件正文需要重新添加。` : computers.length ? '需要一台在线的电脑' : '在电脑上安装 WeftMate，用同一账号登录，就能在电脑上做事。'));
+    copy.append(node('p', 'muted', online ? `在 ${computerName(hostId)} 上接续原请求、当前附件和最近的文字对话，原消息保留。` : computers.length ? '需要一台在线的电脑' : '在电脑上安装 WeftMate，用同一账号登录，就能在电脑上做事。'));
     const choices = node('div', 'work-choice-list'); choices.setAttribute('role', 'radiogroup'); choices.setAttribute('aria-label', '选择项目或文件夹');
     let selected = project()?.projectId || core.defaultFolderProject?.()?.projectId || null;
     const projects = (core.state.projects || []).filter(r => !r.revoked && (!r.hostId || r.hostId === hostId));
@@ -200,6 +200,30 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
       try { await core.switchConversationWork(context, row, selected); } catch (cause) { status.textContent = core.failureMessage(cause); status.hidden = false; ui.toast(status.textContent); }
       finally {if(card.isConnected){start.disabled=locked||!online||!selected;later.disabled=locked;}} };
     actions.append(later, start);
+    if (online && typeof core.saveWorkSwitchMode === 'function') {
+      const seamless = node('button', 'button secondary work-switch-seamless', '改用无感切换');
+      seamless.type = 'button';
+      seamless.disabled = locked;
+      seamless.onclick = async () => {
+        seamless.disabled = start.disabled = later.disabled = true;
+        try {
+          await core.saveWorkSwitchMode('seamless');
+          await core.submitApproval(core.approvalContext(), row, 'rejected');
+          ui.toast?.('已切为无感切换，之后在对话中可直接调用电脑工具');
+        } catch (cause) {
+          status.textContent = core.failureMessage?.(cause) || '切换方式未保存，请重试。';
+          status.hidden = false;
+          ui.toast?.(status.textContent);
+        } finally {
+          if (card.isConnected) {
+            seamless.disabled = locked;
+            start.disabled = locked || !online || !selected;
+            later.disabled = locked;
+          }
+        }
+      };
+      actions.prepend(seamless);
+    }
     if (!online && core.offlineWorkReady?.()) { start.hidden=true;const queue=node('button','button primary','交给电脑，上线后做');queue.type='button';
       queue.onclick=()=>core.openOfflineWorkMode(core.conversationTasks.entries.get(row.taskId)?.task?.sourceText || ui.readMessageDraft());actions.append(queue); }
     if (!computers.length) {const add=node('button','button secondary','添加电脑');add.type='button';add.onclick=()=>ui.openSettings('devices');actions.prepend(add);}

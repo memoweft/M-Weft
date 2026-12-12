@@ -26,6 +26,7 @@ import {
   failure,
   id,
   initialBrowserUrls,
+  materializeTruncatedTextAttachments,
   modelProfileId,
   modelProjection,
   modelTextWithAttachments,
@@ -761,12 +762,13 @@ export function createHttpHandler(context) {
         if (sessionId && account.sessions[sessionId]?.origin !== 'personal-remote') throw failure('SESSION_UNAVAILABLE', 404);
         if (request.method === 'PATCH') {
           const body = await context.readJson(request);
-          exactKeys(body, sessionId ? ['mode'] : ['mode', 'rules', 'secondOpinionEnabled', 'connector'], sessionId ? ['mode'] : []);
+          exactKeys(body, sessionId ? ['mode'] : ['mode', 'rules', 'secondOpinionEnabled', 'workSwitchMode', 'connector'], sessionId ? ['mode'] : []);
           if (body.connector !== undefined) {
             if (Object.keys(body).length !== 1) throw failure('INVALID_REQUEST');
             return context.json(response, 200, await connectorSettings(context, request, approvalAuth, body.connector));
           }
           if (body.secondOpinionEnabled !== undefined && typeof body.secondOpinionEnabled !== 'boolean') throw failure('INVALID_REQUEST');
+          if (body.workSwitchMode !== undefined && !['seamless', 'ask'].includes(body.workSwitchMode)) throw failure('INVALID_REQUEST');
           if (body.rules && Object.keys(body.rules).some(connectorToolKey) && approvalAuth.device.authKind !== 'desktop') throw failure('FORBIDDEN', 403);
           if (!Object.keys(body).length || body.mode !== undefined && !APPROVAL_MODES.includes(body.mode) || body.rules !== undefined && !validPermissionRules(body.rules, { patch: true })) throw failure('INVALID_REQUEST');
           await context.serial(() => context.mutate(ownerId, next => {
@@ -781,6 +783,7 @@ export function createHttpHandler(context) {
             }
             else {
               if (body.secondOpinionEnabled !== undefined) next.secondOpinionEnabled = body.secondOpinionEnabled;
+              if (body.workSwitchMode !== undefined) next.workSwitchMode = body.workSwitchMode;
               if (body.rules !== undefined) next.permissionRules = mergePermissionRules(next.permissionRules, body.rules);
               if (body.mode === undefined) return;
               for (const session of Object.values(next.sessions)) session.approvalMode ??= next.defaultApprovalMode ?? 'auto';
@@ -790,7 +793,7 @@ export function createHttpHandler(context) {
         }
         const saved = context.accountState(ownerId);
         return context.json(response, 200, { mode: sessionId ? chatForSession(saved, sessionId)?.approvalMode ?? saved.sessions[sessionId].approvalMode ?? saved.defaultApprovalMode ?? 'auto'
-          : saved.defaultApprovalMode ?? 'auto', ...(!sessionId ? { rules: saved.permissionRules ?? {}, types: PERMISSION_TYPES, secondOpinionEnabled: saved.secondOpinionEnabled !== false, ...await connectorSettings(context, request, approvalAuth) } : {}), ...(sessionId ? { allowedCategories: saved.sessions[sessionId].allowedApprovalCategories ?? [] } : {}) });
+          : saved.defaultApprovalMode ?? 'auto', ...(!sessionId ? { rules: saved.permissionRules ?? {}, types: PERMISSION_TYPES, secondOpinionEnabled: saved.secondOpinionEnabled !== false, workSwitchMode: saved.workSwitchMode ?? 'ask', ...await connectorSettings(context, request, approvalAuth) } : {}), ...(sessionId ? { allowedCategories: saved.sessions[sessionId].allowedApprovalCategories ?? [] } : {}) });
       }
       if (['/personal/v1/usage', '/personal/v1/settings/usage'].includes(pathname) && ['GET', 'PATCH'].includes(request.method)) {
         const settingsRoute = pathname.endsWith('/settings/usage');
@@ -2127,8 +2130,10 @@ export function createHttpHandler(context) {
         } else if (payload.kind === 'session.message' && (payload.attachments || payload.originalAttachments)) {
           const staged = payload.attachments ? await context.sharedAttachmentStores.get(ownerId).resolve({
             sessionId: payload.sessionId, requestId: payload.requestId, attachments: payload.attachments }) : [];
+          const localPaths = await materializeTruncatedTextAttachments(context, ownerId, payload.sessionId,
+            staged, payload.originalAttachments, payload.attachmentMessageId);
           payload = canonicalCommand({ ...payload, modelInputHash: digest(modelTextWithAttachments(
-            payload.text, staged, payload.originalAttachments)) }, state.hostId, true);
+            payload.text, staged, payload.originalAttachments, localPaths)) }, state.hostId, true);
         }
         context.requireOpen();
         if (context.storageFault) throw failure('STORAGE_UNAVAILABLE', 503);

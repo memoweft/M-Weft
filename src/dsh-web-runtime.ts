@@ -2076,6 +2076,7 @@ export class DshWebRuntime {
           }
           settle({ ok: true, command: { mode: value.mode, allowedCategories: value.allowedCategories,
             ...(['chat','work'].includes(value.conversationMode as string) ? { conversationMode: value.conversationMode, workHostId: value.workHostId } : {}),
+            ...(['seamless','ask'].includes(value.workSwitchMode as string) ? { workSwitchMode: value.workSwitchMode } : {}),
             ...(value.permissionRules ? { permissionRules: value.permissionRules } : {}),
             ...(Array.isArray(value.connectorTools) ? { connectorTools: value.connectorTools } : {}),
             ...(value.projectPermissionRules ? { projectPermissionRules: value.projectPermissionRules } : {}),

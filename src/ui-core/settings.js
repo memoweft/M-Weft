@@ -154,5 +154,20 @@ globalThis.WeftUiCore.factories.settings = (core, effects, environment) => {
         void core.refreshModels();
         void core.refreshBrowserWorkspace();
     }
-    return { resumeSettingsSync, saveSecondOpinion: secondOpinionEnabled => core.accessApi('/settings/approvals', { method: 'PATCH', protectedWrite: true, body: { secondOpinionEnabled } }), readPermissionRules: () => core.accessApi('/settings/approvals'), savePermissionRules: rules => core.accessApi('/settings/approvals', { method: 'PATCH', protectedWrite: true, body: { rules } }), readExecutionRecords: params => core.accessApi('/execution-records?' + params), loadNotificationSettings, saveNotificationSettings, loadHealthSettings, saveHealthSettings, persistHealthSettings: saveHealthSettings, sendTestNotification, loadPersonalization, savePersonalization, sessionExpired, formatDate, refreshSystem, openAccount };
+    async function readPermissionRules() {
+        const value = await core.accessApi('/settings/approvals');
+        if (value?.workSwitchMode === 'seamless' || value?.workSwitchMode === 'ask') {
+            core.state.workSwitchMode = value.workSwitchMode;
+            effects.renderApprovalMode?.();
+        }
+        return value;
+    }
+    async function saveWorkSwitchMode(workSwitchMode) {
+        const value = await core.accessApi('/settings/approvals', { method: 'PATCH', protectedWrite: true, body: { workSwitchMode } });
+        core.state.workSwitchMode = value?.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
+        effects.renderApprovalMode?.();
+        effects.paintWorkMode?.();
+        return value;
+    }
+    return { resumeSettingsSync, saveSecondOpinion: secondOpinionEnabled => core.accessApi('/settings/approvals', { method: 'PATCH', protectedWrite: true, body: { secondOpinionEnabled } }), saveWorkSwitchMode, readPermissionRules, savePermissionRules: rules => core.accessApi('/settings/approvals', { method: 'PATCH', protectedWrite: true, body: { rules } }), readExecutionRecords: params => core.accessApi('/execution-records?' + params), loadNotificationSettings, saveNotificationSettings, loadHealthSettings, saveHealthSettings, persistHealthSettings: saveHealthSettings, sendTestNotification, loadPersonalization, savePersonalization, sessionExpired, formatDate, refreshSystem, openAccount };
 };

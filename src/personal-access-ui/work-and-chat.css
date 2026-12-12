@@ -34,7 +34,8 @@
 .work-choice:disabled{opacity:.45;cursor:default}
 .work-choice small{margin-left:auto}
 .work-choice{overflow-wrap:anywhere}
-.work-switch-actions{display:flex;gap:var(--wm-space-8);justify-content:flex-end;flex-wrap:wrap}
+.work-switch-actions{display:flex;gap:var(--wm-space-8);justify-content:flex-end;flex-wrap:wrap;align-items:center}
+.work-switch-seamless{margin-right:auto}
 .work-handoff{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--wm-space-8);margin-bottom:var(--wm-space-8)}
 .work-handoff[hidden]{display:none}
 .work-handoff>.work-mode-hint{flex:1;min-width:0;color:var(--ink-secondary)}
