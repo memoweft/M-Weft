@@ -279,20 +279,25 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         if (focus && !row.contains(document.activeElement)) ([...row.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusName) || row).focus({ preventScroll: true });
     }
     function paintLiveChatMessages() {
-        if(!logical()||core.state.chatWindow.search.query.trim())return false;
-        const live=core.mainChatDays().flatMap(group=>group.events).filter(event=>event.data?.live);
-        const keys=new Set(live.map(event=>event.presentationKey||event.eventId));
+        if(!main()||core.state.chatWindow.search.query.trim())return false;
+        const isLogical=logical();
+        const rawLive=(isLogical ? core.mainChatDays().flatMap(group=>group.events) : core.timelineEventsForContext()).filter(event=>event.data?.live);
+        const live=isLogical ? rawLive : rawLive.map(event=>({...event,
+            eventId:event.eventId || event.presentationKey || `${core.state.selectedSessionId}:${event.seq}`,
+            sourceRef:event.sourceRef || {kind:'native',sessionId:core.state.selectedSessionId,seq:event.seq}}));
+        const keys=new Set(live.map(event=>core.messagePresentationKey(event)));
         if(rows.some(spec=>spec.event?.data?.live&&!keys.has(spec.key)))return false;
         for(const event of live){
-            const key=event.presentationKey||event.eventId,spec=rows.find(spec=>spec.key===key);
+            const key=core.messagePresentationKey(event),spec=rows.find(spec=>spec.key===key);
             if(globalThis.WeftTimeline?.prepare){
                 const stepId=`thinking-${event.data.streamSeq ?? event.seq}`;
+                const eventSession=event.sourceRef?.sessionId || core.state.selectedSessionId;
                 const progress=rows.find(item=>item.kind==='progress' && item.events.some(thought=>
-                    thought.data?.stepId===stepId && thought.sourceRef?.sessionId===event.sourceRef?.sessionId));
+                    thought.data?.stepId===stepId && (thought.sourceRef?.sessionId || core.state.selectedSessionId)===eventSession));
                 const visible=!!event.data.modelThinking && core.state.personalization?.thinkingDisplay!=='hidden';
                 if(visible!==!!progress)return false;
                 if(progress){
-                    const thought=progress.events.find(item=>item.data?.stepId===stepId && item.sourceRef?.sessionId===event.sourceRef?.sessionId);
+                    const thought=progress.events.find(item=>item.data?.stepId===stepId && (item.sourceRef?.sessionId || core.state.selectedSessionId)===eventSession);
                     const progressRow=mounted.get(progress.key);
                     const detail=progressRow && [...progressRow.querySelectorAll('.model-thinking')].find(node=>node.dataset.step===stepId);
                     if(progressRow && !detail)return false;
@@ -331,7 +336,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 if (!!event.data.text !== !!body) return false;
                 if (body) WeftContent.update(body,event.data.text,{streaming:event.data.streaming===true});
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,row,event);
-                row.dataset.chatSignature=JSON.stringify([event,spec.collapsed,core.state.chatWindow.search.query,null]);
+                row.dataset.chatSignature=JSON.stringify([event,spec.collapsed,spec.waiting,core.state.chatWindow.search.query,null]);
             }
         }
         ui.conversationScroll?.follow();
@@ -578,7 +583,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     return { mountMainChat, renderMainChat: scheduleRender, paintLiveChatMessages, focusMainEvent, resetMainChatView, renderChatOrigin, fixedPageNavigation: () => fixedNavigation,
         disposeChatTimeline() { disposed = true; observer?.disconnect(); viewportObserver?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); if (renderFrame !== null) cancelAnimationFrame(renderFrame); mounted.clear(); positions.clear(); },
         clearHistoryView: (...args) => { if (!selectionCapture || selectionCapture.key !== viewKey) rememberView(); viewKey = null; projectionSource = []; projectionConfig = ''; original.clearHistoryView(...args); },
-        paintHistoryMessages: (events, target) => target || !main() ? original.paintHistoryMessages(events, target) : scheduleRender(),
+        paintHistoryMessages: (events, target) => {
+            if (target || !main()) return original.paintHistoryMessages(events, target);
+            if (Array.isArray(events) && events.length > 0 && events.every(event => event.data?.live) && paintLiveChatMessages() === true) return;
+            scheduleRender();
+        },
         mainChatAnchor: () => {const saved=rememberAnchor();const index=rows.findIndex(row=>row.key===saved?.key);const row=rows.slice(Math.max(0,index)).find(row=>row.event?.eventId||row.events?.length);return row?.event?.eventId||row?.events?.[0]?.eventId||null;},
         restoreMainChatDraft: text => { ui.byId('message-text').value = text; ui.updateAvailability(); },
         renderSessions: () => { original.renderSessions(); scheduleRender(); },

@@ -335,6 +335,16 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
           if (requestUrl.searchParams.has('waitMs')) {
             const ms = Number(requestUrl.searchParams.get('waitMs')), seq = Number(requestUrl.searchParams.get('waitSeq'));
             if (!Number.isInteger(ms) || ms < 1 || ms > 30000 || !Number.isInteger(seq) || seq < -1) throw new TypeError('invalid history wait');
+            if (requestUrl.searchParams.get('waitOnly') === '1' && readLog?.waitForChange) {
+              await readLog.waitForChange(sessionId, seq, ms, controller.signal, {
+                onRead: operation.read, onWaiting: operation.park,
+              });
+              operation.park();
+              if (res.destroyed || controller.signal.aborted) return;
+              if (closing || readLog?.closed || !await operation.resume())
+                return writeJson(res, 503, { error: { code: 'SERVICE_CLOSING' } });
+              return writeJson(res, 200, { waited: true, liveSeq: readLog.liveSeq?.(sessionId) ?? seq });
+            }
             // Query/validate the native session with this request's watermark.
             const snapshot = await sessions.historyPage(sessionId, { limit: 1 });
             if (closing || readLog?.closed) return writeJson(res, 503, { error: { code: 'SERVICE_CLOSING' } });

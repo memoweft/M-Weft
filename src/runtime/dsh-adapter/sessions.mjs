@@ -581,6 +581,20 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
   // Lazy call metadata index. Each visited source range is indexed once, including
   // parallel calls whose completion is far away from its start. No full-log fold.
   const callIndexes = new Map()
+  const telemetryCache = new Map()
+  function cachedTelemetry(sessionId, entries) {
+    const length = entries.length
+    const first = entries[0]?.event ?? entries[0]
+    const lastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1
+    const cached = telemetryCache.get(sessionId)
+    if (cached && cached.length === length && cached.lastSeq === lastSeq && cached.first === first) {
+      return cached.value
+    }
+    const value = summarizeSessionTelemetry(entries)
+    telemetryCache.set(sessionId, { length, lastSeq, first, value })
+    if (telemetryCache.size > 120) telemetryCache.delete(telemetryCache.keys().next().value)
+    return value
+  }
   function callIndex(sessionId, entries) {
     let cache = callIndexes.get(sessionId)
     const first = entries[0]?.event ?? entries[0]
@@ -755,7 +769,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         await readLog?.invalidate?.(sessionId)
         await readLog?.refreshSession?.(sessionId, () => Promise.resolve(client.sessions.list({})).then(result => unwrap(result, 'list')))
       }
-      logs.delete(sessionId); callIndexes.delete(sessionId); owned.delete(sessionId)
+      logs.delete(sessionId); callIndexes.delete(sessionId); telemetryCache.delete(sessionId); owned.delete(sessionId)
       return value
     },
     storage(sessionId) { return lifecycle.storage(sessionId); },
@@ -765,7 +779,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
       await readLog?.invalidate?.(sessionId)
       const value = await lifecycle.remove(sessionId)
       await readLog?.invalidate?.(sessionId)
-      owned.delete(sessionId); logs.delete(sessionId); callIndexes.delete(sessionId)
+      owned.delete(sessionId); logs.delete(sessionId); callIndexes.delete(sessionId); telemetryCache.delete(sessionId)
       readLog?.removeSession?.(sessionId)
       return value
     },
@@ -810,7 +824,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         if (page) {
           const entries = beforeSeq === undefined ? await logFor(sessionId) : [];
           const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
-          const telemetry = beforeSeq === undefined ? summarizeSessionTelemetry(entries) : null;
+          const telemetry = beforeSeq === undefined ? cachedTelemetry(sessionId, entries) : null;
           const subagents = beforeSeq === undefined ? (readLog?.subagents?.(sessionId) ?? []) : [];
           return { ...page, ...(beforeSeq === undefined ? {
             liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
@@ -822,7 +836,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
       }
       const entries = await logFor(sessionId);
       const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
-      const telemetry = beforeSeq === undefined ? summarizeSessionTelemetry(entries) : null;
+      const telemetry = beforeSeq === undefined ? cachedTelemetry(sessionId, entries) : null;
       const subagents = beforeSeq === undefined ? (readLog?.subagents?.(sessionId) ?? []) : [];
       return { ...projectedPage(sessionId, entries, options), ...(beforeSeq === undefined ? {
         liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),

@@ -9,7 +9,7 @@ import { inspectSessionLog } from './persistence-compat.mjs';
 export function nativeTimelineLog(ctx, { cache = true } = {}) {
   const waiters = new Set(), pendingWaits = new Set(), pendingReads = new Set();
   let closed = false, closePromise, history;
-  const STREAM_WAKE_MS = 40;
+  const STREAM_WAKE_MS = 16;
   const liveAttempts = new Map(), liveSeqs = new Map(), settledStreamSeqs = new Map(), wakeTimers = new Map();
   const subagentRecords = new Map();
   const clearWakeTimer = (sessionId) => {

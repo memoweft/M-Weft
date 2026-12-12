@@ -321,7 +321,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     if (changed) effects.updateAvailability?.();
                     resetAttempted = false;
                     return core.historyReadResult(changed ? 'changed' : 'unchanged',
-                        {immediateRenew:['timeout','changed'].includes(page.waitOutcome)});
+                        {immediateRenew:['timeout','changed'].includes(page.waitOutcome) || page.waitOutcome==='snapshot' && (changed || liveChanged || page.hasMore===true)});
                 })().catch(error => failedRead(error, token)).finally(() => {
                     if (core.historyWaitAbort === controller) core.historyWaitAbort = null;
                     sideWaitRead = null;
@@ -379,8 +379,9 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     if (core.state.workTimeline) core.state.workTimeline = main.chat; else installMain(main.chat); if (changed) notify(); }
             }
             resetAttempted = false;
-            return outcome = core.historyReadResult(before !== JSON.stringify(historyWindow.ordered()) ? 'changed' : 'unchanged',
-                {immediateRenew:waiting && ['timeout','changed'].includes(page.waitOutcome)});
+            const logicalChanged = before !== JSON.stringify(historyWindow.ordered());
+            return outcome = core.historyReadResult(logicalChanged ? 'changed' : 'unchanged',
+                {immediateRenew:waiting && (['timeout','changed'].includes(page.waitOutcome) || page.waitOutcome==='snapshot' && (logicalChanged || page.hasMore===true))});
         } catch (error) { return outcome = await failedRead(error, token); }
         finally { core.mainChatRefreshing = false; core.historyWaitAbort = null; release(outcome); }
     }

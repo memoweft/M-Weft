@@ -601,7 +601,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
     },
     async waitForEvents({sessionId,seq,timeoutMs,signal}) {
       requireRuntime();if(!idPattern.test(sessionId)||!Number.isInteger(seq)||seq< -1)fail('INVALID_COMMAND');
-      return gateway(`/sessions/${encodeURIComponent(sessionId)}/history?limit=1&waitMs=${timeoutMs}&waitSeq=${seq}`,{signal});
+      return gateway(`/sessions/${encodeURIComponent(sessionId)}/history?limit=1&waitMs=${timeoutMs}&waitSeq=${seq}&waitOnly=1`,{signal});
     },
     async readEvents({ sessionId, afterSeq, beforeSeq, limit = 50 }) {
       requireRuntime()

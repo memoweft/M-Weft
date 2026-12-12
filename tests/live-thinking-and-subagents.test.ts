@@ -321,6 +321,175 @@ test('composerSubtasks merges live subagents and UI renders live squad strip, >=
       assert.equal(result.blockBeforeTopSpacer, true, 'off-screen focused row above visible window belongs before top spacer');
       assert.equal(result.blockVisibleInBottomViewport, false, 'off-screen focused process row must not appear in the bottom viewport');
     });
+
+    await t.test('side chat paints live thinking and reply chunks in-place and switches header to 正在回复… while text streams', async () => {
+      const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
+      await page.setContent(`
+        <div id="session-rail"><div class="rail-top"></div></div>
+        <div class="assistant-topbar"><span id="assistant-title"></span></div>
+        <div id="chat-scroll" style="height:500px;overflow:auto;position:relative">
+          <ol id="transcript" style="margin:0;padding:0;list-style:none"></ol>
+        </div>
+        <div id="chat-intro"><h1></h1></div>
+        <button id="load-older"></button><button id="jump-latest"></button>
+        <input id="message-text"><section id="approval-bar" hidden></section><p id="model-hint"></p>
+      `);
+      await page.evaluate(() => {
+        const g = globalThis as any;
+        Object.assign(g, {
+          WeftUiCore: { factories: {} },
+          WeftUiComponents: { factories: {} },
+          WeftIcons: { create: () => document.createElement('span') },
+          WeftContent: {
+            create: (text: string, cls: string) => { const n = document.createElement('div'); n.className = cls; n.textContent = text; return n; },
+            update: (n: HTMLElement, text: string) => { n.textContent = text; },
+            messageCompletionNotice: () => {},
+          },
+        });
+      });
+      for (const file of ['ui-core/timeline-model.js', 'ui-core/chat-window.js', 'ui-core/composer.js', 'ui-core/main-chat.js', 'personal-access-ui/timeline.js', 'personal-access-ui/components/steps.js', 'personal-access-ui/components/artifacts.js', 'personal-access-ui/components/main-chat.js']) {
+        await page.addScriptTag({ path: fileURLToPath(new URL('../src/' + file, import.meta.url)) });
+      }
+
+      const result = await page.evaluate(async () => {
+        const g = globalThis as any, noop = () => {};
+        const eventsMap = new Map<number, any>();
+        let changesResponses: any[] = [];
+        const core: any = {
+          state: {
+            ownerId: 'o1', identityGeneration: 1, selectedChatId: 'chat-side', selectedSessionId: 's-side',
+            activeChatSource: 'desktop',
+            sessions: [{ sessionId: 's-side', chatId: 'chat-side', sendAvailable: true, running: true, processing: { phase: 'reasoning' } }],
+            chats: [{ chatId: 'chat-side', activeSessionId: 's-side', running: true }],
+            models: [{ id: 'm1' }], modelProfileId: 'm1', online: true, account: {},
+            capabilities: { chat: { available: true } }, personalCapabilities: { chatSend: 1, replyWait: 1 },
+            historyEvents: eventsMap, seenSeq: new Set<number>(), tasks: [], attachmentDrafts: new Map(),
+            personalization: { thinkingDisplay: 'expanded' }, historyGeneration: 0,
+          },
+          conversationTasks: { entries: new Map() },
+          conversationQuestions: { entries: new Map() },
+          conversationApprovals: { entries: new Map() },
+          timelineEventsForContext: () => [...eventsMap.values()].sort((a, b) => a.seq - b.seq),
+          currentAttachmentDrafts: () => [], sendBlocker: () => null, explainSendBlocker: noop,
+          conversationTaskContext: () => ({ sessionId: 's-side' }), relatedExecutionSteps: () => [],
+          updateFromCommand: noop, desktopBlocker: () => null, readPhoneOutbox: () => null, readPhoneRecovery: () => null, operation: noop,
+          historyReadAllowed: () => true,
+          canWaitForReply: () => true,
+          replyWaitMilliseconds: () => 5000,
+          historyReadResult: (kind: string, fields: any = {}) => ({ kind, ...fields }),
+          readChatEvents: async () => ({ syncCursor: 'cur-0', liveRevision: 0 }),
+          readChatChanges: async () => changesResponses.shift(),
+          refreshHistory: async () => ({ kind: 'unchanged' }),
+          appendHistory: (_events: any[], live: any[]) => {
+            for (const [seq, ev] of eventsMap) if (ev.data?.live) eventsMap.delete(seq);
+            const accepted: any[] = [];
+            for (const ev of live || []) {
+              const msg = { ...ev, type: 'assistant.message', data: { ...ev.data, streamSeq: ev.seq, live: true } };
+              eventsMap.set(ev.seq, msg);
+              accepted.push(msg);
+            }
+            if (accepted.length) ui.paintHistoryMessages(accepted);
+            return accepted.length > 0;
+          },
+        };
+        const ui: any = {
+          element: (tag: string, cls = '', text = '') => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; },
+          byId: (id: string) => document.getElementById(id),
+          appendSessionStatus: noop, readMessageDraft: () => '', clearMessageDraft: noop, historyNotice: noop, toast: noop,
+          paintHistoryMessages: (events: any[], list: HTMLElement) => {
+            for (const e of events) {
+              const row = document.createElement('li');
+              row.className = 'message ' + (e.type === 'user.message' ? 'user' : 'assistant');
+              if (e.data?.text) {
+                const text = document.createElement('div');
+                text.className = 'message-text';
+                text.textContent = e.data.text;
+                row.append(text);
+              }
+              list.append(row);
+            }
+          },
+          renderOlderControl: noop, updateAvailability: noop, renderSessions: noop, paintSelectedSession: noop,
+          renderOptimisticMessages: noop, renderConversationTasks: noop, renderTurnStatus: noop,
+          beginOlderHistory: noop, restoreOlderHistoryPosition: noop, scrollToLatest: noop, renderTimeline: noop,
+          renderConversationApprovals: noop, renderConversationQuestions: noop,
+        };
+        Object.assign(core, g.WeftUiCore.factories.composer(core, ui, { crypto }));
+        Object.assign(core, g.WeftUiCore.factories.mainChat(core, ui, { crypto }));
+        Object.assign(ui, g.WeftUiComponents.factories.mainChat(core, ui));
+        ui.mountMainChat();
+
+        // Seed Turn 1 user message + start.
+        const at = new Date().toISOString();
+        eventsMap.set(1, { seq: 1, type: 'task.queued', at, data: { taskId: 'c1', requestId: 'r1', receiptId: 'rc1', text: '你好' } });
+        eventsMap.set(2, { seq: 2, type: 'turn.started', at, data: { turn: 1 } });
+        eventsMap.set(3, { seq: 3, type: 'task.started', at, data: { taskId: 'c1', requestId: 'r1', receiptId: 'rc1', turn: 1, turnTaskId: 'turn-1' } });
+        eventsMap.set(4, { seq: 4, type: 'user.message', at, data: { receiptId: 'rc1', text: '你好' } });
+        core.observeOptimistic(core.timelineEventsForContext());
+        ui.renderMainChat();
+        await new Promise(r => requestAnimationFrame(r));
+
+        // First thinking chunk mounts the thinking block.
+        const live1 = { seq: 5, type: 'assistant.message', at, data: { text: '', modelThinking: '先梳理需求', thinkingActive: true, thinkingMs: 10, streaming: true, streamSeq: 5, live: true } };
+        eventsMap.set(5, live1);
+        ui.paintHistoryMessages([live1]);
+        await new Promise(r => requestAnimationFrame(r));
+        const thinkDetailBefore = document.querySelector('.model-thinking');
+        const thinkParaBefore = thinkDetailBefore?.querySelector('p');
+        const summaryDuringThinking = document.querySelector('.inline-progress-text')?.textContent || '';
+
+        // Second thinking chunk must update synchronously in-place (before rAF) keeping exact DOM nodes.
+        const live2 = { seq: 5, type: 'assistant.message', at, data: { text: '', modelThinking: '先梳理需求，再逐项核对', thinkingActive: true, thinkingMs: 40, streaming: true, streamSeq: 5, live: true } };
+        eventsMap.set(5, live2);
+        ui.paintHistoryMessages([live2]);
+        const thinkTextImmediate = document.querySelector('.model-thinking p')?.textContent || '';
+        const thinkNodePreserved = document.querySelector('.model-thinking') === thinkDetailBefore && document.querySelector('.model-thinking p') === thinkParaBefore;
+
+        // First text chunk finishes thinkingActive and must flip progress label from 正在思考… to 正在回复….
+        const live3 = { seq: 5, type: 'assistant.message', at, data: { text: '好的，第一步', modelThinking: '先梳理需求，再逐项核对', thinkingActive: false, thinkingMs: 60, streaming: true, streamSeq: 5, live: true } };
+        eventsMap.set(5, live3);
+        ui.paintHistoryMessages([live3]);
+        await new Promise(r => requestAnimationFrame(r));
+        const summaryDuringText = document.querySelector('.inline-progress-text')?.textContent || '';
+        const assistantRowBefore = document.querySelector('.message.assistant');
+
+        // Second text chunk updates in-place keeping the assistant row DOM node.
+        const live4 = { seq: 5, type: 'assistant.message', at, data: { text: '好的，第一步已完成', modelThinking: '先梳理需求，再逐项核对', thinkingActive: false, thinkingMs: 60, streaming: true, streamSeq: 5, live: true } };
+        eventsMap.set(5, live4);
+        ui.paintHistoryMessages([live4]);
+        const textImmediate = document.querySelector('.message.assistant .message-text')?.textContent || '';
+        const assistantNodePreserved = document.querySelector('.message.assistant') === assistantRowBefore;
+
+        // Verify sideWaitRead keeps immediateRenew=true on snapshot responses with live changes and false on empty unchanged snapshots.
+        changesResponses = [
+          { waitOutcome: 'snapshot', nextCursor: 'cur-0', liveRevision: 1, upserts: [], removals: [], liveEvents: [{ seq: 5, sourceRef: { sessionId: 's-side', seq: 5 }, data: { text: '好的，第一步已完成！', modelThinking: '先梳理需求，再逐项核对', thinkingActive: false, streaming: true } }] },
+          { waitOutcome: 'snapshot', nextCursor: 'cur-0', liveRevision: 1, upserts: [], removals: [], liveEvents: [] },
+        ];
+        await core.refreshLogicalHistory(false, true); // baseline cursor read
+        const snapLive = await core.refreshLogicalHistory(false, true);
+        const snapEmpty = await core.refreshLogicalHistory(false, true);
+
+        return {
+          summaryDuringThinking,
+          thinkTextImmediate,
+          thinkNodePreserved,
+          summaryDuringText,
+          textImmediate,
+          assistantNodePreserved,
+          snapLiveRenew: snapLive?.immediateRenew === true,
+          snapEmptyRenew: snapEmpty?.immediateRenew === true,
+        };
+      });
+
+      assert.equal(result.summaryDuringThinking, '正在思考…');
+      assert.equal(result.thinkTextImmediate, '先梳理需求，再逐项核对', 'second thinking chunk must paint synchronously in-place on side chats');
+      assert.equal(result.thinkNodePreserved, true, 'in-place live thinking update must keep DOM node identity');
+      assert.equal(result.summaryDuringText, '正在回复…', 'progress summary must switch to 正在回复… once live answer text starts streaming');
+      assert.equal(result.textImmediate, '好的，第一步已完成', 'second text chunk must paint synchronously in-place on side chats');
+      assert.equal(result.assistantNodePreserved, true, 'in-place live text update must keep assistant row DOM node');
+      assert.equal(result.snapLiveRenew, true, 'snapshot waitOutcome with live delta must renew immediately without polling gap');
+      assert.equal(result.snapEmptyRenew, false, 'unchanged empty snapshot must not spin immediately');
+    });
   } finally {
     await browser.close();
   }

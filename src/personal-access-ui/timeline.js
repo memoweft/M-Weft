@@ -272,7 +272,10 @@
       const view = globalThis.WeftUiCore.progressText(tools, {...displayOutcome,language:block.language})
       if (!visibleSteps.length && !terminal) { view.text=WeftUiCore.progressWaitingText(waiting || '正在思考…',block.language);view.running=true }
       if (current?.toolName === '__thinking' && !terminal) {view.text=block.language==='en'?'Thinking…':'正在思考…';view.running=true}
-      else if (!tools.length && thought && !terminal) view.text = block.language==='en'?'Thinking':'思考过程'
+      else if (!tools.length && thought && !terminal) {
+        if (thought.thinkingActive === false) { view.text = block.language==='en'?'Answering…':'正在回复…'; view.running = true }
+        else view.text = block.language==='en'?'Thinking':'思考过程'
+      }
       if (stopView && !stopView.terminal) { view.text = `${view.text} · ${WeftUiCore.progressWaitingText(stopView.text, block.language)}`; view.running = true }
       // Keep completed work visible while a real native turn waits for its
       // next model/tool result. The stage comes from host state, not a timer

@@ -181,3 +181,53 @@ test('DSH 0.2.2 agent/assistant-stream delivers live thinking, live text, wakes 
  assert.equal(thinkingDuration(events,settledEvent,events.length),1500);
  await readLog.close();
 });
+
+test('gateway waitOnly=1 wakes on stream without invoking historyPage and telemetry cache stays fresh across commits', async () => {
+  const { createServer } = await import('node:http');
+  const { createGatewayV1 } = await import('../src/runtime/gateway/routes/v1.mjs');
+  let listCalls = 0;
+  const events: any[] = [
+    entry(0, 'turn/start', { turn: 1 }),
+    entry(1, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }),
+  ];
+  const handlers = new Map<string, Array<(...args: any[]) => void>>();
+  const session: any = { id: 's-waitonly', header: { agentPreset: 'personal-remote' }, get seq() { return events.length; }, snapshotEvents: () => events };
+  const ctx: any = {
+    on: (name: string, fn: (...args: any[]) => void) => { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name)!.push(fn); },
+    get: (key: string) => key === 'sessions' ? new Map([['s-waitonly', session]]) : undefined,
+  };
+  const emit = (name: string, ...args: any[]) => { for (const fn of handlers.get(name) ?? []) fn(...args); };
+  const readLog: any = nativeTimelineLog(ctx, { cache: false });
+  const client: any = {
+    sessions: { list: async () => { listCalls++; return { result: { ok: true, value: { items: [{ sessionId: 's-waitonly', agentPreset: 'personal-remote' }] } } }; } },
+    events: {}, llm: {}, workspace: {}, settings: {},
+  };
+  const gateway = createGatewayV1({ client, readLog });
+  const server = createServer((req, res) => { void gateway.handle(req, res); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (server.address() as any).port;
+    const pending = fetch(`http://127.0.0.1:${port}/weftmate/api/v1/sessions/s-waitonly/history?limit=1&waitMs=5000&waitSeq=1&waitOnly=1`).then(r => r.json());
+    await new Promise(r => setTimeout(r, 30));
+    emit('agent/assistant-stream', { agent: { session }, frame: { type: 'chunk', attemptId: 'a1', revision: 1, time: 1700000001000, chunk: { type: 'reasoning-delta', text: '思考' } } });
+    const result: any = await pending;
+    assert.equal(result.waited, true);
+    assert.ok(result.liveSeq >= 2);
+    assert.equal(listCalls, 0, 'waitOnly=1 must not invoke historyPage / ordinaryNative reads before or after waiting');
+
+    // Telemetry cache stays accurate before and after a durable assistant/message commit.
+    const baseAdapter = createDshSessionAdapter(client, { readLog });
+    const page1 = await baseAdapter.historyPage('s-waitonly', { afterSeq: 1, includeThinking: true });
+    assert.equal(page1.telemetry?.turns, 1);
+    assert.equal(page1.telemetry?.totalTokens, 0);
+    events.push({
+      ...entry(2, 'assistant/message', { turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 }, message: { content: [{ type: 'text', text: '答复' }] } }),
+    });
+    const page2 = await baseAdapter.historyPage('s-waitonly', { afterSeq: 1, includeThinking: true });
+    assert.equal(page2.telemetry?.totalTokens, 120);
+  } finally {
+    await gateway.close();
+    await readLog.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
