@@ -96,7 +96,7 @@
 #conversation-pane.chat-workspace .execution-failure { margin:8px 0; padding:8px 0; color:var(--danger); font-size:13px; line-height:1.65; }
 #conversation-pane.chat-workspace .execution-empty { margin:0; padding:10px 0; font-size:13px; line-height:1.65; color:var(--ink-secondary); }
 #conversation-pane.chat-workspace .execution-note { padding:8px 0; font-size:13px; color:var(--ink-secondary); }
-#conversation-pane.chat-workspace :is(.thinking-body,.step-detail-content) { padding:0 0 8px; }
+#conversation-pane.chat-workspace .step-detail-content { padding:0 0 8px; }
 #conversation-pane.chat-workspace .execution-step-body > .progress-detail-actions { padding:0; }
 #conversation-pane.chat-workspace .thinking-body p { margin:8px 0; line-height:1.7; }
 #conversation-pane.chat-workspace .render-code { margin-block:16px; background:var(--surface-soft); border:0; border-radius:10px; }

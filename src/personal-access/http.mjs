@@ -1770,20 +1770,47 @@ export function createHttpHandler(context) {
       if (request.method === 'GET' && eventMatch) {
         const sessionId = id(eventMatch[1]);
         if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
-        if ([...url.searchParams.keys()].some(key => !['afterSeq', 'beforeSeq', 'limit'].includes(key)) ||
-            ['afterSeq', 'beforeSeq', 'limit'].some(key => url.searchParams.getAll(key).length > 1) ||
+        if ([...url.searchParams.keys()].some(key => !['afterSeq', 'beforeSeq', 'limit', 'waitMs', 'waitSeq'].includes(key)) ||
+            ['afterSeq', 'beforeSeq', 'limit', 'waitMs', 'waitSeq'].some(key => url.searchParams.getAll(key).length > 1) ||
             url.searchParams.has('afterSeq') && url.searchParams.has('beforeSeq')) throw failure('INVALID_REQUEST');
         const afterText = url.searchParams.get('afterSeq'), beforeText = url.searchParams.get('beforeSeq');
         const limitText = url.searchParams.get('limit') ?? '100';
+        const waitText = url.searchParams.get('waitMs'), waitSeqText = url.searchParams.get('waitSeq');
         if (afterText !== null && !/^-?\d+$/.test(afterText) || beforeText !== null && !/^\d+$/.test(beforeText) ||
-            !/^\d+$/.test(limitText)) throw failure('INVALID_REQUEST');
+            !/^\d+$/.test(limitText) ||
+            waitText !== null && (beforeText !== null || !/^\d+$/.test(waitText) || Number(waitText) < 1 || Number(waitText) > 30000 || !/^-?\d+$/.test(waitSeqText ?? '') || typeof context.backend.waitForEvents !== 'function') ||
+            waitText === null && waitSeqText !== null) throw failure('INVALID_REQUEST');
         const afterSeq = afterText === null ? undefined : Number(afterText),
           beforeSeq = beforeText === null ? undefined : Number(beforeText), limit = Number(limitText);
+        const waitMs = waitText === null ? undefined : Number(waitText);
+        const waitSeq = waitSeqText === null ? undefined : Number(waitSeqText);
         if (afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < -1) ||
             beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 0) ||
+            waitSeq !== undefined && (!Number.isSafeInteger(waitSeq) || waitSeq < -1) ||
             !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE) throw failure('INVALID_REQUEST');
-        const page = await context.callBackend(() => context.backend.readEvents({ sessionId,
+        let page = await context.callBackend(() => context.backend.readEvents({ sessionId,
           ...(afterSeq === undefined ? {} : { afterSeq }), ...(beforeSeq === undefined ? {} : { beforeSeq }), limit, ownerId }));
+        if (waitMs !== undefined && !response.destroyed && !context.closing && plainObject(page) &&
+            Array.isArray(page.events) && page.events.length === 0 && !page.hasMore &&
+            (page.liveSeq ?? page.nextSeq) <= waitSeq && !context.publicLiveEvents(ownerId, sessionId, page.liveEvents).length) {
+          const controller = new AbortController();
+          const abort = () => controller.abort();
+          response.on('close', abort);
+          context.closingSignal.addEventListener('abort', abort, { once: true });
+          try {
+            await context.backend.waitForEvents({ sessionId, seq: waitSeq, timeoutMs: waitMs, signal: controller.signal }).catch(() => {});
+          } finally {
+            response.off('close', abort);
+            context.closingSignal.removeEventListener('abort', abort);
+          }
+          if (response.destroyed || controller.signal.aborted) return;
+          if (context.closing) throw failure('SERVICE_CLOSING', 503);
+          const current = context.authenticate(request, 'sessions:read');
+          if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+          if (!Object.hasOwn(context.accountState(ownerId).sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+          page = await context.callBackend(() => context.backend.readEvents({ sessionId,
+            ...(afterSeq === undefined ? {} : { afterSeq }), limit, ownerId }));
+        }
         if (!plainObject(page) || !Array.isArray(page.events) || page.events.length > limit ||
             typeof page.hasMore !== 'boolean' || !Number.isSafeInteger(page.nextSeq)) {
           throw failure('BACKEND_UNAVAILABLE', 503);

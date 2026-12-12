@@ -20,12 +20,12 @@
 .model-thinking[open] > summary .thinking-preview { display:none; }
 .model-thinking > summary { color:var(--ink-secondary,var(--secondary)); }
 .model-thinking .thinking-title { flex:none; color:var(--ink-secondary,var(--secondary)); font-weight:500; }
-.model-thinking .thinking-body { position:relative; margin:var(--wm-space-4) 0 var(--wm-space-4) var(--wm-space-6); padding:var(--wm-space-2) 0 var(--wm-space-2) var(--wm-space-12); border-left:2px solid color-mix(in srgb, var(--line) 90%, transparent); max-block-size:min(42vh, 24rem); overflow:auto; overscroll-behavior:auto; scrollbar-gutter:stable; }
+.model-thinking .thinking-body { position:relative; margin:var(--wm-space-4) 0 var(--wm-space-6); padding:var(--wm-space-4) var(--wm-space-8) var(--wm-space-6) var(--wm-space-20); border-left:0; max-block-size:min(42vh, 24rem); overflow:auto; overscroll-behavior:auto; }
 .model-thinking .thinking-body > .progress-detail-actions { position:sticky; top:0; float:right; display:inline-flex; gap:var(--wm-space-2); margin-left:var(--wm-space-8); background:color-mix(in srgb, var(--bg, var(--surface)) 92%, transparent); border-radius:var(--wm-radius-6); opacity:0; transition:opacity var(--dur-3) var(--ease-out); z-index:1; }
 .model-thinking:is(:hover,:focus-within) .progress-detail-actions { opacity:1; }
 .model-thinking .thinking-body p,
 #conversation-pane.chat-workspace .model-thinking .thinking-body p { margin:0; padding:0; color:var(--ink-secondary,var(--muted)); font-size:var(--wm-font-size-13); line-height:var(--wm-line-height-1_65); white-space:pre-wrap; overflow-wrap:anywhere; }
-#conversation-pane.chat-workspace .thinking-process .thinking-body { margin-left:var(--wm-space-4); padding:var(--wm-space-2) 0 var(--wm-space-2) var(--wm-space-12); }
+#conversation-pane.chat-workspace :is(.model-thinking, .thinking-process) .thinking-body { margin-left:0; padding:var(--wm-space-4) var(--wm-space-8) var(--wm-space-6) var(--wm-space-20); border-left:0; }
 .execution-records > .execution-step-group + *, .execution-records > * + .execution-step-group { border-top:0; }
 #conversation-pane.chat-workspace .execution-records .execution-step-group > summary { width:fit-content; min-height:var(--wm-space-32); font-size:var(--wm-type-body); }
 #conversation-pane.chat-workspace .execution-group-records { max-block-size:min(55vh, 32rem); overflow:auto; overscroll-behavior:auto; }

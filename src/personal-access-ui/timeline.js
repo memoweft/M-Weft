@@ -148,11 +148,12 @@
     if (hours > 0) return english ? `${hours}h ${minutes}m` : `${hours} 小时 ${minutes} 分`;
     return english ? `${minutes}m ${seconds % 60}s` : `${minutes} 分 ${seconds % 60} 秒`;
   }
+  const isStandaloneRecord = step => step.toolName === '__progress' || step.toolName === '__thinking';
   function processSegments(steps) {
     const segments = [];
     for (const step of steps) {
       const last = segments.at(-1);
-      if (last && last[0].toolName !== '__progress' && step.toolName !== '__progress') last.push(step);
+      if (last && !isStandaloneRecord(last[0]) && !isStandaloneRecord(step)) last.push(step);
       else segments.push([step]);
     }
     return segments;
@@ -335,8 +336,9 @@
       const justFinished = terminal && details.dataset.terminal === 'false';
       const wasThinkingOnly = !!previous?.classList.contains('thinking-process');
       const toolsJustArrived = !terminal && wasThinkingOnly && !thinkingOnly && details.dataset.userToggled !== 'closed';
+      const activeLiveThinking = !terminal && thought?.thinkingActive === true && (!thinkingOnly || options.thinkingDisplay === 'expanded') && details.dataset.userToggled !== 'closed';
       const closing = !!(previous?.open && justFinished && !view.failed && !thinkingOnly && globalThis.WeftMotion?.setDetailsOpen);
-      if (!closing) details.open = newFailure || toolsJustArrived || (!previous ? !terminal : justFinished && !view.failed && !thinkingOnly ? false : previous.open);
+      if (!closing) details.open = newFailure || toolsJustArrived || activeLiveThinking || (!previous ? !terminal : justFinished && !view.failed && !thinkingOnly ? false : previous.open);
       if(thinkingOnly && (!wasThinkingOnly || details.dataset.thinkingDisplay!==(options.thinkingDisplay || 'collapsed'))) {
         delete details.dataset.userToggled;
         details.open = options.thinkingDisplay === 'expanded';
@@ -344,21 +346,25 @@
       details.dataset.thinkingDisplay=options.thinkingDisplay || 'collapsed';
       details.classList.toggle('thinking-process',thinkingOnly);
       details.dataset.terminal = String(!!terminal);
-      details.dataset.hasRecords = String(!!(visibleSteps.length || block.submission || view.failed));
+      const hasRecords = !!(visibleSteps.length || block.submission || view.failed);
+      details.dataset.hasRecords = String(hasRecords);
       row.dataset.running = String(running)
       row.classList.toggle('has-failure', !!view.failed)
       const summary = details.querySelector('summary') || node('summary', 'inline-progress-summary')
       if(!previous) summary.addEventListener('click', event => {
         if (event.defaultPrevented || event.target.closest('a,button,input,select,textarea')) return;
+        if (details.dataset.hasRecords !== 'true') { event.preventDefault(); return; }
         details.dataset.userToggled = details.open ? 'closed' : 'open';
       }, true);
       // The phone uses native details/CSS rather than desktop WeftMotion.
       if(!previous&&!globalThis.WeftMotion?.visibility)details.addEventListener('click',event=>{
         if(event.defaultPrevented||event.target.closest('summary')!==summary||event.target.closest('a,button,input,select,textarea')||details.open)return;
+        if (details.dataset.hasRecords !== 'true') { event.preventDefault(); return; }
         details.open=true;delete row.dataset.signature;renderCurrent();details.open=false;
       },true);
       summary.title=[view.text,elapsed].filter(Boolean).join(' · ');
-      summary.setAttribute('role', 'button')
+      if (hasRecords) summary.setAttribute('role', 'button')
+      else summary.removeAttribute('role')
       let thinkIcon = summary.querySelector(':scope > .thinking-icon')
       if (!thinkIcon) {
         thinkIcon = node('span', 'thinking-icon'); thinkIcon.setAttribute('aria-hidden', 'true')

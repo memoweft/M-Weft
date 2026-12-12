@@ -35,7 +35,7 @@ import { stageCloudVaultRestore, reconcileCloudVaultRestore, finishCloudVaultRes
 import { privateNetworkOnPower } from './personal-cloud-backup/upload-conditions.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 import { createBackupManager } from './personal-backup/index.mjs';
-import { resolveWindowIcon, trayIcon } from './app-icons.mjs';
+import { resolveWindowIcon, applyWindowsAppDetails, trayIcon } from './app-icons.mjs';
 import { normalizeApiBaseUrl } from './stage2-config.ts';
 import { discoverOpenAICompatibleModels, verifyOpenAICompatibleModel } from './openai-compatible-client.ts';
 import { resolveModelSaveCredential } from './model-save-policy.ts';
@@ -2167,6 +2167,7 @@ async function bootstrap() {
       webSecurity: true,
     },
   });
+  applyWindowsAppDetails(win, packageInfo.desktopAppId ?? packageInfo.build?.appId ?? 'com.memoweft.weftmate');
   trackUserInterfaceReady(win);
   // DSH owns the document body, but its browser title must not replace the
   // product name in the native frame/taskbar. This only changes Electron's

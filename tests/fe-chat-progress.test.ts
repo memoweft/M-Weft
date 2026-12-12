@@ -183,5 +183,41 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       });
       assert.deepEqual(result,{openDuringThink:false,openAfterTool:true});
     });
+    await t.test('live thinking in a multi-step tool turn renders outside collapsed tool groups and without left border',async()=>{
+      await page.addStyleTag({path:fileURLToPath(new URL('../src/personal-access-ui/chat-process.css',import.meta.url))});
+      await page.addStyleTag({path:fileURLToPath(new URL('../src/personal-access-ui/main-chat.css',import.meta.url))});
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const t0='2026-12-12T11:21:00.000Z',t1='2026-12-12T11:21:05.000Z';
+        const step1Events=[
+          {seq:0,at:t0,type:'turn.started',data:{turn:1}},
+          {seq:1,at:t0,type:'step.started',data:{taskId:'turn-1',stepId:'s1',toolName:'grep',state:'running',summary:'搜索内容'}},
+          {seq:2,at:t0,type:'step.completed',data:{taskId:'turn-1',stepId:'s1',toolName:'grep',state:'completed',summary:'搜索内容'}},
+        ];
+        scope.WeftTimeline.render(step1Events,list,{thinkingDisplay:'expanded'});
+        const eventsWithLiveThinking=[
+          ...step1Events,
+          {seq:3,at:t1,type:'assistant.message',data:{text:'',modelThinking:'Step 2 正在实时分析日志路径…',thinkingActive:true,live:true,streamSeq:3}},
+        ];
+        scope.WeftTimeline.render(eventsWithLiveThinking,list,{thinkingDisplay:'expanded'});
+        const outer=list.querySelector('.execution-block') as HTMLDetailsElement;
+        const thinking=list.querySelector('.model-thinking') as HTMLDetailsElement;
+        const body=thinking?.querySelector('.thinking-body') as HTMLElement | null;
+        return {
+          outerOpen:outer?.open,
+          insideToolGroup:!!thinking?.closest('.execution-step-group'),
+          thinkingOpen:thinking?.open,
+          thinkingText:body?.querySelector('p')?.textContent,
+          borderLeftWidth:body ? getComputedStyle(body).borderLeftWidth : null,
+        };
+      });
+      assert.deepEqual(result,{
+        outerOpen:true,
+        insideToolGroup:false,
+        thinkingOpen:true,
+        thinkingText:'Step 2 正在实时分析日志路径…',
+        borderLeftWidth:'0px',
+      });
+    });
   } finally { await browser.close(); }
 });

@@ -21,11 +21,36 @@ export const windowIcon = dark => iconPath(`assets/icons/window-${dark ? 'dark' 
  * even when running inside an asar archive.
  */
 export function resolveWindowIcon(nativeImage) {
-  if (nativeImage && typeof nativeImage.createFromBuffer === 'function') {
-    try {
-      const img = nativeImage.createFromBuffer(readFileSync(appIconPng));
-      if (!img.isEmpty()) return img;
-    } catch { /* fall through to file path */ }
+  if (nativeImage) {
+    if (process.platform === 'win32' && typeof nativeImage.createFromPath === 'function') {
+      try {
+        const ico = nativeImage.createFromPath(appIcon);
+        if (!ico.isEmpty()) return ico;
+      } catch { /* fall through to PNG buffer */ }
+    }
+    if (typeof nativeImage.createFromBuffer === 'function') {
+      try {
+        const img = nativeImage.createFromBuffer(readFileSync(appIconPng));
+        if (!img.isEmpty()) return img;
+      } catch { /* fall through to file path */ }
+    }
   }
   return appIcon;
+}
+
+/**
+ * Bind Windows AppUserModelId and explicit icon resource directly on the HWND
+ * so Taskbar grouping never falls back to a cached Electron/Start-Menu icon.
+ */
+export function applyWindowsAppDetails(win, appId = 'com.memoweft.weftmate') {
+  if (process.platform !== 'win32' || !win || win.isDestroyed?.() || typeof win.setAppDetails !== 'function') return;
+  try {
+    win.setAppDetails({
+      appId,
+      appIconPath: appIcon,
+      appIconIndex: 0,
+      relaunchCommand: `"${process.execPath}"`,
+      relaunchDisplayName: 'WeftMate',
+    });
+  } catch { /* ignore on unsupported shells */ }
 }
