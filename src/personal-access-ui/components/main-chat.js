@@ -415,7 +415,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             specs.push({kind:'progress',key:`progress:${process.key}`,events:process.events,process,estimate:48,
                 waiting});
             units.push({at:process.at,seq:process.position,specs});
-            if(globalThis.WeftTimelineCards?.changes(process.events).length) {
+            const settled = process.events.some(item => item.type === 'turn.ended');
+            if(settled && !process.steered && globalThis.WeftTimelineCards?.changes(process.events).length) {
                 const answer=WeftTimeline.replyForProcess(mapped,process);
                 const last=answer || process.events.at(-1);
                 units.push({at:last.at,seq:last.seq+0.2,specs:[{kind:'changes',key:`changes:${process.key}`,events:process.events,estimate:90}]});

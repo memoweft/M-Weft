@@ -269,35 +269,39 @@
       const thought = visibleSteps.filter(step=>step.toolName === '__thinking').at(-1)
       const thinkingOnly=!!thought && visibleSteps.every(step=>step.toolName==='__thinking');
       const current = visibleSteps.filter(step=>step.state === 'running').at(-1)
+      // Single-source header resolution: submission failure > terminal > stop > live thinking/tool > waiting.
       const view = globalThis.WeftUiCore.progressText(tools, {...displayOutcome,language:block.language})
-      if (!visibleSteps.length && !terminal) { view.text=WeftUiCore.progressWaitingText(waiting || '正在思考…',block.language);view.running=true }
-      if (current?.toolName === '__thinking' && !terminal) {view.text=block.language==='en'?'Thinking…':'正在思考…';view.running=true}
-      else if (!tools.length && thought && !terminal) {
-        if (thought.thinkingActive === false) { view.text = block.language==='en'?'Answering…':'正在回复…'; view.running = true }
-        else view.text = block.language==='en'?'Thinking':'思考过程'
-      }
-      if (stopView && !stopView.terminal) { view.text = `${view.text} · ${WeftUiCore.progressWaitingText(stopView.text, block.language)}`; view.running = true }
-      // Keep completed work visible while a real native turn waits for its
-      // next model/tool result. The stage comes from host state, not a timer
-      // pretending that another tool is still running.
-      if (waiting && !stopView && !terminal && !view.running && !view.failed &&
-          block === lastStarted && started && block.seq >= started.seq &&
-          visibleSteps.every(step => globalThis.WeftUiCore.executionState(step) === 'completed')) {
-        view.text = WeftUiCore.progressWaitingText(waiting, block.language); view.running = true
-      }
-      if(outcome.reason==='completed' && !view.failed && !view.running && !tools.some(step=>step.approvalStatus==='pending' || step.approvalOutcome==='rejected')) {
-        const session=block.sessionId || block.steps[0]?.sessionId;
-        const start=ordered.findLast(event=>event.type==='turn.started' && event.seq<=block.seq && (!session || (event.sessionId||event.sourceRef?.sessionId)===session));
-        const end=ordered.findLast(event=>['turn.ended','task.ended'].includes(event.type)&&WeftUiCore.turnOutcome([event],block.taskId).terminal);
-        const ms=Date.parse(end?.at)-Date.parse(start?.at || block.steps[0]?.at);
-        const duration=durationText(ms, block.language==='en');
-        if (duration) view.text=block.language==='en' ? `Took ${duration}` : `用时 ${duration}`;
-      }
-      if(block.submission) {
-        view.text=sendFailure(block, 0)
+      if (block.submission) {
+        view.text = sendFailure(block, 0)
           || (block.submission==='failed' ? block.language==='en'?'Message not sent. Please retry.':'消息未能发送，请重试。'
-          : block.language==='en'?'Delivery needs checking. Please check the send status.':'发送结果待核对，请检查状态。');
-        view.running=false;
+          : block.language==='en'?'Delivery needs checking. Please check the send status.':'发送结果待核对，请检查状态。')
+        view.running = false
+      } else if (terminal) {
+        view.running = false
+        if (outcome.reason==='completed' && !view.failed && !tools.some(step=>step.approvalStatus==='pending' || step.approvalOutcome==='rejected')) {
+          const session = block.sessionId || block.steps[0]?.sessionId
+          const start = ordered.findLast(event=>event.type==='turn.started' && event.seq<=block.seq && (!session || (event.sessionId||event.sourceRef?.sessionId)===session))
+          const end = ordered.findLast(event=>['turn.ended','task.ended'].includes(event.type)&&WeftUiCore.turnOutcome([event],block.taskId).terminal)
+          const ms = Date.parse(end?.at)-Date.parse(start?.at || block.steps[0]?.at)
+          const duration = durationText(ms, block.language==='en')
+          if (duration) view.text = block.language==='en' ? `Took ${duration}` : `用时 ${duration}`
+        }
+      } else {
+        if (!visibleSteps.length) {
+          view.text = WeftUiCore.progressWaitingText(waiting || '正在思考…', block.language); view.running = true
+        } else if (current?.toolName === '__thinking') {
+          view.text = block.language==='en' ? 'Thinking…' : '正在思考…'; view.running = true
+        } else if (!tools.length && thought) {
+          if (thought.thinkingActive === false) { view.text = block.language==='en' ? 'Answering…' : '正在回复…'; view.running = true }
+          else { view.text = block.language==='en' ? 'Thinking' : '思考过程'; view.running = false }
+        } else if (waiting && !stopView && !view.running && !view.failed &&
+            block === lastStarted && started && block.seq >= started.seq &&
+            visibleSteps.every(step => globalThis.WeftUiCore.executionState(step) === 'completed')) {
+          view.text = WeftUiCore.progressWaitingText(waiting, block.language); view.running = true
+        }
+        if (stopView && !stopView.terminal) {
+          view.text = `${view.text} · ${WeftUiCore.progressWaitingText(stopView.text, block.language)}`; view.running = true
+        }
       }
       const running = view.running
       const startedAt=Date.parse(started?.at || current?.at);
@@ -329,9 +333,14 @@
       if (!previous) details.dataset.replyProcess = 'true'
       details.dataset.motion = 'unfold'
       const justFinished = terminal && details.dataset.terminal === 'false';
+      const wasThinkingOnly = !!previous?.classList.contains('thinking-process');
+      const toolsJustArrived = !terminal && wasThinkingOnly && !thinkingOnly && details.dataset.userToggled !== 'closed';
       const closing = !!(previous?.open && justFinished && !view.failed && !thinkingOnly && globalThis.WeftMotion?.setDetailsOpen);
-      if (!closing) details.open = newFailure || (!previous ? !terminal : justFinished && !view.failed && !thinkingOnly ? false : previous.open);
-      if(thinkingOnly && (!details.classList.contains('thinking-process') || details.dataset.thinkingDisplay!==(options.thinkingDisplay || 'collapsed')))details.open=options.thinkingDisplay==='expanded';
+      if (!closing) details.open = newFailure || toolsJustArrived || (!previous ? !terminal : justFinished && !view.failed && !thinkingOnly ? false : previous.open);
+      if(thinkingOnly && (!wasThinkingOnly || details.dataset.thinkingDisplay!==(options.thinkingDisplay || 'collapsed'))) {
+        delete details.dataset.userToggled;
+        details.open = options.thinkingDisplay === 'expanded';
+      }
       details.dataset.thinkingDisplay=options.thinkingDisplay || 'collapsed';
       details.classList.toggle('thinking-process',thinkingOnly);
       details.dataset.terminal = String(!!terminal);
@@ -339,6 +348,10 @@
       row.dataset.running = String(running)
       row.classList.toggle('has-failure', !!view.failed)
       const summary = details.querySelector('summary') || node('summary', 'inline-progress-summary')
+      if(!previous) summary.addEventListener('click', event => {
+        if (event.defaultPrevented || event.target.closest('a,button,input,select,textarea')) return;
+        details.dataset.userToggled = details.open ? 'closed' : 'open';
+      }, true);
       // The phone uses native details/CSS rather than desktop WeftMotion.
       if(!previous&&!globalThis.WeftMotion?.visibility)details.addEventListener('click',event=>{
         if(event.defaultPrevented||event.target.closest('summary')!==summary||event.target.closest('a,button,input,select,textarea')||details.open)return;

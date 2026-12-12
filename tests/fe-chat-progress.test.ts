@@ -119,5 +119,69 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       });
       assert.deepEqual(result,{atComposer:true,submits:1,selected:['整理内容'],locked:true,same:true});
     });
+    await t.test('mid-turn steer splits chronologically with only one active spinner and settles cleanly on turn end',async()=>{
+      await page.evaluate(()=>{ (globalThis as any).WeftUiCore.factories ||= {}; });
+      await page.addScriptTag({path:fileURLToPath(new URL('../src/ui-core/composer.js',import.meta.url))});
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const core:any={state:{ownerId:'o1',identityGeneration:1,selectedSessionId:'s1',selectedChatId:'c1',historyEvents:new Map()}};
+        const composer=scope.WeftUiCore.factories.composer(core,{},{crypto:{randomUUID:()=>'u1'}});
+        const t0='2026-12-12T07:00:00.000Z',t1='2026-12-12T07:10:00.000Z',t2='2026-12-12T07:10:30.000Z',t3='2026-12-12T07:12:00.000Z';
+        const runningEvents=[
+          {seq:0,at:t0,type:'turn.started',sourceRef:{sessionId:'s1',seq:0},data:{turn:5}},
+          {seq:1,at:t0,type:'user.message',sourceRef:{sessionId:'s1',seq:1},data:{text:'继续',receiptId:'r1'}},
+          {seq:2,at:t0,type:'step.started',sourceRef:{sessionId:'s1',seq:2},data:{taskId:'s1:turn-5',stepId:'st1',toolName:'write',state:'running',summary:'编辑 notes.py'}},
+          {seq:3,at:t0,type:'step.completed',sourceRef:{sessionId:'s1',seq:3},data:{taskId:'s1:turn-5',stepId:'st1',toolName:'write',state:'completed',summary:'编辑 notes.py'}},
+          {seq:4,at:t1,type:'user.message',sourceRef:{sessionId:'s1',seq:4},data:{text:'换个方向处理，不需要脚本',receiptId:'r2',taskAction:'supplement'}},
+          {seq:5,at:t2,type:'step.started',sourceRef:{sessionId:'s1',seq:5},data:{taskId:'s1:turn-5',stepId:'st2',toolName:'read',state:'running',summary:'读取目录'}},
+        ];
+        const procs=composer.messageProcesses(runningEvents,[]);
+        scope.WeftTimeline.render(runningEvents,list,{processes:procs});
+        const runningCount=[...list.querySelectorAll('[data-running="true"]')].length;
+        const firstTerminal=list.querySelectorAll('.execution-block')[0]?.dataset.terminal;
+        const secondTerminal=list.querySelectorAll('.execution-block')[1]?.dataset.terminal;
+        const doneEvents=[
+          ...runningEvents,
+          {seq:6,at:t3,type:'step.completed',sourceRef:{sessionId:'s1',seq:6},data:{taskId:'s1:turn-5',stepId:'st2',toolName:'read',state:'completed',summary:'读取目录'}},
+          {seq:7,at:t3,type:'turn.ended',sourceRef:{sessionId:'s1',seq:7},data:{turn:5,reason:'completed'}},
+        ];
+        const doneProcs=composer.messageProcesses(doneEvents,[]);
+        scope.WeftTimeline.render(doneEvents,list,{processes:doneProcs});
+        const doneRunningCount=[...list.querySelectorAll('[data-running="true"]')].length;
+        return {
+          procCount:procs.length,
+          seg0Steps:procs[0].events.filter((e:any)=>e.type.startsWith('step.')).map((e:any)=>e.data.stepId),
+          seg1Steps:procs[1].events.filter((e:any)=>e.type.startsWith('step.')).map((e:any)=>e.data.stepId),
+          runningCount,firstTerminal,secondTerminal,doneRunningCount,
+        };
+      });
+      assert.equal(result.procCount,2);
+      assert.deepEqual(result.seg0Steps,['st1','st1']);
+      assert.deepEqual(result.seg1Steps,['st2']);
+      assert.equal(result.runningCount,1);
+      assert.equal(result.firstTerminal,'true');
+      assert.equal(result.secondTerminal,'false');
+      assert.equal(result.doneRunningCount,0);
+    });
+    await t.test('thinking-only collapsed block opens automatically once tool steps arrive while running',async()=>{
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const t0='2026-12-12T07:00:00.000Z';
+        const thinkOnly=[
+          {seq:0,at:t0,type:'turn.started',data:{turn:1}},
+          {seq:1,at:t0,type:'assistant.message',data:{text:'',modelThinking:'先分析一下',thinkingActive:true}},
+        ];
+        scope.WeftTimeline.render(thinkOnly,list,{thinkingDisplay:'collapsed'});
+        const openDuringThink=(list.querySelector('.execution-block') as HTMLDetailsElement).open;
+        const withTool=[
+          ...thinkOnly,
+          {seq:2,at:t0,type:'step.started',data:{taskId:'turn-1',stepId:'t1',toolName:'read',state:'running',summary:'读取文件'}},
+        ];
+        scope.WeftTimeline.render(withTool,list,{thinkingDisplay:'collapsed'});
+        const openAfterTool=(list.querySelector('.execution-block') as HTMLDetailsElement).open;
+        return {openDuringThink,openAfterTool};
+      });
+      assert.deepEqual(result,{openDuringThink:false,openAfterTool:true});
+    });
   } finally { await browser.close(); }
 });
