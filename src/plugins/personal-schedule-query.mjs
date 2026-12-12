@@ -22,5 +22,6 @@ export function installAccountScheduleDelete(tools, agent, request) {
     output:{schema:{},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},
     execute:(args,exec)=>request({action:'schedule_manage',operation:'delete',sessionId:exec.agent.id,
       targetSessionId:args.sessionId,scheduleId:args.id,sourceReceiptId:scheduleSourceReceipt(exec)}),
+    presentCall:()=>({card:'generic',title:'删除定时安排',kind:'other'}),
   });
 }

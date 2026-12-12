@@ -6,6 +6,42 @@ import { scheduleContent, nextCalendarInput } from './schedules-calendar.mjs';
 
 const sessionEvents = s => typeof s?.snapshotEvents === 'function' ? s.snapshotEvents() : (s?.events ?? []);
 
+export function parseScheduleWakeMessages(messages = []) {
+  const results = [];
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message || (message.source?.plugin !== 'schedule' && message.source?.kind !== 'schedule')) continue;
+    const text = (message.content ?? []).filter(part => part?.type === 'text').map(part => part.text).join('\n').trim();
+    if (!text) continue;
+    if (text.startsWith('[SCHEDULE REMINDER BATCH]')) {
+      const match = /^reminders_json:\s*(.+)$/m.exec(text);
+      if (!match) continue;
+      try {
+        const list = JSON.parse(match[1]);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (typeof item?.schedule_id === 'string' && item.schedule_id) {
+              results.push({ id: item.schedule_id, occurrenceAt: typeof item.occurrence_at === 'string' ? item.occurrence_at : null, messageId: message.id ?? null });
+            }
+          }
+        }
+      } catch { /* Ignore malformed batch framing. */ }
+      continue;
+    }
+    if (text.startsWith('[SCHEDULE REMINDER]')) {
+      const idMatch = /^schedule_id_json:\s*(.+)$/m.exec(text);
+      const occMatch = /^occurrence_at:\s*(\S+)$/m.exec(text);
+      if (!idMatch) continue;
+      try {
+        const id = JSON.parse(idMatch[1]);
+        if (typeof id === 'string' && id) {
+          results.push({ id, occurrenceAt: occMatch?.[1] ?? null, messageId: message.id ?? null });
+        }
+      } catch { /* Ignore malformed reminder framing. */ }
+    }
+  }
+  return results;
+}
+
 /** Latest claimed user intent, including a reminder requested by a live steer. */
 export function scheduleSourceReceipt(exec) {
   const events = sessionEvents(exec.agent?.session);
@@ -33,7 +69,46 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
   function bindNativeTools(agent) {
     nativeTools.set(agent, Object.fromEntries(['schedule_create','schedule_delete'].map(name=>[name,ctx.tools.get(name,agent)?.execute])));
   }
-  const folded = agent => typeof native.foldScheduleEvents === 'function' ? native.foldScheduleEvents(sessionEvents(agent.session), agent.session.header.seedLength ?? 0).active : [];
+  const hasLegacyFold = typeof native.foldScheduleEvents === 'function';
+  const folded = agent => hasLegacyFold ? native.foldScheduleEvents(sessionEvents(agent.session), agent.session.header.seedLength ?? 0).active : [];
+  const hostSchedule = () => ctx.get?.('schedule');
+  async function nativeActiveRecord(agent, nativeId) {
+    if (!nativeId) return null;
+    if (hasLegacyFold) return folded(agent).find(r => r.id === nativeId) ?? null;
+    const service = hostSchedule();
+    if (service && typeof service.view === 'function') {
+      try {
+        const viewed = await service.view({ id: native.ScheduleId ? native.ScheduleId(nativeId) : nativeId });
+        if (viewed && viewed.status === 'active') return viewed;
+        return null;
+      } catch { return null; }
+    }
+    return null;
+  }
+  async function deleteNativeIfActive(agent, row, storageOnly = false) {
+    if (!row?.nativeId) return null;
+    if (hasLegacyFold) {
+      const current = folded(agent).find(r => r.id === row.nativeId) ?? null;
+      if (current) {
+        if (storageOnly) agent.session.append('schedule/change', { version: 1, operation: 'delete', id: row.nativeId });
+        else requireSuccess(await call(agent, 'schedule_delete', { id: row.nativeId }));
+      }
+      return current;
+    }
+    const current = await nativeActiveRecord(agent, row.nativeId);
+    const service = hostSchedule();
+    if (storageOnly) {
+      if (service && typeof service.edit === 'function' && current) {
+        await service.edit({ id: native.ScheduleId ? native.ScheduleId(row.nativeId) : row.nativeId, action: 'delete' }, agent.id);
+      }
+      return current;
+    }
+    if (current || row.state === 'scheduled') {
+      const res = await call(agent, 'schedule_delete', { id: row.nativeId });
+      if (res && res.code && res.code !== 'schedule_not_found') requireSuccess(res);
+    }
+    return current;
+  }
   const call = (agent, name, args) => {
     const tool = ctx.tools.get(name, agent);
     if (!tool) throw new Error('SCHEDULE_UNAVAILABLE');
@@ -57,7 +132,7 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
         createdAt: row.createdAt, revision: row.revision ?? 1, lastResult: row.lastResult ?? null,
         repeat: row.repeat ?? (row.record.kind === 'every' ? { kind: 'interval', seconds: row.record.everySeconds } : null),
         state: row.state === 'paused' ? 'paused' : current ? 'scheduled' : row.state,
-        nextRunAt: row.state === 'paused' ? null : (typeof native.foldScheduleEvents === 'function' ? current?.scheduledAt : (row.state === 'scheduled' ? row.record?.scheduledAt : null)) ?? null, lastRunAt: row.lastRunAt ?? null,
+        nextRunAt: row.state === 'paused' ? null : (hasLegacyFold ? current?.scheduledAt : (row.state === 'scheduled' ? (row.nextRecord ?? row.record)?.scheduledAt : null)) ?? null, lastRunAt: row.lastRunAt ?? null,
         approvalMode: row.approvalMode };
     });
   }
@@ -111,9 +186,38 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
       ...(Number.isSafeInteger(messageSeq) ? { seq: messageSeq } : {}) });
     row.lastRunAt = new Date(clock()).toISOString();
   }
-  async function due(agent) {
+  async function due(agent, wakeMessages = []) {
     return serial(async () => {
       const rows = bucket(agent.id).items;
+      const wakeItems = parseScheduleWakeMessages(wakeMessages);
+      if (wakeItems.length > 0) {
+        for (const item of wakeItems) {
+          const row = Object.values(rows).find(candidate => candidate.state === 'scheduled' && candidate.nativeId === item.id);
+          if (!row) continue;
+          const occurrence = item.occurrenceAt ?? (row.nextRecord ?? row.record)?.scheduledAt ?? new Date(clock()).toISOString();
+          const deliveryId = `${row.nativeId}-${occurrence}`;
+          if (row.lastDeliveryKey === deliveryId) continue;
+          await deliver(agent, row, occurrence, deliveryId);
+          if (row.state === 'deleted') { await save(); continue; }
+          if (row.repeat && row.repeat.kind !== 'interval') {
+            const oldNativeId = row.nativeId;
+            await renew(agent, row);
+            if (oldNativeId && oldNativeId !== row.nativeId) {
+              await call(agent, 'schedule_delete', { id: oldNativeId }).catch(() => {});
+            }
+          } else if (row.record?.kind === 'every') {
+            const current = await nativeActiveRecord(agent, row.nativeId);
+            if (current) { row.record = current; row.nextRecord = current; }
+            else await renew(agent, row);
+          } else {
+            row.state = 'completed';
+            await call(agent, 'schedule_delete', { id: row.nativeId }).catch(() => {});
+          }
+          row.lastDeliveryKey = deliveryId;
+          await save();
+        }
+      }
+      if (!hasLegacyFold) return;
       const events = sessionEvents(agent.session);
       const active = folded(agent);
       for (const row of Object.values(rows).filter(row => row.state === 'scheduled')) {
@@ -157,8 +261,9 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
         const prior=Object.values(b.items).find(row=>row.internal==='memory_digest');
         const repeat={kind:'weekly',weekday:input.weekday,time:`${input.time}:00`};
         const signature=JSON.stringify([input.enabled,repeat,policy.timeZone]);
-        if(prior?.signature===signature&&(!input.enabled||folded(agent).some(row=>row.id===prior.nativeId)||sessionEvents(agent.session).some(event=>event.type==='schedule/change'&&event.data.operation==='dispatch'&&event.data.id===prior.nativeId&&event.seq>(prior.lastDispatchSeq??-1))))return {ok:true};
-        if(prior&&folded(agent).some(row=>row.id===prior.nativeId))requireSuccess(await call(agent,'schedule_delete',{id:prior.nativeId}));
+        const priorActive = prior ? await nativeActiveRecord(agent, prior.nativeId) : null;
+        if(prior?.signature===signature&&(!input.enabled||priorActive||(hasLegacyFold && sessionEvents(agent.session).some(event=>event.type==='schedule/change'&&event.data.operation==='dispatch'&&event.data.id===prior.nativeId&&event.seq>(prior.lastDispatchSeq??-1)))))return {ok:true};
+        if(prior) await deleteNativeIfActive(agent, prior);
         if(!input.enabled){if(prior){prior.state='paused';prior.signature=signature;}return done({ok:true});}
         const prompt='WeftMate memory digest';
         const row={...prior,id:prior?.id??randomUUID(),internal:'memory_digest',signature,prompt,text:prompt,kind:'reminder',repeat,timeZone:policy.timeZone,
@@ -170,11 +275,7 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
         const removed = new Set(), nativeIds = new Set();
         for (const row of Object.values(b.items)) {
           if (action === 'forget' && !input.receiptIds?.includes(row.sourceReceiptId) && !input.sourceTexts?.some(text => text && (row.text.includes(text) || text.includes(row.text)))) continue;
-          const current = folded(agent).find(r => r.id === row.nativeId);
-          if (current) {
-            if(storageOnly) agent.session.append('schedule/change',{version:1,operation:'delete',id:row.nativeId});
-            else requireSuccess(await call(agent, 'schedule_delete', { id: row.nativeId }));
-          }
+          await deleteNativeIfActive(agent, row, storageOnly);
           removed.add(row.id); delete b.items[row.id];
           for (const event of sessionEvents(agent.session)) if (event.type === 'schedule/change' && event.data.operation === 'create' && event.data.schedule?.prompt === row.prompt) nativeIds.add(event.data.schedule.id);
           nativeIds.add(row.nativeId); nativeIds.add(row.record.id);
@@ -205,8 +306,7 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
         // Decode before removing the previous occurrence. DSH remains the time/DST authority.
         if (at) native.createAtScheduleRecord('validate', input.prompt, at, clock(), 'WeftMate schedule');
         const created = requireSuccess(await call(agent, 'schedule_create', { prompt: input.prompt, ...(at ? { at } : { every_seconds: content.repeat.seconds }) }));
-        const current = prior && folded(agent).find(r => r.id === prior.nativeId);
-        if (current) requireSuccess(await call(agent, 'schedule_delete', { id: prior.nativeId }));
+        if (prior) await deleteNativeIfActive(agent, prior);
         const row = { ...prior, id: prior?.id ?? created.id, nativeId: created.id, prompt: input.prompt, ...content,
           timeZone: policy.timeZone, record: created, nextRecord: created, state: 'scheduled',
           sourceReceiptId: input.sourceReceiptId ?? prior?.sourceReceiptId, revision: (prior?.revision ?? 0) + 1,
@@ -217,9 +317,9 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
       }
       const row = bucket(agent.id).items[id];
       if (!row || row.state === 'deleted') throw Object.assign(new Error('NOT_FOUND'), { status: 404 });
-      const current = folded(agent).find(r => r.id === row.nativeId);
       if (action === 'pause' || action === 'delete') {
-        if (current) { row.nextRecord = current; requireSuccess(await call(agent, 'schedule_delete', { id: row.nativeId })); }
+        const current = await deleteNativeIfActive(agent, row);
+        if (current) row.nextRecord = current;
         row.state = action === 'pause' ? 'paused' : 'deleted';
       } else if (action === 'resume') { if (row.state === 'paused') { row.record = row.nextRecord ?? row.record; await renew(agent, row); } }
       else if (action === 'run') await deliver(agent, row, new Date(clock()).toISOString(), `manual-${randomUUID()}`, true);

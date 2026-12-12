@@ -26,6 +26,109 @@ export const PROTOCOL = 'weftmate.personal-schedules.v1';
 const personal = agent => agent?.session?.header?.agentPreset === 'personal-remote' && agent.session.header.origin !== 'subagent';
 const storedPersonal = session => session?.header?.agentPreset?.startsWith('personal-') && session.header.origin !== 'subagent';
 
+/** Bridge DSH 0.2.2+ Host ScheduleService to the personal-remote tool contract when legacy schedule.apply is absent. */
+export function registerHostScheduleTools(ctx, agent, scheduleMod = schedule) {
+  const registry = agent?.ctx?.tools ?? ctx.tools;
+  if (!registry || typeof registry.register !== 'function') return;
+  const hostSchedule = () => ctx.get?.('schedule');
+  const formatError = error => ({
+    code: typeof error?.code === 'string' ? error.code : 'internal_error',
+    message: error instanceof Error ? error.message : 'Schedule operation failed.',
+  });
+  if (!ctx.tools.get('schedule_create', agent)) {
+    registry.register(defineTool({
+      name: 'schedule_create',
+      description: 'Create a durable scheduled reminder or task.',
+      parameters: {
+        prompt: { type: 'string', required: true, description: 'WeftMate schedule JSON string.' },
+        at: {
+          oneOf: [
+            { type: 'string', description: 'ISO-8601 timestamp with explicit UTC offset.' },
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                date: { type: 'string', required: true },
+                time: { type: 'string', required: true },
+                time_zone: { type: 'string', required: true },
+              },
+            },
+          ],
+        },
+        after_seconds: { type: 'integer', description: 'Delay in seconds before the first occurrence.' },
+        every_seconds: { type: 'integer', description: 'Fixed repeat interval in seconds.' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: async (args, exec) => {
+        const service = hostSchedule();
+        if (!service || typeof service.create !== 'function') {
+          return { code: 'schedule_unavailable', message: 'Schedule service is unavailable.' };
+        }
+        const modes = [args.at !== undefined, args.after_seconds !== undefined, args.every_seconds !== undefined].filter(Boolean).length;
+        if (modes !== 1) {
+          return { code: 'invalid_rule', message: 'Provide exactly one of at, after_seconds, or every_seconds.' };
+        }
+        const timing = args.at !== undefined
+          ? { kind: 'at', at: args.at }
+          : args.after_seconds !== undefined
+            ? { kind: 'after', after_seconds: args.after_seconds }
+            : { kind: 'every', every_seconds: args.every_seconds };
+        let title = 'WeftMate 提醒';
+        try {
+          const parsed = scheduleContent(args.prompt);
+          if (typeof parsed.text === 'string' && parsed.text.trim()) title = parsed.text.trim().slice(0, 120);
+        } catch (error) {
+          return formatError(error);
+        }
+        try {
+          const sessionId = exec.agent?.session?.id ?? exec.agent?.id;
+          return await service.create(
+            { title, prompt: args.prompt, timing, target: { kind: 'session', sessionId } },
+            sessionId,
+            exec.signal,
+          );
+        } catch (error) {
+          return formatError(error);
+        }
+      },
+      presentCall: args => ({ card: 'generic', title: '建立定时安排', kind: 'other', rawInput: args.prompt }),
+    }));
+  }
+  if (!ctx.tools.get('schedule_list', agent)) {
+    registry.register(defineTool({
+      name: 'schedule_list',
+      description: 'List scheduled reminders and tasks.',
+      parameters: {},
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: async () => ({ items: [] }),
+      presentCall: () => ({ card: 'generic', title: '查看提醒与定时任务', kind: 'other' }),
+    }));
+  }
+  if (!ctx.tools.get('schedule_delete', agent)) {
+    registry.register(defineTool({
+      name: 'schedule_delete',
+      description: 'Delete a scheduled reminder or task by id.',
+      parameters: { id: { type: 'string', required: true } },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: async ({ id }, exec) => {
+        const service = hostSchedule();
+        if (!service || typeof service.edit !== 'function') {
+          return { code: 'schedule_unavailable', message: 'Schedule service is unavailable.' };
+        }
+        try {
+          const sessionId = exec.agent?.session?.id ?? exec.agent?.id;
+          const brandedId = typeof scheduleMod.ScheduleId === 'function' ? scheduleMod.ScheduleId(id) : id;
+          const result = await service.edit({ id: brandedId, action: 'delete' }, sessionId, exec.signal);
+          if (result?.code === 'schedule_not_found') return { id, deleted: true };
+          return result;
+        } catch (error) {
+          return formatError(error);
+        }
+      },
+    }));
+  }
+}
+
 export async function apply(ctx) {
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next();
@@ -65,6 +168,7 @@ export async function apply(ctx) {
   });
   ctx.on('agent/created', ({ agent }) => {
     if (!personal(agent)) return;
+    registerHostScheduleTools(ctx, agent, schedule);
     manager.bindNativeTools(agent);
     installAccountScheduleQuery(ctx.tools, agent, request);
     installAccountScheduleDelete(ctx.tools, agent, request);
@@ -101,7 +205,8 @@ export async function apply(ctx) {
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
     if (payload.messages?.some(m => m.source?.plugin === 'schedule' || m.source?.kind === 'schedule')) {
-      await manager.due(payload.agent);
+      const wakeMessages = payload.messages.filter(m => m.source?.plugin === 'schedule' || m.source?.kind === 'schedule');
+      await manager.due(payload.agent, wakeMessages);
       // Reminder text is appended without inference. Executable work is queued
       // through the owner's ordinary command path, so native approval applies.
       return { kind: 'enter', messages: decision.messages.filter(m => m.source?.kind === 'user') };

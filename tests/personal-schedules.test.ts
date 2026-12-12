@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { stagePersonalPlugins } from './support/personal-plugins.ts';
+import { presentPersonalPrompt } from '../src/plugins/personal-prompt.mjs';
 // CI deliberately lacks the external prebuilt vendor. Pure/HTTP tests remain
 // mandatory; native fixture tests run when the pinned artifact is installed.
 const native = await import(new URL('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-schedule/lib/index.js', import.meta.url).href)
@@ -26,7 +29,7 @@ const native = await import(new URL('../vendor/dsh-runtime/node_modules/@deepsee
   .catch(error => { if (error.code === 'ERR_MODULE_NOT_FOUND') return null; throw error; });
 const createUserMessage = native ? (await import(new URL('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-llm/lib/index.js', import.meta.url).href)).createUserMessage : undefined;
 const nativeFixture = { skip: native ? false : 'prebuilt DSH vendor fixture unavailable' };
-import { createNativeScheduleManager, scheduleSourceReceipt } from '../src/personal-access/schedules-native.mjs';
+import { createNativeScheduleManager, parseScheduleWakeMessages, scheduleSourceReceipt } from '../src/personal-access/schedules-native.mjs';
 import { nextCalendarInput, scheduleContent } from '../src/personal-access/schedules-calendar.mjs';
 import { createScheduleOperations } from '../src/personal-access/schedules.mjs';
 import { createPersonalAccessService } from '../src/personal-access/index.mjs';
@@ -305,4 +308,154 @@ test('authenticated schedule/notification contract enforces ownership, CSRF and 
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(sends, 2, 'device revocation still rejects scheduled work');
 
+});
+
+test('parseScheduleWakeMessages extracts single and batch DSH 0.2.2 reminders and ignores change notices', () => {
+  const single = {
+    id: 'msg-1',
+    source: { kind: 'schedule' },
+    content: [{ type: 'text', text: '[SCHEDULE REMINDER]\nReminder\nschedule_id_json: "schedule-a"\noccurrence_at: 2026-12-12T00:20:00.000Z\nreminder_prompt_json: "{}"' }],
+  };
+  const batch = {
+    id: 'msg-2',
+    source: { kind: 'schedule' },
+    content: [{ type: 'text', text: '[SCHEDULE REMINDER BATCH]\nBatch\nreminders_json: [{"schedule_id":"schedule-b","occurrence_at":"2026-12-12T01:00:00.000Z"},{"schedule_id":"schedule-c","occurrence_at":"2026-12-12T02:00:00.000Z"}]' }],
+  };
+  const notice = {
+    id: 'msg-3',
+    source: { kind: 'schedule' },
+    content: [{ type: 'text', text: '[SCHEDULE CHANGE]\nchange: deleted\nschedule_id_json: "schedule-x"' }],
+  };
+  assert.deepEqual(parseScheduleWakeMessages([single, batch, notice]), [
+    { id: 'schedule-a', occurrenceAt: '2026-12-12T00:20:00.000Z', messageId: 'msg-1' },
+    { id: 'schedule-b', occurrenceAt: '2026-12-12T01:00:00.000Z', messageId: 'msg-2' },
+    { id: 'schedule-c', occurrenceAt: '2026-12-12T02:00:00.000Z', messageId: 'msg-2' },
+  ]);
+});
+
+test('DSH 0.2.2 Host ScheduleService bridge exposes schedule_create/list/delete, delivers reminders, renews daily, and pauses/deletes via service.edit', nativeFixture, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'weft-schedule-host-bridge-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-12T00:18:00.000Z'); // 08:18 Asia/Shanghai
+  t.mock.timers.enable({ apis: ['Date'], now });
+
+  const staged = stagePersonalPlugins(join(root, 'staged'));
+  const { registerHostScheduleTools } = await import(pathToFileURL(staged.stageFile(resolve('src/plugins/weftmate-personal-schedules.mjs'))).href);
+  const { validateJsonSchemaValue } = await import(new URL('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-tools/lib/index.js', import.meta.url).href);
+  const rawNative = await import(new URL('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-schedule/lib/index.js', import.meta.url).href);
+
+  // In-memory Host ScheduleService matching DSH 0.2.2 ScheduleService API (no foldScheduleEvents, no schedule/change events).
+  const hostTasks = new Map<string, any>();
+  const edits: any[] = [];
+  let seqId = 0;
+  const hostScheduleService = {
+    async create(req: any) {
+      const id = rawNative.ScheduleId(`schedule-host-${++seqId}`);
+      const record = req.timing.kind === 'at'
+        ? rawNative.createAtScheduleRecord(id, req.prompt, req.timing.at, now, req.title)
+        : req.timing.kind === 'after'
+          ? rawNative.createAfterScheduleRecord(id, req.prompt, req.timing.after_seconds, now, req.title)
+          : rawNative.createEveryScheduleRecord(id, req.prompt, req.timing.every_seconds, now, req.title);
+      const entry = { ...record, target: req.target, status: 'active' };
+      hostTasks.set(id, entry);
+      return entry;
+    },
+    async view({ id }: any) {
+      return hostTasks.get(id) ?? { id, code: 'schedule_not_found' };
+    },
+    async edit(req: any) {
+      edits.push(req);
+      if (req.action === 'delete') {
+        const existed = hostTasks.delete(req.id);
+        return existed ? { id: req.id, deleted: true } : { id: req.id, code: 'schedule_not_found' };
+      }
+      return { id: req.id, code: 'schedule_not_found' };
+    },
+  };
+
+  const events: any[] = [];
+  const definitions = new Map<string, any>();
+  const tools = {
+    register(def: any) { definitions.set(def.name, def); return () => definitions.delete(def.name); },
+    get(name: string) { return definitions.get(name); },
+  };
+  const agent: any = {
+    id: 'session-personal-1',
+    ctx: { tools },
+    session: {
+      id: 'session-personal-1',
+      header: { agentPreset: 'personal-remote', seedLength: 0 },
+      events,
+      append(type: string, data: unknown) { const event = { type, data, seq: events.length }; events.push(event); return event; },
+    },
+  };
+  const ctx: any = {
+    tools,
+    sessions: { flush: async () => true },
+    get: (name: string) => name === 'schedule' ? hostScheduleService : undefined,
+  };
+
+  registerHostScheduleTools(ctx, agent, rawNative);
+  assert.ok(definitions.has('schedule_create'));
+  assert.ok(definitions.has('schedule_list'));
+  assert.ok(definitions.has('schedule_delete'));
+
+  // Verify presentPersonalPrompt projects local object `at` schema cleanly for the model.
+  const presented = presentPersonalPrompt({ sections: [], tools: [definitions.get('schedule_create')] }, new Set(['schedule_create']), { directTools: true });
+  const modelCreate = presented.tools.find((row: any) => row.name === 'schedule_create');
+  assert.ok(modelCreate);
+  const dailyPrompt = JSON.stringify({ weftmate: 1, kind: 'reminder', text: '吃药', repeat: { kind: 'daily', time: '08:20:00' } });
+  const createArgs = { prompt: dailyPrompt, at: { date: '2026-12-12', time: '08:20:00', time_zone: 'Asia/Shanghai' } };
+  assert.deepEqual(validateJsonSchemaValue(modelCreate.parameters, createArgs), []);
+  assert.ok(validateJsonSchemaValue(modelCreate.parameters, { prompt: dailyPrompt, at: JSON.stringify(createArgs.at) }).length > 0);
+
+  const manager = await createNativeScheduleManager({
+    ctx,
+    native: { ...rawNative, createUserMessage },
+    file: join(root, 'personal-schedules.json'),
+    request: async () => ({ timeZone: 'Asia/Shanghai', approvalMode: 'ask' }),
+    clock: () => now,
+  });
+  manager.bindNativeTools(agent);
+  installAccountScheduleDelete(tools, agent, async () => { throw new Error('must use native delete primitive'); });
+
+  const created = await definitions.get('schedule_create').execute(createArgs, { agent, signal: new AbortController().signal });
+  assert.equal(created.id, 'schedule-host-1');
+  assert.equal(created.scheduledAt, '2026-12-12T00:20:00.000Z');
+  assert.equal(hostTasks.size, 1);
+  await manager.register(agent, created, 'user-receipt-1');
+
+  // Fire at 08:20 via DSH 0.2.2 [SCHEDULE REMINDER] wake message (no schedule/change session event).
+  now = Date.parse('2026-12-12T00:20:00.000Z');
+  t.mock.timers.setTime(now);
+  hostTasks.get('schedule-host-1').status = 'ended';
+  const wakeMessage = {
+    id: 'wake-msg-1',
+    source: { kind: 'schedule' },
+    content: [{ type: 'text', text: rawNative.renderReminderFraming(created) }],
+  };
+  await manager.due(agent, [wakeMessage]);
+  await manager.due(agent, [wakeMessage]); // Idempotent on duplicate delivery
+
+  const notices = await manager.manage(agent, 'notifications');
+  assert.equal(notices.items.length, 1);
+  assert.match(notices.items[0].text, /提醒：吃药/);
+  const listed = await manager.manage(agent, 'list');
+  assert.equal(listed.items.length, 1);
+  assert.equal(listed.items[0].state, 'scheduled');
+  assert.equal(listed.items[0].nextRunAt, '2026-12-13T00:20:00.000Z', 'daily reminder automatically renewed for tomorrow 08:20');
+  assert.equal(hostTasks.size, 1, 'ended task deleted and next occurrence armed in Host ScheduleService');
+  assert.ok(hostTasks.has('schedule-host-2'));
+
+  // Pause must actually delete the armed task from Host ScheduleService!
+  await manager.manage(agent, 'pause', listed.items[0].id);
+  assert.equal(hostTasks.size, 0, 'pausing removes the armed task from Host ScheduleService');
+  assert.ok(edits.some(e => e.action === 'delete' && e.id === 'schedule-host-2'));
+
+  // Resume re-arms in Host ScheduleService; delete removes it again.
+  await manager.manage(agent, 'resume', listed.items[0].id);
+  assert.equal(hostTasks.size, 1);
+  await manager.manage(agent, 'delete', listed.items[0].id);
+  assert.equal(hostTasks.size, 0);
+  await manager.close();
 });
