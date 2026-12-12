@@ -198,6 +198,27 @@ test('curated store, HTTP endpoints, smart clean, portrait, and batch delete wor
     assert.equal(savedPortrait.body.portrait.bullets.length, 2);
     const readPortrait = await call('GET', '/personal/v1/memory/portrait');
     assert.deepEqual(readPortrait.body.portrait.bullets, ['喜欢简洁直接的沟通', '希望被称呼为宝贝']);
+
+    // 8. Drawer DELETE with confirmedPreview: true succeeds even if LLM checkForgetCompletion returns withheld,
+    // while legacy DELETE without confirmedPreview still enforces checkForgetCompletion.
+    let completionChecks = 0;
+    manager.checkForgetCompletion = async () => {
+      completionChecks++;
+      return { state: 'withheld', worldRevision };
+    };
+    const legacyBlocked = await call('DELETE', '/personal/v1/memory/items/cognition/c-3', {
+      requestId: 'req-legacy-del', expectedWorldRevision: worldRevision,
+    });
+    assert.equal(legacyBlocked.status, 409);
+    assert.equal(legacyBlocked.body.error.code, 'MEMORY_FORGET_INCOMPLETE');
+    assert.equal(completionChecks, 1);
+
+    const confirmedDel = await call('DELETE', '/personal/v1/memory/items/cognition/c-3', {
+      requestId: 'req-confirmed-del', expectedWorldRevision: worldRevision, confirmedPreview: true,
+    });
+    assert.equal(confirmedDel.status, 200);
+    assert.equal(confirmedDel.body.receipt.state, 'applied');
+    assert.equal(completionChecks, 1, 'confirmedPreview skips flaky LLM completion gate');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

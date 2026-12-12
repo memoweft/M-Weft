@@ -542,8 +542,9 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     }
     if (method === 'DELETE' && !action) {
       const body = await readJson(request, 12 * 1024);
-      keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope'], ['requestId', 'expectedWorldRevision']);
+      keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope', 'confirmedPreview'], ['requestId', 'expectedWorldRevision']);
       if (body.deleteConversationSnippets !== undefined && typeof body.deleteConversationSnippets !== 'boolean') throw failure('INVALID_REQUEST');
+      if (body.confirmedPreview !== undefined && typeof body.confirmedPreview !== 'boolean') throw failure('INVALID_REQUEST');
       return submit({ manager, ownerId, body, beforeSubmit, operation: 'delete_world_item', targetKind: kind,
         targetId: id, payload: { ...(body.deleteConversationSnippets === true ? { delete_conversation_snippets: true } : {}),
           ...(body.forgetScope !== undefined ? { forget_scope: checkedForgetScope(body.forgetScope) } : {}) } });
@@ -553,8 +554,9 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
   if (method === 'DELETE' && evidenceMatch) {
     if (url.search || !ITEM_ID.test(evidenceMatch[1])) throw failure('INVALID_REQUEST');
     const body = await readJson(request, 12 * 1024);
-    keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope'], ['requestId', 'expectedWorldRevision']);
+    keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope', 'confirmedPreview'], ['requestId', 'expectedWorldRevision']);
     if (body.deleteConversationSnippets !== undefined && typeof body.deleteConversationSnippets !== 'boolean') throw failure('INVALID_REQUEST');
+    if (body.confirmedPreview !== undefined && typeof body.confirmedPreview !== 'boolean') throw failure('INVALID_REQUEST');
     return submit({ manager, ownerId, body, operation: 'delete_evidence', targetKind: 'evidence',
       targetId: evidenceMatch[1], payload: { ...(body.deleteConversationSnippets === true ? { delete_conversation_snippets: true } : {}),
           ...(body.forgetScope !== undefined ? { forget_scope: checkedForgetScope(body.forgetScope) } : {}) } });
@@ -600,7 +602,7 @@ async function submit({ manager, ownerId, body, operation, targetKind, targetId,
     { operation: 'get', evidence_id: targetId });
   else await ownerQuery(manager, ownerId, 'query_world',
     { operation: 'get', object_kind: targetKind, item_id: targetId, include_history: true });
-  if (operation.startsWith('delete_')) {
+  if (operation.startsWith('delete_') && body.confirmedPreview !== true) {
     let completion;
     try { completion = await manager.checkForgetCompletion?.(ownerId, { targetKind, targetId, expectedWorldRevision: body.expectedWorldRevision }); }
     catch { /* Missing processing configuration/permission cannot prove completion. */ }

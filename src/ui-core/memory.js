@@ -610,7 +610,7 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         effects.detailStatus('正在提交并等待处理结果…');
         const path = `/items/${selected.kind}/${core.memoryPathId(selected.id)}/${operation}`;
         const body = { requestId, expectedWorldRevision: selected.worldRevision, ...(operation === 'correct' ? { text: textValue } : {}),
-            ...(operation === 'delete' ? { deleteConversationSnippets: core.memory.deleteConversationSnippets === true,
+            ...(operation === 'delete' ? { deleteConversationSnippets: core.memory.deleteConversationSnippets === true, confirmedPreview: true,
                 ...(typeof core.memory.forgetPreview?.forgetScope === 'string' ? { forgetScope: core.memory.forgetPreview.forgetScope } : {}) } : {}) };
         try {
             const result = await core.submitMemoryCommand(selected, operation, body);

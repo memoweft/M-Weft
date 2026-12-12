@@ -337,9 +337,11 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     function paintMemoryReceipt(message, requestId, action = 'none') {
         ui.byId('memory-receipt-text').textContent = message;
         ui.byId('memory-receipt-id').textContent = requestId;
+        const receipt = ui.byId('memory-receipt');
+        receipt.classList?.toggle?.('has-action', action !== 'none');
         ui.byId('memory-receipt-check').hidden = action === 'none';
         ui.byId('memory-receipt-check').textContent = action === 'retry-cleanup' ? '重试清理' : '核对处理结果';
-        ui.byId('memory-receipt').hidden = false;
+        receipt.hidden = false;
     }
 
     /* ---------------- Portrait Card ---------------- */
@@ -490,24 +492,29 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         } finally { if (btn) btn.disabled = false; }
     }
 
-    async function quickForgetItem(item, row, btn) {
+    async function quickForgetItem(item, row, btn, actionsBar) {
         if (btn.dataset.confirming !== 'true') {
             btn.dataset.confirming = 'true';
             btn.classList.add('is-confirming');
+            actionsBar?.classList.add('is-confirming');
+            btn.replaceChildren(document.createTextNode('确认忘掉'));
             btn.setAttribute('aria-label', '再次点击确认忘掉（保留聊天）');
             btn.title = '再次点击确认忘掉（保留原聊天）';
             setTimeout(() => {
                 if (btn.dataset.confirming === 'true') {
                     delete btn.dataset.confirming;
                     btn.classList.remove('is-confirming');
+                    actionsBar?.classList.remove('is-confirming');
+                    if (globalThis.WeftIcons) btn.replaceChildren(WeftIcons.create('trash', 15));
                     btn.setAttribute('aria-label', '一键忘掉（保留聊天）');
                     btn.title = '忘掉（保留原聊天）';
                 }
-            }, 3500);
+            }, 4000);
             return;
         }
         delete btn.dataset.confirming;
         btn.disabled = true;
+        btn.replaceChildren(document.createTextNode('处理中…'));
         row.classList.add('is-deleting');
         try {
             if (item.kind === 'manual') {
@@ -517,19 +524,27 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 if (res?.failed?.length) {
                     const reason = res.failed[0].reasonCode;
                     ui.toast?.(reason === 'MEMORY_DELETE_CONFLICT'
-                        ? '这条记忆有关联内容，请点开详情查看完整遗忘范围。'
+                        ? '这条记忆和另一条共享同一句原话，可先停用或点开详情核对。'
                         : '暂时无法忘掉这条记忆，请点开详情核对。');
                     row.classList.remove('is-deleting');
+                    actionsBar?.classList.remove('is-confirming');
+                    btn.classList.remove('is-confirming');
                     btn.disabled = false;
+                    if (globalThis.WeftIcons) btn.replaceChildren(WeftIcons.create('trash', 15));
                     return;
                 }
             }
+            const receipt = maybeById('memory-receipt');
+            if (receipt && !core.memory.unresolvedMarker && !core.memory.cleanupMarker) receipt.hidden = true;
             ui.toast?.('已忘掉这条记忆（原聊天已保留）。');
             await core.loadMemoryPage();
             void refreshPortraitQuietly();
         } catch (error) {
             row.classList.remove('is-deleting');
+            actionsBar?.classList.remove('is-confirming');
+            btn.classList.remove('is-confirming');
             btn.disabled = false;
+            if (globalThis.WeftIcons) btn.replaceChildren(WeftIcons.create('trash', 15));
             ui.toast?.(core.memoryFailure(error));
         }
     }
@@ -658,7 +673,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             delBtn.setAttribute('aria-label', '一键忘掉（保留聊天）');
             delBtn.title = '忘掉（保留原聊天）';
             delBtn.append(WeftIcons.create('trash', 15));
-            delBtn.addEventListener('click', e => { e.stopPropagation(); void quickForgetItem(item, row, delBtn); });
+            delBtn.addEventListener('click', e => { e.stopPropagation(); void quickForgetItem(item, row, delBtn, actions); });
 
             actions.append(pinBtn, editBtn, muteBtn, delBtn);
             row.append(actions);
@@ -1623,6 +1638,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         // Legacy drawer actions (keep 100% intact for tests & formal correction / full forget scope).
         ui.byId('memory-more').addEventListener('click', () => { void core.loadMemoryPage({ more: true }); });
         ui.byId('memory-receipt-check').addEventListener('click', ui.handleMemoryReceiptAction);
+        maybeById('memory-receipt-dismiss')?.addEventListener('click', () => { ui.byId('memory-receipt').hidden = true; });
         ui.byId('memory-detail-close').addEventListener('click', core.closeMemoryDetail);
         ui.byId('memory-detail-dialog').addEventListener('close', () => {
             if (core.memory.selected) core.closeMemoryDetail();

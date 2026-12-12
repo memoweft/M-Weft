@@ -192,12 +192,18 @@
 .auxiliary-memory-page .memory-source-link:hover { color:var(--accent); background:var(--accent-soft); }
 /* Hover-revealed quick actions */
 .memory-card-actions { position:absolute; top:10px; right:10px; display:flex; align-items:center; gap:2px; padding:3px; border:1px solid var(--line); border-radius:10px; background:var(--surface); box-shadow:0 4px 12px rgba(15,23,42,.08); opacity:0; pointer-events:none; transform:translateY(2px); transition:opacity .15s ease,transform .15s ease; }
-.memory-card:hover .memory-card-actions, .memory-card:focus-within .memory-card-actions { opacity:1; pointer-events:auto; transform:none; }
+.memory-card:hover .memory-card-actions, .memory-card:focus-within .memory-card-actions, .memory-card-actions.is-confirming { opacity:1; pointer-events:auto; transform:none; }
 .memory-quick-btn { width:28px; height:28px; min-height:28px; padding:0; border:0; border-radius:7px; display:grid; place-items:center; background:transparent; color:var(--ink-secondary); transition:background .14s ease,color .14s ease; }
 .memory-quick-btn:hover:not(:disabled) { background:var(--surface-soft); color:var(--ink); }
 .memory-quick-btn.is-active { color:var(--accent); background:var(--accent-soft); }
 .memory-quick-btn.is-danger:hover:not(:disabled) { background:var(--danger-soft); color:var(--danger); }
-.memory-quick-btn.is-confirming { background:var(--danger); color:#fff; }
+.memory-quick-btn.is-confirming { width:auto; padding:0 10px; background:var(--danger); color:#fff; font-size:12px; font-weight:600; white-space:nowrap; }
+.auxiliary-memory-page .memory-receipt { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin:0 0 14px; padding:12px 14px; border-radius:12px; border:1px solid color-mix(in srgb,var(--accent) 20%,var(--line)); background:color-mix(in srgb,var(--accent) 7%,var(--surface)); }
+.memory-receipt-main { flex:1; min-width:0; }
+.memory-receipt-main p { margin:0; font-size:13.5px; }
+.auxiliary-memory-page .memory-receipt:not(.has-action) .memory-receipt-id { display:none; }
+.memory-receipt-actions { display:flex; align-items:center; gap:6px; flex:none; }
+.memory-receipt-dismiss { width:28px; height:28px; min-height:28px; padding:0; }
 .memory-empty { max-width:none; padding:36px 20px; text-align:center; border:1px dashed var(--line); border-radius:14px; color:var(--ink-secondary); font-size:14px; line-height:1.7; background:var(--surface-soft); }
 /* Floating batch bar */
 .memory-batch-bar { position:sticky; bottom:16px; z-index:8; margin-top:20px; padding:10px 16px; border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line)); border-radius:14px; background:var(--surface); box-shadow:var(--shadow-float); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
