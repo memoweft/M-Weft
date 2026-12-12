@@ -1256,6 +1256,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
         // E2 supplies a combined profile/quote snapshot within the same budget.
         if (entries.some(entry => entry.dependencies)) entries.sort((a, b) =>
           Number(b.snapshot === snapshots[1]) - Number(a.snapshot === snapshots[1]));
+        const seenExpandedLines = new Set();
         for (const entry of entries) {
           const {snapshot,pair,header:recallHeader}=entry;
           const [kind, id] = Array.isArray(pair) ? pair : [];
@@ -1263,14 +1264,43 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
           if (entry.dependencies) {
             const remaining = formalBudget - fragments.join('\n\n').length - 2;
             if (!claim?.trim() || remaining <= 0 || fragments.includes(claim)) continue;
+            // Batch queries (identity, user turn, style) often return the exact
+            // same E2 memory/quote lines in different orderings. Deduplicate by
+            // normalized line so repeated snapshots never bloat or churn the prompt,
+            // while still capturing every unseen dependency ID for provenance.
+            const rawLines = claim.split('\n');
+            const freshLines = [];
+            for (const line of rawLines) {
+              const normalized = line.trim();
+              if (!normalized) {
+                if (freshLines.length && freshLines.at(-1) !== '') freshLines.push('');
+                continue;
+              }
+              if (seenExpandedLines.has(normalized)) continue;
+              seenExpandedLines.add(normalized);
+              freshLines.push(line);
+            }
+            while (freshLines.length && freshLines.at(-1) === '') freshLines.pop();
+            const dedupedClaim = freshLines.join('\n').trim();
+            if (!dedupedClaim) {
+              expandedRecall = true;
+              for (const [depKind, depId] of entry.dependencies) {
+                if (!['cognition', 'entity', 'relationship', 'event', 'evidence'].includes(depKind) ||
+                    typeof depId !== 'string' || seen.has(`${depKind}:${depId}`)) continue;
+                seen.add(`${depKind}:${depId}`);
+                memories.push({ kind: depKind, id: depId, summary: claim.trim().slice(0, 240) });
+              }
+              continue;
+            }
             expandedRecall = true;
-            fragments.push(claim.slice(0, remaining));
+            const snippet = dedupedClaim.slice(0, remaining);
+            fragments.push(snippet);
             for (const [kind, id] of entry.dependencies) {
               if (!['cognition', 'entity', 'relationship', 'event', 'evidence'].includes(kind) ||
                   typeof id !== 'string' || seen.has(`${kind}:${id}`)) continue;
               seen.add(`${kind}:${id}`);
               // E2 text is a shared context, not one attributed line per ID.
-              memories.push({ kind, id, summary: claim.slice(0, remaining).trim().slice(0, 240) });
+              memories.push({ kind, id, summary: snippet.trim().slice(0, 240) });
             }
             continue;
           }

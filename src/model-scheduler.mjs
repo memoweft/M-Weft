@@ -141,13 +141,21 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
       const response = await fetchImpl(endpoint, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: key ? { authorization: `Bearer ${key}` } : {} });
       if (response.ok) {
-        slots = (await response.json()).total_slots;
+        const contentType = response.headers?.get?.('content-type') ?? '';
+        let payload;
+        if (!/^text\/html\b/i.test(contentType)) {
+          try { payload = await response.json(); } catch { payload = null; }
+        }
+        slots = payload?.total_slots;
         if (Number.isInteger(slots)) clearNonSwitcherOrigin(endpoint.origin);
         else if (!loopback) noteNonSwitcherOrigin(endpoint.origin);
       } else if (!loopback && [404, 405, 501].includes(response.status)) {
         noteNonSwitcherOrigin(endpoint.origin);
       }
-    } catch { /* Unknown capacity does not establish a single-slot service. */ }
+    } catch (error) {
+      if (!loopback && !signal?.aborted && error?.name === 'TimeoutError') noteNonSwitcherOrigin(endpoint.origin);
+      /* Unknown capacity does not establish a single-slot service. */
+    }
     if (slots !== 1) return slots === undefined ? queues.get(endpoint.href) ?? null : null;
     const identity = endpoint.href;
     if (!queues.has(identity)) queues.set(identity, createInferenceQueue({ isIdle }));

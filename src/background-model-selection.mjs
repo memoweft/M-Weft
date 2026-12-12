@@ -191,10 +191,21 @@ export async function suggestionModelReady(profile, { credentialFor, fetchImpl =
       }
       return false;
     }
-    const props = await propsResponse.json();
+    const propsContentType = propsResponse.headers?.get?.('content-type') ?? '';
+    let props = null;
+    if (!/^text\/html\b/i.test(propsContentType)) {
+      try { props = await propsResponse.json(); } catch { props = null; }
+    }
     signal?.throwIfAborted();
     if (!Number.isInteger(props?.total_slots) || props.total_slots < 1) {
       if (!loopback) { noteNonSwitcherOrigin(base.origin); return true; }
+      if (/^text\/html\b/i.test(propsContentType)) {
+        const probe = await request('/switch/status').catch(() => null);
+        const probeCt = probe?.headers?.get?.('content-type') ?? '';
+        if (!probe || [404, 405, 501].includes(probe.status) || /^text\/html\b/i.test(probeCt)) {
+          return true;
+        }
+      }
       return false;
     }
     clearNonSwitcherOrigin(base.origin);

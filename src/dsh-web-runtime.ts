@@ -25,6 +25,7 @@ import { homedir } from 'node:os'
 import { dirname, join, isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { artifactContentType, validArtifactFileName } from './personal-artifacts/index.mjs'
+import { resolveWindowsSystemProxyEnv } from './windows-system-proxy.mjs'
 
 /** 官方 web profile 的 bundle 层（dsh --profile 组装顺序 = 本列表顺序 + cordis.patch.yml）。 */
 export const DEFAULT_PROFILE_BUNDLES: readonly string[] = [
@@ -1493,6 +1494,9 @@ export class DshWebRuntime {
     env.DSH_TELEMETRY_DISABLED = '1'
     if (this.opts.nodeElectron) env.ELECTRON_RUN_AS_NODE = '1'
     augmentWindowsToolPath(env)
+    // Inherit Windows Internet Settings proxy when no explicit proxy env vars
+    // are set, matching official desktop apps while keeping loopback direct.
+    Object.assign(env, resolveWindowsSystemProxyEnv(env))
     // Main 逐步切到 credentialRequestHandler 前，保持老调用方的可运行性；一旦安全 IPC
     // 接缝已给出，即使 legacy callback 仍存在也不得把其任何值带进 child 环境。
     return !secureBridge
