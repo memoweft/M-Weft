@@ -73,6 +73,8 @@
 #conversation-pane.chat-workspace .markdown-body > :last-child { margin-bottom:0; }
 #conversation-pane.chat-workspace .message.user .message-actions { margin-top:4px; min-height:28px; }
 #conversation-pane.chat-workspace .message.assistant .message-actions { margin-top:8px; min-height:32px; }
+#conversation-pane.chat-workspace .message.assistant.is-interim-reply { padding:var(--wm-space-6,6px) 0 var(--wm-space-10,10px); }
+#conversation-pane.chat-workspace .message.assistant.is-interim-reply :is(.message-actions,.message-versions,.memory-remembered-pill,.reply-memory) { display:none; }
 #conversation-pane.chat-workspace .chat-intro { width:100%; max-width:var(--chat-measure); margin:clamp(24px,9vh,88px) auto 24px; }
 #conversation-pane.chat-workspace .chat-intro h1 { font-size:24px; font-weight:500; line-height:1.35; letter-spacing:-.025em; margin-block:20px 12px; }
 #conversation-pane.chat-workspace .chat-intro p { color:var(--ink-secondary); max-width:52ch; font-size:14px; line-height:1.7; }

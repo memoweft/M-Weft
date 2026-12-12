@@ -206,10 +206,13 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
             if (originalImages.length)
                 ui.appendUnpreviewedOriginalImages(row, originalImages);
             if (event.type === 'assistant.message') {
+                const isInterim = event.data?.interim === true;
+                row.classList.toggle('is-interim-reply', isInterim);
                 if (event.data?.live && event.data.text) globalThis.WeftContent?.update(row.querySelector('.message-text'),event.data.text,{streaming:event.data.streaming===true});
                 appendMessageFiles(row,event.data.text);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core, row, event);
-                ui.appendReplyMemory(row, event);
+                if (!isInterim) ui.appendReplyMemory(row, event);
+                else row.querySelectorAll('.memory-remembered-pill, .reply-memory').forEach(node => node.remove());
             }
             const taskLabel = core.messageTaskLabel(event);
             if (event.type === 'user.message' && taskLabel) row.append(ui.element('small', 'message-task-label', taskLabel));
@@ -232,7 +235,7 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
                 globalThis.WeftMotion?.reveal(row.querySelector('.reply-memory'), '160ms');
             }
         }
-        const lastAssistant=[...list.querySelectorAll('.message.assistant')].at(-1);
+        const lastAssistant=[...list.querySelectorAll('.message.assistant:not(.is-interim-reply)')].at(-1);
         for (const row of list.querySelectorAll('.message.assistant')) row.classList.toggle('is-last-assistant', row === lastAssistant);
         if (targetList) return;
         ui.renderTimeline();

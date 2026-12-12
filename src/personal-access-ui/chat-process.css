@@ -6,6 +6,8 @@
 .turn-round-pill { display:inline-flex; align-items:center; gap:var(--wm-space-4); padding:2px var(--wm-space-8); border:1px solid var(--line); border-radius:999px; background:var(--surface-soft); color:var(--ink-secondary,var(--secondary)); font-size:11.5px; font-weight:500; white-space:nowrap; }
 .turn-round-pill .wm-icon { opacity:.85; }
 #conversation-pane.chat-workspace .execution-block > .inline-progress-summary { width:fit-content; max-width:100%; gap:var(--wm-space-6); }
+#conversation-pane.chat-workspace .execution-block[data-interim-segment="true"] > .inline-progress-summary { opacity:.88; }
+#conversation-pane.chat-workspace .execution-block[data-interim-segment="true"] > .execution-records { margin-bottom:var(--wm-space-8); }
 .progress-status-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; color:var(--ink-secondary,var(--secondary)); }
 .progress-status-icon[hidden] { display:none; }
 .has-failure > .execution-block > summary .progress-status-icon { color:var(--danger); }

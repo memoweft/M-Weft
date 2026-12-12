@@ -119,11 +119,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             let row = mounted.get(spec.key);
             if (!row) { row = buildRow(spec); row.dataset.eventId = spec.key; row.tabIndex = -1; mounted.set(spec.key, row); observer?.observe(row); }
             const pendingState = spec.kind==='progress' ? [spec.process?.submission,[...core.conversationQuestions.entries.values()].map(entry=>[entry.row.questionRpcId,entry.row.status,entry.row.answer]),[...core.conversationApprovals.entries.values()].map(entry=>[entry.row.approvalId,entry.row.status,entry.row.outcome])] : null;
-            const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, core.state.chatWindow.search.query,pendingState]);
+            const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, core.state.chatWindow.search.query,pendingState,spec.process?.interimSegment,spec.process?.turnStartAt]);
             if (row.dataset.chatSignature !== signature) { updateRow(row, spec); row.dataset.chatSignature = signature; }
             if (globalThis.WeftTimeline?.isFinalReply && spec.kind === 'message' && spec.event.type === 'assistant.message' && !spec.event.data?.live)
                 bindMessage(row,spec.event);
-            row.classList.toggle('is-last-assistant', !historyState().hasNewer && spec.event?.type === 'assistant.message' && spec.key === rows.findLast(item => item.event?.type === 'assistant.message')?.key);
+            row.classList.toggle('is-last-assistant', !historyState().hasNewer && spec.event?.type === 'assistant.message' && !spec.event.data?.interim && spec.key === rows.findLast(item => item.event?.type === 'assistant.message' && !item.event.data?.interim)?.key);
         }
         // Move only rows out of order; never detach the focused control on a stream update.
         const desired = [
@@ -200,7 +200,9 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 bindMessage(row, spec.event); highlight(row); return;
             }
             if (spec.event.type==='assistant.message' && row.dataset.messageType==='assistant.message' && row.dataset.streamSearch===core.state.chatWindow.search.query && row.querySelector('.message-text,.markdown,.model-thinking')) {
+                const isInterim = spec.event.data?.interim === true;
                 row.classList.add('message','assistant');
+                row.classList.toggle('is-interim-reply', isInterim);
                 row.setAttribute('aria-label',`助手消息：${Array.from(spec.event.data.text).slice(0,80).join('')}`);
                 row.dataset.seq = String(spec.event.sourceRef?.seq ?? spec.event.seq);
                 if (spec.event.data.text && !row.querySelector('.message-text,.markdown')) row.append(WeftContent.create('', 'message-text markdown-body'));
@@ -217,7 +219,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 } else if (body && !spec.event.data.truncated) WeftContent.update(body, spec.event.data.text, { streaming: spec.event.data.streaming === true, motionFrame: true });
                 WeftContent.messageCompletionNotice(row, core, spec.event, spec.event.sourceRef?.sessionId || core.state.selectedSessionId);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,row,spec.event);
-                if (!spec.event.data.live) { bindMessage(row,spec.event); ui.appendReplyMemory?.(row,spec.event); }
+                if (!spec.event.data.live) { bindMessage(row,spec.event); if (!isInterim) ui.appendReplyMemory?.(row,spec.event); }
+                if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
                 if(core.state.chatWindow.search.query.trim())highlight(row);
                 return;
             }
@@ -235,7 +238,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             row.dataset.messageType=spec.event.type;
             if(spec.event.data?.live && !heights.has(spec.key))requestAnimationFrame(()=>globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-text'),'arrival'));
             row.dataset.memorySession=spec.event.sourceRef?.sessionId||'';
+            const isInterim = spec.event.type === 'assistant.message' && spec.event.data?.interim === true;
+            row.classList.toggle('is-interim-reply', isInterim);
             if (!spec.event.data?.live) bindMessage(row, spec.event);
+            if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
             const complete = Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.type === 'user.message' || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key;
             globalThis.WeftReplyMotion?.indicator(row.querySelector('.message-text,.markdown'),!complete && spec.event.type==='assistant.message');
             if(complete)globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-actions'),'arrival');
@@ -422,12 +428,20 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         for (const process of processes) {
             const event=process.user, pending=process.pending;
             const key=process.key.startsWith('request:') ? process.key.slice(8) : process.key;
-            const specs=[];
-            if(event)specs.push({kind:'message',key,event,estimate:100});
-            else if(pending)specs.push({kind:'optimistic',key,event:pending,estimate:90});
-            specs.push({kind:'progress',key:`progress:${process.key}`,events:process.events,process,estimate:48,
-                waiting});
-            units.push({at:process.at,seq:process.position,specs});
+            const segments=globalThis.WeftTimeline?.segmentProcess ? globalThis.WeftTimeline.segmentProcess(process,mapped) : [process];
+            const firstAtStart=segments[0] && segments[0].position===process.position;
+            const userSpecs=[];
+            if(event)userSpecs.push({kind:'message',key,event,estimate:100});
+            else if(pending)userSpecs.push({kind:'optimistic',key,event:pending,estimate:90});
+            if(firstAtStart) {
+                const seg=segments[0], segKey=segments.length===1 ? process.key : (seg.segmentKey || process.key);
+                userSpecs.push({kind:'progress',key:`progress:${segKey}`,events:seg.events,process:seg,estimate:48,waiting});
+            }
+            if(userSpecs.length)units.push({at:process.at,seq:process.position,specs:userSpecs});
+            for(const seg of firstAtStart ? segments.slice(1) : segments) {
+                const segKey=segments.length===1 && !seg.interimSegment ? process.key : (seg.segmentKey || process.key);
+                units.push({at:seg.at || process.at,seq:seg.position,specs:[{kind:'progress',key:`progress:${segKey}`,events:seg.events,process:seg,estimate:48,waiting}]});
+            }
             const settled = process.events.some(item => item.type === 'turn.ended');
             if(settled && !process.steered && globalThis.WeftTimelineCards?.changes(process.events).length) {
                 const answer=WeftTimeline.replyForProcess(mapped,process);
@@ -456,7 +470,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if(!collapsed)rows.push(...specs);
         }
         }
-        for (const row of rows) if (row.kind === 'progress') row.waiting = waiting;
+        for (const row of rows) if (row.kind === 'progress') row.waiting = row.process?.interimSegment ? '' : waiting;
         if (!top?.isConnected) { top = ui.element('li', 'chat-spacer'); bottom = ui.element('li', 'chat-spacer'); top.setAttribute('aria-hidden', 'true'); bottom.setAttribute('aria-hidden', 'true'); list().replaceChildren(top, ...mounted.values(), bottom); list().setAttribute('aria-live','off'); }
         const total = measureOffsets();
         if (restoring && !restoring.pinned && saved && !rows.some(row => row.key === saved.key) && historyState().hasOlder && !core.state.olderLoading) void core.loadOlderHistory();

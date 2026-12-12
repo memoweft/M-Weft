@@ -102,10 +102,10 @@
       if (!taskId && resolvedTaskId) taskId = resolvedTaskId;
       const scoped = activeTurn || !!inferredTurn || !!event.data?.turnTaskId;
       const completed=tail.some(item=>item.type==='turn.ended' && item.data?.reason==='completed');
-      const interim = scoped && (tail.some(item=>item.type==='assistant.message' && (item.data?.text || item.data?.images?.length)) ||
-        !completed && tail.some(item=>item.type.startsWith('step.')));
+      const data = event.data || {}, anchor = event.progressSeq ?? data.streamSeq ?? event.seq;
+      const interim = data.interim === true || (scoped && (tail.some(item=>item.type==='assistant.message' && (item.data?.text || item.data?.images?.length)) ||
+        !completed && tail.some(item=>item.type.startsWith('step.'))));
       const language = WeftUiCore.progressLanguage(ordered,{seq:event.seq,steps:[{sessionId:event.sessionId || event.sourceRef?.sessionId}]});
-      const data = event.data, anchor = event.progressSeq ?? data.streamSeq ?? event.seq;
       const result = [];
       const thought = { ...event, seq: anchor - 0.01, type: data.thinkingActive ? 'step.started' : 'step.completed', data: {
         taskId: resolvedTaskId || `thinking-${anchor}`, stepId: `thinking-${data.streamSeq ?? event.seq}`, toolName: '__thinking',
@@ -114,13 +114,13 @@
         summary: language==='en' ? 'Thinking' : '思考过程',
       } };
       if(data.modelThinking && display!=='hidden') result.push(thought);
-      if(data.text && interim && !data.images?.length) {
-        // Public assistant text is narration regardless of its language. Only
-        // the native reasoning field is governed by the thinking preference.
-        result.push({...event,type:'step.completed',data:{
-          taskId:resolvedTaskId || `progress-${anchor}`,stepId:`progress-${data.streamSeq ?? event.seq}`,toolName:'__progress',
-          state:'completed',summary:language==='en'?'Progress update':'进展说明',progressText:data.text}});
-      } else if(data.text || data.images?.length) result.push(event);
+      if (data.text || data.images?.length) {
+        // Keep mid-turn assistant replies on the main conversation canvas rather than inside the execution drawer.
+        const nextData = interim
+          ? { ...data, interim: true, ...(resolvedTaskId ? { turnTaskId: resolvedTaskId } : {}) }
+          : (resolvedTaskId && !data.turnTaskId ? { ...data, turnTaskId: resolvedTaskId } : data);
+        result.push(nextData === data ? event : { ...event, data: nextData });
+      }
       return result;
     });
   }
@@ -135,7 +135,150 @@
     const belongs=event=>!session || !(event.sourceRef?.sessionId || event.sessionId) || (event.sourceRef?.sessionId || event.sessionId)===session;
     const start=events.findLast(event=>belongs(event) && event.type==='turn.started' && String(event.data.turn)===turn);
     const next=events.find(event=>belongs(event) && event.type==='turn.started' && event.seq>(start?.seq ?? process.position));
-    return events.findLast(event=>belongs(event) && event.type==='assistant.message' && event.seq>(start?.seq ?? process.position ?? process.seq) && (!next || event.seq<next.seq));
+    const candidates=events.filter(event=>belongs(event) && event.type==='assistant.message' && event.seq>(start?.seq ?? process.position ?? process.seq) && (!next || event.seq<next.seq));
+    return candidates.findLast(event=>!event.data?.interim) || candidates.at(-1);
+  }
+  function segmentProcess(process, allEvents = []) {
+    if (!process || process.segmented) return process ? [process] : [];
+    const pEvents = [...(process.events || [])].sort((a, b) => a.seq - b.seq);
+    const realStart = pEvents.find(e => e.type === 'turn.started');
+    const realEnd = pEvents.findLast(e => ['turn.ended', 'task.ended'].includes(e.type));
+    const facts = pEvents.filter(e => !['turn.started', 'turn.ended', 'task.ended', 'user.message'].includes(e.type));
+    const turnStartAt = process.turnStartAt || realStart?.at || process.at || facts[0]?.at;
+    const eventsList = Array.isArray(allEvents) && allEvents.length ? [...allEvents].sort((a, b) => a.seq - b.seq) : [];
+    if (!eventsList.length) return [{ ...process, segmentKey: process.segmentKey || process.key, turnStartAt, segmented: true }];
+    const taskStr = String(process.taskId || '');
+    const taskSession = taskStr.includes(':turn-') ? taskStr.split(':turn-')[0] : '';
+    const processSession = process.sessionId || process.user?.sourceRef?.sessionId || process.steps?.[0]?.sessionId || taskSession;
+    const bareTask = id => String(id || '').split(':').at(-1);
+    const isRealTurnTask = id => /(?:^|:)turn-\d+$/.test(String(id || ''));
+    const sameSession = event => {
+      const s = event.sourceRef?.sessionId || event.sessionId || '';
+      return !processSession || !s || s === processSession;
+    };
+    const boundSeq = msg => msg.progressSeq ?? msg.data?.streamSeq ?? msg.seq;
+    const factMinSeq = facts[0]?.seq ?? process.position ?? Infinity;
+    const turnMatch = isRealTurnTask(process.taskId) ? eventsList.findLast(e => sameSession(e) && e.type === 'turn.started' && bareTask(`turn-${e.data?.turn}`) === bareTask(process.taskId)) : null;
+    const prevBoundary = eventsList.findLast(e => sameSession(e) && ['user.message', 'turn.ended'].includes(e.type) && e.seq < factMinSeq);
+    const lowerBound = process.user?.seq ?? turnMatch?.seq ?? prevBoundary?.seq ?? -Infinity;
+    const searchAfter = Math.max(Number.isFinite(lowerBound) ? lowerBound : -Infinity, facts.at(-1)?.seq ?? -Infinity, Number.isFinite(process.position) ? process.position : -Infinity);
+    let upperBound = Infinity;
+    if (process.steered) {
+      const nextSteerUser = eventsList.find(e => sameSession(e) && e.type === 'user.message' && e.seq > (process.user?.seq ?? process.position ?? -Infinity));
+      upperBound = nextSteerUser?.seq ?? realEnd?.seq ?? Infinity;
+    } else {
+      const nextBoundary = eventsList.find(e => sameSession(e) && ['turn.started', 'user.message', 'turn.ended'].includes(e.type) && e.seq > searchAfter);
+      if (nextBoundary) upperBound = nextBoundary.seq + (nextBoundary.type === 'turn.ended' ? 0 : 0);
+    }
+    const interims = eventsList.filter(e => {
+      if (e.type !== 'assistant.message' || e.data?.interim !== true) return false;
+      if (!(e.data?.text || e.data?.images?.length) || !sameSession(e)) return false;
+      const s = boundSeq(e);
+      if (!(s > lowerBound && s < upperBound)) return false;
+      if (!process.steered && isRealTurnTask(e.data?.turnTaskId) && isRealTurnTask(process.taskId))
+        return bareTask(e.data.turnTaskId) === bareTask(process.taskId);
+      return true;
+    }).sort((a, b) => boundSeq(a) - boundSeq(b));
+    if (!interims.length) return [{ ...process, segmentKey: process.segmentKey || process.key, turnStartAt, segmented: true }];
+    const buckets = Array.from({ length: interims.length + 1 }, () => []);
+    const stepOwner = new Map();
+    const bucketForSeq = seq => {
+      let idx = 0;
+      for (let k = 0; k < interims.length; k++) if (seq >= boundSeq(interims[k])) idx = k + 1;
+      return idx;
+    };
+    for (const event of facts) {
+      let idx;
+      if (event.type.startsWith('step.')) {
+        const sid = event.data?.stepId || event.data?.callId;
+        if (sid && stepOwner.has(sid)) idx = stepOwner.get(sid);
+        else {
+          idx = bucketForSeq(event.seq);
+          if (sid) stepOwner.set(sid, idx);
+        }
+      } else idx = bucketForSeq(event.seq);
+      buckets[idx].push(event);
+    }
+    const emitted = [];
+    const turnVal = realStart?.data?.turn ?? (process.turnNumber ?? bareTask(process.taskId).replace(/^turn-/, ''));
+    const clampAt = (preferredAt, minAt, maxAt) => {
+      const pMs = Date.parse(minAt), mMs = Date.parse(preferredAt), xMs = Date.parse(maxAt);
+      if (Number.isFinite(pMs) && (!Number.isFinite(mMs) || mMs < pMs)) return minAt;
+      if (Number.isFinite(xMs) && Number.isFinite(mMs) && mMs > xMs) return maxAt;
+      return preferredAt || minAt || maxAt;
+    };
+    const sliceHasRecords = slice => {
+      const byStep = new Map();
+      let nonStepVisible = false;
+      for (const e of slice) {
+        if (e.type.startsWith('step.')) {
+          if (e.data?.toolName === '__thinking') return true;
+          const key = e.data?.stepId || e.data?.callId || e.seq;
+          byStep.set(key, { ...(byStep.get(key) || {}), ...(e.data || {}) });
+        } else if (!['approval.requested', 'approval.resolved'].includes(e.type)) {
+          nonStepVisible = true;
+        }
+      }
+      if (nonStepVisible) return true;
+      for (const s of byStep.values()) {
+        const failed = s.state === 'failed' || s.status === 'failed';
+        const rejected = s.approvalOutcome === 'rejected' || s.approvalStatus === 'rejected';
+        if (!failed || rejected) return true;
+      }
+      return false;
+    };
+    for (let i = 0; i <= interims.length; i++) {
+      const slice = buckets[i], isLast = i === interims.length;
+      const prevInterim = i > 0 ? interims[i - 1] : null, nextInterim = !isLast ? interims[i] : null;
+      if (!isLast && (!slice.length || !sliceHasRecords(slice))) continue;
+      if (isLast && !slice.length) {
+        const completedEnd = realEnd && (!realEnd.data?.reason || realEnd.data.reason === 'completed');
+        if (completedEnd && !process.submission) continue;
+      }
+      const segAt = i === 0
+        ? (process.at || realStart?.at || slice[0]?.at || nextInterim?.at)
+        : clampAt(slice.find(e => e.at)?.at || prevInterim.at, prevInterim.at, nextInterim?.at);
+      const nextSeq = nextInterim ? nextInterim.seq : Infinity;
+      const segPosition = i === 0
+        ? process.position
+        : prevInterim.seq + (Number.isFinite(nextSeq) && nextSeq > prevInterim.seq ? Math.min(0.05, (nextSeq - prevInterim.seq) / 2) : 0.05);
+      const firstBoundarySeq = slice[0]?.seq ?? (prevInterim ? boundSeq(prevInterim) + 0.01 : (realStart?.seq ?? process.position));
+      const segStart = {
+        ...(realStart || {}),
+        seq: firstBoundarySeq - 0.05,
+        at: segAt || turnStartAt,
+        type: 'turn.started',
+        sourceRef: { ...(realStart?.sourceRef || process.user?.sourceRef || {}), sessionId: processSession },
+        data: { ...(realStart?.data || {}), turn: turnVal, pendingRequestId: process.requestId },
+      };
+      const segEnd = !isLast
+        ? {
+            seq: (slice.at(-1)?.seq ?? firstBoundarySeq) + 0.05,
+            at: nextInterim.at || segAt,
+            type: 'turn.ended',
+            sourceRef: { ...(nextInterim.sourceRef || {}), sessionId: processSession },
+            data: { turn: turnVal, reason: 'completed', interimSplit: true },
+          }
+        : (realEnd ? { ...realEnd, seq: Math.max(segStart.seq, ...slice.map(e => e.seq)) + 0.05 } : null);
+      const userForSeg = i === 0 ? process.user : null;
+      const segEvents = [segStart, ...(userForSeg ? [userForSeg] : []), ...slice, ...(segEnd ? [segEnd] : [])];
+      emitted.push({
+        ...process,
+        key: process.key,
+        segmentKey: `${process.key}:seg-${i}`,
+        messageKey: (i === 0 && !emitted.length) ? process.messageKey : undefined,
+        user: i === 0 ? process.user : null,
+        pending: i === 0 ? process.pending : null,
+        continuation: process.continuation === true && emitted.length === 0,
+        interimSegment: !isLast,
+        turnStartAt,
+        position: segPosition,
+        at: segAt,
+        events: segEvents,
+        segmented: true,
+      });
+    }
+    return emitted;
   }
   const isCommand = step => /^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
   function durationText(ms, english) {
@@ -234,11 +377,35 @@
     const prepared=prepare(events, options.thinkingDisplay)
     const projection = globalThis.WeftUiCore.projectTimeline(prepared, options.approvals || [], true)
     const { ordered, cards } = projection
-    const groups = options.processes ? options.processes.flatMap(process => {
-      const events=prepare(process.events,options.thinkingDisplay)
-      const projected=WeftUiCore.projectTimeline(events,options.approvals || [],true)
-      return projected.groups.map(block=>({...block,presentationKey:process.key,messageKey:process.messageKey,nativeStarted:process.started,continuation:process.continuation===true,turnNumber:process.turnNumber ?? null,submission:process.submission,failureCode:process.failureCode,position:process.position+0.1,events:projected.ordered}))
-    }).sort((a,b)=>a.position-b.position) : projection.groups
+    const segments = options.processes
+      ? options.processes.flatMap(process => segmentProcess(process, prepared))
+      : projection.groups.flatMap(group => {
+          const groupEvents = WeftUiCore.progressEvents(prepared, group)
+          const proc = { key: group.taskId || `group-${group.seq}`, taskId: group.taskId, sessionId: group.sessionId, position: group.seq, at: groupEvents[0]?.at, events: groupEvents }
+          return segmentProcess(proc, prepared)
+        })
+    const groups = segments.flatMap(process => {
+      const segEvents = prepare(process.events, options.thinkingDisplay)
+      const projected = WeftUiCore.projectTimeline(segEvents, options.approvals || [], true)
+      const blocks = projected.groups.length
+        ? projected.groups
+        : (!process.interimSegment && process.events?.length ? [{ seq: process.position, taskId: process.taskId, sessionId: process.sessionId, steps: [], language: WeftUiCore.progressLanguage(segEvents, process) }] : [])
+      return blocks.map(block => ({
+        ...block,
+        presentationKey: process.segmentKey || process.key,
+        turnKey: process.key,
+        messageKey: process.messageKey,
+        nativeStarted: process.started,
+        continuation: process.continuation === true,
+        turnNumber: process.turnNumber ?? null,
+        interimSegment: process.interimSegment === true,
+        turnStartAt: process.turnStartAt,
+        submission: process.submission,
+        failureCode: process.failureCode,
+        position: (process.position ?? block.seq) + (options.processes ? 0.1 : 0),
+        events: projected.ordered,
+      }))
+    }).sort((a, b) => a.position - b.position)
     const existing = new Map([...list.children].filter(n => n.dataset.timeline).map(n => [n.dataset.timeline, n]))
     const seen = new Set()
     const put = (key, seq, build) => {
@@ -300,11 +467,19 @@
         view.running = false
       } else if (terminal) {
         view.running = false
-        if (outcome.reason==='completed' && !view.failed && !tools.some(step=>step.approvalStatus==='pending' || step.approvalOutcome==='rejected')) {
+        if (block.interimSegment) {
+          if (thinkingOnly) {
+            view.text = english ? 'Thinking' : '思考过程';
+          } else if (outcome.reason === 'completed' && !view.failed && !tools.some(step => step.approvalStatus === 'pending' || step.approvalOutcome === 'rejected')) {
+            if (tools.length && view.text) settledSummaryBadge = stepCountBadge;
+          } else if (stepCountBadge) {
+            settledSummaryBadge = stepCountBadge;
+          }
+        } else if (outcome.reason==='completed' && !view.failed && !tools.some(step=>step.approvalStatus==='pending' || step.approvalOutcome==='rejected')) {
           const session = block.sessionId || block.steps[0]?.sessionId
           const start = ordered.findLast(event=>event.type==='turn.started' && event.seq<=block.seq && (!session || (event.sessionId||event.sourceRef?.sessionId)===session))
           const end = ordered.findLast(event=>['turn.ended','task.ended'].includes(event.type)&&WeftUiCore.turnOutcome([event],block.taskId).terminal)
-          const ms = Date.parse(end?.at)-Date.parse(start?.at || block.steps[0]?.at)
+          const ms = Date.parse(end?.at)-Date.parse(block.turnStartAt || start?.at || block.steps[0]?.at)
           const duration = durationText(ms, english)
           if (duration) {
             if (tools.length && view.text) settledSummaryBadge = `${view.text} · ${stepCountBadge}`;
@@ -333,7 +508,7 @@
         }
       }
       const running = view.running
-      const startedAt=Date.parse(started?.at || current?.at);
+      const startedAt=Date.parse(block.turnStartAt || started?.at || current?.at);
       const elapsedSuffix = /(?:\d+ (?:小时|h) \d+ (?:分|m)|\d+ (?:分|m) \d+ (?:秒|s)|\d+ (?:秒|s))$/;
       const elapsed = running ? Number.isFinite(startedAt) ? elapsedText(Date.now()-startedAt, english)
         : elapsedSuffix.exec(waiting || '')?.[0] || '' : ''
@@ -375,6 +550,8 @@
       details.dataset.thinkingDisplay=options.thinkingDisplay || 'collapsed';
       details.classList.toggle('thinking-process',thinkingOnly);
       details.dataset.terminal = String(!!terminal);
+      if (block.interimSegment) details.dataset.interimSegment = 'true';
+      else delete details.dataset.interimSegment;
       const hasRecords = !!(visibleSteps.length || block.submission || view.failed);
       details.dataset.hasRecords = String(hasRecords);
       row.dataset.running = String(running)
@@ -553,12 +730,23 @@
         row.append(node('p', '', ({ 'allowed-once': '已允许本次', rejected: '已拒绝', cancelled: '已取消', unavailable: '已失效' })[resolved?.data?.outcome] || (family === 'question' ? data.questions?.map(q => q.question).join('\n') : '') || data.summary || ''))
       })
     }
-    if(options.openChange)for(const block of groups) {
-      const events=block.events || WeftUiCore.progressEvents(ordered,block), files=WeftTimelineCards.changes(events);
-      if(!files.length)continue;
-      const answer=replyForProcess(ordered,block);
-      put(`changes-${block.presentationKey || block.taskId}`, (answer?.seq ?? events.at(-1)?.seq ?? block.seq)+0.2,
-        row=>WeftTimelineCards.change(row,files,options));
+    if(options.openChange) {
+      const byTask = new Map();
+      for (const block of groups) {
+        const events = block.events || WeftUiCore.progressEvents(ordered, block);
+        const taskKey = block.turnKey || block.taskId || block.presentationKey;
+        const entry = byTask.get(taskKey) || { block, events: [] };
+        entry.block = block;
+        entry.events.push(...events);
+        byTask.set(taskKey, entry);
+      }
+      for (const [taskKey, entry] of byTask) {
+        const files = WeftTimelineCards.changes(entry.events);
+        if (!files.length) continue;
+        const answer = replyForProcess(ordered, entry.block);
+        put(`changes-${taskKey}`, (answer?.seq ?? entry.events.at(-1)?.seq ?? entry.block.seq) + 0.2,
+          row => WeftTimelineCards.change(row, files, options));
+      }
     }
     for (const [key, row] of existing) if (!seen.has(key)) row.remove()
     for(const block of groups) if(block.messageKey) {
@@ -571,5 +759,5 @@
     }
     if(list.closest('#transcript'))placeDecisions();
   }
-  window.WeftTimeline = { render, prepare, thinking, replyForProcess, detailAction, copyFeedback, isFinalReply, decisionSurface, placeDecisions }
+  window.WeftTimeline = { render, prepare, thinking, replyForProcess, segmentProcess, detailAction, copyFeedback, isFinalReply, decisionSurface, placeDecisions }
 })()

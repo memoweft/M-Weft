@@ -273,5 +273,61 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       });
       assert.match(expandedText,/target_symbol/);
     });
+    await t.test('mid-turn assistant replies partition steps chronologically, omit leading empty blocks, and preserve continuous elapsed timer',async()=>{
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const t0=new Date(Date.now()-339000).toISOString();
+        const t1=new Date(Date.now()-180000).toISOString();
+        const t2=new Date(Date.now()-120000).toISOString();
+        const t3=new Date(Date.now()-60000).toISOString();
+        const events=[
+          {seq:1,at:t0,type:'turn.started',sourceRef:{sessionId:'s1',seq:1},data:{turn:1}},
+          {seq:2,at:t0,type:'user.message',sourceRef:{sessionId:'s1',seq:2},data:{text:'继续分析'}},
+          // Leading prose before any steps -> no empty execution-block above it
+          {seq:3,at:t1,type:'assistant.message',sourceRef:{sessionId:'s1',seq:3},data:{text:'收到，我先接上上下文再跑脚本。'}},
+          {seq:4,at:t1,type:'step.started',sourceRef:{sessionId:'s1',seq:4},data:{taskId:'s1:turn-1',stepId:'s-ls',toolName:'bash',state:'running',arguments:{command:'ls'}}},
+          {seq:5,at:t2,type:'step.completed',sourceRef:{sessionId:'s1',seq:5},data:{taskId:'s1:turn-1',stepId:'s-ls',toolName:'bash',state:'completed',arguments:{command:'ls'}}},
+          // Mid-turn reply after first completed step, followed by active running step
+          {seq:6,at:t2,type:'assistant.message',sourceRef:{sessionId:'s1',seq:6},data:{text:'检查点都还在，我现在继续查 jsc_raw。',modelThinking:'Checking jsc_raw directory next.',thinkingMs:3200,thinkingActive:false}},
+          {seq:7,at:t3,type:'step.started',sourceRef:{sessionId:'s1',seq:7},data:{taskId:'s1:turn-1',stepId:'s-jsc',toolName:'bash',state:'running',arguments:{command:'dir jsc_raw'}}},
+        ];
+        const prepared=scope.WeftTimeline.prepare(events,'collapsed');
+        const composer=scope.WeftUiCore.factories.composer({state:{ownerId:'o1',identityGeneration:1,selectedSessionId:'s1',selectedChatId:'c1',historyEvents:new Map()}},{},{crypto:{randomUUID:()=>'u3'}});
+        const procs=composer.messageProcesses(prepared,[]);
+        const segs=scope.WeftTimeline.segmentProcess(procs[0],prepared);
+        scope.WeftTimeline.render(prepared,list,{processes:segs,thinkingDisplay:'collapsed',waiting:'正在处理…'});
+        const blocks=[...list.querySelectorAll('.execution-block')] as HTMLDetailsElement[];
+        const interims=prepared.filter((e:any)=>e.type==='assistant.message' && e.data?.interim);
+        return {
+          segCount:segs.length,
+          segKeys:segs.map((s:any)=>s.segmentKey),
+          firstSegPosAfterLead:segs[0]?.position>3 && segs[0]?.position<6,
+          secondSegPosAfterMid:segs[1]?.position>6,
+          interimTexts:interims.map((e:any)=>e.data.text),
+          blockCount:blocks.length,
+          firstInterimAttr:blocks[0]?.dataset.interimSegment || '',
+          firstOpen:blocks[0]?.open,
+          firstText:blocks[0]?.querySelector('.inline-progress-text')?.textContent || '',
+          firstElapsed:blocks[0]?.querySelector('.progress-elapsed')?.textContent || '',
+          secondOpen:blocks[1]?.open,
+          secondRunning:blocks[1]?.closest('[data-running]')?.getAttribute('data-running'),
+          secondElapsed:blocks[1]?.querySelector('.progress-elapsed')?.textContent || '',
+        };
+      });
+      assert.equal(result.segCount,2);
+      assert.match(result.segKeys[0], /:seg-1$/);
+      assert.match(result.segKeys[1], /:seg-2$/);
+      assert.equal(result.firstSegPosAfterLead,true);
+      assert.equal(result.secondSegPosAfterMid,true);
+      assert.deepEqual(result.interimTexts,['收到，我先接上上下文再跑脚本。','检查点都还在，我现在继续查 jsc_raw。']);
+      assert.equal(result.blockCount,2);
+      assert.equal(result.firstInterimAttr,'true');
+      assert.equal(result.firstOpen,false);
+      assert.doesNotMatch(result.firstText,/用时/);
+      assert.equal(result.firstElapsed,'');
+      assert.equal(result.secondOpen,true);
+      assert.equal(result.secondRunning,'true');
+      assert.match(result.secondElapsed,/5 分 3[89] 秒|5 分 4\d 秒/);
+    });
   } finally { await browser.close(); }
 });
