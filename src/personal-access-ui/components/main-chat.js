@@ -9,7 +9,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     const logical = () => core.inLogicalTimeline?.() === true;
     const main = () => logical() || !ui.mobile && core.state.activeChatSource === 'desktop' && (!!core.state.selectedSessionId || core.state.newConversation);
     const historyState = () => logical() ? core.state.chatWindow : core.state;
-    const detailKey = detail => detail.dataset.step || (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
+    const detailKey = detail => detail.dataset.step ? `step:${detail.dataset.step}` : (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
     const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, terminal: detail.dataset.terminal, thinkingDisplay: detail.dataset.thinkingDisplay, userToggled: detail.dataset.userToggled || '' });
     const timelineChat = () => logical() ? core.currentTimelineChat() : core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId) || { activeSessionId: core.state.selectedSessionId };
     let renderFrame = null, projectionSource = [], projectionConfig = '', ready = false, disposed = false;
@@ -389,20 +389,32 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         const sourced = logical() ? source : source.map(event => ({...event,
             eventId: event.eventId || event.presentationKey || `${core.state.selectedSessionId}:${event.seq}`,
             sourceRef: event.sourceRef || {kind:'native', sessionId:core.state.selectedSessionId, seq:event.seq}}));
-        const activeTurns = new Map();
+        const activeTurns = new Map(), seenTurnStart = new Set();
+        for (const event of sourced) {
+            const sid = event.sourceRef?.sessionId;
+            if (!sid || seenTurnStart.has(sid)) continue;
+            if (event.type === 'turn.started') { seenTurnStart.add(sid); continue; }
+            const d = event.data || {};
+            const q = t => sid && t?.startsWith('turn-') ? `${sid}:${t}` : t;
+            const candidate = (d.taskId && q(d.taskId)) || (Number.isSafeInteger(d.turn) ? `${sid}:turn-${d.turn}` : null);
+            if (candidate && !activeTurns.has(sid)) activeTurns.set(sid, candidate);
+        }
         const mappedEvents = sourced.map((event, seq) => {
             const sessionId = event.sourceRef?.sessionId, data = { ...event.data };
             const qualify = taskId => sessionId && taskId?.startsWith('turn-') ? `${sessionId}:${taskId}` : taskId;
             const turn = qualify(`turn-${data.turn}`);
             if (event.type === 'turn.started') activeTurns.set(sessionId, turn);
-            if (event.type === 'turn.ended' && activeTurns.get(sessionId) === turn) activeTurns.delete(sessionId);
             const activeTurn = activeTurns.get(sessionId);
             if (data.taskId) data.taskId = qualify(data.taskId);
-            // Older step records can lack an explicit owner inside a native turn.
-            else if (event.type.startsWith('step.') && activeTurn) data.taskId = activeTurn;
+            // Older step records and paged mid-turn thoughts can lack an explicit owner inside a native turn.
+            else if ((event.type.startsWith('step.') || event.type === 'assistant.message') && activeTurn) {
+                if (event.type === 'assistant.message') data.turnTaskId = activeTurn;
+                else data.taskId = activeTurn;
+            }
             if (data.completedStep) {
                 data.completedStep = { ...data.completedStep, taskId: qualify(data.completedStep.taskId) || activeTurn };
             }
+            if (event.type === 'turn.ended' && activeTurns.get(sessionId) === turn) activeTurns.delete(sessionId);
             return { ...event, seq, progressSeq: seq, data };
         });
         const mapped=globalThis.WeftTimeline?.prepare ? WeftTimeline.prepare(mappedEvents,core.state.personalization?.thinkingDisplay) : mappedEvents;
@@ -420,7 +432,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if(settled && !process.steered && globalThis.WeftTimelineCards?.changes(process.events).length) {
                 const answer=WeftTimeline.replyForProcess(mapped,process);
                 const last=answer || process.events.at(-1);
-                units.push({at:last.at,seq:last.seq+0.2,specs:[{kind:'changes',key:`changes:${process.key}`,events:process.events,estimate:90}]});
+                const lastSeq=Number.isFinite(last?.seq) ? last.seq : process.position;
+                units.push({at:last?.at || process.at,seq:lastSeq+0.2,specs:[{kind:'changes',key:`changes:${process.key}`,events:process.events,estimate:90}]});
             }
         }
         for (const event of mapped.filter(event=>event.type==='assistant.message'))

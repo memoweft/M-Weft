@@ -76,12 +76,11 @@ test('UI02 real page: process, failed retry, applied diff, questions and streami
   await scrollHistory('start');
   await page.locator('.execution-block > summary').first().click();
   assert.deepEqual(await page.locator('.execution-step').evaluateAll(nodes=>nodes.map(el=>[el.dataset.step,el.dataset.state])),[['retry','completed'],['edit-report','completed']]);
-  assert.deepEqual(await page.locator('.execution-records > .execution-note,.execution-records > .execution-step-group').evaluateAll(nodes=>nodes.map(el=>el.dataset.stepGroup || el.textContent)),['我先检查项目，再整理报告。','第一次检查没有通过，我会调整命令再试。','retry','检查已通过，现在更新报告。','edit-report']);
+  assert.deepEqual(await page.locator('.execution-records > .execution-note,.execution-records > .execution-step').evaluateAll(nodes=>nodes.map(el=>el.dataset.step || el.textContent)),['我先检查项目，再整理报告。','第一次检查没有通过，我会调整命令再试。','retry','检查已通过，现在更新报告。','edit-report']);
   assert.equal(await page.locator('.step-type-icon[data-icon="terminal"] svg').count(),1);
   assert.equal(await page.locator('.step-type-icon[data-icon="edit"] svg').count(),1);
   assert.equal(await page.locator('.step-state').count(),0);
-  assert.equal(await page.locator('.execution-step-group .execution-step').count(),2,'calls stay under their process groups');
-  await page.locator('[data-step-group="retry"] > summary').click();
+  assert.equal(await page.locator('.execution-records > .execution-step').count(),2,'calls stay directly inside the flat process spine');
   await page.locator('[data-step="retry"] > summary').click();
   await page.locator('[data-step="retry"] .step-output').waitFor();
   await page.getByRole('button',{name:'继续读取输出',exact:true}).click();

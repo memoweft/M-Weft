@@ -104,7 +104,19 @@ export function thinkingDuration(entries, message, endIndex = entries.length) {
   if (!Array.isArray(stream) || !stream.length) return undefined;
   let start, end, sawReasoning = false;
   for (const record of stream) {
-    if (!record || !Number.isFinite(record.time0)) continue;
+    if (!record || typeof record !== 'object') continue;
+    if (record.type === 'chunk' && Number.isFinite(record.time)) {
+      if (record.chunk?.type === 'reasoning-delta' && typeof record.chunk.text === 'string' && record.chunk.text) {
+        start ??= record.time;
+        end = record.time;
+        sawReasoning = true;
+      } else if (sawReasoning && (record.chunk?.type === 'text-delta' || record.chunk?.type === 'tool-call-delta' || record.chunk?.type === 'finish')) {
+        if (record.time >= (end ?? 0)) end = record.time;
+        break;
+      }
+      continue;
+    }
+    if (!Number.isFinite(record.time0)) continue;
     if (record.type === 'reasoning-chunks') {
       start ??= record.time0;
       const span = Array.isArray(record.dt) ? record.dt.reduce((sum, gap) => sum + (Number.isFinite(gap) ? gap : 0), 0) : 0;

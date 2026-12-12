@@ -422,19 +422,28 @@ export function toolArguments(value) {
 export function describeTool(name, value) {
   const args = toolArguments(value)
   const short = (text) => String(text ?? '').replace(/\s+/g, ' ').slice(0, 100)
+  const baseName = (file) => typeof file === 'string' && file ? file.split(/[\\/]/).at(-1) : ''
   if (/^(read|read_file|personal_read_project_file)$/.test(name)) {
     return Array.isArray(args.paths) ? `读取 ${args.paths.length} 个文件` : '读取文件'
   }
-  if (/^(shell|bash|pwsh|exec_command)$/.test(name)) return `运行命令 ${short(args.command ?? args.cmd ?? args.script)}`.trim()
+  if (name === 'read_image') {
+    const file = baseName(args.file_path ?? args.filePath ?? args.path)
+    return file ? `查看图片 ${file}` : '查看图片'
+  }
+  if (/^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(name)) return `运行命令 ${short(args.command ?? args.cmd ?? args.script)}`.trim()
   if (/browser|web_fetch|web_search/.test(name)) {
     let host = ''; try { host = new URL(args.url).host } catch { /* Search has no URL. */ }
     return host ? `打开网页 ${host}` : /search/.test(name) ? '搜索网页' : '读取网页'
   }
-  return ({ write: '写入文件', write_file: '写入文件', edit: '修改文件', str_replace_editor: '修改文件',
+  return ({ write: '写入文件', write_file: '写入文件', create_file: '写入文件', edit: '修改文件', apply_patch: '修改文件',
+    str_replace_editor: args.command === 'view' ? '读取文件' : args.command === 'create' ? '写入文件' : '修改文件',
     glob: '查找文件', grep: '搜索内容', todo: '更新计划', todo_write: '更新计划', subagent: '启动子代理',
-    spawn_agent: '启动子代理', subagent_fork: '分支子代理', workflow: '运行工作流', run_workflow: '运行工作流',
-    working_directory: '查看工作目录',
-    ask_user_question: '请求补充信息', load_tools: '准备可用工具',
+    spawn_agent: '启动子代理', subagent_fork: '分支子代理', wait_agent: '协同子代理', list_agents: '查看子代理', close_agent: '结束子代理', send_message: '发送协同消息',
+    workflow: '运行工作流', run_workflow: '运行工作流',
+    working_directory: '查看工作目录', agent_instructions: '读取项目说明',
+    ask_user_question: '请求补充信息', load_tools: '准备可用工具', skill: '加载技能', present: '交付文件',
+    office_render: '处理文档', office_convert: '转换文档', office_recalculate: '重算表格',
+    get_current_time: '查看当前时间', read_local_time: '查看当前时间',
     get_goal: '查看任务目标', create_goal: '建立任务目标', update_goal: '更新任务目标',
     run_code: '运行脚本', job_output: '查看后台命令输出', job_list: '查看后台命令', job_kill: '结束后台命令',
     schedule_create: '建立定时安排', schedule_list: '查看定时安排', schedule_delete: '删除定时安排', schedule_manage: '管理定时安排', health_query: '查看健康趋势',

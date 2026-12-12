@@ -90,3 +90,28 @@ test('timeline session index tracks agent/status and turn/end so running flags n
   liveSession = undefined
   assert.equal((await read.listSessions(async () => ({ items: [] }))).items[0].running, false)
 })
+
+test('projectHistoryEvent skips compaction/prune replace records and projects incomplete attempt reasoning', async () => {
+  const { projectHistoryEvent } = await import('../src/runtime/dsh-adapter/sessions.mjs')
+  const replaced = projectHistoryEvent({
+    seq: 809,
+    type: 'tool/result',
+    surfaceOp: { op: 'replace', startSeq: 462, endSeq: 462 },
+    data: { turn: 6, step: 1, message: { content: [{ type: 'tool-result', toolCallId: 'c1', content: [{ type: 'text', text: '[pruned]' }] }] } },
+  }, null, null, null, null, true)
+  assert.equal(replaced, null)
+
+  const attempt = projectHistoryEvent({
+    seq: 807,
+    type: 'assistant/attempt',
+    data: {
+      turn: 7,
+      step: 1,
+      outcome: { kind: 'error' },
+      stream: [{ type: 'chunk', time: 1000, chunk: { type: 'reasoning-delta', text: 'Pre-timeout thought' } }],
+    },
+  }, null, null, null, null, true)
+  assert.equal(attempt?.type, 'assistant.message')
+  assert.equal(attempt?.data?.modelThinking, 'Pre-timeout thought')
+  assert.equal(attempt?.data?.attemptIncomplete, true)
+})

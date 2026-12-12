@@ -901,7 +901,8 @@ details[open] > summary > .progress-chevron { transform: rotate(0deg); }
 .progress-icon-action[data-icon="chevron"] svg { transform:rotate(180deg); }
 .thinking-body:is(:hover,:focus-within) > .progress-detail-actions > .progress-icon-action,
 .execution-step-body:is(:hover,:focus-within) > .progress-detail-actions > .progress-icon-action,
-.step-command .render-code:is(:hover,:focus-within) .progress-icon-action { opacity:1; pointer-events:auto; }
+.step-command .render-code:is(:hover,:focus-within) .progress-icon-action,
+.step-diff:is(:hover,:focus-within) .progress-icon-action { opacity:1; pointer-events:auto; }
 .execution-step-body > .progress-detail-actions { padding:0 var(--wm-space-12); }
 .execution-block :is(.step-resources,.step-reference) { display:block; width:fit-content; min-height:0; min-width:0; padding:var(--wm-space-4) 0; margin:0 var(--wm-space-12) var(--wm-space-8); border:0; border-radius:0; background:transparent; color:var(--progress-ink); font-size:var(--wm-font-size-12); text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
 .execution-block :is(.step-resources,.step-reference):hover { color:var(--ink); }

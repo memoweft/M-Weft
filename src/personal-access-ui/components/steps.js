@@ -93,16 +93,25 @@
         head.append(titleWrap, controls);
         const body = node('div', 'step-diff-body');
         const limit = 400;
-        const visible = rows.slice(0, limit);
-        for (const row of visible) {
-            const line = node('div', `step-diff-line is-${row.kind}`);
-            const marker = row.kind === 'add' ? '+' : row.kind === 'remove' ? '-' : row.kind === 'hunk' ? '@@' : ' ';
-            line.append(node('span', 'step-diff-gutter', marker), node('span', 'step-diff-code', row.text));
-            body.append(line);
-        }
+        const appendDiffRows = slice => {
+            for (const row of slice) {
+                const line = node('div', `step-diff-line is-${row.kind}`);
+                const marker = row.kind === 'add' ? '+' : row.kind === 'remove' ? '-' : row.kind === 'hunk' ? '@@' : ' ';
+                line.append(node('span', 'step-diff-gutter', marker), node('span', 'step-diff-code', row.text));
+                body.append(line);
+            }
+        };
+        appendDiffRows(rows.slice(0, limit));
         if (rows.length > limit) {
-            const more = node('div', 'step-diff-line is-hunk');
-            more.append(node('span', 'step-diff-gutter', '…'), node('span', 'step-diff-code', english ? `${rows.length - limit} more lines omitted` : `其余 ${rows.length - limit} 行已折叠`));
+            const more = node('div', 'step-diff-line is-hunk step-diff-more');
+            const btn = node('button', 'button quiet small', english ? `Show all ${rows.length} lines (+${rows.length - limit} more)` : `展开其余 ${rows.length - limit} 行（共 ${rows.length} 行）`);
+            btn.type = 'button';
+            btn.onclick = () => {
+                more.remove();
+                appendDiffRows(rows.slice(limit));
+                body.classList.add('is-unbounded');
+            };
+            more.append(node('span', 'step-diff-gutter', '…'), btn);
             body.append(more);
         }
         frame.append(head, body);
@@ -128,24 +137,34 @@
         const detail = saved || node('details', 'execution-step');
         detail.stepModel = step; detail.stepOptions = options;
         if (!saved) {
-            const label=node('summary'), icon=node('span','step-type-icon'), status=node('span','step-status'), title=node('span','step-title'), time=node('time','step-time');
+            const label=node('summary'), icon=node('span','step-type-icon'), status=node('span','step-status'), title=node('span','step-title'), counts=node('span','step-file-counts'), time=node('time','step-time');
             icon.setAttribute('aria-hidden','true');
             const arrow=node('span','progress-chevron');arrow.setAttribute('aria-hidden','true');arrow.append(WeftIcons.create('chevron',16));
-            label.append(icon,status,title,arrow,time);
+            label.append(icon,status,title,counts,time,arrow);
             const body=node('div','execution-step-body'), output=node('div','step-detail-content'), actions=node('div','progress-detail-actions');
             const copy=progress.detailAction(english?'Copy step details':'复制步骤详情','copy',()=>void progress.copyFeedback(copy,()=>
                 (detail.stepOptions.copyText || (text=>navigator.clipboard.writeText(text)))(WeftUiCore.executionDetailText(detail.rawText || '',detail.stepModel.language))));
+            const expandHeight=progress.detailAction(english?'Expand full height':'展开完整高度','expand',()=>{
+                const next = output.classList.toggle('is-unbounded');
+                expandHeight.dataset.icon = next ? 'collapse' : 'expand';
+                expandHeight.replaceChildren(WeftIcons.create(next ? 'collapse' : 'expand', 16));
+                const nextLabel = next ? (english ? 'Limit height' : '收起高度') : (english ? 'Expand full height' : '展开完整高度');
+                expandHeight.title = nextLabel;
+                expandHeight.setAttribute('aria-label', nextLabel);
+                expandHeight.setAttribute('aria-pressed', String(next));
+            });
+            expandHeight.setAttribute('aria-pressed', 'false');
             const collapse=progress.detailAction(english?'Collapse':'收起','chevron',()=>{
                 if (globalThis.WeftMotion?.setDetailsOpen) globalThis.WeftMotion.setDetailsOpen(detail, false);
                 else detail.open=false;
                 label.focus();
             });
-            copy.hidden=true;actions.append(copy,collapse);body.append(actions,output);detail.append(label,body);
+            copy.hidden=true;actions.append(copy,expandHeight,collapse);body.append(actions,output);detail.append(label,body);
             const resources=node('button','timeline-action step-resources',english?'View sources used':'查看使用的来源');resources.type='button';
             resources.addEventListener('click',()=>detail.stepOptions.openStep?.(detail.stepModel,resources));body.append(resources);
             detail.paintDetail = (raw, truncated=false, result={}) => {
                 const step=detail.stepModel,options=detail.stepOptions;
-                output.replaceChildren();body.prepend(actions);detail.dataset.truncated=String(truncated);
+                output.replaceChildren();output.classList.remove('is-unbounded');expandHeight.dataset.icon='expand';expandHeight.replaceChildren(WeftIcons.create('expand',16));expandHeight.setAttribute('aria-pressed','false');expandHeight.title=english?'Expand full height':'展开完整高度';expandHeight.setAttribute('aria-label',expandHeight.title);body.prepend(actions);detail.dataset.truncated=String(truncated);
                 let data;try{data=JSON.parse(raw)}catch{}
                 const args={...WeftUiCore.toolArguments(step.arguments),...WeftUiCore.toolArguments(data)},command=result.command || args.command || args.cmd || args.script;
                 const filePath=args.file_path || args.filePath || args.path || step.fileChanges?.[0]?.path || '';
@@ -189,26 +208,41 @@
                     }
                     output.append(frame);
                 } else if (isWriteCode && globalThis.WeftContent?.create) {
-                    const previewCode = writeContent.length > 24000 ? `${writeContent.slice(0, 24000)}\n// … (${writeContent.length - 24000} chars omitted)` : writeContent;
-                    const fence='`'.repeat(Math.max(3,...[...previewCode.matchAll(/`+/g)].map(match=>match[0].length+1)));
-                    const language=inferLanguage(filePath);
-                    const block=WeftContent.create(`${fence}${language}\n${previewCode}\n${fence}`,'step-command step-write-code markdown-body',{copy:options.copyText});
-                    const frame=block.querySelector('.render-code');
-                    if (frame) {
-                        const lines = writeContent ? writeContent.replace(/\r\n/g, '\n').split('\n').length : 0;
-                        const labelText = filePath ? `${filePath.split(/[\\/]/).at(-1)} · ${lines} ${english ? 'lines' : '行'}` : `${language} · ${lines} ${english ? 'lines' : '行'}`;
-                        const langEl = frame.querySelector('.render-language');
-                        if (langEl) { langEl.textContent = labelText; langEl.title = filePath || labelText; }
-                        const codeCopy = progress.detailAction(english ? 'Copy file content' : '复制文件内容', 'copy', () => void progress.copyFeedback(codeCopy, () =>
-                            (detail.stepOptions.copyText || (text => navigator.clipboard.writeText(text)))(writeContent)));
-                        const header = frame.querySelector('.render-code-actions');
-                        if (header) header.replaceChildren(codeCopy, actions);
-                        const outText = extractOutput();
-                        if (outText && (detail.dataset.state === 'failed' || /error|failed|失败|错误/i.test(outText))) {
-                            frame.append(node('pre', 'timeline-raw step-output', outText));
+                    const renderWriteBlock = code => {
+                        const fence='`'.repeat(Math.max(3,...[...code.matchAll(/`+/g)].map(match=>match[0].length+1)));
+                        const language=inferLanguage(filePath);
+                        const block=WeftContent.create(`${fence}${language}\n${code}\n${fence}`,'step-command step-write-code markdown-body',{copy:options.copyText});
+                        const frame=block.querySelector('.render-code');
+                        if (frame) {
+                            const lines = writeContent ? writeContent.replace(/\r\n/g, '\n').split('\n').length : 0;
+                            const labelText = filePath ? `${filePath.split(/[\\/]/).at(-1)} · ${lines} ${english ? 'lines' : '行'}` : `${language} · ${lines} ${english ? 'lines' : '行'}`;
+                            const langEl = frame.querySelector('.render-language');
+                            if (langEl) { langEl.textContent = labelText; langEl.title = filePath || labelText; }
+                            const codeCopy = progress.detailAction(english ? 'Copy file content' : '复制文件内容', 'copy', () => void progress.copyFeedback(codeCopy, () =>
+                                (detail.stepOptions.copyText || (text => navigator.clipboard.writeText(text)))(writeContent)));
+                            const header = frame.querySelector('.render-code-actions');
+                            if (header) header.replaceChildren(codeCopy, actions);
+                            const outText = extractOutput();
+                            if (outText && (detail.dataset.state === 'failed' || /error|failed|失败|错误/i.test(outText))) {
+                                frame.append(node('pre', 'timeline-raw step-output', outText));
+                            }
                         }
-                    }
+                        return block;
+                    };
+                    const limited = writeContent.length > 24000;
+                    const previewCode = limited ? writeContent.slice(0, 24000) : writeContent;
+                    const block = renderWriteBlock(previewCode);
                     output.append(block);
+                    if (limited) {
+                        const fullBtn = node('button', 'button quiet small', english ? `Show full file (${writeContent.length} chars)` : `显示完整内容（共 ${writeContent.length} 字）`);
+                        fullBtn.type = 'button';
+                        fullBtn.onclick = () => {
+                            fullBtn.remove();
+                            block.replaceWith(renderWriteBlock(writeContent));
+                            output.classList.add('is-unbounded');
+                        };
+                        output.append(fullBtn);
+                    }
                 } else if(typeof result.output==='string') {
                     if(Object.keys(args).length)output.append(node('pre','timeline-raw',JSON.stringify(english?args:WeftUiCore.readableParameters(args),null,2)));
                     output.append(node('pre','timeline-raw step-output',formatStepOutput(result.output)));
@@ -232,7 +266,18 @@
             };
             detail.loadDetail = async () => {
                 const step=detail.stepModel,seq=String(step.detailRef?.seq ?? '');
-                if(!detail.open || detail.dataset.loaded || !step.detailRef || !detail.stepOptions.readDetail)return;
+                if(!detail.open || detail.dataset.loaded)return;
+                if(!step.detailRef || !detail.stepOptions.readDetail) {
+                    const inlinePayload = step.arguments && typeof step.arguments === 'object' ? { arguments: step.arguments }
+                        : typeof step.arguments === 'string' && step.arguments.trim() ? { arguments: step.arguments }
+                        : { summary: step.summary };
+                    const inlineRaw = JSON.stringify(inlinePayload, null, 2);
+                    detail.rawText = inlineRaw;
+                    detail.paintDetail(inlineRaw, false, { output: step.statusText || '' });
+                    copy.hidden = false;
+                    detail.dataset.loaded = 'inline';
+                    return;
+                }
                 detail.dataset.loaded='loading';output.textContent=english?'Loading…':'正在读取…';
                 try {
                     const data=await detail.stepOptions.readDetail(step.detailRef.seq);
@@ -261,12 +306,24 @@
         const args={...WeftUiCore.toolArguments(step.arguments),...detail.detailMetadata},editor=step.toolName==='str_replace_editor',viewing=editor && args.command==='view';
         const command=/^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
         const editing=/^(edit|write|write_file|create_file|apply_patch)$/.test(step.toolName) || editor && ['create','str_replace','insert'].includes(args.command);
-        const iconName=command?'terminal':editing?'edit':viewing || /read|file/.test(step.toolName)?'file':/search|grep|glob/.test(step.toolName)?'search':/web|browser|fetch/.test(step.toolName)?'web':'tool';
+        const iconName=command?'terminal':editing?'edit':step.toolName==='read_image'?'image':viewing || /read|file/.test(step.toolName)?'file':/search|grep|glob/.test(step.toolName)?'search':/web|browser|fetch/.test(step.toolName)?'web':'tool';
         const icon=detail.querySelector('.step-type-icon');
         if(icon.dataset.icon!==iconName){icon.replaceChildren(WeftIcons.create(iconName,16));icon.dataset.icon=iconName;}
         const status=detail.querySelector('.step-status');status.hidden=!command && !editing;
         const jobText=step.jobState && (english?{running:'Running in background',stopping:'Stopping background job',completed:'Background job completed',failed:'Background job failed',killed:'Background job stopped'}:{running:'后台运行中',stopping:'后台正在停止',completed:'后台已完成',failed:'后台执行失败',killed:'后台已停止'})[step.jobState];
         status.textContent=command || editing ? step.approvalStatus==='pending' ? english?'Awaiting approval':'等待批准' : jobText || (state==='failed' ? english?'Failed':'执行失败' : state==='pending' ? english?'Waiting':'等待执行' : state==='running' ? running ? english?command?'Running command':'Editing':command?'正在执行命令':'正在编辑' : english?'Unconfirmed':'结果未确认' : state==='cancelled' ? english?'Stopped':'已停止' : state==='rejected' ? english?'Declined':'已拒绝' : english?command?'Executed command':'Edited':command?'已执行命令':'已编辑') : '';
+        const countsNode = detail.querySelector('.step-file-counts');
+        if (countsNode) {
+            countsNode.replaceChildren();
+            const fc = step.fileChanges?.[0];
+            if (editing && fc && typeof fc.added === 'number' && typeof fc.removed === 'number') {
+                if (fc.added) countsNode.append(node('span', 'change-added', `+${fc.added}`));
+                if (fc.removed) countsNode.append(node('span', 'change-removed', `-${fc.removed}`));
+                countsNode.hidden = !countsNode.childNodes.length;
+            } else {
+                countsNode.hidden = true;
+            }
+        }
         const description=args.description;
         const path=args.file_path || args.filePath || args.path || step.fileChanges?.[0]?.path;
         const summary=typeof description==='string' && description.trim() ? description.trim().slice(0,180) : viewing ? `${english?'View':'查看'} ${typeof path==='string'?path.split(/[\\/]/).at(-1):english?'file':'文件'}` : editing && typeof path==='string' ? path.split(/[\\/]/).at(-1) : command ? step.summary?.replace(/^(?:运行命令|执行命令|Run command)[：:]\s*/i,'') : step.summary;

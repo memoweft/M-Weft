@@ -209,6 +209,7 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
           thinkingOpen:thinking?.open,
           thinkingText:body?.querySelector('p')?.textContent,
           borderLeftWidth:body ? getComputedStyle(body).borderLeftWidth : null,
+          maxBlockSize:body ? getComputedStyle(body).maxBlockSize : null,
         };
       });
       assert.deepEqual(result,{
@@ -217,7 +218,60 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
         thinkingOpen:true,
         thinkingText:'Step 2 正在实时分析日志路径…',
         borderLeftWidth:'0px',
+        maxBlockSize:'none',
       });
+    });
+    await t.test('paged mid-turn windows bind thinking chronologically, show duration, and omit duplicate error paragraphs',async()=>{
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const t0='2026-12-12T12:00:00.000Z',t1='2026-12-12T12:00:08.000Z';
+        // Simulated paged window starting mid-turn without turn.started
+        const pagedEvents=[
+          {seq:621,at:t0,type:'assistant.message',sourceRef:{sessionId:'s1',seq:621},data:{text:'',modelThinking:'先检查上下文',thinkingMs:8200,thinkingActive:false}},
+          {seq:622,at:t1,type:'step.started',sourceRef:{sessionId:'s1',seq:622},data:{taskId:'s1:turn-6',stepId:'st-grep',toolName:'grep',state:'running',arguments:{pattern:'foo'}}},
+          {seq:623,at:t1,type:'step.completed',sourceRef:{sessionId:'s1',seq:623},data:{taskId:'s1:turn-6',stepId:'st-grep',toolName:'grep',state:'completed',arguments:{pattern:'foo'}}},
+          {seq:624,at:t1,type:'turn.ended',sourceRef:{sessionId:'s1',seq:624},data:{turn:6,reason:'error',errorDetail:'pi-ai stream idle timeout after 90000ms'}},
+        ];
+        const prepared=scope.WeftTimeline.prepare(pagedEvents,'expanded');
+        const procs=scope.WeftUiCore.factories.composer({state:{ownerId:'o1',identityGeneration:1,selectedSessionId:'s1',selectedChatId:'c1',historyEvents:new Map()}},{},{crypto:{randomUUID:()=>'u2'}}).messageProcesses(prepared,[]);
+        scope.WeftTimeline.render(pagedEvents,list,{processes:procs,thinkingDisplay:'expanded'});
+        const roundHead=list.querySelector('.turn-round-head')?.textContent || '';
+        const summaryText=list.querySelector('.inline-progress-text')?.textContent || '';
+        const dupFailure=list.querySelectorAll('.execution-failure').length;
+        const thinkDur=list.querySelector('.thinking-duration')?.textContent || '';
+        const stepEl=list.querySelector('[data-step="st-grep"]') as HTMLDetailsElement;
+        stepEl.open=true;
+        return {
+          preparedTaskIds:prepared.filter((e:any)=>e.data?.toolName==='__thinking').map((e:any)=>e.data.taskId),
+          roundHead,
+          summaryText,
+          dupFailure,
+          thinkDur,
+          stepCount:list.querySelectorAll('.execution-records > .execution-step').length,
+        };
+      });
+      assert.deepEqual(result.preparedTaskIds,['s1:turn-6']);
+      assert.match(result.roundHead,/自动继续.*第 6 轮/);
+      assert.match(result.summaryText,/模型等待输出超时（90 秒/);
+      assert.equal(result.dupFailure,0);
+      assert.equal(result.thinkDur,'8.2 秒');
+      assert.equal(result.stepCount,2);
+    });
+    await t.test('step cards without detailRef still expand inline to show arguments',async()=>{
+      const expandedText=await page.evaluate(async()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const events=[
+          {seq:0,type:'turn.started',data:{turn:1}},
+          {seq:1,type:'step.started',data:{taskId:'turn-1',stepId:'s-inline',toolName:'grep',state:'running',arguments:{pattern:'target_symbol'}}},
+        ];
+        scope.WeftTimeline.render(events,list);
+        (list.querySelector('.execution-block') as HTMLDetailsElement).open=true;
+        const step=list.querySelector('[data-step="s-inline"]') as HTMLDetailsElement;
+        step.open=true;
+        await step.loadDetail?.();
+        return step.querySelector('.step-detail-content')?.textContent || '';
+      });
+      assert.match(expandedText,/target_symbol/);
     });
   } finally { await browser.close(); }
 });

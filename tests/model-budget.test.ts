@@ -123,7 +123,7 @@ for (const modern of [false, true]) it(`budget adapter supports ${modern ? 'Vola
     assert.fail(`unexpected fetch ${url}`);
   });
   const row = { baseURL: 'http://model.test/v1', apiKeyEnv: 'KEY', models: [{ id: 'qwen', contextWindow: 262144, maxTokens: 8192 }] };
-  let providers: any = { local: row, alternate: { ...row, baseURL: 'http://alternate.test/v1' }, native: { api: 'anthropic-messages' } };
+  let providers: any = { local: row, local127: { ...row, baseURL: 'http://127.0.0.1:8081/v1' }, alternate: { ...row, baseURL: 'http://alternate.test/v1' }, native: { api: 'anthropic-messages' } };
   const config = { providers: modern ? { get: () => providers } : providers };
   const handlers: Record<string, any> = {};
   let adapter: any, readProjected: any, watch: any;
@@ -171,6 +171,10 @@ for (const modern of [false, true]) it(`budget adapter supports ${modern ? 'Vola
   };
   plugin.apply(ctx, config); await Promise.all(effects);
   assert.equal(readProjected().local.streamIdleTimeoutMs, 90000);
+  assert.equal(readProjected().local127.streamIdleTimeoutMs, 600000);
+  assert.equal(plugin.isLocalModelBaseUrl('http://localhost:11434/v1'), true);
+  assert.equal(plugin.isLocalModelBaseUrl('http://192.168.1.50:8080/v1'), true);
+  assert.equal(plugin.isLocalModelBaseUrl('http://model.test/v1'), false);
   assert.equal(readProjected(), readProjected(), 'unchanged projection has stable identity');
   const signal = new AbortController().signal;
   const prepared = modern ? await adapter.prepareCall('local', 'qwen', signal) : undefined;

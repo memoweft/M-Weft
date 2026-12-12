@@ -313,6 +313,7 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
   const event = raw?.event ?? raw
   const seq = event?.seq
   if (!Number.isSafeInteger(seq) || seq < 0) return null
+  if (event?.surfaceOp && typeof event.surfaceOp === 'object' && event.surfaceOp.op === 'replace') return null
   const type = event?.type
   let projected = null
   if (type === 'user/message' && (event.data?.source?.kind === 'weftmate-reminder' || event.data?.source?.kind === 'plugin:weftmate-reminder' || event.data?.source?.plugin === 'weftmate-reminder')) {
@@ -341,6 +342,28 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
         .filter(item => ['cognition', 'entity', 'relationship', 'event'].includes(item?.kind) &&
           typeof item.id === 'string' && /^[A-Za-z0-9._:-]{1,512}$/.test(item.id) && typeof item.summary === 'string')
         .map(item => ({ id: item.id, kind: item.kind, summary: safeHistoryText(item.summary.slice(0, 240)).text })) } : {}) } }
+  } else if (type === 'assistant/attempt' && event.data?.outcome?.kind !== 'committed') {
+    const stream = Array.isArray(event.data?.stream) ? event.data.stream : [];
+    let attemptText = '', attemptThinking = '';
+    for (const record of stream) {
+      if (!record || typeof record !== 'object') continue;
+      if (record.type === 'chunk') {
+        if (record.chunk?.type === 'text-delta' && typeof record.chunk.text === 'string') attemptText += record.chunk.text;
+        else if (includeThinking && record.chunk?.type === 'reasoning-delta' && typeof record.chunk.text === 'string') attemptThinking += record.chunk.text;
+      } else if (record.type === 'text-chunks' && Array.isArray(record.texts)) {
+        attemptText += record.texts.filter(item => typeof item === 'string').join('');
+      } else if (includeThinking && record.type === 'reasoning-chunks' && Array.isArray(record.texts)) {
+        attemptThinking += record.texts.filter(item => typeof item === 'string').join('');
+      }
+    }
+    if (attemptText || attemptThinking) {
+      projected = { seq, type: 'assistant.message', data: {
+        text: attemptText ? safeHistoryText(attemptText).text : '',
+        ...(attemptThinking ? { modelThinking: safeHistoryText(attemptThinking, Infinity).text } : {}),
+        attemptIncomplete: true,
+        ...(Number.isSafeInteger(event.data?.turn) && event.data.turn > 0 ? { turn: event.data.turn } : {}),
+      } };
+    }
   } else if (type === 'turn/start') {
     projected = { seq, type: 'turn.started', data: {
       ...(Number.isSafeInteger(event.data?.turn) && event.data.turn > 0 ? { turn: event.data.turn } : {}) } }
@@ -401,7 +424,7 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
           ...(background ? { id: background[1], background: true } : child ? { id: child[1], background: true } : {}) } } : {}),
         ...(Number.isSafeInteger(data.turn) ? { turn: data.turn } : {}),
         ...(type === 'tool/result' ? { state: executionResultState([data.result, data.value, data.message, part]) ?? (data.error ? 'failed' : 'completed') } : { state: 'running' }),
-        ...(type === 'tool/result' && !data.error && /^(edit|write)$/.test(toolName) ? {fileChanges: appliedFileChanges({isError:data.message?.isError || part?.isError,meta:data.meta},args)} : {}),
+        ...(type === 'tool/result' && !data.error && /^(edit|write|write_file|create_file|str_replace_editor|apply_patch)$/.test(toolName) ? {fileChanges: appliedFileChanges({isError:data.message?.isError || part?.isError,meta:data.meta},args,toolName)} : {}),
         ...(asked && type === 'tool/call' ? { questions: boundedTimelineValue(toolArguments(data.arguments).questions ?? []) } : {}),
       } }
     }

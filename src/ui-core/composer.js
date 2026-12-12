@@ -38,7 +38,10 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         };
         for (const key of aliases) presentationAliases.set(key,entry);
         for (const key of ['requestId','receiptId','commandId','sessionId']) if (fields[key]) entry[key]=fields[key];
-        entry.at ||= fields.at || event?.at;
+        const nextAt = fields.at || event?.at;
+        if (nextAt && (!entry.at || (Number.isFinite(Date.parse(nextAt)) && Number.isFinite(Date.parse(entry.at)) && Date.parse(nextAt) < Date.parse(entry.at)))) {
+            entry.at = nextAt;
+        }
         return entry;
     }
     function rememberTurnRequest(row) {
@@ -111,27 +114,31 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const facts=globalThis.WeftUiCore.progressEvents(events,block);
             const users=facts.filter(event=>event.type==='user.message').sort((a,b)=>a.seq-b.seq);
             // Mid-turn steer (插话): when multiple user messages live inside one
-            // native turn, split the turn's events chronologically at each steer
-            // boundary so pre-steer work settles above the steer and post-steer
-            // work (and the single live spinner) belongs exclusively below it.
-            if (users.length > 1) {
+            // native turn, OR when a paged window begins mid-turn with steps before
+            // the single steer user message, split chronologically so pre-steer work
+            // settles above the steer and post-steer work belongs exclusively below it.
+            const hasPreUserSteps = users.length === 1 && facts.some(event => event.type.startsWith('step.') && event.seq < users[0].seq);
+            if (users.length > 1 || hasPreUserSteps) {
                 const realStart=facts.find(event=>event.type==='turn.started');
                 const realEnd=facts.findLast(event=>['turn.ended','task.ended'].includes(event.type));
                 const turnNum=realStart?.data?.turn ?? block.taskId?.split('turn-').at(-1);
+                const boundaryUsers = hasPreUserSteps ? [null, ...users] : users;
                 const stepOwner=new Map();
                 for (const event of facts) {
                     if (!event.type.startsWith('step.')) continue;
                     const sid=event.data?.stepId || event.data?.callId;
                     if (!sid || stepOwner.has(sid)) continue;
                     let segIdx=0;
-                    for (let k=1; k<users.length; k++) if (event.seq>=users[k].seq) segIdx=k;
+                    for (let k=1; k<boundaryUsers.length; k++) if (event.seq>=boundaryUsers[k].seq) segIdx=k;
                     stepOwner.set(sid, segIdx);
                 }
                 const turnOwners=new Set();
-                for (let i=0; i<users.length; i++) {
-                    const user=users[i], nextUser=users[i+1];
-                    const ownerEntry=canonicalEntry(messageEntry({...user.data,sessionId:eventSession(user)},user,conversation));
-                    if (i===0 && owners?.size===1) {
+                for (let i=0; i<boundaryUsers.length; i++) {
+                    const user=boundaryUsers[i], nextUser=boundaryUsers[i+1];
+                    const ownerEntry = user
+                        ? canonicalEntry(messageEntry({...user.data,sessionId:eventSession(user)},user,conversation))
+                        : canonicalEntry(messageEntry({},realStart || facts.find(e=>e.seq<(nextUser?.seq ?? Infinity)) || facts[0],conversation));
+                    if (i===0 && owners?.size===1 && user) {
                         const priorOwner=[...owners][0];
                         if (!priorOwner.requestId && !priorOwner.receiptId && !priorOwner.pending) mergeMessageEntries(priorOwner, ownerEntry);
                     }
@@ -139,7 +146,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                     turnOwners.add(bound);
                     entries.add(bound);
                     bound.turns.add(turnKey);
-                    const startSeq=i===0 ? -Infinity : user.seq;
+                    const startSeq=!user ? -Infinity : (i===0 ? -Infinity : user.seq);
                     const endSeq=nextUser ? nextUser.seq : Infinity;
                     const slice=facts.filter(event=>{
                         if (['turn.started','turn.ended','task.ended'].includes(event.type)) return false;
@@ -149,16 +156,16 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                         }
                         return event.seq>=startSeq && event.seq<endSeq;
                     });
-                    const segStart=i===0 && realStart ? realStart
-                        : { ...(realStart || {}), seq: user.seq - 0.05, at: user.at, type: 'turn.started',
-                            sourceRef: { ...user.sourceRef, sessionId: session }, data: { ...(realStart?.data || {}), turn: turnNum } };
+                    const segStart=(!user || i===0) && realStart ? realStart
+                        : { ...(realStart || {}), seq: (user?.seq ?? facts[0]?.seq ?? 0) - 0.05, at: user?.at || realStart?.at, type: 'turn.started',
+                            sourceRef: { ...user?.sourceRef, sessionId: session }, data: { ...(realStart?.data || {}), turn: turnNum } };
                     const segEnd=nextUser
                         ? { seq: nextUser.seq - 0.05, at: nextUser.at, type: 'turn.ended',
                             sourceRef: { ...nextUser.sourceRef, sessionId: session }, data: { turn: turnNum, reason: 'completed', steered: true } }
                         : realEnd;
                     const segFacts=[segStart, ...slice, ...(segEnd ? [segEnd] : [])];
                     if (!assignments.has(bound)) assignments.set(bound, []);
-                    assignments.get(bound).push({ block, facts: segFacts, steered: !!nextUser });
+                    assignments.get(bound).push({ block, facts: segFacts, steered: !!nextUser, syntheticStart: !user });
                 }
                 presentationTurns.set(turnKey, turnOwners);
                 continue;
@@ -220,7 +227,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const unaccepted=!latest && !entry.turns.size && !entry.queued && !user && !['accepted_by_dsh','observed'].includes(local?.command?.state);
             const submission=unaccepted && (local?.status==='confirming' || local?.status==='failed' && local.command?.state==='uncertain') ? 'confirming'
                 : unaccepted && ['failed','undelivered'].includes(local?.status) ? 'failed' : undefined;
-            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,started:!!latest,steered:latest?.steered===true,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
+            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,started:!!latest,steered:latest?.steered===true,continuation:!user && !local && !(entry.text!==undefined && !entry.userSeen) && !!latest,turnNumber:/^\d+$/.test(String(turn))?Number(turn):null,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
                 events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode};
         });
     }
