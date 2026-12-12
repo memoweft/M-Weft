@@ -242,7 +242,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             row.classList.toggle('is-interim-reply', isInterim);
             if (!spec.event.data?.live) bindMessage(row, spec.event);
             if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
-            const complete = Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.type === 'user.message' || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key;
+            const complete = spec.event.data?.interim === true || (Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.type === 'user.message' || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key);
             globalThis.WeftReplyMotion?.indicator(row.querySelector('.message-text,.markdown'),!complete && spec.event.type==='assistant.message');
             if(complete)globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-actions'),'arrival');
             highlight(row);
@@ -392,7 +392,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         const rebuild = config !== projectionConfig || source.length !== projectionSource.length || source.some((event, index) => event !== projectionSource[index]);
         if (rebuild) {
         projectionSource = source; projectionConfig = config;
-        const sourced = logical() ? source : source.map(event => ({...event,
+        const orderedSource = logical() ? source : [...source].sort((a, b) => (a.sourceRef?.seq ?? a.seq) - (b.sourceRef?.seq ?? b.seq));
+        const sourced = logical() ? orderedSource : orderedSource.map(event => ({...event,
             eventId: event.eventId || event.presentationKey || `${core.state.selectedSessionId}:${event.seq}`,
             sourceRef: event.sourceRef || {kind:'native', sessionId:core.state.selectedSessionId, seq:event.seq}}));
         const activeTurns = new Map(), seenTurnStart = new Set();

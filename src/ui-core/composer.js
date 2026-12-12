@@ -172,10 +172,12 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             }
             // An orphan history fragment may have mounted before its user page.
             // Merge aliases into that original identity when the page arrives.
-            if (owners?.size===1 && users.length===1) {
-                const owner=[...owners][0];
-                if(!owner.requestId && !owner.receiptId && !owner.pending)
-                    mergeMessageEntries(owner,messageEntry({...users[0].data,sessionId:eventSession(users[0])},users[0],conversation));
+            if (owners?.size && users.length===1) {
+                const userOwner = messageEntry({...users[0].data,sessionId:eventSession(users[0])},users[0],conversation);
+                for (const owner of [...owners]) {
+                    if (!owner.requestId && !owner.receiptId && !owner.pending)
+                        mergeMessageEntries(owner, userOwner);
+                }
             }
             if (!owners?.size && users.length) {
                 owners=new Set(users.map(event=>messageEntry({...event.data,sessionId:eventSession(event)},event,conversation)));
@@ -227,7 +229,9 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const unaccepted=!latest && !entry.turns.size && !entry.queued && !user && !['accepted_by_dsh','observed'].includes(local?.command?.state);
             const submission=unaccepted && (local?.status==='confirming' || local?.status==='failed' && local.command?.state==='uncertain') ? 'confirming'
                 : unaccepted && ['failed','undelivered'].includes(local?.status) ? 'failed' : undefined;
-            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,started:!!latest,steered:latest?.steered===true,continuation:!user && !local && !(entry.text!==undefined && !entry.userSeen) && !!latest,turnNumber:/^\d+$/.test(String(turn))?Number(turn):null,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
+            const turnNumber = /^\d+$/.test(String(turn)) ? Number(turn) : null;
+            const isContinuation = !!start && !user && !local && !entry.userSeen && !(entry.text!==undefined && !entry.userSeen) && !!latest && (turnNumber === null || turnNumber > 1);
+            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
                 events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode};
         });
     }

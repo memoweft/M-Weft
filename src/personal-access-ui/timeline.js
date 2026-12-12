@@ -103,8 +103,11 @@
       const scoped = activeTurn || !!inferredTurn || !!event.data?.turnTaskId;
       const completed=tail.some(item=>item.type==='turn.ended' && item.data?.reason==='completed');
       const data = event.data || {}, anchor = event.progressSeq ?? data.streamSeq ?? event.seq;
-      const interim = data.interim === true || (scoped && (tail.some(item=>item.type==='assistant.message' && (item.data?.text || item.data?.images?.length)) ||
-        !completed && tail.some(item=>item.type.startsWith('step.'))));
+      const interim = data.interim === true || (scoped && (
+        tail.some(item=>item.type==='assistant.message' && (item.data?.text || item.data?.images?.length)) ||
+        tail.some(item=>item.type==='step.started' && item.data?.toolName!=='__thinking') ||
+        !completed && tail.some(item=>item.type.startsWith('step.'))
+      ));
       const language = WeftUiCore.progressLanguage(ordered,{seq:event.seq,steps:[{sessionId:event.sessionId || event.sourceRef?.sessionId}]});
       const result = [];
       const thought = { ...event, seq: anchor - 0.01, type: data.thinkingActive ? 'step.started' : 'step.completed', data: {

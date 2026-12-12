@@ -221,7 +221,7 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
         maxBlockSize:'none',
       });
     });
-    await t.test('paged mid-turn windows bind thinking chronologically, show duration, and omit duplicate error paragraphs',async()=>{
+    await t.test('paged mid-turn windows bind thinking chronologically, show duration, and restrict continuation badge to round > 1 with turn.started',async()=>{
       const result=await page.evaluate(()=>{
         const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
         const t0='2026-12-12T12:00:00.000Z',t1='2026-12-12T12:00:08.000Z';
@@ -233,7 +233,8 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
           {seq:624,at:t1,type:'turn.ended',sourceRef:{sessionId:'s1',seq:624},data:{turn:6,reason:'error',errorDetail:'pi-ai stream idle timeout after 90000ms'}},
         ];
         const prepared=scope.WeftTimeline.prepare(pagedEvents,'expanded');
-        const procs=scope.WeftUiCore.factories.composer({state:{ownerId:'o1',identityGeneration:1,selectedSessionId:'s1',selectedChatId:'c1',historyEvents:new Map()}},{},{crypto:{randomUUID:()=>'u2'}}).messageProcesses(prepared,[]);
+        const makeComp=()=>scope.WeftUiCore.factories.composer({state:{ownerId:'o1',identityGeneration:1,selectedSessionId:'s1',selectedChatId:'c1',historyEvents:new Map()}},{},{crypto:{randomUUID:()=>'u2'}});
+        const procs=makeComp().messageProcesses(prepared,[]);
         scope.WeftTimeline.render(pagedEvents,list,{processes:procs,thinkingDisplay:'expanded'});
         const roundHead=list.querySelector('.turn-round-head')?.textContent || '';
         const summaryText=list.querySelector('.inline-progress-text')?.textContent || '';
@@ -241,17 +242,35 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
         const thinkDur=list.querySelector('.thinking-duration')?.textContent || '';
         const stepEl=list.querySelector('[data-step="st-grep"]') as HTMLDetailsElement;
         stepEl.open=true;
+        const stepCount=list.querySelectorAll('.execution-records > .execution-step').length;
+        // Genuine continuation round (turn 6 with turn.started, no user.message) shows badge; turn 1 never shows badge
+        const contEvents=[
+          {seq:700,at:t0,type:'turn.started',sourceRef:{sessionId:'s1',seq:700},data:{turn:6}},
+          {seq:701,at:t1,type:'step.completed',sourceRef:{sessionId:'s1',seq:701},data:{taskId:'s1:turn-6',stepId:'st-cont',toolName:'read',state:'completed',arguments:{file_path:'a.txt'}}},
+        ];
+        scope.WeftTimeline.render(contEvents,list,{processes:makeComp().messageProcesses(contEvents,[]),thinkingDisplay:'expanded'});
+        const genuineRoundHead=list.querySelector('.turn-round-head')?.textContent || '';
+        const turn1Headless=[
+          {seq:800,at:t0,type:'turn.started',sourceRef:{sessionId:'s1',seq:800},data:{turn:1}},
+          {seq:801,at:t1,type:'step.completed',sourceRef:{sessionId:'s1',seq:801},data:{taskId:'s1:turn-1',stepId:'st-t1',toolName:'read',state:'completed',arguments:{file_path:'b.txt'}}},
+        ];
+        scope.WeftTimeline.render(turn1Headless,list,{processes:makeComp().messageProcesses(turn1Headless,[]),thinkingDisplay:'expanded'});
+        const turn1RoundHead=list.querySelector('.turn-round-head')?.textContent || '';
         return {
           preparedTaskIds:prepared.filter((e:any)=>e.data?.toolName==='__thinking').map((e:any)=>e.data.taskId),
           roundHead,
+          genuineRoundHead,
+          turn1RoundHead,
           summaryText,
           dupFailure,
           thinkDur,
-          stepCount:list.querySelectorAll('.execution-records > .execution-step').length,
+          stepCount,
         };
       });
       assert.deepEqual(result.preparedTaskIds,['s1:turn-6']);
-      assert.match(result.roundHead,/自动继续.*第 6 轮/);
+      assert.equal(result.roundHead,'');
+      assert.match(result.genuineRoundHead,/自动继续.*第 6 轮/);
+      assert.equal(result.turn1RoundHead,'');
       assert.match(result.summaryText,/模型等待输出超时（90 秒/);
       assert.equal(result.dupFailure,0);
       assert.equal(result.thinkDur,'8.2 秒');
@@ -328,6 +347,122 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       assert.equal(result.secondOpen,true);
       assert.equal(result.secondRunning,'true');
       assert.match(result.secondElapsed,/5 分 3[89] 秒|5 分 4\d 秒/);
+    });
+    await t.test('scrolling older history pages into Map preserves chronological turn and interim-reply order across reopen',async()=>{
+      await page.addScriptTag({path:fileURLToPath(new URL('../src/ui-core/resources.js',import.meta.url))});
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any;
+        const sid='s-hist';
+        const historyEvents=new Map<number,any>();
+        const core:any={
+          state:{ownerId:'o1',identityGeneration:1,selectedSessionId:sid,selectedChatId:'c-hist',historyEvents},
+          inLogicalTimeline:()=>false,
+          conversationTaskContext:()=>({source:'desktop',sessionId:sid}),
+        };
+        const res=scope.WeftUiCore.factories.resources(core,{},{});
+        const comp=scope.WeftUiCore.factories.composer(core,{},{crypto:{randomUUID:()=>'u4'}});
+        const t='2026-12-13T04:00:00.000Z';
+        // Simulated 3 reverse-chronological history pages inserted into Map (newest page first!)
+        const page2=[
+          {seq:7,at:t,type:'turn.started',data:{turn:1}},
+          {seq:13,at:t,type:'user.message',data:{text:'继续之前破解任务',receiptId:'rec-1'}},
+          {seq:31,at:t,type:'assistant.message',data:{text:'先读检查点。'}},
+          {seq:32,at:t,type:'step.started',data:{taskId:'turn-1',stepId:'p1-s1',toolName:'read',state:'running'}},
+          {seq:34,at:t,type:'step.completed',data:{taskId:'turn-1',stepId:'p1-s1',toolName:'read',state:'completed'}},
+          {seq:46,at:t,type:'assistant.message',data:{text:'收到，检查点都还在。'}},
+          {seq:47,at:t,type:'step.started',data:{taskId:'turn-1',stepId:'p1-s2',toolName:'bash',state:'running'}},
+          {seq:48,at:t,type:'step.completed',data:{taskId:'turn-1',stepId:'p1-s2',toolName:'bash',state:'completed'}},
+        ];
+        const page1=[
+          {seq:200,at:t,type:'assistant.message',data:{text:'单行大文件，先美化再读。'}},
+          {seq:201,at:t,type:'step.started',data:{taskId:'turn-1',stepId:'p1-s3',toolName:'bash',state:'running'}},
+          {seq:202,at:t,type:'step.completed',data:{taskId:'turn-1',stepId:'p1-s3',toolName:'bash',state:'completed'}},
+        ];
+        const page0=[
+          {seq:442,at:t,type:'assistant.message',data:{text:'清理一下脚本瑕疵。'}},
+          {seq:448,at:t,type:'step.started',data:{taskId:'turn-1',stepId:'p1-s4',toolName:'bash',state:'running'}},
+          {seq:451,at:t,type:'step.completed',data:{taskId:'turn-1',stepId:'p1-s4',toolName:'bash',state:'completed'}},
+          {seq:455,at:t,type:'turn.ended',data:{turn:1,reason:'aborted'}},
+          {seq:458,at:t,type:'turn.started',data:{turn:2}},
+          {seq:461,at:t,type:'user.message',data:{text:'继续',receiptId:'rec-2'}},
+          {seq:494,at:t,type:'assistant.message',data:{text:'检查完毕。'}},
+          {seq:495,at:t,type:'step.started',data:{taskId:'turn-2',stepId:'p2-s1',toolName:'bash',state:'running'}},
+        ];
+        const runPass=(evs:any[])=>{
+          const sourced=evs.map(e=>({...e,eventId:`${sid}:${e.seq}`,sourceRef:{kind:'native',sessionId:sid,seq:e.seq}}));
+          const activeTurns=new Map(),seen=new Set();
+          for(const e of sourced){
+            if(seen.has(sid))continue;
+            if(e.type==='turn.started'){seen.add(sid);continue;}
+            const d=e.data||{};
+            const q=(id:string)=>id?.startsWith('turn-')?`${sid}:${id}`:id;
+            const c=(d.taskId&&q(d.taskId))||(Number.isSafeInteger(d.turn)?`${sid}:turn-${d.turn}`:null);
+            if(c&&!activeTurns.has(sid))activeTurns.set(sid,c);
+          }
+          const mappedEvents=sourced.map((e:any,seq:number)=>{
+            const d={...e.data};
+            const q=(id:string)=>id?.startsWith('turn-')?`${sid}:${id}`:id;
+            const turn=q(`turn-${d.turn}`);
+            if(e.type==='turn.started')activeTurns.set(sid,turn);
+            const act=activeTurns.get(sid);
+            if(d.taskId)d.taskId=q(d.taskId);
+            else if((e.type.startsWith('step.')||e.type==='assistant.message')&&act){
+              if(e.type==='assistant.message')d.turnTaskId=act; else d.taskId=act;
+            }
+            if(e.type==='turn.ended'&&activeTurns.get(sid)===turn)activeTurns.delete(sid);
+            return {...e,seq,progressSeq:seq,data:d};
+          });
+          const prepared=scope.WeftTimeline.prepare(mappedEvents,'collapsed');
+          const procs=comp.messageProcesses(prepared,[]).sort((a:any,b:any)=>a.position-b.position);
+          return {prepared,procs,segments:procs.map((p:any)=>scope.WeftTimeline.segmentProcess(p,prepared))};
+        };
+        // 1. Open newest page (Map insertion order = page0)
+        for(const e of page0)historyEvents.set(e.seq,e);
+        const open0=runPass(res.timelineEventsForContext());
+        // 2. Scroll up twice: insert page1 then page2 AFTER page0 in Map!
+        for(const e of page1)historyEvents.set(e.seq,e);
+        for(const e of page2)historyEvents.set(e.seq,e);
+        const ctxEvents=res.timelineEventsForContext();
+        const scrolled=runPass(ctxEvents);
+        // 3. Reopen page0 on the SAME composer instance
+        historyEvents.clear();
+        for(const e of page0)historyEvents.set(e.seq,e);
+        const reopened=runPass(res.timelineEventsForContext());
+        return {
+          sortedSeqs:ctxEvents.map((e:any)=>e.seq),
+          openConts:open0.procs.map((p:any)=>[p.turnNumber,p.continuation]),
+          scrolledProcs:scrolled.procs.map((p:any)=>({turn:p.turnNumber,cont:p.continuation,user:p.user?.data?.text,pos:p.position,segs:scrolled.segments[scrolled.procs.indexOf(p)].length})),
+          scrolledInterims:scrolled.prepared.filter((e:any)=>e.type==='assistant.message').map((e:any)=>[e.data.text,!!e.data.interim,e.data.turnTaskId]),
+          reopenProcs:reopened.procs.map((p:any)=>({turn:p.turnNumber,cont:p.continuation,user:p.user?.data?.text,pos:p.position})),
+        };
+      });
+      // Strictly ascending seq even when pages were inserted into Map newest-first
+      const copy=[...result.sortedSeqs].sort((a,b)=>a-b);
+      assert.deepEqual(result.sortedSeqs,copy);
+      // Initial page0: no false "自动继续 · 第 1 轮" on paged Turn 1 tail
+      assert.deepEqual(result.openConts,[[1,false],[2,false]]);
+      // Scrolled up: Turn 1 cleanly owns "继续之前破解任务" before Turn 2 "继续", no duplicate owners
+      assert.equal(result.scrolledProcs.length,2);
+      assert.equal(result.scrolledProcs[0].turn,1);
+      assert.equal(result.scrolledProcs[0].cont,false);
+      assert.equal(result.scrolledProcs[0].user,'继续之前破解任务');
+      assert.equal(result.scrolledProcs[1].turn,2);
+      assert.equal(result.scrolledProcs[1].cont,false);
+      assert.equal(result.scrolledProcs[1].user,'继续');
+      assert.ok(result.scrolledProcs[0].pos<result.scrolledProcs[1].pos);
+      assert.deepEqual(result.scrolledInterims,[
+        ['先读检查点。',true,'s-hist:turn-1'],
+        ['收到，检查点都还在。',true,'s-hist:turn-1'],
+        ['单行大文件，先美化再读。',true,'s-hist:turn-1'],
+        ['清理一下脚本瑕疵。',true,'s-hist:turn-1'],
+        ['检查完毕。',true,'s-hist:turn-2'],
+      ]);
+      // Reopen on same composer: no poisoned duplicate Turn 1 below Turn 2, no fake Turn 1 continuation
+      assert.deepEqual(result.reopenProcs,[
+        {turn:1,cont:false,user:undefined,pos:result.reopenProcs[0].pos},
+        {turn:2,cont:false,user:'继续',pos:result.reopenProcs[1].pos},
+      ]);
+      assert.ok(result.reopenProcs[0].pos<result.reopenProcs[1].pos);
     });
   } finally { await browser.close(); }
 });
