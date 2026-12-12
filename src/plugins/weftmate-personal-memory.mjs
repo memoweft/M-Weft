@@ -285,7 +285,10 @@ export function ordinaryContextAfterTemporary(messages, events, firstTurn) {
 }
 
 function mergeRecallDependencies(previous, value, refs = []) {
-  const world = new Map([...(previous?.world_items ?? []), ...(value?.world_items ?? refs.map(item => ({ object_kind: item.kind, item_id: item.id })))]
+  const validKinds = new Set(['cognition', 'entity', 'relationship', 'event', 'evidence']);
+  const world = new Map([...(previous?.world_items ?? []), ...(value?.world_items ?? refs
+    .filter(item => validKinds.has(item.kind))
+    .map(item => ({ object_kind: item.kind, item_id: item.id })))]
     .map(item => [`${item.object_kind}:${item.item_id}`, item]));
   const interactions = [...new Set([...(previous?.interaction_ids ?? []), ...(value?.interaction_ids ?? [])])];
   const complete = status => ['complete', 'complete_empty'].includes(status);

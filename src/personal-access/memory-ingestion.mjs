@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { failure } from './common.mjs';
+import { shouldIngestBoundary } from '../personal-memory/quality-filter.mjs';
 
 /** The native DSH log is the recovery source; only delivery receipts and job refs
  * live in the account store. Historical ingestion always requires confirmation. */
@@ -23,6 +24,14 @@ export function createMemoryIngestion(context) {
       if (account.memoryCleanupPending) throw failure('MEMORY_BUSY', 503);
       if (!permitted(account.sessions[sessionId], { ...row, turn })) return { state: 'skipped', reasonCode: 'MEMORY_SOURCE_EXCLUDED' };
       if (account.memoryDeliveredTurns?.[key]) return { state: 'accepted', duplicate: true };
+      const quality = shouldIngestBoundary(boundary);
+      if (!quality.accept) {
+        await context.serial(() => context.mutate(ownerId, next => {
+          next.memoryDeliveredTurns ??= {};
+          next.memoryDeliveredTurns[key] = boundary.event_id;
+        }));
+        return { state: 'discarded', reasonCode: 'MEMORY_NOISE_FILTERED' };
+      }
       // Acknowledge this existing delivery after Core admission. The child can
       // then order a new conversation after it without waiting for formation.
       const result = await context.memoryManager.ingest(ownerId, boundary);

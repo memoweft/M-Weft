@@ -13,6 +13,9 @@ import { modelTierFor } from '../model-tier.ts';
 import { recallQuestions,recallEntries,isEnglishRecall } from './recall-questions.mjs';
 import { createMemoryActions } from './actions.mjs';
 import { classifyForgetRequest, scopedForgetPlan, checkForgetCompletion, forgetSourceText } from './forget-model.mjs';
+import { createCuratedMemoryStore, manualItemView, normalizePortraitBullets } from './curated.mjs';
+import { assessMemoryQuality } from './quality-filter.mjs';
+import { openAICompatibleEndpoint } from '../openai-compatible-client.ts';
 
 const OWNER = /^owner-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REQUIRED_METHODS = ['initialize', 'capabilities', 'health', 'shutdown', 'ingest_boundary',
@@ -75,6 +78,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     throw error('MEMORY_CONFIGURATION_INVALID');
   }
   const healthStore = createPersonalHealthStore({ root, onChange: flushObserved });
+  const curated = createCuratedMemoryStore({ root });
   const entries = new Map();
   const erasingOwners=new Set();
   const failures = new Map();
@@ -644,6 +648,9 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       });
       else if (cleanupDeletedMemory) await cleanupDeletedMemory(ownerId, { affectedIds: ids, sourceTexts: [], deleteConversationSnippets: false });
       await journal.redactTargets(ownerId, ids, { sourceTexts: marker?.cleanup?.sourceTexts ?? [] });
+      if (command.operation === 'delete_world_item') {
+        await curated.removeAnnotation(ownerId, command.target_kind, command.target_id).catch(() => {});
+      }
       return result;
     }
     catch {
@@ -677,8 +684,205 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     }
   }).catch(() => {}) : Promise.resolve();
 
+  function deterministicPortraitBullets(items) {
+    const ordered = [...items].sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) ||
+      String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
+    const bullets = [];
+    for (const item of ordered) {
+      let text = String(item.text ?? '').trim();
+      if (!text) continue;
+      if (text.startsWith('用户') && text.length > 4) text = text.slice(2).trim();
+      if (text.length > 60) text = `${text.slice(0, 58)}…`;
+      if (text && !bullets.includes(text)) bullets.push(text);
+      if (bullets.length >= 5) break;
+    }
+    return normalizePortraitBullets(bullets);
+  }
+
+  async function synthesizePortraitWithModel(ownerId, items) {
+    const route = await resolveProcessingRoute(ownerId, null);
+    if (!route?.baseUrl || !route?.credential) return null;
+    const endpoint = openAICompatibleEndpoint(route.baseUrl, 'chat/completions');
+    const lines = items.slice(0, 24).map((item, idx) =>
+      `${idx + 1}. ${item.pinned ? '[置顶] ' : ''}${item.text}`).join('\n');
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      signal: AbortSignal.timeout(12_000),
+      headers: {
+        authorization: `Bearer ${route.credential}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: route.model,
+        temperature: 0.2,
+        max_tokens: 320,
+        stream: false,
+        messages: [
+          {
+            role: 'system',
+            content: '你是用户的个人记忆整理助手。请根据用户的有效记忆，总结 3 到 5 条简洁、温暖、克制的中文要点，构成「AI 眼中的你」画像卡。要求：只基于给定记忆，不要编造；去掉生硬的“用户”开头，直接用自然短句（每条不超过 36 字）；置顶记忆必须优先保留；只输出 JSON 数组，例如 ["希望被称呼为…", "偏好简洁直观的回答"]，不要输出其他任何文字。',
+          },
+          { role: 'user', content: lines },
+        ],
+      }),
+    });
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string') return null;
+    const start = content.indexOf('[');
+    const end = content.lastIndexOf(']');
+    if (start < 0 || end <= start) return null;
+    const parsed = JSON.parse(content.slice(start, end + 1));
+    const cleaned = normalizePortraitBullets(parsed);
+    return cleaned.length ? cleaned : null;
+  }
+
+  function curatedRecallContext(store, query, budget) {
+    const pinnedLines = [];
+    const pinnedMemories = [];
+    const seenTexts = new Set();
+    const pushPinned = (kind, id, text) => {
+      const clean = String(text ?? '').trim();
+      if (!clean || seenTexts.has(clean)) return;
+      seenTexts.add(clean);
+      pinnedLines.push(`- ${clean}`);
+      pinnedMemories.push({ kind, id, summary: clean.slice(0, 240), pinned: true });
+    };
+    for (const item of store.manualItems) {
+      if (!item.muted && item.pinned) pushPinned('manual', item.id, item.text);
+    }
+    for (const [key, ann] of Object.entries(store.annotations ?? {})) {
+      if (ann?.pinned === true && ann?.muted !== true) {
+        const sep = key.indexOf(':');
+        const kind = sep > 0 ? key.slice(0, sep) : 'cognition';
+        const id = sep > 0 ? key.slice(sep + 1) : key;
+        const text = ann.editedText || ann.pinnedText;
+        if (text) pushPinned(kind, id, text);
+      }
+    }
+    const normalizedQuery = query.normalize('NFKC').toLocaleLowerCase();
+    const queryTerms = normalizedQuery.split(/[\s，。！？,.!?、；;：:]+/).filter(term => term.length >= 2);
+    const manualLines = [];
+    const manualMemories = [];
+    const unpinnedManual = store.manualItems.filter(item => !item.muted && !item.pinned);
+    for (const item of unpinnedManual) {
+      const hay = `${item.text} ${(item.tags ?? []).join(' ')}`.normalize('NFKC').toLocaleLowerCase();
+      const matched = queryTerms.length > 0 && queryTerms.some(term => hay.includes(term));
+      if (!matched && unpinnedManual.length > 4) continue;
+      if (seenTexts.has(item.text)) continue;
+      seenTexts.add(item.text);
+      manualLines.push(`- ${item.text}`);
+      manualMemories.push({ kind: 'manual', id: item.id, summary: item.text.slice(0, 240) });
+      if (manualLines.length >= 5) break;
+    }
+    const sections = [];
+    if (pinnedLines.length) {
+      sections.push(`【核心记忆（用户置顶，每次对话必须遵守）】\n${pinnedLines.join('\n')}`);
+    }
+    if (manualLines.length) {
+      sections.push(`【用户手动记录的记忆】\n${manualLines.join('\n')}`);
+    }
+    let text = sections.join('\n\n');
+    if (text.length > budget) text = text.slice(0, budget);
+    return { text, memories: [...pinnedMemories, ...manualMemories], hasPinned: pinnedLines.length > 0 };
+  }
+
   const manager = {
     enabled,
+    curated,
+    async generatePortrait(ownerId, { force = false } = {}) {
+      owner(ownerId);
+      const store = await curated.read(ownerId);
+      const autoItems = [];
+      if (enabled && !closing && !erasingOwners.has(ownerId)) {
+        for (const kind of ['cognition', 'entity', 'relationship', 'event']) {
+          try {
+            const world = await this.query(ownerId, 'query_world', { operation: 'list', object_kind: kind, include_history: false });
+            for (const raw of world?.items ?? []) {
+              const text = typeof (raw?.value?.content ?? raw?.value?.canonical_name) === 'string'
+                ? (raw.value.content ?? raw.value.canonical_name).slice(0, 4000) : '';
+              const base = {
+                id: raw.item_id,
+                kind: raw.object_kind,
+                text,
+                currentState: raw.current_state === 'current' ? 'current' : 'not_current',
+                updatedAt: raw.updated_at ?? '',
+                lifecycle: {
+                  invalidAt: raw.lifecycle?.invalid_at ?? null,
+                  archivedAt: raw.lifecycle?.archived_at ?? null,
+                  mutedAt: raw.lifecycle?.muted_at ?? null,
+                },
+              };
+              autoItems.push(curated.applyOverlayToAutoItem(base, store));
+            }
+          } catch { /* World may be unavailable; continue with manual items. */ }
+        }
+      }
+      const allActive = [
+        ...store.manualItems.filter(item => !item.muted).map(manualItemView),
+        ...autoItems.filter(item => item.currentState === 'current' && (item.pinned || !assessMemoryQuality(item).suspect)),
+      ];
+      const fingerprint = createHash('sha256')
+        .update(JSON.stringify(allActive.map(item => [item.kind, item.id, item.pinned === true, item.text])))
+        .digest('hex').slice(0, 16);
+      if (!force && store.portrait && (store.portrait.manual || store.portrait.fingerprint === fingerprint)) {
+        return { ...store.portrait, sourceCount: allActive.length };
+      }
+      if (!allActive.length) {
+        return { bullets: [], updatedAt: store.portrait?.updatedAt ?? null, manual: false, sourceCount: 0 };
+      }
+      let bullets = null;
+      if (force || allActive.length >= 2) {
+        try { bullets = await synthesizePortraitWithModel(ownerId, allActive); }
+        catch { bullets = null; }
+      }
+      if (!bullets || !bullets.length) bullets = deterministicPortraitBullets(allActive);
+      const saved = await curated.savePortrait(ownerId, { bullets, manual: false, fingerprint });
+      return { ...saved, sourceCount: allActive.length };
+    },
+    async smartCleanScan(ownerId) {
+      owner(ownerId);
+      const store = await curated.read(ownerId);
+      const candidates = [];
+      let scannedCount = 0;
+      if (enabled && !closing && !erasingOwners.has(ownerId)) {
+        for (const kind of ['cognition', 'entity', 'relationship', 'event']) {
+          const world = await this.query(ownerId, 'query_world', { operation: 'list', object_kind: kind, include_history: true });
+          for (const raw of world?.items ?? []) {
+            const text = typeof (raw?.value?.content ?? raw?.value?.canonical_name) === 'string'
+              ? (raw.value.content ?? raw.value.canonical_name).slice(0, 4000) : '';
+            const item = curated.applyOverlayToAutoItem({
+              id: raw.item_id,
+              kind: raw.object_kind,
+              text,
+              currentState: raw.current_state === 'current' ? 'current' : 'not_current',
+              updatedAt: raw.updated_at ?? '',
+              lifecycle: {
+                invalidAt: raw.lifecycle?.invalid_at ?? null,
+                archivedAt: raw.lifecycle?.archived_at ?? null,
+                mutedAt: raw.lifecycle?.muted_at ?? null,
+              },
+            }, store);
+            scannedCount++;
+            if (item.pinned) continue;
+            const verdict = assessMemoryQuality(item);
+            if (verdict.suspect) {
+              candidates.push({
+                kind: item.kind,
+                id: item.id,
+                text: item.text,
+                reason: verdict.reason,
+                suggestedText: verdict.suggestedText ?? null,
+                updatedAt: item.updatedAt,
+                currentState: item.currentState,
+              });
+            }
+          }
+        }
+      }
+      return { candidates, scannedCount };
+    },
     repairRuntime(ownerId) {
       owner(ownerId);
       if (repairFlights.has(ownerId)) return repairFlights.get(ownerId);
@@ -786,6 +990,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       clearTimeout(retryTimers.get(ownerId)); retryTimers.delete(ownerId);
       await flushFlights.get(ownerId)?.catch(() => {});
       await actions.clear(ownerId);
+      await curated.clearOwner(ownerId);
       await this.invalidateOwnerRoute(ownerId);
       formationOwners.delete(ownerId);
       await queueOutbox(ownerId, async () => { const state = await readOutbox(ownerId); state.items = []; await writeOutbox(ownerId, state); });
@@ -943,6 +1148,16 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       if (typeof query !== 'string' || !query.trim() || query.length > 500 ||
           typeof sessionId !== 'string' || sessionId.length > 128 ||
           modelTier !== undefined && !['local', 'cloud'].includes(modelTier)) throw error('MEMORY_REQUEST_INVALID');
+      const curatedStore = await curated.read(ownerId);
+      const hasCuratedData = curatedStore.manualItems.length > 0 || Object.keys(curatedStore.annotations ?? {}).length > 0;
+      const curatedBlock = hasCuratedData ? curatedRecallContext(curatedStore, query, Math.max(600, Math.floor(recallMaxChars * 0.6))) : { text: '', memories: [], hasPinned: false };
+      const fallbackPinnedResult = () => ({
+        state: 'ready',
+        contextText: curatedBlock.text,
+        memories: curatedBlock.memories,
+        worldRevision: null,
+        sourceCount: curatedBlock.memories.length,
+      });
       const route = await resolveProcessingRoute(ownerId, sessionId);
       const destinationTier = modelTier ?? route.modelTier;
       // Formation uses the background route; recall permissions belong to the
@@ -950,14 +1165,14 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       return withOwner(ownerId, async (entry) => {
         // Recheck the worker route too: a host route may have changed during acquire.
         if (entry.modelTier !== route.modelTier) return { state: 'withheld', reasonCode: 'MEMORY_DESTINATION_BLOCKED' };
-        if (!entry.routeReady) return { state: 'withheld', reasonCode: 'MEMORY_MODEL_UNAVAILABLE' };
+        if (!entry.routeReady) return curatedBlock.hasPinned ? fallbackPinnedResult() : { state: 'withheld', reasonCode: 'MEMORY_MODEL_UNAVAILABLE' };
         const backlog = await outboxStatus(ownerId);
-        if (backlog.pendingBoundaryCount > 0) return { state: 'withheld',
+        if (backlog.pendingBoundaryCount > 0) return curatedBlock.hasPinned ? fallbackPinnedResult() : { state: 'withheld',
           reasonCode: backlog.lastFailureCode === 'MEMORY_SOURCE_DELETED'
             ? 'MEMORY_BOUNDARY_PENDING' : backlog.lastFailureCode ?? 'MEMORY_BOUNDARY_PENDING' };
         const observed = await flushObservedEntry(ownerId, entry);
         if (observed.state === 'queued' && entry.capabilities?.observed_evidence === 1) {
-          return { state: 'withheld', reasonCode: 'MEMORY_OBSERVED_PENDING' };
+          return curatedBlock.hasPinned ? fallbackPinnedResult() : { state: 'withheld', reasonCode: 'MEMORY_OBSERVED_PENDING' };
         }
         // Core owns the durable jobs and worker. A new turn can arrive before its
         // previous boundary's background model request finishes (local kick: 20s).
@@ -1027,6 +1242,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
             ...(item.preceding_evidence_id ? { precedingEvidenceId: item.preceding_evidence_id } : {}) });
         }
         const recentText = recentFragments.length ? `${recentHeader}\n${recentFragments.join('\n\n')}` : '';
+        const effectiveMaxChars = curatedBlock.text ? Math.max(recallMaxChars, recallMaxChars + curatedBlock.text.length + 2) : recallMaxChars;
         const formalBudget = recallMaxChars - (recentText ? recentText.length + 2 : 0);
         for (const snapshot of snapshots) {
           const rendered = snapshot?.preview?.rendered_recall ?? '';
@@ -1070,7 +1286,18 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
                 !fragments.includes(claim)) fragments.push(claim);
             continue;
           }
-          const summary = claim?.replace(recallHeader, '').trim().slice(0, 240);
+          const ann = hasCuratedData ? curatedStore.annotations?.[`${kind}:${id}`] : null;
+          if (ann?.muted === true) continue;
+          if (ann?.pinned === true && (ann.editedText || ann.pinnedText)) {
+            // Already injected unconditionally in the pinned core section.
+            seen.add(`${kind}:${id}`);
+            continue;
+          }
+          if (ann?.editedText && claim) {
+            const header = claim.trimStart().match(recallHeader)?.[0] ?? '记忆：';
+            claim = `${header}${ann.editedText}`;
+          }
+          const summary = (ann?.editedText || claim?.replace(recallHeader, '') || '').trim().slice(0, 240);
           if (!['cognition', 'entity', 'relationship', 'event', 'evidence'].includes(kind) ||
               typeof id !== 'string' || !summary || seen.has(`${kind}:${id}`) ||
               memories.length + recentEvidence.length >= recallMaxItems || fragments.join('\n\n').length + claim.length + 2 > formalBudget) continue;
@@ -1084,10 +1311,21 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
           }
         }
         if (recentText) fragments.push(recentText);
-        const contextText = fragments.join('\n\n').slice(0, recallMaxChars);
+        if (curatedBlock.text) {
+          fragments.unshift(curatedBlock.text);
+          for (const cm of curatedBlock.memories) {
+            if (!seen.has(`${cm.kind}:${cm.id}`)) {
+              seen.add(`${cm.kind}:${cm.id}`);
+              memories.unshift(cm);
+            }
+          }
+        }
+        const contextText = fragments.join('\n\n').slice(0, effectiveMaxChars);
         const interactionDependencies = expandedRecall && interactionUsed
           ? await recalledInteractionDependencies(entry.rpc, interaction, destinationTier) : { complete: true, ids: [] };
-        const worldDependencies = [...new Map([...memories.map(item => ({ object_kind: item.kind, item_id: item.id })),
+        const worldDependencies = [...new Map([...memories
+          .filter(item => ['cognition', 'entity', 'relationship', 'event', 'evidence'].includes(item.kind))
+          .map(item => ({ object_kind: item.kind, item_id: item.id })),
           ...recentEvidence.flatMap(item => [item.id, item.precedingEvidenceId].filter(Boolean)
             .map(item_id => ({ object_kind: 'evidence', item_id })))].map(item => [`${item.object_kind}:${item.item_id}`, item])).values()];
         const dependenciesComplete = interactionDependencies.complete && worldDependencies.length <= 64 && interactionDependencies.ids.length <= 64;

@@ -41,7 +41,7 @@ export function createMemoryHttpHandler(context) {
   }
   async function runOperation(request,url,pathname,ownerId,readJson,beforeSubmit) {
     const mutation = request.method !== 'GET';
-    if (request.method === 'DELETE') await context.offline?.invalidate(ownerId);
+    if (request.method === 'DELETE' || pathname === '/personal/v1/memory/batch-delete') await context.offline?.invalidate(ownerId);
     const match=/\/memory\/(?:items\/(?<kind>cognition|entity|relationship|event)|(?<evidence>evidence))\/(?<id>[^/]+)(?:\/(?<action>correct))?$/.exec(pathname);
     const target=match?{...match.groups,kind:match.groups.kind??'evidence'}:null;
     let body, pending;
@@ -66,7 +66,7 @@ export function createMemoryHttpHandler(context) {
       if(['applied','no_change','revision_conflict','rejected'].includes(receipt.state)&&state.pending)delete state.pending[receipt.requestId];
     }));}
     if(mutation&&receipt?.state==='applied')await context.activity.refresh(ownerId);
-    if (mutation && /\/(correct|mute)$/.test(pathname) && result.status < 300) await context.offline?.invalidate(ownerId);
+    if (mutation && (request.method === 'PATCH' || /\/(correct|mute|manual|portrait|batch-delete)$/.test(pathname)) && result.status < 300) await context.offline?.invalidate(ownerId);
     if (result.body?.sources) for (const source of result.body.sources) {
       const imported = context.historyImport.source(ownerId, source.evidenceId);
       if (imported) source.importSource = imported;

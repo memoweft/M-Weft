@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { openAICompatibleEndpoint } from './openai-compatible-client.ts';
 import { usageResponse } from './personal-access/usage-response.mjs';
 import { anthropicCompletionBody, openAIAnthropicResponse } from './anthropic-compatible-client.mjs';
+import { enhanceMemoryFormationRequest, sanitizeConsolidateCompletionBody } from './personal-memory/quality-filter.mjs';
 import {
   clearNonSwitcherOrigin,
   isLoopbackHost,
@@ -302,10 +303,15 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
         // responses keep queued work alive without changing the final status/body.
         selectedQueue = await queueFor({ profileId: profile.id });
       }
-      let body, originalInput;
+      let body, originalInput, isMemoryConsolidate = false;
       if (request.method === 'POST') {
         const parts = []; for await (const part of request) parts.push(part);
         originalInput = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        if (operation === 'chat/completions') {
+          const enhanced = enhanceMemoryFormationRequest(originalInput);
+          originalInput = enhanced.payload;
+          isMemoryConsolidate = enhanced.isConsolidate;
+        }
         body = JSON.stringify({ ...originalInput, model: canonicalProviderModelId(profile.baseUrl, profile.model) });
       }
       let endpoint = operation === 'props'
@@ -364,7 +370,12 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
           response.writeHead(completed.status, { 'content-type': completed.contentType ?? 'application/json',
             'x-modelswitcher-model': profile.model });
           await onBackgroundResult?.({ ...backgroundScope, failed: completed.status >= 400 && completed.status !== 402, unavailable: completed.status === 404 });
-          response.end(Buffer.from(completed.bytes));
+          if (isMemoryConsolidate && originalInput?.stream !== true && completed.status === 200 && (completed.contentType ?? '').includes('json')) {
+            const cleaned = sanitizeConsolidateCompletionBody(Buffer.from(completed.bytes).toString('utf8'));
+            response.end(Buffer.from(cleaned, 'utf8'));
+          } else {
+            response.end(Buffer.from(completed.bytes));
+          }
         } finally { clearInterval(heartbeat); }
         return;
       }
@@ -377,10 +388,14 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
         upstream = await providerRequest(controller.signal);
         if (usageTicket) upstream = await usageResponse(upstream, usage => finishUsage({ ...usageTicket, usage, source: 'openai' }));
       } catch (error) { if (usageTicket) await finishUsage({ ...usageTicket, usage: null }); throw error; }
-      response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json',
+      const upstreamContentType = upstream.headers.get('content-type') ?? 'application/json';
+      response.writeHead(upstream.status, { 'content-type': upstreamContentType,
         'x-modelswitcher-model': profile.model });
       if (backgroundScope) await onBackgroundResult?.({ ...backgroundScope, failed: !upstream.ok && upstream.status !== 402, unavailable: upstream.status === 404 });
-      if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
+      if (isMemoryConsolidate && originalInput?.stream !== true && upstream.status === 200 && upstreamContentType.includes('json')) {
+        const cleaned = sanitizeConsolidateCompletionBody(await upstream.text());
+        response.end(Buffer.from(cleaned, 'utf8'));
+      } else if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
       else response.end();
     } catch (error) {
       if (backgroundScope) await onBackgroundResult?.({ ...backgroundScope, failed: true, aborted: controller.signal.aborted || error?.code === 'IMPORT_CANCELLED' || error?.message === 'MODEL_BACKGROUND_CHANGED' });
