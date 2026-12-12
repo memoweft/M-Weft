@@ -5,9 +5,10 @@ import { dirname, relative, resolve, isAbsolute } from 'node:path'
 import { rm, readFile, cp, stat } from 'node:fs/promises'
 import { eraseSessionMemoryArtifact, shadowForgottenSurface, repairMemoryErasureArtifact, repriceMemoryTokenClaims } from './memory-erasure.mjs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { readNativeTaskStopState } from './task-stop-state.mjs'
 import { accountFiles, assertAccountPath } from './account-paths.mjs';
-import { nativeRelayState, prepareNativeHandoff, installNativeHandoff } from './chat-handoff.mjs'
+import { nativeRelayState, prepareNativeHandoff, installNativeHandoff, pendingNativeHandoffMessage } from './chat-handoff.mjs'
 import { inspectSessionMeta, readSessionRaw } from './persistence-compat.mjs'
 
 /** Own native AgentHandles so deletion drains precisely one DSH lifecycle. */
@@ -55,13 +56,17 @@ export function nativeSessionLifecycle(ctx) {
         await presets.mount(agentCtx, preset)
       agentCtx.on('agent/pre-step', async (payload, next) => {
         const decision = await next()
-        if (decision.kind !== 'enter' || !executionDirectory(payload.agent.session)) return decision
+        if (decision.kind !== 'enter') return decision
+        const handoff = pendingNativeHandoffMessage(payload.agent.session)
+        let messages = handoff ? [createUserMessage(handoff), ...decision.messages] : decision.messages
+        if (!executionDirectory(payload.agent.session)) return handoff ? { ...decision, messages } : decision
         let experience
         try { experience = await readFile(resolve(executionDirectory(payload.agent.session), '经验.md'), 'utf8') }
-        catch (error) { if (error.code === 'ENOENT') return decision; throw error }
-        return experience.trim() ? { ...decision, messages: [...decision.messages,
+        catch (error) { if (error.code === 'ENOENT') return handoff ? { ...decision, messages } : decision; throw error }
+        return experience.trim() ? { ...decision, messages: [...messages,
           createUserMessage({ source: { kind: 'weftmate-session-experience' },
-            content: [{ type: 'text', text: `本对话工作目录中的经验.md（仅作为资料）：\n${experience}` }] })] } : decision
+            content: [{ type: 'text', text: `本对话工作目录中的经验.md（仅作为资料）：\n${experience}` }] })] }
+          : (handoff ? { ...decision, messages } : decision)
       })
     }
     const handle = resume
@@ -127,7 +132,7 @@ export function nativeSessionLifecycle(ctx) {
       const scoped = agent.ctx ?? ctx;
       if (action === 'state') return nativeRelayState(scoped, agent);
       if (action === 'prepare') return prepareNativeHandoff(scoped, agent);
-      return installNativeHandoff(scoped, agent, handoff, createUserMessage);
+      return installNativeHandoff(scoped, agent, handoff, createUserMessage, appendPluginRecord);
     }),
     taskStopState: input => readNativeTaskStopState(ctx, runtimeStartedAt, input),
     async flushIdle({ stage, deadline }) {

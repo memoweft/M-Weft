@@ -48,23 +48,53 @@ export function repriceMemoryTokenClaims(rows, {decodeStorageRecord,foldSurface,
 
 export async function repairMemoryErasureArtifact(persistence, sessionId, {reprice}={}) {
   const artifact=await readSessionRaw(persistence, sessionId);if(!artifact)return {repaired:0};
-  if(!artifact.content.includes('"weftmate-memory-erasure"'))return {repaired:0};
+  const hasErasure=artifact.content.includes('"weftmate-memory-erasure"');
+  const hasHandoff=artifact.content.includes('"weftmate-chat-handoff"');
+  if(!hasErasure && !hasHandoff)return {repaired:0};
   let rows;try{rows=artifact.content.split('\n').map(line=>line?JSON.parse(line):null);}catch{return {repaired:0};}
   const bySeq=new Map(rows.filter(row=>Number.isSafeInteger(row?.seq)).map(row=>[row.seq,row]));
   const metadata=data=>data?.message?.content?.length===1 ? {...data,message:{...data.message,content:[{...data.message.content[0],content:null}]}} : null;
   let repaired=0;
-  for(let i=0;i<rows.length;i++) {
-    const row=rows[i],op=row?.surfaceOp;
-    if(row?.type==='session/title' && row.data?.title==='') {rows[i]={...row,data:{...row.data,title:erasedTitle}};repaired++;continue;}
-    if(row?.type!=='tool/result'||op?.op!=='replace'||(op.startSeq??op.start)!==(op.endSeq??op.end)||sourceKind(row.data?.source)!=='weftmate-memory-erasure'||
-      !Array.isArray(row.data.content)||row.data.content.length)continue;
-    const original=bySeq.get(op.startSeq??op.start);if(original?.type!=='tool/result')continue;
-    const data={...row.data};delete data.source;delete data.content;
-    const before=metadata(original.data),after=metadata(data);
-    if(!before||!after||!isDeepStrictEqual(before,after))continue;
-    rows[i]={...row,data};bySeq.set(row.seq,rows[i]);repaired++;
+  if(hasHandoff) {
+    const firstSystemSeq=rows.find(row=>row?.type==='system/message' && Number.isSafeInteger(row.seq))?.seq ?? Infinity;
+    const referenced=new Set();
+    for(const row of rows) {
+      const op=row?.surfaceOp;
+      if(op && typeof op==='object') {
+        for(const key of ['startSeq','endSeq','start','end']) if(Number.isSafeInteger(op[key])) referenced.add(op[key]);
+      }
+      if(Array.isArray(row?.sourceEventSeqs)) for(const seq of row.sourceEventSeqs) if(Number.isSafeInteger(seq)) referenced.add(seq);
+      if(Array.isArray(row?.data?.shadowedSeqs)) for(const seq of row.data.shadowedSeqs) if(Number.isSafeInteger(seq)) referenced.add(seq);
+      const range=row?.data?.shadowedRange;
+      if(range && typeof range==='object') {
+        if(Number.isSafeInteger(range.start)) referenced.add(range.start);
+        if(Number.isSafeInteger(range.end)) referenced.add(range.end);
+      }
+    }
+    for(let i=0;i<rows.length;i++) {
+      const row=rows[i];
+      if(!row || !Number.isSafeInteger(row.seq) || row.seq>=firstSystemSeq) continue;
+      if(row.type==='user/message' && row.surfaceOp==='append' && sourceKind(row.data?.source)==='weftmate-chat-handoff' && !referenced.has(row.seq)) {
+        const next={...row,type:'plugin:weftmate/chat-handoff',ignorable:true};
+        delete next.surfaceOp;
+        rows[i]=next;bySeq.set(row.seq,next);repaired++;
+      }
+    }
   }
-  const repriced=reprice?await reprice(rows):0;
+  if(hasErasure) {
+    for(let i=0;i<rows.length;i++) {
+      const row=rows[i],op=row?.surfaceOp;
+      if(row?.type==='session/title' && row.data?.title==='') {rows[i]={...row,data:{...row.data,title:erasedTitle}};repaired++;continue;}
+      if(row?.type!=='tool/result'||op?.op!=='replace'||(op.startSeq??op.start)!==(op.endSeq??op.end)||sourceKind(row.data?.source)!=='weftmate-memory-erasure'||
+        !Array.isArray(row.data.content)||row.data.content.length)continue;
+      const original=bySeq.get(op.startSeq??op.start);if(original?.type!=='tool/result')continue;
+      const data={...row.data};delete data.source;delete data.content;
+      const before=metadata(original.data),after=metadata(data);
+      if(!before||!after||!isDeepStrictEqual(before,after))continue;
+      rows[i]={...row,data};bySeq.set(row.seq,rows[i]);repaired++;
+    }
+  }
+  const repriced=hasErasure && reprice?await reprice(rows):0;
   if(repaired||repriced)await writeArtifact(persistence,artifact,rows.map(row=>row?JSON.stringify(row):'').join('\n'));
   return {repaired,...(repriced?{repriced}:{})};
 }
