@@ -133,17 +133,23 @@ export function personalExecutionIdentity(exec) {
       }
     }
   }
-  if (users.length !== 1 || typeof users[0].data?.source?.rpcId !== 'string' || !SAFE_ID.test(users[0].data.source.rpcId)) {
+  // A live steer appends an additional verified human user/message inside the
+  // same turn (with its own rpcId linked via rootTaskId on the host). Require
+  // every claimed human message in the turn to carry a valid rpcId and bind
+  // tool calls to the latest one so steering never bricks tool execution or
+  // subsequent goal/job continuation rounds.
+  if (users.length < 1 || users.some((event) => typeof event.data?.source?.rpcId !== 'string' || !SAFE_ID.test(event.data.source.rpcId))) {
     throw refused('TOOL_SOURCE_UNAVAILABLE');
   }
-  const parts = users[0].data.content;
+  const sourceUser = users.at(-1);
+  const parts = sourceUser.data.content;
   if (!Array.isArray(parts) || parts.some(part => part?.type === 'text' && typeof part.text !== 'string')) {
     throw refused('TOOL_SOURCE_UNAVAILABLE');
   }
   const text = parts.filter((part) => part?.type === 'text').map((part) => part.text).join('');
   if (!text.trim()) throw refused('TOOL_SOURCE_UNAVAILABLE');
   const identity = { sessionId: session.id, turn: sourceTurn, callId: exec.callId, rootCallId,
-    receiptId: users[0].data.source.rpcId, messageHash: createHash('sha256').update(text).digest('hex') };
+    receiptId: sourceUser.data.source.rpcId, messageHash: createHash('sha256').update(text).digest('hex') };
   identity[LIVE_TURN] = turn;
   return identity;
 }

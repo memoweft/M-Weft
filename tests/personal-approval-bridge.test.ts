@@ -459,6 +459,27 @@ test('background job and subagent completion notices inherit the originating use
     const goalInherited = f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'goal-call' })
     assert.equal(goalInherited.turn, turn1.turn)
     assert.equal(goalInherited.receiptId, turn1.receiptId)
+
+    // Mid-turn live steer appends a second verified user/message in the same turn;
+    // subsequent tool calls and goal continuation rounds must bind to the latest steer receipt.
+    f.session.append('turn/end', { turn: 5, reason: { kind: 'completed' } })
+    f.session.append('turn/start', { turn: 6 })
+    f.session.append('user/message', { id: 'u6-initial', source: { kind: 'user', rpcId: 'receipt-turn6-initial' },
+      content: [{ type: 'text', text: 'Start checking the environment' }] }, { surfaceOp: 'append' })
+    f.session.append('user/message', { id: 'u6-steer', source: { kind: 'user', rpcId: 'receipt-turn6-steer' },
+      content: [{ type: 'text', text: 'Rebuild on this machine instead' }] }, { surfaceOp: 'append' })
+    f.session.append('tool/call', { turn: 6, step: 2, callId: 'steer-call', name: 'pwsh', arguments: '{}' })
+    const steered = f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'steer-call' })
+    assert.equal(steered.turn, 6)
+    assert.equal(steered.receiptId, 'receipt-turn6-steer')
+    f.session.append('turn/end', { turn: 6, reason: { kind: 'completed' } })
+    f.session.append('turn/start', { turn: 7 })
+    f.session.append('user/message', { id: 'goal-msg-after-steer', source: { kind: 'goal', goalId: 'goal-1', revision: 1, round: 2 },
+      content: [{ type: 'text', text: '<goal_round>continue after steer</goal_round>' }] }, { surfaceOp: 'append' })
+    f.session.append('tool/call', { turn: 7, step: 1, callId: 'goal-call-after-steer', name: 'pwsh', arguments: '{}' })
+    const goalAfterSteer = f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'goal-call-after-steer' })
+    assert.equal(goalAfterSteer.turn, 6)
+    assert.equal(goalAfterSteer.receiptId, 'receipt-turn6-steer')
   } finally { await f.close() }
 })
 
