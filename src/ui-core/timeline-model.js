@@ -142,6 +142,7 @@
         if (/^(wait_agent|list_agents|close_agent|send_message)$/.test(name)) return { summary: '处理子任务', kind: 'subagent' };
         if (name === 'load_tools') return { summary: '准备可用工具', internal: true };
         if (name === 'skill') return { summary: '加载技能', internal: true };
+        if (name === 'compaction') return { summary: '整理对话上下文', internal: true };
         if (name === 'present') return { summary: '交付文件', kind: 'present' };
         if (name === 'run_workflow' || name === 'workflow') return { summary: '运行工作流', kind: 'workflow' };
         if (/^office_(render|convert|recalculate)$/.test(name)) return { summary: '处理文档', kind: 'office' };
@@ -164,7 +165,7 @@
             goalRead:'View task goal', goalCreate:'Create task goal', goal:'Update task goal', plan:'Organize execution plan',
             present:'Present file', workflow:'Run workflow', office:'Process document',
             code:'Run script', computer:'Operate computer app', memory:'Query or update memory', question:'Request information' };
-        const summary = activity.internal ? (name === 'skill' ? 'Load skill' : 'Prepare tools') : activity.kind === 'schedule'
+        const summary = activity.internal ? (name === 'compaction' ? 'Compact conversation context' : name === 'skill' ? 'Load skill' : 'Prepare tools') : activity.kind === 'schedule'
             ? /list/.test(name) ? 'List schedules' : /delete/.test(name) ? 'Delete schedule' : 'Update schedule'
             : activity.kind === 'job' ? /kill/.test(name) ? 'Stop background command' : 'Check background command' : labels[activity.kind];
         return { ...activity, summary };

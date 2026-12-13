@@ -92,9 +92,17 @@ test('UI02 real page: process, failed retry, applied diff, questions and streami
   await page.waitForFunction(()=>document.querySelector('[data-step="retry"] .step-output')?.textContent.length===100000);
   assert.equal(await page.locator('[data-step="retry"] .step-title').textContent(),'重新检查项目');
   assert.equal(await page.locator('[data-step="retry"] .step-output').evaluate(el=>el.clientHeight<=221 && el.scrollHeight>el.clientHeight),true);
+  let checkedDefaultCollapsed=false;
   for (const [width,height] of [[1280,800],[900,700]]) {
     await app.evaluate(({BrowserWindow},[width,height])=>BrowserWindow.getAllWindows()[0].setContentSize(width,height),[width,height]);
     await scrollHistory('end');
+    const fileDisclosure=page.locator('.file-changes-disclosure').first();
+    await fileDisclosure.waitFor();
+    if(!checkedDefaultCollapsed){
+      assert.equal(await fileDisclosure.evaluate(el=>(el as HTMLDetailsElement).open),false);
+      checkedDefaultCollapsed=true;
+    }
+    if(!await fileDisclosure.evaluate(el=>(el as HTMLDetailsElement).open))await fileDisclosure.locator('> summary').click();
     await page.locator('.file-change-title').waitFor();
     assert.equal(await page.locator('.question-answer-card').count(),3);
     assert.equal(await page.locator('.file-change-title').textContent(),'已编辑report.md');

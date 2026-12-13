@@ -464,5 +464,59 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       ]);
       assert.ok(result.reopenProcs[0].pos<result.reopenProcs[1].pos);
     });
+    await t.test('thinking collapses once tool steps arrive and finished thinking collapses; file-changes is collapsible and compaction shows status',async()=>{
+      await page.addScriptTag({path:fileURLToPath(new URL('../src/personal-access-ui/components/artifacts.js',import.meta.url))});
+      const result=await page.evaluate(async()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const t0='2026-12-13T11:30:00.000Z';
+        // 1. Transition from thinkingOnly -> multi-step tool segment -> completed thinking (collapsed preference)
+        const step0=[
+          {seq:0,at:t0,type:'turn.started',data:{turn:3}},
+          {seq:1,at:t0,type:'assistant.message',data:{streamSeq:10,text:'',modelThinking:'First plan step',thinkingActive:true}},
+        ];
+        scope.WeftTimeline.render(step0,list,{thinkingDisplay:'collapsed',waiting:'正在思考…'});
+        const outer0=list.querySelector('.execution-block') as HTMLDetailsElement;
+        (outer0.querySelector('summary') as HTMLElement).click();
+        await new Promise(requestAnimationFrame);
+        const whileThinkingOnly={innerOpen:(list.querySelector('.model-thinking') as HTMLDetailsElement)?.open,summaryHidden:(list.querySelector('.model-thinking > summary') as HTMLElement)?.hidden};
+        const step1=[
+          {seq:0,at:t0,type:'turn.started',data:{turn:3}},
+          {seq:1,at:t0,type:'assistant.message',data:{streamSeq:10,text:'',modelThinking:'First plan step',thinkingMs:3300,thinkingActive:false}},
+          {seq:2,at:t0,type:'step.started',data:{taskId:'turn-3',stepId:'s-edit',toolName:'edit',state:'completed',arguments:{file_path:'ledger.md'}}},
+          {seq:3,at:t0,type:'step.started',data:{taskId:'turn-3',stepId:'c-1',toolName:'compaction',state:'running',summary:'整理对话上下文'}},
+        ];
+        scope.WeftTimeline.render(step1,list,{thinkingDisplay:'collapsed',waiting:'正在思考…'});
+        const afterTools={
+          innerOpen:(list.querySelector('.model-thinking') as HTMLDetailsElement)?.open,
+          summaryHidden:(list.querySelector('.model-thinking > summary') as HTMLElement)?.hidden,
+          headerText:list.querySelector('.inline-progress-text')?.textContent || '',
+        };
+        // 2. Collapsible file-changes disclosure
+        const changesHost=document.createElement('li');
+        list.append(changesHost);
+        scope.WeftTimelineCards.change(changesHost,[
+          {path:'a/build_cheat.py',added:9,removed:7},
+          {path:'b/sign_verify.ps1',added:69,removed:0},
+          {path:'c/smoke.js',added:71,removed:0},
+        ],{openChange:()=>{}});
+        const fcDetails=changesHost.querySelector('.file-changes-disclosure') as HTMLDetailsElement;
+        const fcCollapsedOpen=fcDetails.open;
+        const fcSummaryText=fcDetails.querySelector('.file-changes-heading')?.textContent || '';
+        const fcTotalsText=fcDetails.querySelector('.file-changes-totals')?.textContent || '';
+        const fcPreviewText=fcDetails.querySelector('.file-changes-preview')?.textContent || '';
+        fcDetails.open=true;
+        const fcRows=fcDetails.querySelectorAll('.file-change-row').length;
+        return {whileThinkingOnly,afterTools,fcCollapsedOpen,fcSummaryText,fcTotalsText,fcPreviewText,fcRows};
+      });
+      assert.deepEqual(result.whileThinkingOnly,{innerOpen:true,summaryHidden:true});
+      assert.equal(result.afterTools.innerOpen,false);
+      assert.equal(result.afterTools.summaryHidden,false);
+      assert.equal(result.afterTools.headerText,'正在整理对话上下文…');
+      assert.equal(result.fcCollapsedOpen,false);
+      assert.equal(result.fcSummaryText,'已修改 3 个文件');
+      assert.equal(result.fcTotalsText,'+149−7');
+      assert.equal(result.fcPreviewText,'build_cheat.py、sign_verify.ps1、smoke.js');
+      assert.equal(result.fcRows,3);
+    });
   } finally { await browser.close(); }
 });

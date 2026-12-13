@@ -9,8 +9,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     const logical = () => core.inLogicalTimeline?.() === true;
     const main = () => logical() || !ui.mobile && core.state.activeChatSource === 'desktop' && (!!core.state.selectedSessionId || core.state.newConversation);
     const historyState = () => logical() ? core.state.chatWindow : core.state;
-    const detailKey = detail => detail.dataset.step ? `step:${detail.dataset.step}` : (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
-    const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, terminal: detail.dataset.terminal, thinkingDisplay: detail.dataset.thinkingDisplay, userToggled: detail.dataset.userToggled || '' });
+    const detailKey = detail => detail.dataset.step ? `step:${detail.dataset.step}` : (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('file-changes-disclosure') ? 'file-changes' : detail.classList.contains('question-record-disclosure') ? 'question-record' : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
+    const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, wasThinkingOnly: detail.dataset.wasThinkingOnly || '', terminal: detail.dataset.terminal, thinkingDisplay: detail.dataset.thinkingDisplay, userToggled: detail.dataset.userToggled || '' });
     const timelineChat = () => logical() ? core.currentTimelineChat() : core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId) || { activeSessionId: core.state.selectedSessionId };
     let renderFrame = null, projectionSource = [], projectionConfig = '', ready = false, disposed = false;
     function scheduleRender() {
@@ -216,7 +216,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                         if(body.isConnected && identity===core.state.identityGeneration && owner===core.state.ownerId)
                             WeftContent.messageCompletionNotice(row, core, spec.event, spec.event.sourceRef?.sessionId || core.state.selectedSessionId, true);
                     });
-                } else if (body && !spec.event.data.truncated) WeftContent.update(body, spec.event.data.text, { streaming: spec.event.data.streaming === true, motionFrame: true });
+                } else if (body && !spec.event.data.truncated) {
+                    WeftContent.update(body, spec.event.data.text, { streaming: spec.event.data.streaming === true, motionFrame: true });
+                    const complete = isInterim || (Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key);
+                    globalThis.WeftReplyMotion?.indicator(body, !complete);
+                }
                 WeftContent.messageCompletionNotice(row, core, spec.event, spec.event.sourceRef?.sessionId || core.state.selectedSessionId);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,row,spec.event);
                 if (!spec.event.data.live) { bindMessage(row,spec.event); if (!isInterim) ui.appendReplyMemory?.(row,spec.event); }
@@ -281,7 +285,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         for (const state of expanded.get(spec.key) || []) {
             const detail = [...row.querySelectorAll('details')].find(detail => detailKey(detail) === state.key);
             if (detail && state.userToggled) detail.dataset.userToggled = state.userToggled;
-            if (detail && !(detail.classList.contains('model-thinking') && detail.closest('.thinking-process')) && state.terminal === detail.dataset.terminal && state.thinkingDisplay === detail.dataset.thinkingDisplay && (!detail.classList.contains('model-thinking') || state.active === detail.dataset.active)) detail.open = state.open;
+            if (detail && !(detail.classList.contains('model-thinking') && detail.closest('.thinking-process')) && state.terminal === detail.dataset.terminal && state.thinkingDisplay === detail.dataset.thinkingDisplay && (!detail.classList.contains('model-thinking') || (state.active === detail.dataset.active && (state.wasThinkingOnly || '') === (detail.dataset.wasThinkingOnly || '')))) detail.open = state.open;
         }
         if (focus && !row.contains(document.activeElement)) ([...row.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusName) || row).focus({ preventScroll: true });
     }
@@ -341,7 +345,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if(row){
                 const body = row.querySelector('.message-text,.markdown');
                 if (!!event.data.text !== !!body) return false;
-                if (body) WeftContent.update(body,event.data.text,{streaming:event.data.streaming===true});
+                if (body) {
+                    WeftContent.update(body,event.data.text,{streaming:event.data.streaming===true});
+                    globalThis.WeftReplyMotion?.indicator(body,event.data.streaming===true && !event.data.interim);
+                }
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,row,event);
                 row.dataset.chatSignature=JSON.stringify([event,spec.collapsed,spec.waiting,core.state.chatWindow.search.query,null]);
             }

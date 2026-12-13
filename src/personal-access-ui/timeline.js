@@ -328,6 +328,10 @@
       arrow.setAttribute('aria-hidden', 'true');
       if (window.WeftIcons) arrow.append(window.WeftIcons.create('chevron', 14));
       summary.append(icon, title, duration, preview, arrow);
+      summary.addEventListener('click', event => {
+        if (event.defaultPrevented || event.target.closest('a,button')) return;
+        detail.dataset.userToggled = detail.open ? 'closed' : 'open';
+      }, true);
       const body = node('div','thinking-body'), actions = node('div','progress-detail-actions');
       const copy = detailAction('复制思考内容','copy',()=>void copyFeedback(copy,()=>
         (options.copyText || (text=>navigator.clipboard.writeText(text)))(detail.querySelector('p').textContent)));
@@ -338,8 +342,11 @@
       });
       actions.append(copy,collapse); body.append(actions,node('p')); detail.append(summary,body);
     }
+    const wasActive = detail.dataset.active === 'true';
     const display = options.thinkingDisplay || 'collapsed';
-    if (fresh || detail.dataset.thinkingDisplay !== display) detail.open = display === 'expanded';
+    if (detail.dataset.thinkingDisplay && detail.dataset.thinkingDisplay !== display) delete detail.dataset.userToggled;
+    if (fresh || detail.dataset.thinkingDisplay !== display) detail.open = step.thinkingActive ? detail.dataset.userToggled !== 'closed' : display === 'expanded';
+    detail.dataset.justFinishedThinking = String(wasActive && !step.thinkingActive);
     detail.dataset.thinkingDisplay = display;
     detail.hidden = display === 'hidden';
     detail.dataset.active = String(!!step.thinkingActive);
@@ -638,8 +645,20 @@
       const recordNodes=visibleSteps.map(step => {
         if(step.toolName==='__thinking') {
           const card=thinkingCard(step,savedSteps.get(String(step.stepId)),options);
-          if(thinkingOnly){card.open=true;card.querySelector('summary').hidden=true;}
-          else card.querySelector('summary').hidden=false;
+          if(thinkingOnly){
+            card.dataset.wasThinkingOnly='true';
+            card.open=true;
+            card.querySelector('summary').hidden=true;
+          } else {
+            const leftThinkingOnly=card.dataset.wasThinkingOnly==='true';
+            delete card.dataset.wasThinkingOnly;
+            card.querySelector('summary').hidden=false;
+            if(step.thinkingActive) {
+              if(card.dataset.userToggled!=='closed') card.open=true;
+            } else if(leftThinkingOnly || card.dataset.justFinishedThinking==='true') {
+              if(card.dataset.userToggled!=='open') card.open=(options.thinkingDisplay === 'expanded');
+            }
+          }
           return card;
         }
         if(step.toolName==='__progress') {

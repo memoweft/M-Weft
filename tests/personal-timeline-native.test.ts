@@ -114,4 +114,91 @@ test('projectHistoryEvent skips compaction/prune replace records and projects in
   assert.equal(attempt?.type, 'assistant.message')
   assert.equal(attempt?.data?.modelThinking, 'Pre-timeout thought')
   assert.equal(attempt?.data?.attemptIncomplete, true)
+
+  const compStart = projectHistoryEvent({
+    seq: 810,
+    type: 'compaction/start',
+    data: { turn: 3, compactionId: 'cmp-1' },
+  })
+  assert.equal(compStart?.type, 'step.started')
+  assert.equal(compStart?.data?.toolName, 'compaction')
+  assert.equal(compStart?.data?.state, 'running')
+
+  const compFail = projectHistoryEvent({
+    seq: 811,
+    type: 'compaction/end',
+    data: { turn: 3, compactionId: 'cmp-1', error: 'summarization produced no text summary content' },
+  })
+  assert.equal(compFail?.type, 'step.completed')
+  assert.equal(compFail?.data?.state, 'failed')
+
+  const [{ Context }, { default: Sessions }, { createDshSessionAdapter }] = await Promise.all([
+    import('../vendor/dsh-runtime/node_modules/@deepseek-ai/cordis/lib/index.js'),
+    import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session/lib/index.js'),
+    import('../src/runtime/dsh-adapter/sessions.mjs'),
+  ])
+  const ctx = new Context()
+  try {
+    await ctx.plugin(Sessions)
+    const session = ctx.sessions.create('compaction-live-visibility')
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('step/end', { turn: 1, step: 1 })
+    session.append('compaction/start', { turn: 1, compactionId: 'cmp-live' })
+    const adapter = createDshSessionAdapter({ sessions: { list: async () => ({ result: { ok: true, value: { items: [{ sessionId: session.id }] } } }) }, events: {} }, { readLog: nativeTimelineLog(ctx) })
+    const page = await adapter.historyPage(session.id)
+    assert.equal(page.events.some((event: any) => event.type === 'step.started' && event.data?.toolName === 'compaction'), true)
+  } finally { await ctx.fiber.dispose() }
+})
+
+test('WeftMateCompaction raises maxTokens floor and retries without tools when summarization yields no text', async () => {
+  const [{ readFile }, { resolve }, { pathToFileURL }, { Context }] = await Promise.all([
+    import('node:fs/promises'),
+    import('node:path'),
+    import('node:url'),
+    import('../vendor/dsh-runtime/node_modules/@deepseek-ai/cordis/lib/index.js'),
+  ])
+  const dshUrl = (pkg: string) => pathToFileURL(resolve('vendor/dsh-runtime/node_modules/@deepseek-ai', pkg, 'lib/index.js')).href
+  const src = (await readFile(resolve('src/plugins/weftmate-compaction.mjs'), 'utf8'))
+    .replaceAll("'@deepseek-ai/dsh-compaction-basic'", JSON.stringify(dshUrl('dsh-compaction-basic')))
+    .replaceAll("'@deepseek-ai/dsh-llm'", JSON.stringify(dshUrl('dsh-llm')))
+    .replaceAll("'@deepseek-ai/dsh-compaction'", JSON.stringify(dshUrl('dsh-compaction')))
+  const { default: WeftMateCompaction } = await import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`)
+  const calls: any[] = []
+  const ctx = new Context()
+  try {
+    ctx.provide('llm', {
+      async *stream(opts: any) {
+        calls.push({ maxTokens: opts.maxTokens, hasTools: !!opts.tools?.length })
+        if (calls.length === 1) {
+          yield { type: 'reasoning-delta', text: 'long internal thinking without text' }
+          yield { type: 'finish', finish: { kind: 'stop' } }
+          return
+        }
+        yield { type: 'text-delta', text: '## Primary Request and Intent\n- Continued cleanly' }
+        yield { type: 'finish', finish: { kind: 'stop' } }
+      },
+    })
+    ctx.provide('tokenMeter', { measure: () => ({ totalTokens: 0 }) })
+    ctx.provide('sessions', {})
+    await ctx.plugin(WeftMateCompaction, { maxTokens: 4096 })
+    const engine: any = ctx.get('compaction')
+    assert.equal(engine.config.maxTokens, 16384)
+    const agent: any = {
+      options: { provider: 'mock', model: 'mock' },
+      session: {
+        id: 's-cmp',
+        events: [],
+        surface: { replaceGeneration: 0 },
+        requestHeader: () => undefined,
+        toolHistory: () => [],
+      },
+    }
+    const result = await engine.summarize({ messages: [], tools: [{ name: 'pwsh' }] }, agent)
+    assert.deepEqual(calls, [
+      { maxTokens: 16384, hasTools: true },
+      { maxTokens: 16384, hasTools: false },
+    ])
+    assert.match(result.summary[0].text, /Continued cleanly/)
+  } finally { await ctx.fiber.dispose() }
 })

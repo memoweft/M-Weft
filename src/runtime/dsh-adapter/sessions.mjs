@@ -456,6 +456,13 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
     projected = { seq, type: 'task.ended', data: { taskId, turn: data.turn,
       reason: kind === 'max-tokens' ? 'error' : kind ?? 'unknown', nativeTurnEndSeq: closingTurn.seq,
       ...(kind === 'max-tokens' ? { endReasonKind: kind } : {}) } }
+  } else if ((type === 'compaction/start' || type === 'compaction/end') && Number.isSafeInteger(data.turn)) {
+    const cid = typeof data.compactionId === 'string' && data.compactionId ? `compaction-${data.compactionId}` : `compaction-turn-${data.turn}`;
+    projected = { seq, type: type === 'compaction/start' ? 'step.started' : 'step.completed', data: {
+      taskId, stepId: cid, callId: cid, toolName: 'compaction',
+      summary: '整理对话上下文', groupHint: 'compaction', turn: data.turn,
+      state: type === 'compaction/start' ? 'running' : (data.error ? 'failed' : 'completed'),
+    } };
   } else if (type === 'agent/inbox/spliced' && inbox?.tasks) {
     const tasks = inbox.tasks.filter(task => typeof task.receiptId === 'string').map(task => ({
       taskId: task.receiptId, receiptId: task.receiptId,
@@ -567,17 +574,17 @@ function stableHistoryEnd(entries, cache) {
     const tail = entries.at(-1)?.event ?? entries.at(-1)
     // Surface/tool records are written inside an open native step. Bootstrap
     // logs may contain only messages, and need no lifecycle scan at all.
-    if (!['user/message','assistant/message','assistant/chunk','tool/call','tool/result'].includes(tail?.type)) {
+    if (!['user/message','assistant/message','assistant/chunk','tool/call','tool/result','compaction/start'].includes(tail?.type)) {
       for (let i = entries.length - 1; i >= 0; i--) {
         const event = entries[i]?.event ?? entries[i]
-        if (['step/start','step/end','turn/end'].includes(event.type)) { cache.marker = { type: event.type, index: i }; break }
+        if (['step/start','step/end','turn/end','compaction/start','compaction/end'].includes(event.type)) { cache.marker = { type: event.type, index: i }; break }
       }
     }
     cache.length = entries.length
   } else {
     for (let i = cache.length; i < entries.length; i++) {
       const event = entries[i]?.event ?? entries[i]
-      if (['step/start','step/end','turn/end'].includes(event.type)) cache.marker = { type: event.type, index: i }
+      if (['step/start','step/end','turn/end','compaction/start','compaction/end'].includes(event.type)) cache.marker = { type: event.type, index: i }
     }
     cache.length = entries.length
   }
