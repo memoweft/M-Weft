@@ -286,3 +286,12 @@
   background: var(--danger, #dc2626);
   color: #ffffff;
 }
+
+.voice-api-card { padding: 8px 20px 14px; }
+.voice-api-reuse { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 7.5%, transparent); }
+.voice-api-reuse[hidden] { display: none; }
+.voice-api-reuse-label { font-size: 12.5px; color: var(--ink-muted); flex: none; }
+.voice-api-reuse-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.voice-reuse-chip { border-radius: 999px; font-size: 12px; }
+.voice-api-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 7.5%, transparent); }
+.voice-api-status { flex: 1 1 200px; font-size: 12.5px; }

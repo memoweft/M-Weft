@@ -3,38 +3,50 @@ import WebSocket from 'ws';
 
 export const EDGE_VOICE_SPEAKERS = Object.freeze([
   Object.freeze({
+    id: 'xiaochen-warm',
+    shortName: 'zh-CN-XiaochenMultilingualNeural',
+    label: '晓辰 · 治愈',
+    description: '自然呼吸感与柔和情绪起伏，温暖耐听（推荐）',
+    rate: '+0%',
+    pitch: '+0Hz',
+  }),
+  Object.freeze({
     id: 'xiaoxiao-warm',
-    shortName: 'zh-CN-XiaoxiaoNeural',
-    label: '晓晓 · 温柔',
-    description: '细腻亲切 · 自然呼吸感，适合日常陪伴与长文倾听',
+    shortName: 'zh-CN-XiaoxiaoMultilingualNeural',
+    label: '晓晓 · 拟人深情',
+    description: '多语种高表现力女声，语气细腻丰富，适合陪伴倾听',
     rate: '+0%',
     pitch: '+0Hz',
   }),
   Object.freeze({
     id: 'xiaoyi-lively',
     shortName: 'zh-CN-XiaoyiNeural',
-    label: '晓伊 · 灵动',
-    description: '轻快明亮 · 少女口语语气，适合实时语音对话',
-    rate: '+2%',
+    label: '晓伊 · 灵动少女',
+    description: '轻快明亮的口语感，适合日常实时对话',
+    rate: '+0%',
     pitch: '+2Hz',
   }),
   Object.freeze({
-    id: 'xiaoyi-soft',
-    shortName: 'zh-CN-XiaoyiNeural',
-    label: '晓伊 · 轻柔',
-    description: '语速放缓 · 软甜柔和，适合轻松闲聊',
-    rate: '-4%',
-    pitch: '+4Hz',
+    id: 'xiaoshuang-sweet',
+    shortName: 'zh-CN-XiaoshuangNeural',
+    label: '晓双 · 清甜陪伴',
+    description: '清澈柔和、亲切自然，适合轻松闲聊',
+    rate: '-2%',
+    pitch: '+0Hz',
   }),
   Object.freeze({
     id: 'xiaoxiao-calm',
-    shortName: 'zh-CN-XiaoxiaoNeural',
-    label: '晓晓 · 舒缓',
-    description: '从容低柔 · 安静沉稳，适合晚间与深度阅读',
+    shortName: 'zh-CN-XiaoxiaoMultilingualNeural',
+    label: '晓晓 · 深夜舒缓',
+    description: '放缓语速、安静沉稳，适合晚间与长文朗读',
     rate: '-6%',
     pitch: '-2Hz',
   }),
 ]);
+
+const LEGACY_VOICE_ALIASES = Object.freeze({
+  'xiaoyi-soft': EDGE_VOICE_SPEAKERS[0],
+});
 
 const BASE_URL = 'speech.platform.bing.com/consumer/speech/synthesize/readaloud';
 const TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
@@ -393,10 +405,19 @@ function attemptSynthesize(text, voiceShortName, rate, pitch, signal) {
   });
 }
 
+/** Resolve a preset id, neural shortName, or legacy alias to a speaker config. */
+export function resolveEdgeVoiceSpeaker(voiceId = EDGE_VOICE_SPEAKERS[0].id) {
+  return EDGE_VOICE_SPEAKERS.find((item) => item.id === voiceId || item.shortName === voiceId)
+    ?? LEGACY_VOICE_ALIASES[voiceId]
+    ?? (typeof voiceId === 'string' && /^[a-z]{2,3}-[A-Z]{2}-/.test(voiceId)
+      ? { id: voiceId, shortName: voiceId, rate: '+0%', pitch: '+0Hz' }
+      : EDGE_VOICE_SPEAKERS[0]);
+}
+
 export async function synthesizeEdgeMp3({ text, voiceId = EDGE_VOICE_SPEAKERS[0].id, speed = 1, signal } = {}) {
   const cleaned = cleanTextForSpeech(text).slice(0, 2400);
   if (!cleaned || signal?.aborted) return null;
-  const preset = EDGE_VOICE_SPEAKERS.find((item) => item.id === voiceId || item.shortName === voiceId) ?? EDGE_VOICE_SPEAKERS[0];
+  const preset = resolveEdgeVoiceSpeaker(voiceId);
   const rate = combineRate(preset.rate, speed);
   const pitch = preset.pitch;
   const first = await attemptSynthesize(cleaned, preset.shortName, rate, pitch, signal);

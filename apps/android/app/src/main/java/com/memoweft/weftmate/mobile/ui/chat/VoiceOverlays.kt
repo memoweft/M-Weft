@@ -105,6 +105,7 @@ import com.memoweft.weftmate.mobile.core.LOCAL_VOICE_SPEAKERS
 import com.memoweft.weftmate.mobile.core.TimelineRow
 import com.memoweft.weftmate.mobile.core.VoiceBarZone
 import com.memoweft.weftmate.mobile.core.VoiceCallPhase
+import com.memoweft.weftmate.mobile.core.AppTab
 import com.memoweft.weftmate.mobile.core.VoiceTtsMode
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import kotlin.math.PI
@@ -538,8 +539,6 @@ fun VoiceCallOverlay(
                             )
                         }
                     }
-
-                    Spacer(Modifier.height(10.dp))
 
                     Column(
                         modifier = Modifier
@@ -1120,7 +1119,11 @@ private fun VoiceCallSpeakerSheet(
     val accent = if (dark) Color(0xFF7DD3FC) else Color(0xFF2563EB)
     var activeTab by remember {
         mutableStateOf(
-            if (state.voiceTtsMode == VoiceTtsMode.Cloned) VoiceTtsMode.Cloned else VoiceTtsMode.Online,
+            when {
+                state.voiceTtsMode == VoiceTtsMode.Api && state.isVoiceTtsApiConfigured -> VoiceTtsMode.Api
+                state.voiceTtsMode == VoiceTtsMode.Cloned -> VoiceTtsMode.Cloned
+                else -> VoiceTtsMode.Online
+            },
         )
     }
     var showServerDialog by remember { mutableStateOf(false) }
@@ -1159,16 +1162,18 @@ private fun VoiceCallSpeakerSheet(
                     color = textMain,
                 )
 
-                // Clean borderless 2-tab segmented switch: 我的音色 / 在线
+                // Clean borderless segmented switch: API 模型 (when configured) / 我的音色 / 在线
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = trackBg,
                 ) {
                     Row(modifier = Modifier.padding(3.dp)) {
-                        listOf(
-                            VoiceTtsMode.Cloned to "我的音色",
-                            VoiceTtsMode.Online to "在线",
-                        ).forEach { (tab, label) ->
+                        val tabs = buildList {
+                            if (state.isVoiceTtsApiConfigured) add(VoiceTtsMode.Api to "API")
+                            add(VoiceTtsMode.Cloned to "我的音色")
+                            add(VoiceTtsMode.Online to "在线")
+                        }
+                        tabs.forEach { (tab, label) ->
                             val selected = activeTab == tab
                             Surface(
                                 modifier = Modifier
@@ -1203,6 +1208,75 @@ private fun VoiceCallSpeakerSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (activeTab) {
+                    VoiceTtsMode.Api -> {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    state.selectVoiceTtsMode(VoiceTtsMode.Api)
+                                    onDismiss()
+                                },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (state.voiceTtsMode == VoiceTtsMode.Api) activeCard else trackBg,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "API · ${state.voiceTtsApiVoice.ifBlank { state.voiceTtsApiModel }}",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textMain,
+                                    )
+                                    Text(
+                                        text = "模型：${state.voiceTtsApiModel.ifBlank { "tts-1" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = textSub,
+                                    )
+                                }
+                                if (state.voiceTtsMode == VoiceTtsMode.Api) {
+                                    Icon(painterResource(R.drawable.wm_check), contentDescription = "已选中", modifier = Modifier.size(18.dp), tint = accent)
+                                }
+                            }
+                        }
+                        if (state.voiceApiDiscoveredVoices.isNotEmpty()) {
+                            state.voiceApiDiscoveredVoices.forEach { v ->
+                                val selected = state.voiceTtsMode == VoiceTtsMode.Api && state.voiceTtsApiVoice == v.id
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            state.saveVoiceApiConfig(
+                                                state.voiceApiBaseUrl,
+                                                "",
+                                                state.voiceSttApiEnabled,
+                                                state.voiceSttApiModel,
+                                                true,
+                                                state.voiceTtsApiModel,
+                                                v.id,
+                                            )
+                                            onDismiss()
+                                        },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (selected) activeCard else Color.Transparent,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(v.name, style = MaterialTheme.typography.bodyLarge, color = textMain)
+                                        if (selected) Icon(painterResource(R.drawable.wm_check), contentDescription = "已选中", modifier = Modifier.size(18.dp), tint = accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     VoiceTtsMode.Cloned -> {
                         // Status line + server settings trigger
                         Row(
@@ -1442,6 +1516,26 @@ private fun VoiceCallSpeakerSheet(
                         }
                     }
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    text = "语音 API 模型设置…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            onDismiss()
+                            state.endVoiceCall()
+                            state.currentTab = AppTab.Settings
+                            state.openSettingsPage("voice")
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
             }
 
             Spacer(Modifier.height(10.dp))

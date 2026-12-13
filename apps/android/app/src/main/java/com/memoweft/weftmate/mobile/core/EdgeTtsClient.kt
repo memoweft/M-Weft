@@ -31,10 +31,11 @@ data class EdgeVoiceSpeaker(
 )
 
 val EDGE_VOICE_SPEAKERS = listOf(
-    EdgeVoiceSpeaker("xiaoyi-lively", "zh-CN-XiaoyiNeural", "晓伊 · 灵动", "轻快自然 · 少女口语感", rate = "+4%", pitch = "+2Hz"),
-    EdgeVoiceSpeaker("xiaoxiao-warm", "zh-CN-XiaoxiaoNeural", "晓晓 · 温柔", "细腻亲切 · 温暖自然", rate = "+2%", pitch = "+0Hz"),
-    EdgeVoiceSpeaker("xiaoyi-soft", "zh-CN-XiaoyiNeural", "晓伊 · 轻柔", "语速放缓 · 软甜陪伴", rate = "-2%", pitch = "+4Hz"),
-    EdgeVoiceSpeaker("xiaoxiao-calm", "zh-CN-XiaoxiaoNeural", "晓晓 · 舒缓", "从容低柔 · 深夜倾听", rate = "-4%", pitch = "-2Hz"),
+    EdgeVoiceSpeaker("xiaochen-warm", "zh-CN-XiaochenMultilingualNeural", "晓辰 · 治愈", "自然呼吸感与柔和情绪起伏，温暖耐听（推荐）", rate = "+0%", pitch = "+0Hz"),
+    EdgeVoiceSpeaker("xiaoxiao-warm", "zh-CN-XiaoxiaoMultilingualNeural", "晓晓 · 拟人深情", "多语种高表现力女声，语气细腻丰富", rate = "+0%", pitch = "+0Hz"),
+    EdgeVoiceSpeaker("xiaoyi-lively", "zh-CN-XiaoyiNeural", "晓伊 · 灵动少女", "轻快明亮 · 口语语气自然", rate = "+0%", pitch = "+2Hz"),
+    EdgeVoiceSpeaker("xiaoshuang-sweet", "zh-CN-XiaoshuangNeural", "晓双 · 清甜陪伴", "清澈柔和 · 适合轻松闲聊", rate = "-2%", pitch = "+0Hz"),
+    EdgeVoiceSpeaker("xiaoxiao-calm", "zh-CN-XiaoxiaoMultilingualNeural", "晓晓 · 深夜舒缓", "放缓语速 · 温暖静谧陪伴", rate = "-5%", pitch = "-2Hz"),
 )
 
 /**
@@ -86,9 +87,10 @@ object EdgeTtsClient {
     ): ByteArray? {
         val clean = text.trim()
         if (clean.isEmpty() || isCancelled()) return null
-        val preset = EDGE_VOICE_SPEAKERS.firstOrNull { it.id == voiceShortName || it.shortName == voiceShortName }
-        val resolvedVoice = preset?.shortName ?: voiceShortName
-        val effectiveRate = rate ?: preset?.rate ?: "+3%"
+        val normalizedKey = if (voiceShortName == "xiaoyi-soft") "xiaochen-warm" else voiceShortName
+        val preset = EDGE_VOICE_SPEAKERS.firstOrNull { it.id == normalizedKey || it.shortName == normalizedKey }
+        val resolvedVoice = preset?.shortName ?: normalizedKey
+        val effectiveRate = rate ?: preset?.rate ?: "+0%"
         val effectivePitch = pitch ?: preset?.pitch ?: "+0Hz"
         val first = attemptSynthesize(clean, resolvedVoice, effectiveRate, effectivePitch, isCancelled)
         if (first.audio != null) return first.audio

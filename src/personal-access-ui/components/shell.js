@@ -185,6 +185,14 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             try { void input.audioCtx?.close(); } catch { /* ignore */ }
             resetVoiceButton();
             if (options.transcribe) {
+                let voicedChunks = 0;
+                for (const chunk of input.chunks || []) {
+                    let sumSq = 0;
+                    for (let i = 0; i < chunk.length; i += 1) sumSq += chunk[i] * chunk[i];
+                    const rms = chunk.length ? Math.sqrt(sumSq / chunk.length) : 0;
+                    if (rms >= 0.012) voicedChunks += 1;
+                }
+                if (voicedChunks < 2) { ui.toast('没有录到清晰语音，请再试一次'); return; }
                 const audioBase64 = encodePcm16MonoWavBase64(input.chunks, input.sampleRate);
                 if (!audioBase64) { ui.toast('没有录到声音，请再试一次'); return; }
                 const transcribing = { kind: 'sensevoice-transcribing', aborted: false };

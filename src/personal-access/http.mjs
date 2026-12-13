@@ -94,6 +94,7 @@ import { chatForSession, protectMainSession } from './chat-identity.mjs';
 import { handleWorkspaceFiles } from './workspace-files.mjs';
 import { deviceDirectory } from './device-directory.mjs';
 import { EDGE_VOICE_SPEAKERS, synthesizeEdgeMp3 } from '../personal-voice/edge-tts.mjs';
+import { evaluateWavSpeechActivity, filterPhantomTranscript } from '../personal-voice/voice-api.mjs';
 
 export function createHttpHandler(context) {
   const directory = (ownerId, devices, currentId) => deviceDirectory(devices, currentId,
@@ -1597,6 +1598,23 @@ export function createHttpHandler(context) {
       if (pathname === '/personal/v1/speech/status' && request.method === 'GET') {
         if (url.search) throw failure('INVALID_REQUEST');
         context.authenticate(request, 'sessions:read');
+        if (await context.voiceApi?.isSttConfigured(ownerId)) {
+          const cfg = await context.voiceApi.getPublicConfig(ownerId);
+          return context.json(response, 200, {
+            available: true,
+            providerId: 'voice-api',
+            providerName: cfg.sttModel,
+            location: 'remote-api',
+            phase: 'ready',
+            steps: [],
+            progress: null,
+            detail: null,
+            language: 'auto',
+            languages: ['auto', 'zh', 'en', 'yue', 'ja', 'ko'],
+            maxDurationSeconds: 120,
+            maxAudioBytes: 4 * 1024 * 1024,
+          });
+        }
         if (typeof context.backend.speechStatus !== 'function') {
           return context.json(response, 200, { available: false, phase: 'unavailable' });
         }
@@ -1622,12 +1640,61 @@ export function createHttpHandler(context) {
         if (url.search) throw failure('INVALID_REQUEST');
         context.authenticate(request, 'commands:write');
         const body = await context.readJson(request, SPEECH_REQUEST_BODY_LIMIT);
-        exactKeys(body, ['audioBase64', 'language', 'providerId'], ['audioBase64']);
+        exactKeys(body, ['audioBase64', 'language', 'providerId', 'continuous'], ['audioBase64']);
         if (typeof body.audioBase64 !== 'string' || !body.audioBase64.length) throw failure('INVALID_REQUEST');
         if (body.language !== undefined && (typeof body.language !== 'string' || !['auto', 'zh', 'en', 'yue', 'ja', 'ko'].includes(body.language))) throw failure('INVALID_REQUEST');
         if (body.providerId !== undefined && (typeof body.providerId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(body.providerId))) throw failure('INVALID_REQUEST');
-        if (typeof context.backend.speechTranscribe !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
-        const result = await context.callBackend(() => context.backend.speechTranscribe(body), SPEECH_TRANSCRIBE_TIMEOUT_MS);
+        if (body.continuous !== undefined && typeof body.continuous !== 'boolean') throw failure('INVALID_REQUEST');
+        const audioBuf = Buffer.from(body.audioBase64, 'base64');
+        const activity = evaluateWavSpeechActivity(audioBuf);
+        const remoteEnabled = await context.voiceApi?.isSttConfigured(ownerId);
+        if (!activity.hasSpeech && (remoteEnabled || body.continuous === true)) {
+          return context.json(response, 200, { text: '', providerId: 'vad-gate', durationSeconds: activity.durationSec });
+        }
+        let result = null;
+        if (remoteEnabled) {
+          try {
+            result = await context.voiceApi.transcribe(ownerId, { audioBuffer: audioBuf, language: body.language || 'auto' });
+          } catch (error) {
+            if (typeof context.backend.speechTranscribe !== 'function') throw error;
+          }
+        }
+        if (!result) {
+          if (typeof context.backend.speechTranscribe !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
+          const { continuous: _c, ...backendBody } = body;
+          result = await context.callBackend(() => context.backend.speechTranscribe(backendBody), SPEECH_TRANSCRIBE_TIMEOUT_MS);
+        }
+        const current = context.authenticate(request, 'commands:write');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        return context.json(response, 200, {
+          ...result,
+          text: filterPhantomTranscript(result?.text ?? '', { ...activity, continuous: body.continuous === true }),
+        });
+      }
+      if (pathname === '/personal/v1/voice/config' && request.method === 'GET') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'sessions:read');
+        if (!context.voiceApi) throw failure('BACKEND_UNAVAILABLE', 503);
+        return context.json(response, 200, await context.voiceApi.getPublicConfig(ownerId));
+      }
+      if (pathname === '/personal/v1/voice/config' && request.method === 'PUT') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'commands:write');
+        if (!context.voiceApi) throw failure('BACKEND_UNAVAILABLE', 503);
+        const body = await context.readJson(request);
+        exactKeys(body, ['baseUrl', 'reuseServiceId', 'apiKey', 'clearApiKey', 'sttEnabled', 'sttModel', 'ttsEnabled', 'ttsModel', 'ttsVoice']);
+        const saved = await context.voiceApi.updateConfig(ownerId, body);
+        const current = context.authenticate(request, 'commands:write');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        return context.json(response, 200, saved);
+      }
+      if (pathname === '/personal/v1/voice/discover' && request.method === 'POST') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'commands:write');
+        if (!context.voiceApi) throw failure('BACKEND_UNAVAILABLE', 503);
+        const body = await context.readJson(request);
+        exactKeys(body, ['baseUrl', 'reuseServiceId', 'apiKey', 'clearApiKey', 'saveDiscovered']);
+        const result = await context.voiceApi.discover(ownerId, body);
         const current = context.authenticate(request, 'commands:write');
         if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
         return context.json(response, 200, result);
@@ -1641,18 +1708,31 @@ export function createHttpHandler(context) {
         if (url.search) throw failure('INVALID_REQUEST');
         context.authenticate(request, 'commands:write');
         const body = await context.readJson(request, 64 * 1024);
-        exactKeys(body, ['text', 'voiceId', 'speed'], ['text']);
+        exactKeys(body, ['text', 'voiceId', 'speed', 'useBuiltin'], ['text']);
         if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 6000) throw failure('INVALID_REQUEST');
-        if (body.voiceId !== undefined && (typeof body.voiceId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(body.voiceId))) throw failure('INVALID_REQUEST');
+        if (body.voiceId !== undefined && (typeof body.voiceId !== 'string' || !/^[A-Za-z0-9._:\u4e00-\u9fff-]{1,96}$/.test(body.voiceId))) throw failure('INVALID_REQUEST');
+        if (body.useBuiltin !== undefined && typeof body.useBuiltin !== 'boolean') throw failure('INVALID_REQUEST');
         const speed = body.speed === undefined ? 1 : Number(body.speed);
         if (!Number.isFinite(speed) || speed < 0.6 || speed > 1.6) throw failure('INVALID_REQUEST');
         const controller = new AbortController();
         const onClose = () => { if (!response.writableEnded) controller.abort(); };
         request.on('close', onClose);
-        let audio;
+        let audio = null;
+        let contentType = 'audio/mpeg';
+        let resolvedVoiceId = body.voiceId || EDGE_VOICE_SPEAKERS[0].id;
         try {
-          const synth = typeof context.voiceSynthesizer === 'function' ? context.voiceSynthesizer : synthesizeEdgeMp3;
-          audio = await synth({ text: body.text, voiceId: body.voiceId, speed, signal: controller.signal });
+          if (body.useBuiltin !== true && await context.voiceApi?.isTtsConfigured(ownerId)) {
+            const remote = await context.voiceApi.synthesize(ownerId, { text: body.text, voiceId: body.voiceId, speed, signal: controller.signal }).catch(() => null);
+            if (remote?.audio?.length) {
+              audio = remote.audio;
+              contentType = remote.contentType || 'audio/mpeg';
+              resolvedVoiceId = remote.voiceId || resolvedVoiceId;
+            }
+          }
+          if (!audio) {
+            const synth = typeof context.voiceSynthesizer === 'function' ? context.voiceSynthesizer : synthesizeEdgeMp3;
+            audio = await synth({ text: body.text, voiceId: body.voiceId, speed, signal: controller.signal });
+          }
         } finally {
           request.off('close', onClose);
         }
@@ -1661,8 +1741,8 @@ export function createHttpHandler(context) {
         if (!audio || !audio.length) throw failure('BACKEND_UNAVAILABLE', 503);
         return context.json(response, 200, {
           audioBase64: Buffer.from(audio).toString('base64'),
-          contentType: 'audio/mpeg',
-          voiceId: body.voiceId || EDGE_VOICE_SPEAKERS[0].id,
+          contentType,
+          voiceId: resolvedVoiceId,
         });
       }
       const slashMatch=/^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/slash-commands$/.exec(pathname);

@@ -4,21 +4,24 @@
 
   const STORAGE_KEY = 'weftmate.desktop.voice.v1';
   const VOICES = [
-    { id: 'xiaoxiao-warm', label: '晓晓 · 温柔', tag: '温暖亲切', description: '细腻自然、有呼吸停顿感，适合日常陪伴与长文倾听', sample: '你好呀，我是晓晓。今天有什么想和我聊聊，或者交给我去办的吗？' },
-    { id: 'xiaoyi-lively', label: '晓伊 · 灵动', tag: '轻快少女', description: '明亮灵动、口语语气自然，适合实时语音对话', sample: '嗨！我是晓伊，随时都在，直接开口跟我说就好啦。' },
-    { id: 'xiaoyi-soft', label: '晓伊 · 轻柔', tag: '柔和软甜', description: '语速放缓、温柔放松，适合轻松闲聊与倾听', sample: '慢一点也没关系，我在这里安静听你说。' },
-    { id: 'xiaoxiao-calm', label: '晓晓 · 舒缓', tag: '从容安静', description: '低柔沉稳、不疾不徐，适合晚间阅读与深度思考', sample: '夜深了，重要的事情我已经帮你整理好了，放心休息吧。' },
+    { id: 'xiaochen-warm', label: '晓辰 · 治愈', tag: '推荐女声', description: '自然呼吸感与柔和情绪起伏，温暖耐听、感情更真实', sample: '你好呀，我是晓辰。今天过得怎么样？有什么想和我聊聊，或者交给我去办的吗？' },
+    { id: 'xiaoxiao-warm', label: '晓晓 · 拟人深情', tag: '细腻情感', description: '多语种高表现力女声，语气细腻柔和，适合陪伴倾听', sample: '我在这里安静听你说，不用着急，我们可以一步一步慢慢聊。' },
+    { id: 'xiaoyi-lively', label: '晓伊 · 灵动少女', tag: '轻快口语', description: '明亮轻快、口语呼吸感自然，适合日常实时语音对话', sample: '嗨！我是晓伊，随时都在，直接开口跟我说就好啦。' },
+    { id: 'xiaoshuang-sweet', label: '晓双 · 清甜陪伴', tag: '温柔软甜', description: '清澈软甜、语气松弛柔和，适合轻松闲聊与阅读', sample: '放轻松就好啦，不管什么事我都可以陪着你一起想办法。' },
+    { id: 'xiaoxiao-calm', label: '晓晓 · 深夜舒缓', tag: '低柔沉稳', description: '放缓语速、安静从容，适合晚间阅读与长文收听', sample: '夜深了，重要的事情我已经帮你整理好了，早点休息吧。' },
   ];
   const SPEEDS = [
     { value: 0.9, label: '舒缓 · 0.9x' },
     { value: 1.0, label: '自然 · 1.0x' },
     { value: 1.1, label: '轻快 · 1.1x' },
   ];
+  const PHANTOM_FILLERS = new Set(['嗯', '嗯嗯', '呃', '呃呃', '啊', '啊啊', '哦', '噢', '唔', '诶', '哎', '哼', '哈', '字幕', '谢谢观看', 'thankyou']);
 
   function loadPrefs() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      const voiceId = VOICES.some(v => v.id === raw.voiceId) ? raw.voiceId : VOICES[0].id;
+      const mappedId = raw.voiceId === 'xiaoyi-soft' ? 'xiaochen-warm' : raw.voiceId;
+      const voiceId = VOICES.some(v => v.id === mappedId) ? mappedId : VOICES[0].id;
       const speed = SPEEDS.some(s => s.value === Number(raw.speed)) ? Number(raw.speed) : 1.0;
       return { voiceId, speed, autoRead: raw.autoRead === true };
     } catch {
@@ -115,7 +118,14 @@
   let activeUi = null;
   let prefs = loadPrefs();
   let playback = null;
+  let voiceApiState = null;
   const speakButtons = new Set();
+
+  function isPhantomShortFiller(text, elapsedMs) {
+    const clean = String(text || '').replace(/[\p{P}\p{S}\s]+/gu, '').toLowerCase();
+    if (!clean) return true;
+    return PHANTOM_FILLERS.has(clean) && elapsedMs < 1250;
+  }
 
   function syncSpeakButtons() {
     for (const btn of [...speakButtons]) {
@@ -166,7 +176,7 @@
     });
   }
 
-  async function speakText(text, { key = 'manual', voiceId = prefs.voiceId, speed = prefs.speed, onSentence, onDone } = {}) {
+  async function speakText(text, { key = 'manual', voiceId = prefs.voiceId, speed = prefs.speed, useBuiltin = false, onSentence, onDone } = {}) {
     if (!activeCore) return;
     stopPlayback();
     const sentences = splitSpeechSentences(text);
@@ -178,8 +188,8 @@
     const fetchSentence = (sentence) => activeCore.accessApi('/voice/synthesize', {
       method: 'POST',
       protectedWrite: true,
-      body: { text: sentence, voiceId, speed },
-      timeoutMs: 12000,
+      body: { text: sentence, voiceId, speed, ...(useBuiltin ? { useBuiltin: true } : {}) },
+      timeoutMs: 25000,
     }).catch(() => null);
 
     let nextPromise = fetchSentence(sentences[0]);
@@ -253,11 +263,238 @@
 
   function mountVoiceSettings(target, ui) {
     target.replaceChildren();
-    const intro = ui.element('p', 'muted voice-settings-intro', '精选四种自然拟人女声音色，支持消息逐句流式朗读与免提实时语音通话。');
+    const intro = ui.element('p', 'muted voice-settings-intro', '支持配置自定义语音识别 / 语音合成 API 模型，也内置多款高表现力拟人女声。');
     target.append(intro);
 
+    // Custom Voice API Model Configuration (OpenAI-compatible /v1)
+    const apiGroup = ui.element('section', 'settings-group');
+    apiGroup.append(ui.element('h3', 'settings-group-title', '语音 API 模型（OpenAI 兼容）'));
+    const apiCard = ui.element('div', 'settings-group-card voice-api-card');
+
+    const reuseWrap = ui.element('div', 'voice-api-reuse');
+    reuseWrap.hidden = true;
+    const reuseLabel = ui.element('span', 'voice-api-reuse-label', '快捷复用：');
+    const reuseList = ui.element('div', 'voice-api-reuse-chips');
+    reuseWrap.append(reuseLabel, reuseList);
+
+    const urlInput = ui.element('input');
+    urlInput.type = 'url';
+    urlInput.placeholder = '例如 https://example.com/v1';
+    urlInput.autocomplete = 'off';
+    urlInput.setAttribute('aria-label', '语音 API 服务地址');
+    const urlRow = globalThis.WeftSettingsControls.row('API 服务地址', '填写 OpenAI 兼容网关根地址（自动拼接 /audio/transcriptions 与 /audio/speech）。', urlInput);
+
+    const keyInput = ui.element('input');
+    keyInput.type = 'password';
+    keyInput.placeholder = '填写密钥（留空或复用已有服务）';
+    keyInput.autocomplete = 'new-password';
+    keyInput.setAttribute('aria-label', '语音 API 密钥');
+    const keyRow = globalThis.WeftSettingsControls.row('API 密钥', '按需填写；若上方一键复用已配置的模型服务，可留空自动读取。', keyInput);
+
+    const sttToggle = ui.element('input');
+    sttToggle.type = 'checkbox';
+    sttToggle.setAttribute('aria-label', '启用 API 语音识别');
+    globalThis.WeftSettingsControls.toggle(sttToggle);
+    const sttToggleRow = globalThis.WeftSettingsControls.row('启用 API 语音识别（STT）', '开启后麦克风说话与实时通话将直接发往 API 模型识别，无需下载离线语音包。', sttToggle);
+
+    const sttListId = `voice-stt-models-${Math.random().toString(36).slice(2, 8)}`;
+    const sttDatalist = document.createElement('datalist');
+    sttDatalist.id = sttListId;
+    const sttModelInput = ui.element('input');
+    sttModelInput.type = 'text';
+    sttModelInput.placeholder = '例如 sensevoice-small / whisper-large-v3';
+    sttModelInput.setAttribute('list', sttListId);
+    sttModelInput.setAttribute('aria-label', '语音识别模型名称');
+    const sttModelRow = globalThis.WeftSettingsControls.row('识别模型 ID', '点击“连接并获取模型”自动列出可用模型，也可手动输入。', sttModelInput);
+
+    const ttsToggle = ui.element('input');
+    ttsToggle.type = 'checkbox';
+    ttsToggle.setAttribute('aria-label', '启用 API 语音合成');
+    globalThis.WeftSettingsControls.toggle(ttsToggle);
+    const ttsToggleRow = globalThis.WeftSettingsControls.row('启用 API 语音合成（TTS）', '开启后朗读回复与语音通话将优先调用 API 合成；若失败会自动兜底内置女声。', ttsToggle);
+
+    const ttsListId = `voice-tts-models-${Math.random().toString(36).slice(2, 8)}`;
+    const ttsDatalist = document.createElement('datalist');
+    ttsDatalist.id = ttsListId;
+    const ttsModelInput = ui.element('input');
+    ttsModelInput.type = 'text';
+    ttsModelInput.placeholder = '例如 tts-1 / cosyvoice2 / indextts-2.5';
+    ttsModelInput.setAttribute('list', ttsListId);
+    ttsModelInput.setAttribute('aria-label', '语音合成模型名称');
+    const ttsModelRow = globalThis.WeftSettingsControls.row('合成模型 ID', '用于生成富有感情与拟人语气的语音。', ttsModelInput);
+
+    const ttsVoiceListId = `voice-tts-voices-${Math.random().toString(36).slice(2, 8)}`;
+    const ttsVoiceDatalist = document.createElement('datalist');
+    ttsVoiceDatalist.id = ttsVoiceListId;
+    for (const def of ['alloy', 'nova', 'shimmer', 'cherry', 'serena']) {
+      ttsVoiceDatalist.append(new Option(def, def));
+    }
+    const ttsVoiceInput = ui.element('input');
+    ttsVoiceInput.type = 'text';
+    ttsVoiceInput.placeholder = '例如 alloy / cherry / 自定义音色 ID';
+    ttsVoiceInput.setAttribute('list', ttsVoiceListId);
+    ttsVoiceInput.setAttribute('aria-label', '合成音色与 Speaker ID');
+    const ttsVoiceRow = globalThis.WeftSettingsControls.row('音色 / Speaker ID', '对应 API 合成参数 voice（若服务支持 /v1/voices 会自动填入候选项）。', ttsVoiceInput);
+
+    const apiActionsRow = ui.element('div', 'voice-api-actions');
+    const discoverBtn = ui.element('button', 'button secondary small', '连接并获取模型');
+    discoverBtn.type = 'button';
+    const saveApiBtn = ui.element('button', 'button primary small', '保存 API 配置');
+    saveApiBtn.type = 'button';
+    const previewApiBtn = ui.element('button', 'button secondary small', '试听 API 声音');
+    previewApiBtn.type = 'button';
+    const apiStatusEl = ui.element('span', 'muted voice-api-status', '读取中…');
+    apiActionsRow.append(discoverBtn, saveApiBtn, previewApiBtn, apiStatusEl);
+
+    let draftReuseServiceId = '';
+
+    const fillDatalists = (payload) => {
+      sttDatalist.replaceChildren();
+      const sttOrdered = [...new Set([...(payload?.sttModels || []), ...(payload?.allModels || [])])];
+      for (const m of sttOrdered) sttDatalist.append(new Option(m, m));
+      ttsDatalist.replaceChildren();
+      const ttsOrdered = [...new Set([...(payload?.ttsModels || []), ...(payload?.allModels || [])])];
+      for (const m of ttsOrdered) ttsDatalist.append(new Option(m, m));
+      ttsVoiceDatalist.replaceChildren();
+      const voiceIds = [...new Set([...(payload?.voices || payload?.discoveredVoices || []).map(v => v.id), 'alloy', 'nova', 'shimmer', 'cherry', 'serena'])];
+      for (const id of voiceIds) ttsVoiceDatalist.append(new Option(id, id));
+    };
+
+    const applyConfigView = (cfg) => {
+      voiceApiState = cfg;
+      draftReuseServiceId = cfg.reuseServiceId || '';
+      urlInput.value = cfg.baseUrl || '';
+      keyInput.value = '';
+      keyInput.placeholder = cfg.hasApiKey
+        ? `已保存密钥（${cfg.apiKeyHint || '••••'}），留空保持不变`
+        : '填写密钥（留空或复用已有服务）';
+      sttToggle.checked = cfg.sttEnabled === true;
+      sttModelInput.value = cfg.sttModel || '';
+      ttsToggle.checked = cfg.ttsEnabled === true;
+      ttsModelInput.value = cfg.ttsModel || '';
+      ttsVoiceInput.value = cfg.ttsVoice || '';
+      fillDatalists(cfg);
+      const activeParts = [];
+      if (cfg.sttEnabled && cfg.sttModel) activeParts.push(`识别: ${cfg.sttModel}`);
+      if (cfg.ttsEnabled && (cfg.ttsModel || cfg.ttsVoice)) activeParts.push(`合成: ${cfg.ttsModel || cfg.ttsVoice}`);
+      apiStatusEl.textContent = activeParts.length ? `已启用（${activeParts.join(' · ')}）` : (cfg.baseUrl ? '已连接配置，尚未开启启用开关' : '尚未配置自定义语音 API');
+      syncCallVoicePills();
+    };
+
+    const runSaveApi = async ({ silent = false } = {}) => {
+      if (!activeCore) return null;
+      saveApiBtn.disabled = true;
+      try {
+        const saved = await activeCore.accessApi('/voice/config', {
+          method: 'PUT',
+          protectedWrite: true,
+          body: {
+            baseUrl: urlInput.value.trim(),
+            reuseServiceId: draftReuseServiceId,
+            ...(keyInput.value.trim() ? { apiKey: keyInput.value.trim() } : {}),
+            sttEnabled: sttToggle.checked,
+            sttModel: sttModelInput.value.trim(),
+            ttsEnabled: ttsToggle.checked,
+            ttsModel: ttsModelInput.value.trim(),
+            ttsVoice: ttsVoiceInput.value.trim(),
+          },
+          timeoutMs: 15000,
+        });
+        applyConfigView(saved);
+        if (!silent) ui.toast('语音 API 配置已保存');
+        return saved;
+      } catch (err) {
+        apiStatusEl.textContent = activeCore.failureMessage?.(err) || '保存失败，请检查服务地址或模型名';
+        if (!silent) ui.toast(apiStatusEl.textContent);
+        return null;
+      } finally {
+        saveApiBtn.disabled = false;
+      }
+    };
+
+    const runDiscover = async () => {
+      if (!activeCore) return;
+      discoverBtn.disabled = true;
+      apiStatusEl.textContent = '正在拉取模型列表…';
+      try {
+        const res = await activeCore.accessApi('/voice/discover', {
+          method: 'POST',
+          protectedWrite: true,
+          body: {
+            ...(urlInput.value.trim() ? { baseUrl: urlInput.value.trim() } : {}),
+            ...(draftReuseServiceId ? { reuseServiceId: draftReuseServiceId } : {}),
+            ...(keyInput.value.trim() ? { apiKey: keyInput.value.trim() } : {}),
+            saveDiscovered: true,
+          },
+          timeoutMs: 16000,
+        });
+        if (res.baseUrl && !urlInput.value.trim()) urlInput.value = res.baseUrl;
+        fillDatalists(res);
+        if (!sttModelInput.value.trim() && res.sttModels?.[0]) sttModelInput.value = res.sttModels[0];
+        if (!ttsModelInput.value.trim() && res.ttsModels?.[0]) ttsModelInput.value = res.ttsModels[0];
+        if (!ttsVoiceInput.value.trim() && res.voices?.[0]?.id) ttsVoiceInput.value = res.voices[0].id;
+        apiStatusEl.textContent = `已获取 ${res.allModels?.length || 0} 个模型` + (res.voices?.length ? ` · ${res.voices.length} 个音色` : '');
+      } catch (err) {
+        apiStatusEl.textContent = activeCore.failureMessage?.(err) || '无法连接语音 API，请检查地址与密钥';
+      } finally {
+        discoverBtn.disabled = false;
+      }
+    };
+
+    urlInput.addEventListener('input', () => {
+      if (draftReuseServiceId) draftReuseServiceId = '';
+    });
+    discoverBtn.addEventListener('click', () => void runDiscover());
+    saveApiBtn.addEventListener('click', () => void runSaveApi());
+    previewApiBtn.addEventListener('click', async () => {
+      if (playback?.key === 'preview:voice-api') { stopPlayback(); return; }
+      const saved = await runSaveApi({ silent: true });
+      if (!saved || (!saved.ttsEnabled && !ttsToggle.checked)) {
+        ui.toast('请先填写合成模型并开启“启用 API 语音合成”');
+        return;
+      }
+      void speakText('你好呀，这是自定义语音 API 模型的试听效果，听起来还温柔自然吗？', {
+        key: 'preview:voice-api',
+        voiceId: saved.ttsVoice || ttsVoiceInput.value.trim() || 'alloy',
+        speed: prefs.speed,
+        onDone: () => { if (previewApiBtn.isConnected) previewApiBtn.textContent = '试听 API 声音'; },
+      });
+      previewApiBtn.textContent = '停止试听';
+    });
+
+    apiCard.append(reuseWrap, urlRow, keyRow, sttToggleRow, sttModelRow, ttsToggleRow, ttsModelRow, ttsVoiceRow, apiActionsRow, sttDatalist, ttsDatalist, ttsVoiceDatalist);
+    apiGroup.append(apiCard);
+    target.append(apiGroup);
+
+    if (activeCore) {
+      void activeCore.accessApi('/voice/config').then((cfg) => {
+        if (apiCard.isConnected) applyConfigView(cfg);
+      }).catch(() => { if (apiCard.isConnected) apiStatusEl.textContent = '未能读取语音 API 配置'; });
+
+      void activeCore.accessApi('/model-services').then((payload) => {
+        if (!apiCard.isConnected) return;
+        const services = Array.isArray(payload?.services) ? payload.services : [];
+        if (!services.length) return;
+        reuseWrap.hidden = false;
+        reuseList.replaceChildren();
+        for (const svc of services.slice(0, 6)) {
+          const chip = ui.element('button', 'button secondary small voice-reuse-chip', `复用 ${svc.name || svc.baseUrl}`);
+          chip.type = 'button';
+          chip.title = svc.baseUrl || '';
+          chip.addEventListener('click', () => {
+            draftReuseServiceId = svc.serviceId || '';
+            urlInput.value = String(svc.baseUrl || '').replace(/\/chat\/completions$/i, '');
+            keyInput.value = '';
+            keyInput.placeholder = `将自动复用「${svc.name || '该服务'}」已保存的密钥`;
+            void runDiscover();
+          });
+          reuseList.append(chip);
+        }
+      }).catch(() => { /* optional convenience shortcut */ });
+    }
+
     const presetGroup = ui.element('section', 'settings-group');
-    presetGroup.append(ui.element('h3', 'settings-group-title', '女声音色'));
+    presetGroup.append(ui.element('h3', 'settings-group-title', '内置高表现力女声（免费在线 / 兜底）'));
     const grid = ui.element('div', 'voice-preset-grid');
     const renderCards = () => {
       grid.replaceChildren();
@@ -283,6 +520,7 @@
             key: `preview:${voice.id}`,
             voiceId: voice.id,
             speed: prefs.speed,
+            useBuiltin: true,
             onDone: () => { if (grid.isConnected) renderCards(); },
           });
           renderCards();
@@ -347,12 +585,19 @@
     return VOICES.find(v => v.id === prefs.voiceId) || VOICES[0];
   }
 
+  function currentVoiceLabel() {
+    if (voiceApiState?.ttsEnabled && (voiceApiState.ttsModel || voiceApiState.ttsVoice)) {
+      return `API · ${voiceApiState.ttsVoice || voiceApiState.ttsModel}`;
+    }
+    return currentVoiceObj().label;
+  }
+
   function syncCallVoicePills() {
     if (!voiceBar) return;
     const btn = voiceBar.querySelector('.inline-voice-speaker-btn');
     if (btn) {
       const label = btn.querySelector('.inline-voice-speaker-label');
-      if (label) label.textContent = currentVoiceObj().label;
+      if (label) label.textContent = currentVoiceLabel();
     }
   }
 
@@ -537,7 +782,7 @@
         const res = await core.accessApi('/speech/transcribe', {
           method: 'POST',
           protectedWrite: true,
-          body: { audioBase64, language: 'auto' },
+          body: { audioBase64, language: 'auto', continuous: true },
           timeoutMs: 60000,
         });
         if (!callState?.open) return;
@@ -595,12 +840,15 @@
         };
         rec.onend = () => {
           if (!callState?.open || callState.phase !== 'listening') return;
-          if (finalTranscript.trim()) void dispatchCallUtterance(finalTranscript.trim());
+          const elapsed = Date.now() - (callState.speechStartAt || Date.now());
+          const cleaned = finalTranscript.trim();
+          if (cleaned && !isPhantomShortFiller(cleaned, elapsed)) void dispatchCallUtterance(cleaned);
           else if (!callState.muted) void beginCallListening();
         };
         rec.onerror = () => {
           if (callState?.open && !callState.muted) setCallPhase('listening', '请检查麦克风权限或点击波形重试');
         };
+        callState.speechStartAt = Date.now();
         try { rec.start(); return; } catch { /* fall through to getUserMedia */ }
       }
 
@@ -634,6 +882,7 @@
       callState.chunks = chunks;
       callState.sampleRate = audioCtx.sampleRate || 48000;
       callState.speechDetected = false;
+      callState.voicedFrames = 0;
       let lastVoiceAt = 0;
       const startedAt = Date.now();
 
@@ -646,8 +895,11 @@
         const rms = Math.sqrt(sum / (data.length / 4));
         callState.liveLevel = Math.min(1, Math.max(0.09, rms * 10));
         const now = Date.now();
-        if (rms > 0.018) {
-          callState.speechDetected = true;
+        if (rms > 0.024) {
+          callState.voicedFrames = (callState.voicedFrames || 0) + 1;
+          if (callState.voicedFrames >= 3) callState.speechDetected = true;
+          lastVoiceAt = now;
+        } else if (rms > 0.020 && callState.speechDetected) {
           lastVoiceAt = now;
         } else if (callState.speechDetected && now - lastVoiceAt > 1150 && now - startedAt > 1400) {
           void finishCallRecording(true);
@@ -718,16 +970,20 @@
       speakerBtn.setAttribute('aria-haspopup', 'menu');
       speakerBtn.title = '切换女声音色';
       speakerBtn.append(
-        ui.element('span', 'inline-voice-speaker-label', currentVoiceObj().label),
+        ui.element('span', 'inline-voice-speaker-label', currentVoiceLabel()),
         globalThis.WeftIcons.create('chevron', 14),
       );
       speakerBtn.addEventListener('click', () => {
         const entries = VOICES.map(voice => ({
           name: `${voice.label} · ${voice.tag}`,
-          checked: prefs.voiceId === voice.id,
+          checked: !(voiceApiState?.ttsEnabled) && prefs.voiceId === voice.id,
           action: () => {
             prefs = { ...prefs, voiceId: voice.id };
             savePrefs(prefs);
+            if (voiceApiState?.ttsEnabled && activeCore) {
+              voiceApiState = { ...voiceApiState, ttsEnabled: false };
+              void activeCore.accessApi('/voice/config', { method: 'PUT', protectedWrite: true, body: { ttsEnabled: false } }).catch(() => {});
+            }
             syncCallVoicePills();
             if (callState?.phase === 'speaking') {
               stopPlayback();
@@ -735,17 +991,31 @@
                 key: 'voice-call-preview',
                 voiceId: voice.id,
                 speed: prefs.speed,
+                useBuiltin: true,
                 onDone: () => { if (callState?.open && !callState.muted) void beginCallListening(); },
               });
             }
           },
         }));
+        if (voiceApiState?.baseUrl && (voiceApiState.ttsModel || voiceApiState.ttsVoice)) {
+          entries.unshift({
+            name: `API 模型：${voiceApiState.ttsVoice || voiceApiState.ttsModel}`,
+            checked: voiceApiState.ttsEnabled === true,
+            action: () => {
+              voiceApiState = { ...voiceApiState, ttsEnabled: true };
+              if (activeCore) {
+                void activeCore.accessApi('/voice/config', { method: 'PUT', protectedWrite: true, body: { ttsEnabled: true } }).catch(() => {});
+              }
+              syncCallVoicePills();
+            },
+          });
+        }
         entries.push({ separator: true }, {
-          name: '更多语音与语速设置…',
+          name: '语音 API 模型与音色设置…',
           icon: 'settings',
           action: () => { closeVoiceCall(); ui.openSettings?.('voice'); },
         });
-        globalThis.WeftPopover?.openMenu(speakerBtn, entries, { label: '切换女声音色' });
+        globalThis.WeftPopover?.openMenu(speakerBtn, entries, { label: '切换音色或语音 API' });
       });
       top.append(statusPill, whisper, speakerBtn);
 
@@ -844,7 +1114,11 @@
             if (whisper && callState?.open) whisper.textContent = sentence;
           },
           onDone: () => {
-            if (callState?.open && !callState.muted) void beginCallListening();
+            if (callState?.open && !callState.muted) {
+              setTimeout(() => {
+                if (callState?.open && !callState.muted && !playback) void beginCallListening();
+              }, 380);
+            }
           },
         });
         return;
@@ -880,10 +1154,14 @@
             group: '智能与助手',
             name: '语音与朗读',
             icon: 'mic',
-            keywords: ['语音', '朗读', '女声', '音色', '晓晓', '晓伊', '语速', '语音通话', '自动朗读', 'TTS'],
+            keywords: ['语音', '朗读', '女声', '音色', '晓辰', '晓晓', '晓伊', '晓双', '语速', '语音通话', '自动朗读', 'TTS', 'STT', 'API', '语音识别', '语音合成', 'Whisper'],
             mount: ({ target }) => mountVoiceSettings(target, ui),
           });
         }
+        void core.accessApi('/voice/config').then((cfg) => {
+          voiceApiState = cfg;
+          syncCallVoicePills();
+        }).catch(() => {});
         const prevUpdate = ui.updateAvailability;
         ui.updateAvailability = (...args) => {
           const res = prevUpdate(...args);

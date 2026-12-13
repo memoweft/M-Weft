@@ -48,6 +48,7 @@ import { sessionWorkspace } from './session-workspace.mjs';
 import { createCommandOperations } from './commands.mjs';
 import { createAccountModelOperations } from './account-models.mjs';
 import { createModelServiceOperations } from './model-services.mjs';
+import { createVoiceApiStore } from '../personal-voice/voice-api.mjs';
 import { createArtifactOperations } from './artifacts.mjs';
 import { createNativeBrowserOperations } from './native-browser.mjs';
 import { createTerminalOperations } from './terminals.mjs';
@@ -98,7 +99,7 @@ export { uniqueSessionOwner } from './store.mjs';
 export async function createPersonalAccessService({ root, port, backend, uiHandler, androidPackagePath = null,
   mobileUiDir = null, mobileUiTrustedKeys = null, hostVersion = '0.1.0', sharedProfileIsFormal = () => false, memoryManager = null,
   allowedOrigins = [], trustedProxy = false, clock = Date.now, verifyToolResult = null,
-  browserReader = null, accountModelManager = null, systemManager = null, cloudIdentity = null, relay = null, backupManager = null, cloudBackup = null, updateStatus = null, nativeMinimumVersions = {}, libraryNativeActions = null, connectorVault = null, connectorRuntime = null, projectRootInspector = null }) {
+  browserReader = null, accountModelManager = null, systemManager = null, cloudIdentity = null, relay = null, backupManager = null, cloudBackup = null, updateStatus = null, nativeMinimumVersions = {}, libraryNativeActions = null, connectorVault = null, connectorRuntime = null, projectRootInspector = null, voiceSynthesizer = null }) {
   if (typeof root !== 'string' || !path.isAbsolute(root) ||
       !Number.isInteger(port) || port < 0 || port > 65535 || !plainObject(backend) ||
       (uiHandler !== undefined && typeof uiHandler !== 'function') ||
@@ -277,6 +278,8 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     get accountModelForProfile() { return accountModelForProfile; },
     get accountModelManager() { return accountModelManager; },
     get modelServices() { return modelServices; },
+    get voiceApi() { return voiceApi; },
+    get voiceSynthesizer() { return voiceSynthesizer; },
     get systemManager() { return systemManager; },
     get nativeMinimumVersions() { return nativeMinimumVersions; },
     async updateStatus() {
@@ -777,6 +780,17 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   }
 
   const scheduleOperations = createScheduleOperations(context);
+  const voiceApi = createVoiceApiStore({
+    root,
+    resolveServiceSecret: async (ownerId, serviceId) => {
+      const svc = accountState(ownerId)?.modelServices?.[serviceId];
+      if (!svc || svc.status !== 'active') return null;
+      const secret = svc.credentialProfileId && accountModelManager?.readSecret
+        ? await accountModelManager.readSecret({ ownerId, profileId: svc.credentialProfileId }).catch(() => '')
+        : '';
+      return { baseUrl: svc.baseUrl, apiKey: secret || '' };
+    },
+  });
   const healthOperations = createHealthOperations(context);
   const healthInsights = createHealthInsights(context);
   const goalOperations = createGoalOperations(context);

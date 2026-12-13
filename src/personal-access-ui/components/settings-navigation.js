@@ -47,7 +47,7 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         reviewHealth: '管理每日回顾摘要、健康数据保留策略与 AI 解读开关。',
         models: '管理本机、局域网与云端模型服务，设定对话主模型与后台模型。',
         assistant: '配置深入思考显示、联网核对、回复详细程度与补全建议。',
-        voice: '选择自然拟人女声音色，调节朗读语速与自动语音播报。',
+        voice: '配置语音识别（STT）与语音合成（TTS）API 模型，或选择内置高表现力女声。',
         personalization: '告诉助手如何称呼你、你的偏好背景与期望的沟通语气。',
         memory: '查看和修正助手记住的长期偏好、事实与经历来源。',
         approvals: '设定新建对话的默认审批策略与各类工具操作的安全边界。',
