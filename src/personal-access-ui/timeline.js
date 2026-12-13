@@ -562,7 +562,7 @@
       details.dataset.terminal = String(!!terminal);
       if (block.interimSegment) details.dataset.interimSegment = 'true';
       else delete details.dataset.interimSegment;
-      const hasRecords = !!(visibleSteps.length || block.submission || view.failed);
+      const hasRecords = !!(visibleSteps.length || block.submission || view.failed || running);
       details.dataset.hasRecords = String(hasRecords);
       row.dataset.running = String(running)
       row.classList.toggle('has-failure', !!view.failed)
@@ -678,6 +678,17 @@
       if(view.failed && !block.submission && !visibleSteps.length) {
         const failure=records.querySelector('.execution-failure') || node('p','execution-failure');
         if(failure.textContent!==view.text)failure.textContent=view.text;recordNodes.unshift(failure);
+      }
+      if (running && !block.submission && !view.failed && !current && !thinkingOnly) {
+        const liveStatus = records.querySelector('.execution-live-status') || node('p', 'execution-live-status');
+        const afterCompaction = visibleSteps.at(-1)?.toolName === 'compaction';
+        const liveText = !recordNodes.length
+          ? (english ? 'Preparing context and waiting for the model to start generating…' : '正在准备上下文并等待模型开始输出…')
+          : afterCompaction
+            ? (english ? 'Context compacted; waiting for the model to generate the next step…' : '上下文压缩已完成，正在等待模型继续生成…')
+            : (english ? 'Previous step finished; waiting for the model to continue…' : '上一步已完成，正在等待模型继续输出…');
+        if (liveStatus.textContent !== liveText) liveStatus.textContent = liveText;
+        recordNodes.push(liveStatus);
       }
       reconcile(records,recordNodes);
       }

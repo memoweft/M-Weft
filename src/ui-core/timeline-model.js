@@ -11,7 +11,7 @@
         working_directory:'查看工作目录', agent_instructions:'读取项目说明',
         weftmod:'操作电脑应用', weftmod_script:'运行脚本', job_output:'读取后台输出', job_list:'查看后台任务', job_kill:'停止后台任务',
         spawn_agent:'启动子任务', subagent:'处理子任务', subagent_fork:'分支子任务', wait_agent:'协同子任务', list_agents:'查看子任务', close_agent:'结束子任务', send_message:'发送协同消息', enter_plan_mode:'开始制定计划', exit_plan_mode:'提交执行计划',
-        memory:'查询记忆', recall:'查询记忆', remember:'记录记忆', delete:'删除文件', remove:'删除文件',
+        memory:'查询记忆', recall:'查询记忆', remember:'记录记忆', delete:'删除文件', remove:'删除文件', compaction:'压缩对话上下文',
     };
     const fieldLabels = { __proto__: null, arguments:'参数', parameters:'参数', command:'命令', cmd:'命令', script:'脚本', cwd:'执行目录', workdir:'执行目录', workingDirectory:'执行目录',
         path:'路径', paths:'路径', files:'文件', file_path:'文件路径', filePath:'文件路径', target:'目标', query:'查询内容', pattern:'匹配内容', glob:'文件范围',
@@ -142,7 +142,7 @@
         if (/^(wait_agent|list_agents|close_agent|send_message)$/.test(name)) return { summary: '处理子任务', kind: 'subagent' };
         if (name === 'load_tools') return { summary: '准备可用工具', internal: true };
         if (name === 'skill') return { summary: '加载技能', internal: true };
-        if (name === 'compaction') return { summary: '整理对话上下文', internal: true };
+        if (name === 'compaction') return { summary: '压缩对话上下文', kind: 'compaction' };
         if (name === 'present') return { summary: '交付文件', kind: 'present' };
         if (name === 'run_workflow' || name === 'workflow') return { summary: '运行工作流', kind: 'workflow' };
         if (/^office_(render|convert|recalculate)$/.test(name)) return { summary: '处理文档', kind: 'office' };
@@ -163,7 +163,7 @@
             calendar_create:'Create calendar event', calendar_update:'Update calendar event', calendar_delete:'Delete calendar event',
             mail_send:'Send mail', mail_reply:'Reply to mail', mail_forward:'Forward mail', mail_mark:'Mark mail', mail_move:'Move mail', mail_delete:'Delete mail',
             goalRead:'View task goal', goalCreate:'Create task goal', goal:'Update task goal', plan:'Organize execution plan',
-            present:'Present file', workflow:'Run workflow', office:'Process document',
+            present:'Present file', workflow:'Run workflow', office:'Process document', compaction:'Compact conversation context',
             code:'Run script', computer:'Operate computer app', memory:'Query or update memory', question:'Request information' };
         const summary = activity.internal ? (name === 'compaction' ? 'Compact conversation context' : name === 'skill' ? 'Load skill' : 'Prepare tools') : activity.kind === 'schedule'
             ? /list/.test(name) ? 'List schedules' : /delete/.test(name) ? 'Delete schedule' : 'Update schedule'
@@ -332,11 +332,11 @@
             const amount = ['read','write','delete'].includes(kind) ? paths.length || Number(/(\d+) 个文件/.exec(summary)?.[1]) || 1 : 1;
             counts.set(kind, (counts.get(kind) || 0) + amount);
         }
-        const labels = { health: n => n === 1 ? '查了健康数据' : `查了 ${n} 次健康数据`, calendar: n => n === 1 ? '查了日历' : `查了 ${n} 次日历`, mail: n => n === 1 ? '读了邮件' : `读了 ${n} 次邮件`, clock: n => `查看了 ${n} 次当前时间`, image: n => `查看了 ${n} 张图片`, calendar_create: n => `新建了 ${n} 次日程`, calendar_update: n => `修改了 ${n} 次日程`, calendar_delete: n => `删除了 ${n} 次日程`, mail_send: n => `发送了 ${n} 次邮件`, mail_reply: n => `回复了 ${n} 次邮件`, mail_forward: n => `转发了 ${n} 次邮件`, mail_mark: n => `标记了 ${n} 次邮件`, mail_move: n => `移动了 ${n} 次邮件`, mail_delete: n => `删除了 ${n} 次邮件`, command: n => `已运行 ${n} 个命令`, read: n => `读取了 ${n} 个文件`, search: n => `搜索了 ${n} 次`, write: n => `修改了 ${n} 个文件`, delete: n => `删除了 ${n} 个文件`, web: n => `访问了 ${n} 次网页`, subagent: n => `处理了 ${n} 个子任务`, present: n => `交付了 ${n} 个文件`, workflow: n => `运行了 ${n} 次工作流`, office: n => `处理了 ${n} 次文档`, goal: n => `更新了 ${n} 次任务目标`, goalRead: n => `查看了 ${n} 次任务目标`, goalCreate: n => `建立了 ${n} 个任务目标`, plan: n => `整理了 ${n} 次执行计划`, schedule: n => `处理了 ${n} 次定时安排`, job: n => `查看或管理了 ${n} 次后台命令`, code: n => `运行了 ${n} 次脚本`, computer: n => `操作了 ${n} 次电脑应用`, memory: n => `查询或更新了 ${n} 次记忆`, question: n => `请求了 ${n} 次补充信息`, extension: n => n === 1 ? '用了一个扩展工具' : `用了 ${n} 次扩展工具` };
+        const labels = { health: n => n === 1 ? '查了健康数据' : `查了 ${n} 次健康数据`, calendar: n => n === 1 ? '查了日历' : `查了 ${n} 次日历`, mail: n => n === 1 ? '读了邮件' : `读了 ${n} 次邮件`, clock: n => `查看了 ${n} 次当前时间`, image: n => `查看了 ${n} 张图片`, calendar_create: n => `新建了 ${n} 次日程`, calendar_update: n => `修改了 ${n} 次日程`, calendar_delete: n => `删除了 ${n} 次日程`, mail_send: n => `发送了 ${n} 次邮件`, mail_reply: n => `回复了 ${n} 次邮件`, mail_forward: n => `转发了 ${n} 次邮件`, mail_mark: n => `标记了 ${n} 次邮件`, mail_move: n => `移动了 ${n} 次邮件`, mail_delete: n => `删除了 ${n} 次邮件`, command: n => `已运行 ${n} 个命令`, read: n => `读取了 ${n} 个文件`, search: n => `搜索了 ${n} 次`, write: n => `修改了 ${n} 个文件`, delete: n => `删除了 ${n} 个文件`, web: n => `访问了 ${n} 次网页`, subagent: n => `处理了 ${n} 个子任务`, present: n => `交付了 ${n} 个文件`, workflow: n => `运行了 ${n} 次工作流`, office: n => `处理了 ${n} 次文档`, compaction: n => n === 1 ? '已压缩对话上下文' : `压缩了 ${n} 次对话上下文`, goal: n => `更新了 ${n} 次任务目标`, goalRead: n => `查看了 ${n} 次任务目标`, goalCreate: n => `建立了 ${n} 个任务目标`, plan: n => `整理了 ${n} 次执行计划`, schedule: n => `处理了 ${n} 次定时安排`, job: n => `查看或管理了 ${n} 次后台命令`, code: n => `运行了 ${n} 次脚本`, computer: n => `操作了 ${n} 次电脑应用`, memory: n => `查询或更新了 ${n} 次记忆`, question: n => `请求了 ${n} 次补充信息`, extension: n => n === 1 ? '用了一个扩展工具' : `用了 ${n} 次扩展工具` };
         const englishLabels = { health:['Queried','health record'], calendar:['Queried','calendar'], mail:['Read','mail item'], clock:['Checked','time'], image:['Viewed','image'],
             calendar_create:['Created','calendar event'], calendar_update:['Updated','calendar event'], calendar_delete:['Deleted','calendar event'],
             mail_send:['Sent','email'],mail_reply:['Replied to','email'],mail_forward:['Forwarded','email'],mail_mark:['Marked','email'],mail_move:['Moved','email'],mail_delete:['Deleted','email'],
-            command:['Ran','command'],read:['Read','file'],search:['Performed','search'],write:['Updated','file'],delete:['Deleted','file'],web:['Visited','webpage'],subagent:['Handled','subtask'],present:['Presented','file'],workflow:['Ran','workflow'],office:['Processed','document'],
+            command:['Ran','command'],read:['Read','file'],search:['Performed','search'],write:['Updated','file'],delete:['Deleted','file'],web:['Visited','webpage'],subagent:['Handled','subtask'],present:['Presented','file'],workflow:['Ran','workflow'],office:['Processed','document'],compaction:['Compacted','conversation context'],
             goal:['Updated','task goal'],goalRead:['Viewed','task goal'],goalCreate:['Created','task goal'],plan:['Organized','execution plan'],schedule:['Handled','scheduling action'],job:['Checked','background command'],code:['Ran','script'],computer:['Performed','computer action'],memory:['Queried or updated','memory item'],question:['Requested','clarification'],extension:['Used','extension'] };
         const text = [...counts].map(([kind, count]) => english ? `${englishLabels[kind][0]} ${count} ${englishLabels[kind][1]}${count === 1 ? '' : kind === 'search' ? 'es' : 's'}` : labels[kind](count)).join(english ? ', ' : '、')
             || (progress.terminal ? english ? 'Turn ended' : '本轮结束' : steps.length ? english ? 'Tools ready' : '工具已就绪' : '');

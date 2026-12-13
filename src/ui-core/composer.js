@@ -59,7 +59,9 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     function observeMessageProcesses(events) {
         requestScope();
         const conversation=presentationScope();
-        for (const event of events) if (['task.queued','task.started','task.ended'].includes(event.type)) {
+        for (const event of events) {
+            const isOwnedCompaction = event.type === 'step.started' && event.data?.toolName === 'compaction' && event.data?.receiptId;
+            if (!['task.queued','task.started','task.ended'].includes(event.type) && !isOwnedCompaction) continue;
             if(event.type==='task.queued' && event.data?.inherited)continue;
             for (const data of event.data?.tasks || [event.data || {}]) {
                 if (!data.requestId && !data.receiptId) continue;
@@ -70,8 +72,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 if (event.type==='task.ended') entry.ended=event;
                 // Queued tasks can belong to a future turn. Only a native
                 // started task establishes a turn owner, never queue proximity.
-                if (event.type!=='task.started') continue;
-                const turn=data.turn ?? /^turn-(.+)$/.exec(data.turnTaskId || '')?.[1];
+                if (event.type!=='task.started' && !isOwnedCompaction) continue;
+                const turn=data.turn ?? /^turn-(.+)$/.exec(data.turnTaskId || data.taskId || '')?.[1];
                 if (turn==null) continue;
                 const key=`${conversation}|${eventSession(event)}:turn-${turn}`;
                 if (!presentationTurns.has(key)) presentationTurns.set(key,new Set());
@@ -306,7 +308,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     }
     function observeOptimistic(events) {
         observeMessageProcesses(events);
-        for (const event of events) if (['task.queued','task.started'].includes(event.type)) for (const data of event.data?.tasks || [event.data || {}]) {
+        for (const event of events) if (['task.queued','task.started'].includes(event.type) || (event.type==='step.started' && event.data?.toolName==='compaction')) for (const data of event.data?.tasks || [event.data || {}]) {
             if(event.type==='task.queued' && event.data?.inherited)continue;
             const row = messages.get(data.requestId);
             if (row && row.ownerId === core.state.ownerId && row.identity === core.state.identityGeneration &&

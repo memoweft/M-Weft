@@ -122,6 +122,8 @@ test('projectHistoryEvent skips compaction/prune replace records and projects in
   })
   assert.equal(compStart?.type, 'step.started')
   assert.equal(compStart?.data?.toolName, 'compaction')
+  assert.equal(compStart?.data?.summary, '压缩对话上下文')
+  assert.deepEqual(compStart?.data?.detailRef, { seq: 810 })
   assert.equal(compStart?.data?.state, 'running')
 
   const compFail = projectHistoryEvent({
@@ -141,13 +143,21 @@ test('projectHistoryEvent skips compaction/prune replace records and projects in
   try {
     await ctx.plugin(Sessions)
     const session = ctx.sessions.create('compaction-live-visibility')
+    session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [{ source: { kind: 'user', rpcId: 'rcpt-prestep' }, content: [{ type: 'text', text: '继续' }] }] })
     session.append('turn/start', { turn: 1 })
-    session.append('step/start', { turn: 1, step: 1 })
-    session.append('step/end', { turn: 1, step: 1 })
-    session.append('compaction/start', { turn: 1, compactionId: 'cmp-live' })
+    session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+    const startEv = session.append('compaction/start', { turn: 1, compactionId: 'cmp-live' })
     const adapter = createDshSessionAdapter({ sessions: { list: async () => ({ result: { ok: true, value: { items: [{ sessionId: session.id }] } } }) }, events: {} }, { readLog: nativeTimelineLog(ctx) })
     const page = await adapter.historyPage(session.id)
-    assert.equal(page.events.some((event: any) => event.type === 'step.started' && event.data?.toolName === 'compaction'), true)
+    const compStep = page.events.find((event: any) => event.type === 'step.started' && event.data?.toolName === 'compaction')
+    assert.equal(compStep?.data?.receiptId, 'rcpt-prestep')
+    const runningDetail = await adapter.historyDetail(session.id, startEv.seq)
+    assert.match(runningDetail.output, /正在自动压缩较早的对话上下文/)
+    session.append('compaction/summary', { turn: 1, compactionId: 'cmp-live', summary: [{ type: 'text', text: '## Checkpoint\n- Kept progress\n## Native continuation state\n{"goal":"secret"}' }] })
+    const endEv = session.append('compaction/end', { turn: 1, compactionId: 'cmp-live' })
+    const doneDetail = await adapter.historyDetail(session.id, endEv.seq)
+    assert.match(doneDetail.output, /## Checkpoint/)
+    assert.doesNotMatch(doneDetail.output, /Native continuation state/)
   } finally { await ctx.fiber.dispose() }
 })
 

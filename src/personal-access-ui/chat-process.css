@@ -57,6 +57,8 @@
 #conversation-pane.chat-workspace .execution-step .step-title { padding:0; background:transparent; }
 .execution-records .execution-note,
 #conversation-pane.chat-workspace .execution-note { padding:var(--wm-space-4) 0; margin:0; color:var(--ink); font-size:var(--text-size,var(--wm-type-body)); line-height:var(--wm-line-height-1_65); }
+.execution-records .execution-live-status,
+#conversation-pane.chat-workspace .execution-live-status { margin:0; padding:var(--wm-space-4) 0; color:var(--ink-secondary,var(--secondary)); font-size:var(--wm-font-size-13); line-height:var(--wm-line-height-1_5); }
 .execution-note p,#conversation-pane.chat-workspace .execution-note p { margin:0; }
 .execution-note p + p,#conversation-pane.chat-workspace .execution-note p + p { margin-top:var(--wm-space-8); }
 .step-file-counts { display:inline-flex; gap:var(--wm-space-4); flex:none; font-size:var(--wm-font-size-12); font-variant-numeric:tabular-nums; font-weight:600; }

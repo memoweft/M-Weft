@@ -443,7 +443,7 @@ export function describeTool(name, value) {
     working_directory: '查看工作目录', agent_instructions: '读取项目说明',
     ask_user_question: '请求补充信息', load_tools: '准备可用工具', skill: '加载技能', present: '交付文件',
     office_render: '处理文档', office_convert: '转换文档', office_recalculate: '重算表格',
-    get_current_time: '查看当前时间', read_local_time: '查看当前时间',
+    get_current_time: '查看当前时间', read_local_time: '查看当前时间', compaction: '压缩对话上下文',
     get_goal: '查看任务目标', create_goal: '建立任务目标', update_goal: '更新任务目标',
     run_code: '运行脚本', job_output: '查看后台命令输出', job_list: '查看后台命令', job_kill: '结束后台命令',
     schedule_create: '建立定时安排', schedule_list: '查看定时安排', schedule_delete: '删除定时安排', schedule_manage: '管理定时安排', health_query: '查看健康趋势',

@@ -483,7 +483,7 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
           {seq:0,at:t0,type:'turn.started',data:{turn:3}},
           {seq:1,at:t0,type:'assistant.message',data:{streamSeq:10,text:'',modelThinking:'First plan step',thinkingMs:3300,thinkingActive:false}},
           {seq:2,at:t0,type:'step.started',data:{taskId:'turn-3',stepId:'s-edit',toolName:'edit',state:'completed',arguments:{file_path:'ledger.md'}}},
-          {seq:3,at:t0,type:'step.started',data:{taskId:'turn-3',stepId:'c-1',toolName:'compaction',state:'running',summary:'整理对话上下文'}},
+          {seq:3,at:t0,type:'step.started',data:{taskId:'turn-3',stepId:'c-1',toolName:'compaction',state:'running',summary:'压缩对话上下文'}},
         ];
         scope.WeftTimeline.render(step1,list,{thinkingDisplay:'collapsed',waiting:'正在思考…'});
         const afterTools={
@@ -511,12 +511,64 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       assert.deepEqual(result.whileThinkingOnly,{innerOpen:true,summaryHidden:true});
       assert.equal(result.afterTools.innerOpen,false);
       assert.equal(result.afterTools.summaryHidden,false);
-      assert.equal(result.afterTools.headerText,'正在整理对话上下文…');
+      assert.equal(result.afterTools.headerText,'正在压缩对话上下文…');
       assert.equal(result.fcCollapsedOpen,false);
       assert.equal(result.fcSummaryText,'已修改 3 个文件');
       assert.equal(result.fcTotalsText,'+149−7');
       assert.equal(result.fcPreviewText,'build_cheat.py、sign_verify.ps1、smoke.js');
       assert.equal(result.fcRows,3);
+    });
+    await t.test('running status with 0 steps is openable with live status text, and pre-step compaction binds to sent user message',async()=>{
+      const result=await page.evaluate(()=>{
+        const scope=globalThis as any,list=document.getElementById('transcript');list.replaceChildren();
+        const t0='2026-12-13T11:26:59.000Z';
+        // 1. 0-step running block can be opened and closed to inspect live waiting status
+        scope.WeftTimeline.render([{seq:0,at:t0,type:'turn.started',data:{turn:1}}],list,{waiting:'正在思考… 10 秒'});
+        const details0=list.querySelector('.execution-block') as HTMLDetailsElement;
+        const zeroStepHasRecords=details0.dataset.hasRecords;
+        const zeroStepOpen=details0.open;
+        const zeroStepLiveText=details0.querySelector('.execution-live-status')?.textContent || '';
+        (details0.querySelector('summary') as HTMLElement).click();
+        const zeroStepAfterClose=details0.open;
+        (details0.querySelector('summary') as HTMLElement).click();
+        const zeroStepAfterReopen=details0.open;
+
+        // 2. Pre-step compaction binds to dequeued user message instead of being dropped
+        list.replaceChildren();
+        const core={
+          state:{ownerId:'owner-1',identityGeneration:1,selectedChatId:'chat-1',selectedSessionId:'sess-1',sessions:[{sessionId:'sess-1',running:true,sendAvailable:true}],models:[],personalization:{},historyEvents:new Map()},
+          refreshHeld:()=>{},
+        };
+        const comp=scope.WeftUiCore.factories.composer(core,{updateAvailability:()=>{}},{storage:{getItem:()=>null,setItem:()=>{}},crypto:{randomUUID:()=>'u-prestep'}});
+        const events=[
+          {seq:750,at:t0,type:'task.queued',sessionId:'sess-1',sourceRef:{sessionId:'sess-1',seq:750},data:{taskId:'r-1',receiptId:'r-1',text:'继续'}},
+          {seq:751,at:t0,type:'turn.started',sessionId:'sess-1',sourceRef:{sessionId:'sess-1',seq:751},data:{turn:4}},
+          {seq:753,at:t0,type:'step.started',sessionId:'sess-1',sourceRef:{sessionId:'sess-1',seq:753},data:{taskId:'turn-4',stepId:'compaction-cmp',callId:'compaction-cmp',toolName:'compaction',summary:'压缩对话上下文',turn:4,state:'running',receiptId:'r-1'}},
+        ];
+        const procs=comp.messageProcesses(events,[]);
+        scope.WeftTimeline.render(events,list,{processes:procs,thinkingDisplay:'collapsed',waiting:'正在思考… 15 秒'});
+        const details1=list.querySelector('.execution-block') as HTMLDetailsElement;
+        const header1=details1?.querySelector('.inline-progress-text')?.textContent || '';
+        const stepTitle1=details1?.querySelector('.execution-step .step-title')?.textContent || '';
+        return {
+          zeroStepHasRecords, zeroStepOpen, zeroStepLiveText, zeroStepAfterClose, zeroStepAfterReopen,
+          procCount: procs.length,
+          procSteps: procs[0]?.events?.filter((e:any)=>e.type.startsWith('step.')).length || 0,
+          header1,
+          stepTitle1,
+          details1HasRecords: details1?.dataset.hasRecords,
+        };
+      });
+      assert.equal(result.zeroStepHasRecords,'true');
+      assert.equal(result.zeroStepOpen,true);
+      assert.match(result.zeroStepLiveText,/正在准备上下文并等待模型开始输出/);
+      assert.equal(result.zeroStepAfterClose,false);
+      assert.equal(result.zeroStepAfterReopen,true);
+      assert.equal(result.procCount,1);
+      assert.equal(result.procSteps,1);
+      assert.equal(result.header1,'正在压缩对话上下文…');
+      assert.match(result.stepTitle1,/压缩对话上下文/);
+      assert.equal(result.details1HasRecords,'true');
     });
   } finally { await browser.close(); }
 });

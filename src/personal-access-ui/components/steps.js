@@ -268,6 +268,19 @@
                 const step=detail.stepModel,seq=String(step.detailRef?.seq ?? '');
                 if(!detail.open || detail.dataset.loaded)return;
                 if(!step.detailRef || !detail.stepOptions.readDetail) {
+                    if (step.toolName === 'compaction') {
+                        const state = WeftUiCore.executionState(step);
+                        const inlineText = state === 'running'
+                            ? (english ? 'Automatically compacting earlier conversation context to free window space. The current reply will resume right after compaction finishes.' : '正在自动压缩较早的对话上下文以释放窗口空间，完成后将继续执行当前回复。')
+                            : state === 'failed'
+                                ? (english ? 'Conversation context compaction did not complete.' : '对话上下文压缩未完成。')
+                                : (english ? 'Completed historical conversation context compaction.' : '已完成历史对话上下文压缩。');
+                        detail.rawText = inlineText;
+                        detail.paintDetail('', false, { output: inlineText });
+                        copy.hidden = false;
+                        detail.dataset.loaded = 'inline';
+                        return;
+                    }
                     const inlinePayload = step.arguments && typeof step.arguments === 'object' ? { arguments: step.arguments }
                         : typeof step.arguments === 'string' && step.arguments.trim() ? { arguments: step.arguments }
                         : { summary: step.summary };
@@ -306,7 +319,7 @@
         const args={...WeftUiCore.toolArguments(step.arguments),...detail.detailMetadata},editor=step.toolName==='str_replace_editor',viewing=editor && args.command==='view';
         const command=/^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
         const editing=/^(edit|write|write_file|create_file|apply_patch)$/.test(step.toolName) || editor && ['create','str_replace','insert'].includes(args.command);
-        const iconName=command?'terminal':editing?'edit':step.toolName==='read_image'?'image':viewing || /read|file/.test(step.toolName)?'file':/search|grep|glob/.test(step.toolName)?'search':/web|browser|fetch/.test(step.toolName)?'web':'tool';
+        const iconName=command?'terminal':editing?'edit':step.toolName==='compaction'?'collapse':step.toolName==='read_image'?'image':viewing || /read|file/.test(step.toolName)?'file':/search|grep|glob/.test(step.toolName)?'search':/web|browser|fetch/.test(step.toolName)?'web':'tool';
         const icon=detail.querySelector('.step-type-icon');
         if(icon.dataset.icon!==iconName){icon.replaceChildren(WeftIcons.create(iconName,16));icon.dataset.icon=iconName;}
         const status=detail.querySelector('.step-status');status.hidden=!command && !editing;

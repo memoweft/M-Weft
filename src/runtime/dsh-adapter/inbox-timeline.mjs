@@ -58,7 +58,7 @@ export function indexInboxTimeline(entries, cache, position) {
       else if (data.outcome === 'canceled' && data.removedCount) result = { type: 'task.ended', reason: 'canceled',
         tasks: Array.from({ length: data.removedCount }, (_, offset) => removedMessage(entries, index, data.target, data.start + offset)).filter(Boolean) };
     }
-    if (event.type === 'step/start' || event.type === 'step/end') {
+    if (['step/start', 'step/end', 'compaction/start', 'compaction/end'].includes(event.type)) {
       let receiptId = null;
       for (let i = index - 1; i >= 0; i--) {
         const earlier = raw(entries[i]), splice = earlier.data ?? {};

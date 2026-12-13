@@ -460,7 +460,7 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
     const cid = typeof data.compactionId === 'string' && data.compactionId ? `compaction-${data.compactionId}` : `compaction-turn-${data.turn}`;
     projected = { seq, type: type === 'compaction/start' ? 'step.started' : 'step.completed', data: {
       taskId, stepId: cid, callId: cid, toolName: 'compaction',
-      summary: '整理对话上下文', groupHint: 'compaction', turn: data.turn,
+      summary: '压缩对话上下文', groupHint: 'compaction', turn: data.turn, detailRef: { seq },
       state: type === 'compaction/start' ? 'running' : (data.error ? 'failed' : 'completed'),
     } };
   } else if (type === 'agent/inbox/spliced' && inbox?.tasks) {
@@ -475,7 +475,7 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
     // unknown event types into this fixed DSH runtime's durable log.
     projected = { seq, type, data: boundedTimelineValue({ ...data, taskId }) }
   }
-  if (projected && ['task.started', 'task.ended'].includes(projected.type) && inbox?.receiptId) {
+  if (projected && (['task.started', 'task.ended'].includes(projected.type) || projected.data?.toolName === 'compaction') && inbox?.receiptId) {
     projected.data.receiptId = inbox.receiptId;
   }
   // Reasoning is bounded by the history page budget, separately from tool payloads.
@@ -702,7 +702,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         const previous = entries[i]?.event ?? entries[i]
         if (Number.isSafeInteger(previous.data?.turn)) { contextTurn = previous.data.turn; break }
       }
-      const event = projectHistoryEvent(entries[index], raw.type === 'tool/result' ? relatedCall(entries, index, cache) : null, contextTurn, raw.type === 'step/end' ? resolveStepEnd(entries, index, cache) : null, ['agent/inbox/spliced', 'step/start', 'step/end'].includes(raw.type) ? indexInboxTimeline(entries, cache, index) : null, options.includeThinking === true)
+      const event = projectHistoryEvent(entries[index], raw.type === 'tool/result' ? relatedCall(entries, index, cache) : null, contextTurn, raw.type === 'step/end' ? resolveStepEnd(entries, index, cache) : null, ['agent/inbox/spliced', 'step/start', 'step/end', 'compaction/start', 'compaction/end'].includes(raw.type) ? indexInboxTimeline(entries, cache, index) : null, options.includeThinking === true)
       if (event?.type === 'assistant.message' && event.data && event.data.streamSeq === undefined) {
         const settled = readLog?.settledStreamSeq?.(sessionId, raw.seq)
         if (Number.isSafeInteger(settled)) event.data.streamSeq = settled
@@ -890,6 +890,52 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         return { seq, type: messageType, text: safeHistoryText(raw, Infinity).text,
           ...(messageType === 'user.message' ? { messageHash: createHash('sha256').update(raw, 'utf8').digest('hex'),
             receiptId: event.data?.source?.rpcId } : {}) };
+      }
+      if (event?.seq === seq && (event.type === 'compaction/start' || event.type === 'compaction/end')) {
+        const targetId = event.data?.compactionId;
+        const targetTurn = event.data?.turn;
+        let summaryEvent = null;
+        if (event.type === 'compaction/start') {
+          for (let i = index + 1; i < entries.length; i++) {
+            const candidate = entries[i]?.event ?? entries[i];
+            if (candidate.type === 'turn/end' || candidate.type === 'turn/start') break;
+            if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
+              summaryEvent = candidate;
+              break;
+            }
+          }
+        } else {
+          for (let i = index - 1; i >= 0; i--) {
+            const candidate = entries[i]?.event ?? entries[i];
+            if (candidate.type === 'turn/start' || candidate.type === 'turn/end') break;
+            if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
+              summaryEvent = candidate;
+              break;
+            }
+          }
+        }
+        const rawSummary = Array.isArray(summaryEvent?.data?.summary)
+          ? summaryEvent.data.summary.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n')
+          : '';
+        const summaryText = rawSummary.replace(/\n## Native continuation state\n[\s\S]*$/u, '').trim();
+        const errText = event.type === 'compaction/end' && typeof event.data?.error === 'string' && event.data.error.trim()
+          ? `上下文压缩未完成：${safeHistoryText(event.data.error, 4000).text}`
+          : '';
+        const compactionOutput = errText
+          || summaryText
+          || (event.type === 'compaction/start'
+            ? '正在自动压缩较早的对话上下文以释放窗口空间，完成后将继续执行当前回复。'
+            : '已完成历史对话上下文压缩。');
+        const offset = outputOffset ?? 0;
+        let end = Math.min(compactionOutput.length, offset + 64000);
+        if (end < compactionOutput.length && /[\uD800-\uDBFF]/.test(compactionOutput[end - 1]) && /[\uDC00-\uDFFF]/.test(compactionOutput[end])) end--;
+        return {
+          seq,
+          text: '',
+          output: compactionOutput.slice(offset, end),
+          nextOutputOffset: end < compactionOutput.length ? end : null,
+          ...(Number.isSafeInteger(targetTurn) ? { turn: targetTurn } : {}),
+        };
       }
       if (event?.seq !== seq || !['tool/call', 'tool/result', 'approval/asked', 'approval/decided'].includes(event.type))
         throw new DshAdapterError('session-not-found', 'history.detail')
