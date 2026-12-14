@@ -194,3 +194,93 @@ test('repriceMemoryTokenClaims decodes v4 RLE [start, end] pairs in sourceEventS
   // Original on-disk RLE encoding must remain intact on the row.
   assert.deepEqual((rows[6] as any).sourceEventSeqs, [[1, 3]]);
 });
+
+test('cleanupMemory rebuilds SessionProjectionCache so session title and projections are preserved', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weftmate-projcache-rebuild-'));
+  const { registerHooks } = await import('node:module');
+  const { pathToFileURL } = await import('node:url');
+  const vendorBase = join(process.cwd(), 'vendor', 'dsh-runtime', 'node_modules');
+  const hooks = registerHooks({
+    resolve(specifier: string, context: any, next: any) {
+      if (['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-token-meter'].includes(specifier)) {
+        const pkg = specifier.slice('@deepseek-ai/'.length);
+        return { url: pathToFileURL(join(vendorBase, '@deepseek-ai', pkg, 'lib', 'index.js')).href, shortCircuit: true };
+      }
+      return next(specifier, context);
+    },
+  });
+  let ctx: any;
+  try {
+    const { Context } = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/cordis/lib/index.js');
+    const persistMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js');
+    const sessionMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session/lib/index.js');
+    const projMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session-projection/lib/index.js');
+    const projCacheMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session-projection-cache/lib/index.js');
+    const baseStorageMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-storage/lib/index.js');
+    const storageMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-storage-json/lib/index.js');
+    const domainMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-storage-domain/lib/index.js');
+    const titleMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session-title/lib/index.js');
+    const { nativeSessionLifecycle } = await import('../src/runtime/dsh-adapter/session-lifecycle.mjs');
+
+    ctx = new Context();
+    ctx.plugin((baseStorageMod as any).default || Object.values(baseStorageMod).find((v) => typeof v === 'function'));
+    ctx.plugin(storageMod as any, { root: join(root, 'storages') });
+    ctx.plugin(domainMod as any, { backend: 'json' });
+    ctx.plugin(persistMod.default || persistMod, { root: join(root, 'sessions') });
+    ctx.plugin(sessionMod.SessionStore || sessionMod.default || sessionMod);
+    ctx.plugin(projMod.default || projMod);
+    ctx.plugin(projCacheMod.default || projCacheMod, { writeEveryEvents: 10, writeIntervalMs: 5000 });
+    await new Promise((r) => setTimeout(r, 300));
+    ctx.get('sessionProjections').register(titleMod.titleProjectionDefinition);
+
+    const persistence = ctx.get('sessionPersistence');
+    const cache = ctx.get('sessionProjectionCache');
+    const lifecycle = nativeSessionLifecycle(ctx);
+    const cwd = join(root, 'work');
+    mkdirSync(cwd, { recursive: true });
+    const sessionId = 'session-projcache-title-keep';
+    const header = { type: 'session', version: sessionMod.SESSION_FORMAT_VERSION, id: sessionId, createdAt: Date.now(), cwd, agentPreset: 'personal-remote', isSeeded: false, delegationDepth: 0 };
+    const loc = persistence.locate(header);
+    mkdirSync(join(loc.path, '..'), { recursive: true });
+    const rows = [
+      header,
+      { type: 'turn/start', seq: 0, time: 1000, data: { turn: 1 } },
+      { type: 'step/start', seq: 1, time: 1001, data: { turn: 1, step: 1 } },
+      { type: 'system/message', seq: 2, time: 1002, surfaceOp: 'append', data: { turn: 1, step: 1, message: { id: 'sys-1', role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'sys1' }] } } },
+      { type: 'user/message', seq: 3, time: 1003, surfaceOp: 'append', data: { id: 'mem-1', role: 'user', source: { kind: 'weftmate-personal-memory' }, content: [{ type: 'text', text: 'secret memory' }] } },
+      { type: 'user/message', seq: 4, time: 1004, surfaceOp: 'append', data: { id: 'u-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] } },
+      { type: 'session/title', seq: 5, time: 1005, data: { title: '保留的原标题', messageSeqs: [], source: { kind: 'user' } } },
+      { type: 'step/end', seq: 6, time: 1006, data: { turn: 1, step: 1 } },
+      { type: 'turn/end', seq: 7, time: 1007, data: { turn: 1, reason: { kind: 'completed' } } },
+    ];
+    const headerLine = JSON.stringify(rows[0]) + '\n';
+    const bodyLines = rows.slice(1).map((r) => JSON.stringify(r)).join('\n') + '\n';
+    writeFileSync(loc.path, loc.path.endsWith('.zstd')
+      ? Buffer.concat([zstdCompressSync(Buffer.from(headerLine)), zstdCompressSync(Buffer.from(bodyLines))])
+      : Buffer.from(headerLine + bodyLines));
+
+    const res = await lifecycle.cleanupMemory(sessionId, { sourceTexts: ['secret memory'], deleteConversationSnippets: false });
+    assert.equal(res.changed, true);
+
+    const h = await persistence.open(sessionId, 'read');
+    try {
+      const snap = cache.cachedSnapshot(h.header);
+      assert.equal(snap?.values?.title, '保留的原标题');
+    } finally {
+      await h.close();
+    }
+  } finally {
+    hooks.deregister();
+    await ctx?.fiber?.dispose?.();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shouldIngestBoundary strips bounded reference-file excerpts before checking signals', async () => {
+  const { shouldIngestBoundary, stripReferenceFileExcerpts } = await import('../src/personal-memory/quality-filter.mjs');
+  const raw = '继续\n\n[The following delimited material is a bounded user-provided reference-file excerpt.]\n[BEGIN REFERENCE FILE 1 {"name":"session.v4.jsonl"}]\n{"text":"我喜欢吃苹果"}\n[END REFERENCE FILE 1]';
+  assert.equal(stripReferenceFileExcerpts(raw), '继续');
+  const decision = shouldIngestBoundary({ source_messages: [{ role: 'user', content: raw }] });
+  assert.equal(decision.accept, false);
+  assert.equal(decision.reason, 'pure_noise');
+});

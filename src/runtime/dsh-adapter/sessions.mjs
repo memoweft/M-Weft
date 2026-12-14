@@ -599,12 +599,28 @@ function stableHistoryEnd(entries, cache) {
 export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
   if (!client?.sessions || !client?.events) throw new TypeError('supported DSH client is required')
   const owned = new Map()
+  const rebuiltProjCache = new Set()
+  const fetchNativeList = async () => {
+    const value = await Promise.resolve(client.sessions.list({})).then(result => unwrap(result, 'list'))
+    if (typeof lifecycle?.rebuildProjectionCache !== 'function') return value
+    const missing = (Array.isArray(value?.items) ? value.items : []).filter(item => {
+      const sid = sessionIdOf(item)
+      return sid && item?.origin !== 'subagent' && !item.projections && !item.agentPreset && !rebuiltProjCache.has(sid)
+    })
+    if (!missing.length) return value
+    for (const item of missing) {
+      const sid = sessionIdOf(item)
+      rebuiltProjCache.add(sid)
+      await lifecycle.rebuildProjectionCache(sid).catch(() => {})
+    }
+    return Promise.resolve(client.sessions.list({})).then(result => unwrap(result, 'list'))
+  }
   const listNative = () => readLog?.listSessions
-    ? readLog.listSessions(() => Promise.resolve(client.sessions.list({})).then(value => unwrap(value, 'list')))
-    : Promise.resolve(client.sessions.list({})).then(value => unwrap(value, 'list'));
+    ? readLog.listSessions(fetchNativeList)
+    : fetchNativeList();
   const ordinaryNative = async id => {
     const item = readLog?.sessionSummary
-      ? await readLog.sessionSummary(id,()=>Promise.resolve(client.sessions.list({})).then(value=>unwrap(value,'list')))
+      ? await readLog.sessionSummary(id, fetchNativeList)
       : (await listNative())?.items?.find(item=>sessionIdOf(item)===id);
     requireOrdinarySummary(item,id);return item;
   };
@@ -797,7 +813,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
       // only an erased conversation needs its copy removed and its row reloaded.
       if (value.changed) {
         await readLog?.invalidate?.(sessionId)
-        await readLog?.refreshSession?.(sessionId, () => Promise.resolve(client.sessions.list({})).then(result => unwrap(result, 'list')))
+        await readLog?.refreshSession?.(sessionId, fetchNativeList)
       }
       logs.delete(sessionId); callIndexes.delete(sessionId); telemetryCache.delete(sessionId); owned.delete(sessionId)
       return value

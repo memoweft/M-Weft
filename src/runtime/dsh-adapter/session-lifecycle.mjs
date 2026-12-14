@@ -125,7 +125,35 @@ export function nativeSessionLifecycle(ctx) {
       return result;
     } finally { detach?.(); await writeHandle.close(); }
   }
+  async function rebuildProjectionCache(sessionId) {
+    const persistence = ctx.get('sessionPersistence');
+    await ctx.get('storageDomain')?.get('session_projcache')?.table('sessions').delete(sessionId);
+    const cache = ctx.get('sessionProjectionCache');
+    if (!cache || !persistence || typeof persistence.open !== 'function') return;
+    const readHandle = await persistence.open(sessionId, 'read').catch(() => null);
+    if (!readHandle) return;
+    try {
+      const cold = await readHandle.read(0);
+      const projections = ctx.get('sessionProjections') ?? ctx.sessionProjections;
+      if (typeof projections?.restore === 'function' && typeof cache.put === 'function') {
+        const restored = projections.restore({}, cold.events, 0, readHandle.header, readHandle.inheritedEventCount);
+        const identity = {
+          formatVersion: readHandle.header.version,
+          createdAt: readHandle.header.createdAt,
+          ...(readHandle.header.cwd === undefined ? {} : { cwd: readHandle.header.cwd }),
+          isSeeded: readHandle.header.isSeeded,
+          inheritedEventCount: readHandle.inheritedEventCount,
+        };
+        await cache.put(sessionId, identity, restored.checkpoint);
+      } else if (typeof cache.coldSnapshot === 'function') {
+        cache.coldSnapshot(readHandle.header, readHandle.inheritedEventCount, cold.events);
+      }
+    } finally {
+      await readHandle.close();
+    }
+  }
   return {
+    rebuildProjectionCache: sessionId => serial(sessionId, () => rebuildProjectionCache(sessionId)),
     withStoredSession: (sessionId,task)=>serial(sessionId,()=>withStoredSession(sessionId,task,true)),
     storage: sessionId => serial(sessionId, async () => {
       const persistence = ctx.get('sessionPersistence');
@@ -187,7 +215,7 @@ export function nativeSessionLifecycle(ctx) {
       if(handle){await handle.dispose(); handles.delete(sessionId)}
       const erased = await eraseSessionMemoryArtifact(persistence, sessionId, { sourceTexts, affectedIds, deleteConversationSnippets, scheduleIds, goalIds, snippetTargets, reprice })
       const changed = erased.changed || forgottenSeqs?.length > 0
-      if (changed) await ctx.get('storageDomain')?.get('session_projcache')?.table('sessions').delete(sessionId)
+      if (changed) await rebuildProjectionCache(sessionId)
       return { ...erased, changed, forgottenSeqs }
     }),
     fork: (sessionId, options) => serial(sessionId, async () => {

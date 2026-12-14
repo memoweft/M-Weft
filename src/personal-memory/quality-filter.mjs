@@ -26,12 +26,18 @@ export function isExplicitRememberRequest(text) {
   return EXPLICIT_MEMORY_RE.test(trimmed);
 }
 
+export function stripReferenceFileExcerpts(text) {
+  if (typeof text !== 'string') return '';
+  const idx = text.search(/\[The following delimited material is a bounded user-provided reference-file excerpt\.|\[BEGIN REFERENCE FILE \d+/);
+  return (idx >= 0 ? text.slice(0, idx) : text).trim();
+}
+
 /** Decide whether a conversation boundary is worth sending to background memory extraction. */
 export function shouldIngestBoundary(boundary) {
   const messages = Array.isArray(boundary?.source_messages) ? boundary.source_messages : [];
   const userTexts = messages
     .filter(msg => !msg?.role || msg.role === 'user')
-    .map(msg => typeof msg?.content === 'string' ? msg.content.trim() : '')
+    .map(msg => stripReferenceFileExcerpts(typeof msg?.content === 'string' ? msg.content : ''))
     .filter(Boolean);
   if (!userTexts.length) return { accept: false, reason: 'empty' };
   const combined = userTexts.join('\n').trim();

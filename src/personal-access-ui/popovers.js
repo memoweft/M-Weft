@@ -361,8 +361,34 @@
     const panel=document.createElement('div');panel.className='memory-issue-cards';panel.hidden=true;
     const view=document.createElement('button');view.type='button';view.className='message-action';view.textContent='查看';view.setAttribute('aria-expanded','false');view.onclick=()=>{panel.hidden=!panel.hidden;view.textContent=panel.hidden?'查看':'收起';view.setAttribute('aria-expanded',String(!panel.hidden));};bar.append(view);
     if(!issues.length){const p=document.createElement('p');p.textContent='检查设置里的模型，恢复后会自动继续。已送去整理的内容会继续处理。';panel.append(p);}
+    const formatIssueText = raw => {
+      const text = String(raw || '');
+      const fileNames = [];
+      const refStart = text.search(/\[The following delimited material is a bounded user-provided reference-file excerpt\.|\[BEGIN REFERENCE FILE \d+/);
+      let cleaned = refStart >= 0 ? text.slice(0, refStart).trim() : text.trim();
+      for (const m of text.matchAll(/\[BEGIN REFERENCE FILE \d+\s+\{[^}]*"name"\s*:\s*"([^"]{1,80})"/g)) {
+        if (m[1]) fileNames.push(m[1]);
+      }
+      if (refStart >= 0) {
+        const suffix = fileNames.length ? `[已附带参考文件：${fileNames.join('、')}]` : '[已附带参考文件]';
+        cleaned = cleaned ? `${cleaned}\n${suffix}` : suffix;
+      }
+      return cleaned || text.trim();
+    };
     for(const issue of issues){const card=document.createElement('article');card.className='memory-issue-card';
-      const original=document.createElement('p');original.textContent=issue.text;card.append(original);
+      const displayText=formatIssueText(issue.text);
+      const isLong=displayText.length>220;
+      const original=document.createElement('p');
+      original.style.whiteSpace='pre-wrap';
+      original.style.overflowWrap='anywhere';
+      original.textContent=isLong?`${displayText.slice(0,220)}…`:displayText;
+      card.append(original);
+      if(isLong){
+        let expanded=false;
+        const toggle=document.createElement('button');toggle.type='button';toggle.className='message-action';toggle.textContent='展开全文';
+        toggle.onclick=()=>{expanded=!expanded;original.textContent=expanded?displayText:`${displayText.slice(0,220)}…`;toggle.textContent=expanded?'收起':'展开全文';};
+        card.append(toggle);
+      }
       const time=document.createElement('time');time.className='message-time';time.textContent=issue.updatedAt||issue.createdAt?new Date(issue.updatedAt||issue.createdAt).toLocaleString('zh-CN'):'时间未记录';card.append(time);
       const source=document.createElement('button');source.type='button';source.className='memory-source-link';source.append(WeftIcons.create('chat',16),document.createTextNode('来源对话'));source.disabled=!issue.sessionId;source.onclick=()=>onSource?.(issue.sessionId);card.append(source);
       const retry=document.createElement('button');retry.type='button';retry.className='model-setup-button';retry.textContent='重试';
