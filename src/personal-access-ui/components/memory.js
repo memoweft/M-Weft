@@ -177,6 +177,13 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         textNode.textContent = label;
     }
 
+    function dedupeDeviceName(raw) {
+        const parts = String(raw || '').split(/\s*·\s*/).map(s => s.trim()).filter(Boolean);
+        const unique = [];
+        for (const part of parts) if (!unique.length || unique[unique.length - 1].toLowerCase() !== part.toLowerCase()) unique.push(part);
+        return unique.join(' · ') || '';
+    }
+
     async function readDeviceCleanup() {
         if (!deviceCleanup || !core.readDeviceSync) return;
         const token = core.memoryIdentity(), generation = ++deviceCleanupGeneration;
@@ -185,13 +192,29 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             if (generation !== deviceCleanupGeneration || !core.memoryIdentityCurrent(token)) return;
             const cleanups = payload.devices.filter(row => row.sync?.cleanup);
             const waiting = cleanups.filter(row => row.sync.cleanup.state === 'waiting_device');
+            let waitingNames = [];
+            if (waiting.length) {
+                try {
+                    const dir = core.state.cloudAuth?.mode === 'authenticated'
+                        ? await core.cloudDirectory?.()
+                        : await core.localDeviceDirectory?.();
+                    if (generation !== deviceCleanupGeneration || !core.memoryIdentityCurrent(token)) return;
+                    const directoryDevices = Array.isArray(dir?.devices) ? dir.devices : [];
+                    waitingNames = [...new Set(waiting.map(row => {
+                        const match = directoryDevices.find(d => d.id === row.deviceId || (row.cloudDeviceId && d.id === row.cloudDeviceId));
+                        return match ? dedupeDeviceName(match.name) : '';
+                    }).filter(Boolean))];
+                } catch { /* Directory lookup is best-effort for display names. */ }
+            }
             deviceCleanupSummary = { waiting: waiting.length, total: cleanups.length, error: false };
             deviceCleanup.hidden = !cleanups.length;
             const strong = deviceCleanup.querySelector('strong');
             const p = deviceCleanup.querySelector('p');
             if (strong) strong.textContent = waiting.length ? '等待设备回执' : '设备已确认清理';
             if (p) p.textContent = waiting.length
-                ? `${waiting.length} 台设备尚未确认遗忘清理。设备重新连接并完成同步后，这里会自动更新。`
+                ? (waitingNames.length
+                    ? `${waiting.length} 台设备（${waitingNames.join('、')}）尚未确认遗忘清理。该设备重新连接同步，或在“设备”页移除不再使用的旧设备后，这里会自动更新。`
+                    : `${waiting.length} 台设备尚未确认遗忘清理。设备重新连接并完成同步，或在“设备”页移除不再使用的设备后，这里会自动更新。`)
                 : '已收到设备对本次遗忘清理的确认。';
             updateHealthPill(core.memory.status);
         } catch {

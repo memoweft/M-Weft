@@ -298,7 +298,7 @@ export async function apply(ctx) {
     try {
       const pathname = new URL(req.url, 'http://runtime').pathname;
       let body = '';
-      for await (const part of req) { body += part; if (body.length > 32768) throw new Error('INVALID_REQUEST'); }
+      for await (const part of req) { body += part; if (body.length > 1024 * 1024) throw new Error('INVALID_REQUEST'); }
       const input = body ? JSON.parse(body) : {};
       if (pathname === '/weftmate/schedules/notifications/sources' && req.method === 'POST') {
         if (!Array.isArray(input?.sessionIds) || input.sessionIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)))
@@ -348,7 +348,7 @@ export async function apply(ctx) {
     try {
       const match = /^\/weftmate\/goals\/([A-Za-z0-9_-]+)$/.exec(new URL(req.url, 'http://runtime').pathname);
       if (!match || req.method !== 'POST') throw Object.assign(new Error('NOT_FOUND'), { status: 404 });
-      let body = ''; for await (const part of req) { body += part; if (body.length > 32768) throw Object.assign(new Error('INVALID_REQUEST'), { status: 400 }); }
+      let body = ''; for await (const part of req) { body += part; if (body.length > 1024 * 1024) throw Object.assign(new Error('INVALID_REQUEST'), { status: 400 }); }
       const input = JSON.parse(body), id = match[1]; let agent = ctx.agents.get(id);
       if(input.action==='erase'&&!agent) {
         const stored=await readSessionRaw(ctx.sessionPersistence, id);

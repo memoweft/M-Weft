@@ -95,3 +95,80 @@ test('repairMemoryErasureArtifact repairs orphaned compaction/prune shadowing sy
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('nativeSessionLifecycle cleanupMemory persists shadowed events without seq mismatch on JsonlSessionPersistence', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weftmate-lifecycle-cleanup-'));
+  const { registerHooks } = await import('node:module');
+  const { pathToFileURL } = await import('node:url');
+  const vendorBase = join(process.cwd(), 'vendor', 'dsh-runtime', 'node_modules');
+  const hooks = registerHooks({
+    resolve(specifier: string, context: any, next: any) {
+      if (['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-token-meter'].includes(specifier)) {
+        const pkg = specifier.slice('@deepseek-ai/'.length);
+        return { url: pathToFileURL(join(vendorBase, '@deepseek-ai', pkg, 'lib', 'index.js')).href, shortCircuit: true };
+      }
+      return next(specifier, context);
+    },
+  });
+  let f1: any, f2: any, ctx: any;
+  try {
+    const { Context } = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/cordis/lib/index.js');
+    const persistMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js');
+    const sessionMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session/lib/index.js');
+    const { nativeSessionLifecycle } = await import('../src/runtime/dsh-adapter/session-lifecycle.mjs');
+
+    ctx = new Context();
+    f1 = ctx.plugin(persistMod.default || persistMod, { root });
+    f2 = ctx.plugin(sessionMod.SessionStore || sessionMod.default || sessionMod);
+    await new Promise((r) => setTimeout(r, 150));
+    const persistence = ctx.get('sessionPersistence');
+    const lifecycle = nativeSessionLifecycle(ctx);
+    const cwd = join(root, 'work');
+    mkdirSync(cwd, { recursive: true });
+
+    for (const [sessionId, withEndSeed] of [['session-no-end-seed', false], ['session-with-end-seed', true]] as const) {
+      const header = { type: 'session', version: sessionMod.SESSION_FORMAT_VERSION, id: sessionId, createdAt: Date.now(), cwd, agentPreset: 'personal-remote', isSeeded: false, delegationDepth: 0 };
+      const loc = persistence.locate(header);
+      mkdirSync(join(loc.path, '..'), { recursive: true });
+      const rows: any[] = [
+        header,
+        { type: 'turn/start', seq: 0, time: 1000, data: { turn: 1 } },
+        { type: 'step/start', seq: 1, time: 1001, data: { turn: 1, step: 1 } },
+        { type: 'system/message', seq: 2, time: 1002, surfaceOp: 'append', data: { turn: 1, step: 1, message: { id: 'sys-1', role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'sys1' }] } } },
+        { type: 'user/message', seq: 3, time: 1003, surfaceOp: 'append', data: { id: 'mem-1', role: 'user', source: { kind: 'weftmate-personal-memory' }, content: [{ type: 'text', text: 'secret memory' }] } },
+        { type: 'user/message', seq: 4, time: 1004, surfaceOp: 'append', data: { id: 'u-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] } },
+        { type: 'step/end', seq: 5, time: 1005, data: { turn: 1, step: 1 } },
+        { type: 'turn/end', seq: 6, time: 1006, data: { turn: 1, reason: { kind: 'completed' } } },
+      ];
+      if (withEndSeed) {
+        rows.push({ type: 'session/end-seed', seq: 7, time: 1007, data: {} });
+      }
+      const headerLine = JSON.stringify(rows[0]) + '\n';
+      const bodyLines = rows.slice(1).map((r) => JSON.stringify(r)).join('\n') + '\n';
+      const bytes = loc.path.endsWith('.zstd')
+        ? Buffer.concat([zstdCompressSync(Buffer.from(headerLine)), zstdCompressSync(Buffer.from(bodyLines))])
+        : Buffer.from(headerLine + bodyLines);
+      writeFileSync(loc.path, bytes);
+
+      const res = await lifecycle.cleanupMemory(sessionId, { sourceTexts: ['secret memory'], deleteConversationSnippets: false });
+      assert.equal(res.changed, true);
+      assert.ok(res.forgottenSeqs.includes(3));
+
+      // Reopen via real JsonlSessionPersistence to confirm contiguous seqs and valid surface.
+      const h = await persistence.open(sessionId, 'read');
+      try {
+        const read = await h.read(0);
+        assert.ok(read.events.some((e: any) => e.type === 'compaction/prune'));
+        assert.ok(read.events.some((e: any) => e.data?.source?.kind === 'weftmate-memory-erasure'));
+      } finally {
+        await h.close();
+      }
+    }
+  } finally {
+    hooks.deregister();
+    await f2?.dispose();
+    await f1?.dispose();
+    await ctx?.fiber?.dispose?.();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

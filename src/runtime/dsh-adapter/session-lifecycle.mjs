@@ -106,12 +106,22 @@ export function nativeSessionLifecycle(ctx) {
         seed: cold.events, meta: structuredClone(writeHandle.header),
         inheritedEventCount: writeHandle.inheritedEventCount, eventState: cold.eventState,
       });
+      // Session.fromRestore appends a synthetic session/end-seed before enter/announce
+      // when the stored log does not end with one. Persist that pre-announcement suffix
+      // first so live-routed appends begin at the exact persisted cursor.
+      const preEvents = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events;
+      const preSuffix = preEvents.slice(cold.events.length);
+      if (preSuffix.length) await writeHandle.append(preSuffix);
       detach = ctx.sessions.enter(session); ctx.sessions.announce(session);
       const result = await task(session, null);
-      const current = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events;
-      const added = current.slice(cold.events.length);
-      if (added.length) { await writeHandle.append(added); await writeHandle.flush(); }
       await ctx.sessions.flush(session);
+      // JsonlSessionPersistence routes live session/event appends via enqueueLive()
+      // and drains them on session/flush. Only manually append on non-live-routed handles.
+      if (typeof writeHandle.enqueueLive !== 'function') {
+        const current = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events;
+        const added = current.slice(preEvents.length);
+        if (added.length) { await writeHandle.append(added); await writeHandle.flush(); }
+      }
       return result;
     } finally { detach?.(); await writeHandle.close(); }
   }
