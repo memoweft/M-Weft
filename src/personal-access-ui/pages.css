@@ -225,6 +225,8 @@ dialog.dialog.memory-drawer .memory-detail-status { margin:0; min-height:0; font
 dialog.dialog.memory-drawer .memory-detail-status:empty, dialog.dialog.memory-drawer .memory-detail-status.is-quiet { display:none; }
 .memory-drawer-content-card { padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:var(--surface-soft); }
 .memory-drawer-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+.memory-drawer-card-actions { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.memory-secret-toggle.is-active { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 40%,transparent); background:var(--accent-soft); }
 .memory-drawer-badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:11.5px; font-weight:600; }
 .memory-drawer .memory-detail-text { margin:0; font-size:15px; line-height:1.7; color:var(--ink); }
 .memory-drawer .memory-detail-meta { margin:10px 0 0; font-size:12px; color:var(--ink-muted); }

@@ -493,3 +493,35 @@ test('memory_remember saves durably, deduplicates, matches natural Chinese queri
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('maskMemorySecrets masks passwords/keys while preserving ordinary text and device descriptions', async () => {
+  const source = await readFile(join(process.cwd(), 'src', 'ui-core', 'memory.js'), 'utf8');
+  const context: any = { WeftUiCore: { factories: {} } };
+  runInNewContext(source, context);
+  const core: any = { state: {}, memory: {} };
+  const api = context.WeftUiCore.factories.memory(core, {}, {});
+
+  const serverNote = [
+    '手机：测试机 A（已 root）。',
+    '1) 测试服1：203.0.113.10，root / DemoPass123+',
+    '2) 测试服2：203.0.113.11 root AnotherSecret99',
+    'WiFi密码：HomePass2026!',
+    '链接：ssh://admin:InlinePw88@example.test',
+  ].join('\n');
+  const masked = api.maskMemorySecrets(serverNote);
+  assert.equal(masked.masked, true);
+  assert.match(masked.text, /测试机 A（已 root）/);
+  assert.match(masked.text, /203\.0\.113\.10，root \/ \*\*\*\*\*\*\*\*/);
+  assert.match(masked.text, /203\.0\.113\.11 root \*\*\*\*\*\*\*\*/);
+  assert.match(masked.text, /WiFi密码：\*\*\*\*\*\*\*\*/);
+  assert.match(masked.text, /ssh:\/\/admin:\*\*\*\*\*\*\*\*@example\.test/);
+  assert.equal(masked.text.includes('DemoPass123+'), false);
+  assert.equal(masked.text.includes('AnotherSecret99'), false);
+  assert.equal(masked.text.includes('HomePass2026!'), false);
+  assert.equal(masked.text.includes('InlinePw88'), false);
+
+  const ordinary = '希望助手称呼自己为「宝贝」，电脑配置 Win11 / macOS 双系统，网址 www.example.test';
+  const clean = api.maskMemorySecrets(ordinary);
+  assert.equal(clean.masked, false);
+  assert.equal(clean.text, ordinary);
+});

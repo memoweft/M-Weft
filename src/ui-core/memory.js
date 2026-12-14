@@ -1,5 +1,60 @@
 /* Shared memory state, data and actions. Presentation is supplied through named effects. */
 globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
+    const NON_SECRET_TOKENS = new Set(['http', 'https', 'ssh', 'sftp', 'ftp', 'tcp', 'udp', 'smb', 'rdp', 'win10', 'win11', 'windows', 'macos', 'linux', 'ubuntu', 'debian', 'centos', 'android', 'ios', 'port', 'none', 'null', 'true', 'false', 'localhost', 'root', 'admin', 'user']);
+    const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+    const MASK_STARS = '********';
+    function looksLikeSecretToken(token) {
+        if (typeof token !== 'string') return false;
+        const clean = token.trim();
+        if (clean.length < 3 || /^\*+$/.test(clean) || IPV4_RE.test(clean)) return false;
+        if (NON_SECRET_TOKENS.has(clean.toLowerCase())) return false;
+        return true;
+    }
+    function maskMemorySecrets(rawText) {
+        if (typeof rawText !== 'string' || !rawText) return { text: String(rawText ?? ''), masked: false };
+        let masked = false;
+        const maskValue = (val) => {
+            if (!looksLikeSecretToken(val)) return val;
+            masked = true;
+            return MASK_STARS;
+        };
+        const lines = rawText.split('\n').map(line => {
+            let next = line;
+            // 1. URI inline credentials: scheme://user:pass@host
+            next = next.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)([^\s/@]{3,})(@)/gi, (m, p1, p2, p3) => {
+                if (!looksLikeSecretToken(p2)) return m;
+                masked = true;
+                return `${p1}${MASK_STARS}${p3}`;
+            });
+            // 2. Explicit Chinese/English secret labels with separator (: / ： / = / 是 / 为)
+            next = next.replace(/((?:登录|开机|锁屏|管理|账号|服务器|WiFi|wifi|Wi-Fi|SSH|ssh|SMB|smb|数据库|邮箱)?(?:密码|口令|通行码|密钥|秘钥|令牌|授权码|pin码|password|passwd|pwd|passphrase|secret|api[ _-]?key|access[ _-]?token|token)\s*[:：=是为]\s*)([^\s，。；,;、）)\]}"']+)/giu, (m, label, val) => {
+                if (!looksLikeSecretToken(val) || /^[\u4e00-\u9fff]+$/.test(val)) return m;
+                return `${label}${maskValue(val)}`;
+            });
+            // 3. Explicit label followed by whitespace and an ASCII/symbol secret token (>= 4 chars)
+            next = next.replace(/((?:密码|口令|密钥|秘钥|password|passwd|pwd|secret|token)\s+)([A-Za-z0-9!@#$%^&*_+\-=.~?]{4,})/giu, (m, label, val) => {
+                return `${label}${maskValue(val)}`;
+            });
+            // 4. Account / password pairs: root / Pass123+, admin:Pass123, user / Pass123
+            next = next.replace(/(^|[\s,，;；:：(（\[【])((?:root|admin|administrator|ubuntu|centos|debian|ec2-user|sa|postgres|mysql|redis|ftp|ssh|user)\s*[/／:：]\s*)([A-Za-z0-9!@#$%^&*_+\-=.~?]{4,})(?=$|[\s,，。;；)）\]】])/giu, (m, lead, userSep, val) => {
+                return `${lead}${userSep}${maskValue(val)}`;
+            });
+            // 5. Server line with IPv4 + username + space + password token: 1.2.3.4 root Pass123+
+            if (/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(next)) {
+                next = next.replace(/(\b(?:root|admin|administrator|ubuntu|centos|debian|ec2-user|sa|postgres|mysql|redis|ftp|ssh|user)\b\s+)([A-Za-z0-9!@#$%^&*_+\-=.~?]{5,})(?=$|[\s,，。;；)）\]】])/giu, (m, userSp, val) => {
+                    return `${userSp}${maskValue(val)}`;
+                });
+            }
+            // 6. Common API key / token prefixes
+            next = next.replace(/\b(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/g, () => {
+                masked = true;
+                return MASK_STARS;
+            });
+            return next;
+        });
+        return { text: lines.join('\n'), masked };
+    }
+    core.maskMemorySecrets = maskMemorySecrets;
     function memoryHealthText(status) {
         if (!status) return '正在检查记忆健康…';
         if (status.pendingCleanup?.length) return '还有删除未清理完，请重试清理。';
@@ -944,5 +999,5 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         core.memory.receiptNotice = { message, requestId, action };
         effects.paintMemoryReceipt(message, requestId, action);
     }
-    return { memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryViewFilter, addManualMemory, patchMemoryItem, deleteManualMemory, batchDeleteMemories, loadMemoryPortrait, refreshMemoryPortrait, saveMemoryPortrait, scanSmartCleanMemories, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
+    return { maskMemorySecrets, memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryViewFilter, addManualMemory, patchMemoryItem, deleteManualMemory, batchDeleteMemories, loadMemoryPortrait, refreshMemoryPortrait, saveMemoryPortrait, scanSmartCleanMemories, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
 };

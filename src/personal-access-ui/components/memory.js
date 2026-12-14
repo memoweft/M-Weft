@@ -17,6 +17,9 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     let renderedScope;
     let openToolsDialog = () => {};
     let refreshHealthStatus = () => {};
+    const revealedSecretKeys = new Set();
+    let lastDetailItem = null;
+    let lastDetailSources = [];
 
     const maybeById = id => {
         try { return ui.byId?.(id) ?? null; } catch { return null; }
@@ -24,6 +27,52 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     const itemKey = (kind, id) => `${kind}:${id}`;
     const isMutedItem = item => Boolean(item?.lifecycle?.mutedAt);
     const kindDisplayName = kind => kind === 'manual' ? '手动记录' : (core.memoryKinds?.[kind] ?? '记忆');
+    function maskTextView(rawText, key) {
+        const text = typeof rawText === 'string' ? rawText : '';
+        const res = typeof core.maskMemorySecrets === 'function' ? core.maskMemorySecrets(text) : { text, masked: false };
+        const revealed = Boolean(key && revealedSecretKeys.has(key));
+        return { text: revealed ? text : res.text, hasSecrets: res.masked === true, revealed };
+    }
+    function syncDetailSecretToggle(item, sources = lastDetailSources) {
+        const cardHead = maybeById('memory-drawer-quick-edit')?.parentElement;
+        if (!cardHead || !item) return;
+        const key = itemKey(item.kind, item.id);
+        const itemHasSecrets = typeof core.maskMemorySecrets === 'function' && core.maskMemorySecrets(item.text ?? '').masked;
+        const sourcesHaveSecrets = typeof core.maskMemorySecrets === 'function' && (sources ?? []).some(s =>
+            core.maskMemorySecrets(s?.summary ?? '').masked || core.maskMemorySecrets(s?.rawContent ?? '').masked);
+        const hasSecrets = itemHasSecrets || sourcesHaveSecrets;
+        let toggle = maybeById('memory-drawer-secret-toggle');
+        if (!toggle) {
+            toggle = ui.element('button', 'memory-subtle-btn memory-secret-toggle');
+            toggle.id = 'memory-drawer-secret-toggle';
+            toggle.type = 'button';
+            let actionWrap = cardHead.querySelector('.memory-drawer-card-actions');
+            if (!actionWrap) {
+                actionWrap = ui.element('div', 'memory-drawer-card-actions');
+                const quickEdit = maybeById('memory-drawer-quick-edit');
+                if (quickEdit) { quickEdit.before(actionWrap); actionWrap.append(toggle, quickEdit); }
+                else cardHead.append(actionWrap);
+            } else {
+                actionWrap.prepend(toggle);
+            }
+            toggle.addEventListener('click', () => {
+                if (!lastDetailItem) return;
+                const currentKey = itemKey(lastDetailItem.kind, lastDetailItem.id);
+                if (revealedSecretKeys.has(currentKey)) revealedSecretKeys.delete(currentKey);
+                else revealedSecretKeys.add(currentKey);
+                paintMemoryDetail({ item: lastDetailItem });
+                if (lastDetailSources.length) renderMemorySources(lastDetailSources);
+                renderMemoryItems();
+            });
+        }
+        toggle.hidden = !hasSecrets;
+        if (!hasSecrets) return;
+        const revealed = revealedSecretKeys.has(key);
+        toggle.setAttribute('aria-pressed', String(revealed));
+        toggle.classList.toggle('is-active', revealed);
+        toggle.replaceChildren(...(globalThis.WeftIcons ? [WeftIcons.create('key', 14)] : []),
+            document.createTextNode(revealed ? '隐藏密码' : '显示密码'));
+    }
 
     function closeSyncedMemory() {
         replicaGeneration++;
@@ -49,7 +98,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             const forget = replicaButton('忘掉', () => confirmReplicaForget(item, row));
             forget.disabled = !item.plan.scope;
             if (forget.disabled) forget.title = '请在来源电脑上核对完整遗忘范围';
-            row.append(ui.element('p', '', item.text), ui.element('span', 'muted', core.memoryKinds[item.key.split(':')[0]]), forget);
+            row.append(ui.element('p', '', maskTextView(item.text, null).text), ui.element('span', 'muted', core.memoryKinds[item.key.split(':')[0]]), forget);
             list.append(row);
         }
         if (!items.length) list.append(ui.element('li', 'muted', needle ? '没有匹配的记忆。' : '本机还没有可显示的记忆。'));
@@ -379,7 +428,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         list.replaceChildren();
         for (const bullet of bullets) {
             const li = ui.element('li', 'memory-portrait-bullet');
-            li.append(ui.element('span', 'memory-portrait-dot'), ui.element('span', '', bullet));
+            li.append(ui.element('span', 'memory-portrait-dot'), ui.element('span', '', maskTextView(bullet, null).text));
             list.append(li);
         }
         list.hidden = !bullets.length;
@@ -597,8 +646,11 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
 
         const button = ui.element('button', 'memory-item-button');
         button.type = 'button';
-        button.append(ui.element('span', 'memory-item-text', typeof item.text === 'string'
-            ? `${item.text}${item.truncated === true ? '\n（仅显示片段）' : ''}` : '内容暂不可用'));
+        const rawCardText = typeof item.text === 'string'
+            ? `${item.text}${item.truncated === true ? '\n（仅显示片段）' : ''}` : '内容暂不可用';
+        const cardView = typeof item.text === 'string' ? maskTextView(rawCardText, key) : { text: rawCardText, hasSecrets: false, revealed: false };
+        const textSpan = ui.element('span', 'memory-item-text', cardView.text);
+        button.append(textSpan);
 
         const metaParts = [];
         metaParts.push(item.kind === 'manual' ? '手动添加' : '对话记住');
@@ -623,6 +675,25 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
 
         const footRow = ui.element('div', 'memory-card-foot');
         let hasFoot = false;
+        if (cardView.hasSecrets) {
+            hasFoot = true;
+            const revealBtn = ui.element('button', `memory-source-link memory-secret-toggle${cardView.revealed ? ' is-active' : ''}`, cardView.revealed ? '隐藏密码' : '显示密码');
+            revealBtn.type = 'button';
+            revealBtn.setAttribute('aria-pressed', String(cardView.revealed));
+            if (globalThis.WeftIcons) revealBtn.prepend(WeftIcons.create('key', 13));
+            revealBtn.addEventListener('click', e => {
+                e.stopPropagation();
+                if (revealedSecretKeys.has(key)) revealedSecretKeys.delete(key);
+                else revealedSecretKeys.add(key);
+                const updated = maskTextView(rawCardText, key);
+                textSpan.textContent = updated.text;
+                revealBtn.setAttribute('aria-pressed', String(updated.revealed));
+                revealBtn.classList.toggle('is-active', updated.revealed);
+                revealBtn.replaceChildren(...(globalThis.WeftIcons ? [WeftIcons.create('key', 13)] : []),
+                    document.createTextNode(updated.revealed ? '隐藏密码' : '显示密码'));
+            });
+            footRow.append(revealBtn);
+        }
         if (Array.isArray(item.tags) && item.tags.length) {
             hasFoot = true;
             for (const tag of item.tags) {
@@ -863,9 +934,12 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     }
 
     function renderMemorySources(sources) {
+        lastDetailSources = Array.isArray(sources) ? sources : [];
+        const detailKey = lastDetailItem ? itemKey(lastDetailItem.kind, lastDetailItem.id) : null;
+        if (lastDetailItem) syncDetailSecretToggle(lastDetailItem, lastDetailSources);
         const list = ui.byId('memory-sources');
         list.replaceChildren();
-        if (!sources.length) {
+        if (!lastDetailSources.length) {
             ui.byId('memory-sources-status').textContent = '当前没有可展示的来源。';
             return;
         }
@@ -880,17 +954,19 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             ['evidence_missing', '来源记录未找到'],
             ['evidence_subject_mismatch', '来源账户不匹配'],
         ]);
-        for (const source of sources) {
+        for (const source of lastDetailSources) {
             const row = ui.element('li', 'memory-source');
             const currentness = source.relation === 'superseded_by' ? '取代这条理解的纠正原话' : currentnessLabels.get(source.currentnessState) ?? '来源状态待确认';
             const imported = source.importSource;
             const meta = ui.element('p', 'memory-source-meta', imported
                 ? `来自 ${imported.appName}，${imported.originalAt ? new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long' }).format(new Date(imported.originalAt)) : '日期不明'}的一段对话`
                 : `${currentness}${source.recordedAt ? ` · 记录于 ${core.formatDate(source.recordedAt)}` : ''}`);
-            const summary = ui.element('p', 'memory-source-summary', typeof source.summary === 'string' && source.summary.trim()
-                ? source.summary : source.contentAvailable === false ? '此来源当前不可读。' : '摘要当前不可用。');
-            const raw = ui.element('p', 'memory-source-raw', source.contentAvailable === true && typeof source.rawContent === 'string'
-                ? `${globalThis.WeftImportSourceText?.(source) ?? source.rawContent}${source.rawContentTruncated === true ? '\n（仅显示可读片段）' : ''}` : '原文当前不可用。');
+            const summaryText = typeof source.summary === 'string' && source.summary.trim()
+                ? maskTextView(source.summary, detailKey).text : source.contentAvailable === false ? '此来源当前不可读。' : '摘要当前不可用。';
+            const summary = ui.element('p', 'memory-source-summary', summaryText);
+            const rawSourceText = source.contentAvailable === true && typeof source.rawContent === 'string'
+                ? `${globalThis.WeftImportSourceText?.(source) ?? source.rawContent}${source.rawContentTruncated === true ? '\n（仅显示可读片段）' : ''}` : null;
+            const raw = ui.element('p', 'memory-source-raw', rawSourceText !== null ? maskTextView(rawSourceText, detailKey).text : '原文当前不可用。');
             if (imported) row.append(meta, raw);
             else row.append(meta, summary, raw);
             list.append(row);
@@ -967,6 +1043,9 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     }
 
     function resetMemoryControls() {
+        revealedSecretKeys.clear();
+        lastDetailItem = null;
+        lastDetailSources = [];
         closeSyncedMemory();
         deviceCleanupGeneration++;
         deviceCleanupSummary = { waiting: 0, total: 0, error: false };
@@ -1010,6 +1089,10 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     function setMemoryMoreBusy(busy) { ui.byId('memory-more').disabled = busy; }
 
     function beginMemoryDetail(kind) {
+        lastDetailItem = null;
+        lastDetailSources = [];
+        const secretToggle = maybeById('memory-drawer-secret-toggle');
+        if (secretToggle) secretToggle.hidden = true;
         ui.byId('memory-detail-title').textContent = kind === 'manual' ? '手动记忆详情' : '记忆详情';
         ui.byId('memory-detail-text').textContent = '';
         ui.byId('memory-detail-meta').textContent = '';
@@ -1027,9 +1110,14 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
 
     function paintMemoryDetail(result) {
         const item = result.item;
-        ui.byId('memory-detail-text').textContent = typeof item.text === 'string'
-            ? `${item.text}${item.truncated === true ? '\n（仅显示片段）' : ''}` : '内容当前不可用。';
+        lastDetailItem = item;
+        const key = itemKey(item.kind, item.id);
+        const rawDetail = typeof item.text === 'string'
+            ? `${item.text}${item.truncated === true ? '\n（仅显示片段）' : ''}` : null;
+        ui.byId('memory-detail-text').textContent = rawDetail !== null
+            ? maskTextView(rawDetail, key).text : '内容当前不可用。';
         ui.byId('memory-detail-meta').textContent = `${core.memoryLifecycle(item)}${item.updatedAt && core.formatDate ? ` · 更新于 ${core.formatDate(item.updatedAt)}` : ''}`;
+        syncDetailSecretToggle(item, lastDetailSources);
         renderDrawerCuratedControls(item);
     }
 
@@ -1042,6 +1130,11 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     function readMemoryReceiptId() { return ui.byId('memory-receipt-id').textContent; }
 
     function clearMemoryDetailView() {
+        if (lastDetailItem) revealedSecretKeys.delete(itemKey(lastDetailItem.kind, lastDetailItem.id));
+        lastDetailItem = null;
+        lastDetailSources = [];
+        const secretToggle = maybeById('memory-drawer-secret-toggle');
+        if (secretToggle) secretToggle.hidden = true;
         openQuickEditOnLoad = false;
         ui.byId('memory-detail-text').textContent = '';
         ui.byId('memory-detail-meta').textContent = '';
@@ -1387,7 +1480,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
 
         ui.byId('memory-delete-action').textContent = '忘掉';
         ui.byId('rail-memory').addEventListener('click', () => { void core.openMemory(); });
-        ui.byId('memory-back').addEventListener('click', () => { core.closeMemoryDetail(); void core.enterAssistant(); });
+        ui.byId('memory-back').addEventListener('click', () => { revealedSecretKeys.clear(); core.closeMemoryDetail(); void core.enterAssistant(); });
 
         // Live debounced search + submit.
         ui.byId('memory-query').addEventListener('input', () => {

@@ -50,6 +50,12 @@
   width: min(calc(100% - 2 * var(--desktop-dialog-gap)), var(--wm-size-settings-width));
   height: min(calc(100dvh - var(--desktop-caption-height) - 2 * var(--desktop-dialog-gap)), var(--wm-size-settings-height));
 }
+.weftmate-desktop[data-native-platform="win32"] dialog.dialog.memory-drawer {
+  inset: var(--desktop-caption-height) 0 0 auto;
+  height: calc(100dvh - var(--desktop-caption-height));
+  max-height: calc(100dvh - var(--desktop-caption-height));
+  margin: 0;
+}
 .weftmate-desktop[data-native-platform="win32"] .phone-image-preview {
   width: calc(100% - 2 * var(--desktop-dialog-gap));
   height: calc(100dvh - var(--desktop-caption-height) - 2 * var(--desktop-dialog-gap));
