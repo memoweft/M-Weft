@@ -379,7 +379,7 @@ export function createVoiceApiStore({ root, resolveServiceSecret = async () => n
       const cleaned = cleanTextForSpeech(text).slice(0, 2400);
       if (!cleaned || signal?.aborted) return null;
       const isBuiltinVoice = EDGE_VOICE_SPEAKERS.some((item) => item.id === voiceId || item.shortName === voiceId)
-        || voiceId === 'xiaoyi-soft';
+        || ['xiaoyi-soft', 'xiaochen-warm', 'xiaoshuang-sweet'].includes(voiceId);
       const chosenVoice = (!isBuiltinVoice && typeof voiceId === 'string' && voiceId.trim())
         ? voiceId.trim()
         : (saved.ttsVoice || 'alloy');

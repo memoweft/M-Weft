@@ -64,12 +64,24 @@ test('evaluateWavSpeechActivity and filterPhantomTranscript reject silence and l
   assert.equal(filterPhantomTranscript('嗯，帮我继续', { durationSec: 0.5, p90Rms: 0.02 }), '嗯，帮我继续');
 });
 
-test('EDGE_VOICE_SPEAKERS defaults to warm Xiaochen Multilingual and preserves xiaoyi-soft alias', () => {
-  assert.equal(EDGE_VOICE_SPEAKERS[0].id, 'xiaochen-warm');
-  assert.equal(EDGE_VOICE_SPEAKERS[0].shortName, 'zh-CN-XiaochenMultilingualNeural');
-  const legacy = resolveEdgeVoiceSpeaker('xiaoyi-soft');
-  assert.equal(legacy.id, 'xiaochen-warm');
-  assert.equal(legacy.shortName, 'zh-CN-XiaochenMultilingualNeural');
+test('EDGE_VOICE_SPEAKERS defaults to official HsiaoChen neural voice and migrates legacy aliases', () => {
+  assert.equal(EDGE_VOICE_SPEAKERS[0].id, 'hsiaochen-warm');
+  assert.equal(EDGE_VOICE_SPEAKERS[0].shortName, 'zh-TW-HsiaoChenNeural');
+  const official = new Set([
+    'zh-TW-HsiaoChenNeural',
+    'zh-CN-XiaoxiaoNeural',
+    'zh-CN-XiaoyiNeural',
+    'zh-TW-HsiaoYuNeural',
+  ]);
+  for (const speaker of EDGE_VOICE_SPEAKERS) {
+    assert.ok(official.has(speaker.shortName), `unexpected voice: ${speaker.shortName}`);
+  }
+  for (const legacyId of ['xiaoyi-soft', 'xiaochen-warm', 'xiaoshuang-sweet', 'zh-CN-XiaochenMultilingualNeural']) {
+    const resolved = resolveEdgeVoiceSpeaker(legacyId);
+    assert.equal(resolved.id, 'hsiaochen-warm');
+    assert.equal(resolved.shortName, 'zh-TW-HsiaoChenNeural');
+  }
+  assert.equal(resolveEdgeVoiceSpeaker('zh-CN-XiaoxiaoMultilingualNeural').shortName, 'zh-CN-XiaoxiaoNeural');
 });
 
 test('personal HTTP voice API routes support discovery, config persistence, remote STT with VAD gate, and remote/builtin TTS', async () => {

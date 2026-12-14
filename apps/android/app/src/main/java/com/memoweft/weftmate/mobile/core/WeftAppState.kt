@@ -1696,6 +1696,8 @@ class WeftAppState(
         val gen = localVoiceEngine.nextSpeakGeneration()
         voiceReplyWatchJob = scope.launch {
             val prefetchQueue = Channel<Pair<String, Deferred<PreparedSpeechClip?>>>(capacity = 4)
+            var emittedAny = false
+            var playedAnyAudio = false
             try {
                 coroutineScope {
                     // Consumer: plays prefetched audio clips back-to-back with ~0ms gap and tracks real scroll progress
@@ -1728,6 +1730,7 @@ class WeftAppState(
                                     }
                                 },
                             )
+                            if (ok) playedAnyAudio = true
                             spokenCharsSoFar += chunkLen
                             if (!ok) break
                         }
@@ -1739,7 +1742,6 @@ class WeftAppState(
                         var pendingBuffer = ""
                         var activeRowId: String? = null
                         var sawReplyStart = false
-                        var emittedAny = false
                         val startedAt = System.currentTimeMillis()
 
                         while (isActive && voiceCallActive && gen == localVoiceEngine.currentSpeakGeneration()) {
@@ -1823,6 +1825,9 @@ class WeftAppState(
                         prefetchQueue.close()
                     }
                     playerJob.join()
+                }
+                if (emittedAny && !playedAnyAudio && voiceCallActive && gen == localVoiceEngine.currentSpeakGeneration()) {
+                    showNotice("语音播报暂不可用，请检查网络或切换音色")
                 }
             } catch (e: CancellationException) {
                 throw e

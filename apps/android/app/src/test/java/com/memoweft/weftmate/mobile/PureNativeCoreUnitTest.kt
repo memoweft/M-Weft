@@ -19,6 +19,7 @@ import com.memoweft.weftmate.mobile.core.floatToPcm16
 import com.memoweft.weftmate.mobile.core.formatDuration
 import com.memoweft.weftmate.mobile.core.friendlyError
 import com.memoweft.weftmate.mobile.core.isRemoteUpdateNewer
+import com.memoweft.weftmate.mobile.core.normalizeEdgeVoiceKey
 import com.memoweft.weftmate.mobile.core.parseAppUpdateManifest
 import com.memoweft.weftmate.mobile.core.parseHostApprovalRow
 import com.memoweft.weftmate.mobile.core.stripMarkdownForSpeech
@@ -265,8 +266,12 @@ class PureNativeCoreUnitTest {
         assertEquals("https://example.com/v1", VoiceApiClient.normalizeBaseUrl("https://example.com/v1/audio/speech"))
         assertEquals("https://example.com/custom/v1", VoiceApiClient.normalizeBaseUrl("https://example.com/custom/v1/chat/completions"))
 
-        assertEquals("xiaochen-warm", EDGE_VOICE_SPEAKERS.first().id)
-        assertEquals("zh-CN-XiaochenMultilingualNeural", EDGE_VOICE_SPEAKERS.first().shortName)
+        assertEquals("hsiaochen-warm", EDGE_VOICE_SPEAKERS.first().id)
+        assertEquals("zh-TW-HsiaoChenNeural", EDGE_VOICE_SPEAKERS.first().shortName)
+        assertEquals("hsiaochen-warm", normalizeEdgeVoiceKey("xiaochen-warm"))
+        assertEquals("hsiaochen-warm", normalizeEdgeVoiceKey("xiaoyi-soft"))
+        assertEquals("hsiaochen-warm", normalizeEdgeVoiceKey("xiaoshuang-sweet"))
+        assertEquals("xiaoxiao-warm", normalizeEdgeVoiceKey("zh-CN-XiaoxiaoMultilingualNeural"))
 
         val silent = evaluateSpeechActivity(FloatArray(8_000) { 0f })
         assertEquals(false, silent.hasSpeech)

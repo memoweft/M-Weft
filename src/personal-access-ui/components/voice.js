@@ -4,11 +4,11 @@
 
   const STORAGE_KEY = 'weftmate.desktop.voice.v1';
   const VOICES = [
-    { id: 'xiaochen-warm', label: '晓辰 · 治愈', tag: '推荐女声', description: '自然呼吸感与柔和情绪起伏，温暖耐听、感情更真实', sample: '你好呀，我是晓辰。今天过得怎么样？有什么想和我聊聊，或者交给我去办的吗？' },
-    { id: 'xiaoxiao-warm', label: '晓晓 · 拟人深情', tag: '细腻情感', description: '多语种高表现力女声，语气细腻柔和，适合陪伴倾听', sample: '我在这里安静听你说，不用着急，我们可以一步一步慢慢聊。' },
+    { id: 'hsiaochen-warm', label: '晓臻 · 治愈温柔', tag: '推荐女声', description: '语气柔和自然、亲切温暖，听感轻柔细腻', sample: '你好呀，我是晓臻。今天过得怎么样？有什么想和我聊聊，或者交给我去办的吗？' },
+    { id: 'xiaoxiao-warm', label: '晓晓 · 温暖陪伴', tag: '温暖细腻', description: '标准普通话温暖细腻女声，适合日常倾听与对话', sample: '我在这里安静听你说，不用着急，我们可以一步一步慢慢聊。' },
     { id: 'xiaoyi-lively', label: '晓伊 · 灵动少女', tag: '轻快口语', description: '明亮轻快、口语呼吸感自然，适合日常实时语音对话', sample: '嗨！我是晓伊，随时都在，直接开口跟我说就好啦。' },
-    { id: 'xiaoshuang-sweet', label: '晓双 · 清甜陪伴', tag: '温柔软甜', description: '清澈软甜、语气松弛柔和，适合轻松闲聊与阅读', sample: '放轻松就好啦，不管什么事我都可以陪着你一起想办法。' },
-    { id: 'xiaoxiao-calm', label: '晓晓 · 深夜舒缓', tag: '低柔沉稳', description: '放缓语速、安静从容，适合晚间阅读与长文收听', sample: '夜深了，重要的事情我已经帮你整理好了，早点休息吧。' },
+    { id: 'hsiaoyu-calm', label: '晓雨 · 轻柔舒缓', tag: '温润舒缓', description: '清澈温润、语调舒缓，适合晚间与轻松闲聊', sample: '放轻松就好啦，不管什么事我都可以陪着你一起想办法。' },
+    { id: 'xiaoxiao-calm', label: '晓晓 · 深夜静谧', tag: '低柔沉稳', description: '放缓语速、安静从容，适合晚间阅读与长文收听', sample: '夜深了，重要的事情我已经帮你整理好了，早点休息吧。' },
   ];
   const SPEEDS = [
     { value: 0.9, label: '舒缓 · 0.9x' },
@@ -20,7 +20,7 @@
   function loadPrefs() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      const mappedId = raw.voiceId === 'xiaoyi-soft' ? 'xiaochen-warm' : raw.voiceId;
+      const mappedId = ['xiaoyi-soft', 'xiaochen-warm', 'xiaoshuang-sweet'].includes(raw.voiceId) ? 'hsiaochen-warm' : raw.voiceId;
       const voiceId = VOICES.some(v => v.id === mappedId) ? mappedId : VOICES[0].id;
       const speed = SPEEDS.some(s => s.value === Number(raw.speed)) ? Number(raw.speed) : 1.0;
       return { voiceId, speed, autoRead: raw.autoRead === true };

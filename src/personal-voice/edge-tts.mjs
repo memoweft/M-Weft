@@ -3,18 +3,18 @@ import WebSocket from 'ws';
 
 export const EDGE_VOICE_SPEAKERS = Object.freeze([
   Object.freeze({
-    id: 'xiaochen-warm',
-    shortName: 'zh-CN-XiaochenMultilingualNeural',
-    label: '晓辰 · 治愈',
-    description: '自然呼吸感与柔和情绪起伏，温暖耐听（推荐）',
-    rate: '+0%',
+    id: 'hsiaochen-warm',
+    shortName: 'zh-TW-HsiaoChenNeural',
+    label: '晓臻 · 治愈温柔',
+    description: '语气柔和自然、亲切温暖，听感轻柔细腻（推荐）',
+    rate: '-2%',
     pitch: '+0Hz',
   }),
   Object.freeze({
     id: 'xiaoxiao-warm',
-    shortName: 'zh-CN-XiaoxiaoMultilingualNeural',
-    label: '晓晓 · 拟人深情',
-    description: '多语种高表现力女声，语气细腻丰富，适合陪伴倾听',
+    shortName: 'zh-CN-XiaoxiaoNeural',
+    label: '晓晓 · 温暖陪伴',
+    description: '标准普通话温暖细腻女声，适合日常倾听与对话',
     rate: '+0%',
     pitch: '+0Hz',
   }),
@@ -27,17 +27,17 @@ export const EDGE_VOICE_SPEAKERS = Object.freeze([
     pitch: '+2Hz',
   }),
   Object.freeze({
-    id: 'xiaoshuang-sweet',
-    shortName: 'zh-CN-XiaoshuangNeural',
-    label: '晓双 · 清甜陪伴',
-    description: '清澈柔和、亲切自然，适合轻松闲聊',
-    rate: '-2%',
-    pitch: '+0Hz',
+    id: 'hsiaoyu-calm',
+    shortName: 'zh-TW-HsiaoYuNeural',
+    label: '晓雨 · 轻柔舒缓',
+    description: '清澈温润、语调舒缓，适合晚间与轻松闲聊',
+    rate: '-4%',
+    pitch: '-1Hz',
   }),
   Object.freeze({
     id: 'xiaoxiao-calm',
-    shortName: 'zh-CN-XiaoxiaoMultilingualNeural',
-    label: '晓晓 · 深夜舒缓',
+    shortName: 'zh-CN-XiaoxiaoNeural',
+    label: '晓晓 · 深夜静谧',
     description: '放缓语速、安静沉稳，适合晚间与长文朗读',
     rate: '-6%',
     pitch: '-2Hz',
@@ -46,6 +46,11 @@ export const EDGE_VOICE_SPEAKERS = Object.freeze([
 
 const LEGACY_VOICE_ALIASES = Object.freeze({
   'xiaoyi-soft': EDGE_VOICE_SPEAKERS[0],
+  'xiaochen-warm': EDGE_VOICE_SPEAKERS[0],
+  'xiaoshuang-sweet': EDGE_VOICE_SPEAKERS[0],
+  'zh-CN-XiaochenMultilingualNeural': EDGE_VOICE_SPEAKERS[0],
+  'zh-CN-XiaoshuangNeural': EDGE_VOICE_SPEAKERS[0],
+  'zh-CN-XiaoxiaoMultilingualNeural': EDGE_VOICE_SPEAKERS[1],
 });
 
 const BASE_URL = 'speech.platform.bing.com/consumer/speech/synthesize/readaloud';
@@ -429,6 +434,10 @@ export async function synthesizeEdgeMp3({ text, voiceId = EDGE_VOICE_SPEAKERS[0]
       const retried = await attemptSynthesize(cleaned, preset.shortName, rate, pitch, signal);
       if (retried.audio?.length) return retried.audio;
     }
+  }
+  if (preset.shortName !== 'zh-CN-XiaoxiaoNeural' && !signal?.aborted) {
+    const fallback = await attemptSynthesize(cleaned, 'zh-CN-XiaoxiaoNeural', combineRate('+0%', speed), '+0Hz', signal);
+    if (fallback.audio?.length) return fallback.audio;
   }
   return null;
 }

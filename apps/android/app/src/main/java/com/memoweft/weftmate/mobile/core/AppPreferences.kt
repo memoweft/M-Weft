@@ -109,7 +109,7 @@ class AppPreferences(context: Context) {
 
     fun edgeVoiceId(): String {
         val saved = app.getString("edge_voice_id", EDGE_VOICE_SPEAKERS.first().id).orEmpty()
-        return if (saved == "xiaoyi-soft" || saved.isBlank()) EDGE_VOICE_SPEAKERS.first().id else saved
+        return normalizeEdgeVoiceKey(saved)
     }
 
     fun setEdgeVoiceId(id: String) {
