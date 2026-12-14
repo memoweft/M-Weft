@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { registerHooks } from 'node:module';
 import { readModelCapacity, outputBudget, DEFAULT_MODEL_CAPACITY, messagesForModelInput } from '../src/model-budget.mjs';
+import { projectOfficialProviderConfig, reconcileProviderImageInputs } from '../src/dsh-settings-migration.ts';
 
 const model = { baseUrl: 'http://localhost:8080/v1', modelId: 'qwen' };
 function responses(bodies: Record<string, unknown>) {
@@ -222,4 +223,68 @@ for (const modern of [false, true]) it(`budget adapter supports ${modern ? 'Vola
   await assert.rejects(collect(modern ? next.stream(overflow) : adapter.stream(overflow)), { code: 'CONTEXT_WINDOW_EXCEEDED' });
   assert.equal(wires.length, beforeFailure); assert.equal(releases, beforeRelease + 1);
   if (!modern) assert.equal(adapter.prepareCall, undefined);
+});
+
+describe('vision input modality projection and reconciliation', () => {
+  it('detects vision capability from /v1/models and /props metadata', async () => {
+    const modelsHit = responses({ '/v1/models': { data: [{ id: 'qwen', context_length: 131072, capabilities: { vision: true } }] } });
+    assert.deepEqual(await readModelCapacity(model, modelsHit),
+      { contextWindow: 131072, maxTokens: 32768, source: 'models', vision: true });
+
+    const modalitiesHit = responses({ '/v1/models': { data: [{ id: 'qwen', input_modalities: ['text', 'image'] }] } });
+    assert.deepEqual(await readModelCapacity({ ...model, contextWindow: 65536 }, modalitiesHit),
+      { contextWindow: 65536, maxTokens: 32768, source: 'config', vision: true });
+
+    const propsHit = responses({ '/props': { n_ctx: 65536, modalities: { vision: true } } });
+    assert.deepEqual(await readModelCapacity(model, propsHit),
+      { contextWindow: 65536, maxTokens: 32768, source: 'props', vision: true });
+  });
+
+  it('projects input modalities and live-reconciles vision routes without touching text-only routes', async () => {
+    const projected = projectOfficialProviderConfig({
+      route: 'weftmate-vision',
+      displayName: 'Vision Model',
+      baseURL: 'http://127.0.0.1:8081/v1',
+      models: [{ id: 'qwen4-35b-a3b', name: 'Qwen4', contextWindow: 131072, maxTokens: 32768, input: ['text', 'image'] }],
+    });
+    assert.deepEqual(projected.models[0].input, ['text', 'image']);
+
+    let revision = 4;
+    const userProviders: Record<string, any> = {
+      'weftmate-vision': {
+        displayName: 'Vision Model',
+        apiKeyEnv: 'WEFTMATE_VISION_API_KEY',
+        api: 'openai-completions',
+        baseURL: 'http://127.0.0.1:8081/v1',
+        models: [{ id: 'qwen4-35b-a3b', name: 'Qwen4', contextWindow: 131072, maxTokens: 32768 }],
+      },
+      'weftmate-text': {
+        displayName: 'Text Model',
+        apiKeyEnv: 'WEFTMATE_TEXT_API_KEY',
+        api: 'openai-completions',
+        baseURL: 'http://127.0.0.1:8081/v1',
+        models: [{ id: 'text-only', name: 'Text', contextWindow: 65536, maxTokens: 16384 }],
+      },
+    };
+    const mutations: any[] = [];
+    const client: any = {
+      async describeSettings() { return { writable: true, applies: 'live', revision, baseProviders: {}, userProviders: structuredClone(userProviders) }; },
+      async mutateSettings(ops: any[], expectedRevision: number) {
+        assert.equal(expectedRevision, revision);
+        mutations.push(ops);
+        for (const op of ops) if (op.op === 'set') userProviders[op.path[1]] = op.value;
+        revision += 1;
+      },
+    };
+    const updated = await reconcileProviderImageInputs(client, [
+      { route: 'weftmate-vision', modelId: 'qwen4-35b-a3b', vision: true },
+      { route: 'weftmate-text', modelId: 'text-only', vision: false },
+    ]);
+    assert.equal(updated, 1);
+    assert.deepEqual(userProviders['weftmate-vision'].models[0].input, ['text', 'image']);
+    assert.equal(userProviders['weftmate-text'].models[0].input, undefined);
+    // Second run is a no-op once already reconciled.
+    assert.equal(await reconcileProviderImageInputs(client, [{ route: 'weftmate-vision', modelId: 'qwen4-35b-a3b', vision: true }]), 0);
+    assert.equal(mutations.length, 1);
+  });
 });

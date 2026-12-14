@@ -15,6 +15,14 @@
     SESSION_REPLACED: [['登录已在别处更新，消息未发送。', '刷新后再发送。'], ['Your sign-in was renewed elsewhere. Message not sent.', 'Refresh, then send again.']],
     CAPACITY_LIMIT: [['待处理的消息太多，消息未发送。', '等前面的消息处理完再发。'], ['Too many messages are waiting. Message not sent.', 'Send again after earlier messages finish.']],
     PROJECT_REVOKED: [['项目文件夹已移除或变更，消息未发送。', '重新选择项目文件夹后再发送。'], ['The project folder was removed or changed. Message not sent.', 'Choose the project folder again, then send.']],
+    IMAGE_REJECTED: [['图片未通过模型校验，消息未发送。', '所选图片仍保留，可调整后重试。'], ['The image was rejected by the model. Message not sent.', 'Your image is kept. Adjust it or switch models, then retry.']],
+    MODEL_DOES_NOT_SUPPORT_IMAGES: [['当前模型不支持读取图片，消息未发送。', '切换支持看图的模型后重试，或移除图片仅发文字。'], ['The selected model does not support images. Message not sent.', 'Switch to a vision-capable model and retry, or remove the image.']],
+    IMAGE_TOO_LARGE: [['图片体积超过限制，消息未发送。', '请压缩图片或换一张后再发送。'], ['The image is too large. Message not sent.', 'Compress the image or pick a smaller one, then retry.']],
+    IMAGES_TOO_LARGE: [['图片总大小超过限制，消息未发送。', '请减少图片数量或压缩后再发送。'], ['Total image size exceeds the limit. Message not sent.', 'Remove or compress some images, then retry.']],
+    TOO_MANY_IMAGES: [['图片数量超过单条消息限制，消息未发送。', '请减少图片数量后再发送。'], ['Too many images in one message. Message not sent.', 'Remove extra images, then retry.']],
+    IMAGE_TOO_MANY_PIXELS: [['图片分辨率过高，消息未发送。', '请缩小图片尺寸后再发送。'], ['Image resolution is too high. Message not sent.', 'Resize the image to a smaller resolution, then retry.']],
+    INVALID_IMAGE: [['图片格式无效或已损坏，消息未发送。', '请重新截图或更换图片后再发送。'], ['The image is invalid or corrupted. Message not sent.', 'Take a new screenshot or choose another image, then retry.']],
+    IMAGE_TYPE_MISMATCH: [['图片格式与扩展名不匹配，消息未发送。', '请重新保存为 PNG/JPEG 后再发送。'], ['Image format does not match its file type. Message not sent.', 'Re-save as PNG or JPEG and retry.']],
   }
   SEND_FAILURES.PROJECT_ROOT_CHANGED = SEND_FAILURES.PROJECT_REVOKED
   const sendFailure = (block, index) => SEND_FAILURES[block.failureCode]?.[block.language === 'en' ? 1 : 0][index]

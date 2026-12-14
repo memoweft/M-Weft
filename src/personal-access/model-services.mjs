@@ -138,6 +138,7 @@ export function createModelServiceOperations(context) {
       const accountModelId = existing?.accountModelId ?? `account-model-${randomUUID()}`;
       return { row, accountModelId, target: { runtimeRevision: 1, profileId: existing ? row.profileId : privateProfileId(ownerId, accountModelId, 1),
         baseUrl: record.baseUrl, modelId: row.modelId, name: row.name, interfaceType: record.interfaceType,...(modelTier?{modelTier}:{}),
+        ...(row.capabilities?.vision === true ? { vision: true } : {}),
         ...(row.deepThinking ? { deepThinking: { ...row.deepThinking } } : {}), routeFingerprint: modelRouteFingerprint(
           openAICompatibleEndpoint(record.baseUrl, 'chat/completions').href, row.modelId) } };
     });
@@ -213,7 +214,13 @@ export function createModelServiceOperations(context) {
         current.updatedAt = now();
         syncAccountModelNames(next, current.models, current.updatedAt);
       }));
-      return publicModelService(requireService(ownerId, serviceId));
+      const refreshed = requireService(ownerId, serviceId);
+      const visionEntries = (refreshed.models ?? []).filter(row => row?.capabilities?.vision === true && row.modelId)
+        .flatMap(row => [...new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean))].map(profileId => ({ profileId, modelId: row.modelId, vision: true })));
+      if (visionEntries.length && typeof context.accountModelManager.syncVisionCapabilities === 'function') {
+        void context.accountModelManager.syncVisionCapabilities({ ownerId, models: visionEntries }).catch(() => {});
+      }
+      return publicModelService(refreshed);
     })().finally(() => refreshes.delete(key));
     refreshes.set(key, work);
     return work;

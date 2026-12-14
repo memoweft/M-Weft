@@ -124,6 +124,17 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
                     return '电脑运行时不可用，请稍后再试。';
                 if (command.errorCode === 'CAPABILITY_UNAVAILABLE')
                     return '这项电脑能力目前不可用。';
+                if (command.errorCode === 'IMAGE_REJECTED') {
+                    if (command.imageReasonCode === 'MODEL_DOES_NOT_SUPPORT_IMAGES')
+                        return '当前模型不支持读取图片，请切换支持看图的模型后再发。';
+                    if (command.imageReasonCode === 'IMAGE_TOO_LARGE' || command.imageReasonCode === 'IMAGES_TOO_LARGE')
+                        return '图片体积超过限制，请压缩后再发。';
+                    if (command.imageReasonCode === 'TOO_MANY_IMAGES')
+                        return '单条消息附带的图片数量超过限制。';
+                    if (command.imageReasonCode === 'IMAGE_TOO_MANY_PIXELS')
+                        return '图片分辨率过高，请缩小尺寸后再发。';
+                    return '图片未通过模型校验，请更换图片或切换支持看图的模型。';
+                }
                 return '请求未执行，请核对电脑状态。';
             default: return '正在核对请求状态。';
         }

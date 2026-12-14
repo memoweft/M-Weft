@@ -1085,6 +1085,25 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
       }
       return null;
     },
+    listVisionModelRoutes() {
+      const routes = [];
+      const seen = new Set();
+      for (const account of Object.values(rootState.accounts ?? {})) {
+        for (const service of Object.values(account.modelServices ?? {})) {
+          if (service.status !== 'active') continue;
+          for (const row of service.models ?? []) {
+            if (row?.capabilities?.vision !== true || !row.modelId) continue;
+            for (const profileId of new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean))) {
+              const key = `${profileId}|${row.modelId}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              routes.push({ profileId, modelId: row.modelId, vision: true });
+            }
+          }
+        }
+      }
+      return routes;
+    },
     getConversationContext: sessions.getConversationContext,
     async setSharedModelProfiles(profileIds) {
       if (!Array.isArray(profileIds) || profileIds.length > 500 ||

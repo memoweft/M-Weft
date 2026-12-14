@@ -91,7 +91,10 @@ export function apply(ctx, config) {
       return [provider, { ...row, streamIdleTimeoutMs, models: row.models.map(model => {
         const value = capacities.get(identity(provider, row, model)) ?? modelCapacityFor({
           baseUrl: row.baseURL, modelId: model.id, contextWindow: model.contextWindow, maxTokens: model.maxTokens });
-        return { ...model, contextWindow: value.contextWindow, maxTokens: value.maxTokens };
+        const input = Array.isArray(model.input) && model.input.length
+          ? model.input
+          : value.vision === true ? ['text', 'image'] : undefined;
+        return { ...model, contextWindow: value.contextWindow, maxTokens: value.maxTokens, ...(input ? { input } : {}) };
       }) }];
     }));
     projected = { ...raw, providers: typeof raw?.providers?.get === 'function'

@@ -23,6 +23,18 @@ export function modelCapacityFor(input) {
 const positive = value => Number.isSafeInteger(value) && value > 0 ? value : undefined;
 const contextOf = row => positive(row?.max_model_len) ?? positive(row?.context_length) ??
   positive(row?.context_window) ?? positive(row?.n_ctx);
+const visionOfProps = props => typeof props?.modalities?.vision === 'boolean' ? props.modalities.vision : undefined;
+const visionOfModelRow = row => {
+  if (!row || typeof row !== 'object') return undefined;
+  const declared = row.capabilities;
+  if (typeof declared?.vision === 'boolean') return declared.vision;
+  if (typeof declared?.image_input?.supported === 'boolean') return declared.image_input.supported;
+  if (Array.isArray(row.input_modalities)) return row.input_modalities.includes('image');
+  if (Array.isArray(row.modalities)) return row.modalities.includes('image');
+  if (Array.isArray(row.architecture?.input_modalities)) return row.architecture.input_modalities.includes('image');
+  if (typeof row.vision === 'boolean') return row.vision;
+  return undefined;
+};
 
 /** GET metadata only; a failed probe must not prevent offline configuration. */
 export async function readModelCapacity(input, { fetchImpl = fetch, timeoutMs = 3000 } = {}) {
@@ -44,13 +56,18 @@ export async function readModelCapacity(input, { fetchImpl = fetch, timeoutMs = 
   propsUrl.pathname = propsUrl.pathname.replace(/(?:v1\/)?$/, 'props');
   const props = await get(propsUrl);
   const propsContext = positive(props?.default_generation_settings?.n_ctx) ?? positive(props?.n_ctx);
-  if (propsContext) return { ...fallback, contextWindow: propsContext, source: 'props' };
+  const propsVision = visionOfProps(props);
+  if (propsContext) return { ...fallback, contextWindow: propsContext, source: 'props',
+    ...(propsVision !== undefined ? { vision: propsVision } : {}) };
   const listing = await get(new URL('models', base));
   const row = Array.isArray(listing?.data) ? listing.data.find(entry => entry?.id === input.modelId) : undefined;
   const contextWindow = contextOf(row);
+  const vision = visionOfModelRow(row) ?? propsVision;
   if (contextWindow) return { contextWindow,
-    maxTokens: positive(row.max_output_tokens) ?? positive(row.max_tokens) ?? fallback.maxTokens, source: 'models' };
-  return { ...fallback, source: input.contextWindow ? 'config' : 'default' };
+    maxTokens: positive(row.max_output_tokens) ?? positive(row.max_tokens) ?? fallback.maxTokens, source: 'models',
+    ...(vision !== undefined ? { vision } : {}) };
+  return { ...fallback, source: input.contextWindow ? 'config' : 'default',
+    ...(vision !== undefined ? { vision } : {}) };
 }
 
 /** Leave room for framing/token-estimator error; the cap is capability, not a fixed request size. */

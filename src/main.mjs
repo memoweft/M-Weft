@@ -77,6 +77,7 @@ import {
   migrateLegacyRoutes,
   officialCredentialRef,
   projectOfficialProviderConfig,
+  reconcileProviderImageInputs,
   repairOfficialLocalRouteLimits,
   verifyLegacyRouteMigration,
 } from './dsh-settings-migration.ts';
@@ -2983,9 +2984,15 @@ async function bootstrap() {
           : sourceProfile ? credentialForModelProfile(sourceProfile) : null;
         if (!secret) throw Object.assign(new Error('model credential unavailable'),
           { code: 'ACCOUNT_MODEL_SECRET_REQUIRED', definite: true });
-        const projections = await Promise.all(batch.map(async item => ({ route: routeForProfile(item.profileId).provider,
-          displayName: item.name, baseURL: item.baseUrl, ...(item.interfaceType === 'anthropic' ? { api: 'anthropic-messages' } : {}),
-          models: [{ ...modelReasoning(item), id: item.modelId, name: item.name, ...await readModelCapacity({ ...item, apiKey: secret }) }] })));
+        const projections = await Promise.all(batch.map(async item => {
+          const capacity = await readModelCapacity({ ...item, apiKey: secret });
+          const supportsVision = item.vision === true || capacity.vision === true;
+          return { route: routeForProfile(item.profileId).provider,
+            displayName: item.name, baseURL: item.baseUrl, ...(item.interfaceType === 'anthropic' ? { api: 'anthropic-messages' } : {}),
+            models: [{ ...modelReasoning(item), id: item.modelId, name: item.name,
+              contextWindow: capacity.contextWindow, maxTokens: capacity.maxTokens,
+              ...(supportsVision ? { input: ['text', 'image'] } : {}) }] };
+        }));
         const previousActive = settingsMod.listModelProfiles().activeId;
         const routeBefore = await createOfficialDshSettingsClient({ origin: runtimeOrigin }).describeSettings();
         let addedOfficialRoute = false;
@@ -3053,7 +3060,8 @@ async function bootstrap() {
         const installed = snapshot.userProviders[route.provider]?.models?.[0];
         const projection = { route: route.provider, displayName: target.name, baseURL: target.baseUrl, ...(target.interfaceType === 'anthropic' ? { api: 'anthropic-messages' } : {}),
           models: [{ ...modelReasoning(target), id: target.modelId, name: target.name, ...modelCapacityFor({ ...target,
-            contextWindow: installed?.contextWindow, maxTokens: installed?.maxTokens }) }] };
+            contextWindow: installed?.contextWindow, maxTokens: installed?.maxTokens }),
+            ...(Array.isArray(installed?.input) && installed.input.length ? { input: installed.input } : {}) }] };
         const exact = isDeepStrictEqual(snapshot.userProviders[route.provider],
           projectOfficialProviderConfig(projection)) && profile?.baseUrl === target.baseUrl &&
           profile.model === target.modelId && profile.modelTier === target.modelTier && profile.interfaceType === target.interfaceType &&
@@ -3061,6 +3069,17 @@ async function bootstrap() {
         const clean = !Object.hasOwn(snapshot.userProviders, route.provider) && !profile &&
           !configStoreMod.getCredential(ref);
         return { applied: exact, clean };
+      });
+    },
+    async syncVisionCapabilities({ models = [] } = {}) {
+      const entries = (Array.isArray(models) ? models : [])
+        .filter(item => item && item.vision === true && typeof item.profileId === 'string' && item.profileId && typeof item.modelId === 'string' && item.modelId)
+        .map(item => ({ route: routeForProfile(item.profileId).provider, modelId: item.modelId, vision: true }));
+      if (!entries.length) return 0;
+      return enqueueRouteMutation(async () => {
+        if (!runtimeOrigin || isQuitting) return 0;
+        const client = createOfficialDshSettingsClient({ origin: runtimeOrigin });
+        return reconcileProviderImageInputs(client, entries);
       });
     },
     async check({ ownerId, input }) {
@@ -3302,6 +3321,9 @@ async function bootstrap() {
         hostLog.write('host.startup', { phase: 'personal-access-start' });
         const started = await personalAccessService.start();
         hostLog.write('host.startup', { phase: 'personal-access-ready' });
+        if (typeof personalAccessService.listVisionModelRoutes === 'function' && typeof accountModelManager?.syncVisionCapabilities === 'function') {
+          void accountModelManager.syncVisionCapabilities({ models: personalAccessService.listVisionModelRoutes() }).catch(() => {});
+        }
         personalAccessOrigin = assertLoopbackOrigin(started.origin);
         writeHostState();
         console.log(`[weftmate] ✓ personal-access listening origin=${personalAccessOrigin}`);

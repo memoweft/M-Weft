@@ -311,7 +311,26 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         rememberTurnRequest(row);
         row.status = ['accepted_by_dsh', 'observed'].includes(command.state) ? 'accepted' :
             ['failed', 'rejected', 'blocked', 'uncertain'].includes(command.state) ? 'failed' : 'sending';
-        if (command.state === 'rejected' && command.errorCode) row.failureCode = command.errorCode;
+        if (command.state === 'rejected' && command.errorCode) {
+            row.failureCode = command.errorCode === 'IMAGE_REJECTED' && command.imageReasonCode
+                ? command.imageReasonCode : command.errorCode;
+        }
+        if (row.attachments && row.sessionId === core.state.selectedSessionId && ['accepted', 'failed'].includes(row.status)) {
+            if (row.status === 'accepted') {
+                if (core.state.attachmentStatus) core.setAttachmentStatus('');
+            } else if (command.errorCode === 'IMAGE_REJECTED') {
+                core.setAttachmentStatus(command.imageReasonCode === 'MODEL_DOES_NOT_SUPPORT_IMAGES'
+                    ? '当前模型不支持读取图片，请切换支持看图的模型或移除图片后重试。'
+                    : command.imageReasonCode === 'IMAGE_TOO_LARGE' || command.imageReasonCode === 'IMAGES_TOO_LARGE'
+                        ? '图片体积超过限制，请压缩或移除后重试。'
+                        : command.imageReasonCode === 'TOO_MANY_IMAGES'
+                            ? '图片数量超过单条消息限制，请减少后重试。'
+                            : '图片未通过模型校验，所选文件仍保留，可调整后重试。');
+            } else if (core.state.attachmentStatus === '原件已保存，正在发送消息…') {
+                core.setAttachmentStatus('');
+            }
+            effects.renderAttachmentDrafts?.();
+        }
         if (!row.captured && row.status === 'accepted' && row.sessionId === core.state.selectedSessionId && effects.readMessageDraft() === row.text)
             effects.clearMessageDraft();
         // History can arrive before the send receipt. Consume the placeholder
