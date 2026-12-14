@@ -231,3 +231,160 @@ test('gateway waitOnly=1 wakes on stream without invoking historyPage and teleme
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+test('sideWaitRead keeps cursor on legacy refresh failure and catches up unconfirmed accepted messages', async () => {
+  const context: any = {
+    Intl, AbortController, URLSearchParams,
+    WeftUiCore: {
+      factories: {},
+      Presence: { authState: () => null },
+      ChatWindow: { create: () => ({ state: { generation: 0, contentRevision: null, events: new Map(), dayCounts: new Map(), expanded: new Set(), collapsed: new Set(), search: { query: '', hits: [], index: -1 }, syncCursor: null, liveRevision: 0, timeZone: 'Asia/Shanghai' }, reset() {}, ordered: () => [], days: () => [], merge() {} }) },
+    },
+  };
+  runInNewContext(readFileSync('src/ui-core/main-chat.js', 'utf8'), context);
+  const cursorsSeen: string[] = [];
+  let legacyCalls = 0, failNextLegacy = true;
+  const optimistic: any[] = [];
+  const core: any = {
+    state: {
+      ownerId: 'owner-1', identityGeneration: 1, historyGeneration: 1,
+      selectedChatId: 'chat-side', selectedSessionId: 'session-side', activeChatSource: 'desktop',
+      personalCapabilities: { replyWait: 1, chats: 1, chatTimeline: 1 },
+      chats: [], sessions: [], historyEvents: new Map(), seenSeq: new Set(),
+      historyReadResult: { kind: 'unchanged' },
+    },
+    historyReadAllowed: () => true,
+    historyReadResult: (kind: string, fields = {}) => ({ kind, ...fields }),
+    canWaitForReply: () => true,
+    replyWaitMilliseconds: () => 5000,
+    optimisticMessages: () => optimistic,
+    refreshSessions: async () => {},
+    refreshHistory: async () => {
+      legacyCalls++;
+      if (failNextLegacy) { failNextLegacy = false; return { kind: 'failed' }; }
+      return { kind: 'changed' };
+    },
+    loadOlderHistory: async () => {},
+    startNewConversation: async () => {},
+    composerState: () => ({}),
+    loadConversationResources: async () => ({}),
+    clearSession: () => {},
+    readChatEvents: async () => ({ syncCursor: 'c0', liveRevision: 0, items: [] }),
+    readChatChanges: async (_chatId: string, cursor: string) => {
+      cursorsSeen.push(cursor);
+      if (cursor === 'c0') {
+        return { upserts: [{ type: 'turn.ended', data: { turn: 1 } }], removals: [], nextCursor: 'c1', liveRevision: 0, waitOutcome: 'changed' };
+      }
+      return { upserts: [], removals: [], nextCursor: 'c2', liveRevision: 0, waitOutcome: 'timeout' };
+    },
+    appendHistory: () => false,
+  };
+  const mainChat = context.WeftUiCore.factories.mainChat(core, { updateAvailability() {} }, { crypto: { randomUUID: () => 'u' } });
+  Object.assign(core, mainChat);
+
+  // Initial seed establishes c0 (legacy call #1 fails -> seed does not commit c0; retry #2 succeeds).
+  const seed1 = await core.refreshLogicalHistory(false, true);
+  assert.equal(seed1.kind, 'failed');
+  const seed2 = await core.refreshLogicalHistory(false, true);
+  assert.equal(seed2.kind, 'changed');
+  assert.equal(legacyCalls, 2);
+
+  // Durable upsert arrives at c0 -> c1, but legacy.refreshHistory fails: cursor must STAY at c0!
+  failNextLegacy = true;
+  const failedSync = await core.refreshLogicalHistory(false, true);
+  assert.equal(failedSync.kind, 'failed');
+  assert.deepEqual(cursorsSeen, ['c0']);
+
+  // Next poll replays c0 instead of skipping to c1, and succeeds.
+  const recovered = await core.refreshLogicalHistory(false, true);
+  assert.equal(recovered.kind, 'changed');
+  assert.deepEqual(cursorsSeen, ['c0', 'c0']);
+
+  // With an unconfirmed accepted optimistic message, even an empty timeout response triggers native catch-up.
+  optimistic.push({ requestId: 'req-1', sessionId: 'session-side', status: 'accepted', text: 'ping' });
+  const beforeCatchup = legacyCalls;
+  const caughtUp = await core.refreshLogicalHistory(false, true);
+  assert.equal(caughtUp.kind, 'changed');
+  assert.equal(legacyCalls, beforeCatchup + 1, 'unconfirmed accepted message must trigger native history catch-up');
+});
+
+test('chatTimeline waitForChange falls back to changed when native waitForEvents rejects transiently', async () => {
+  const { createChatTimeline } = await import('../src/personal-access/chat-timeline.mjs');
+  const controller = new AbortController();
+  const context: any = {
+    closingSignal: controller.signal,
+    accountState: () => ({
+      chatIdentity: {
+        timeZone: 'UTC',
+        chats: { c1: { chatId: 'c1', kind: 'side', revision: 1, contentRevision: 1, activeSegmentId: 'seg1' } },
+        segments: { seg1: { segmentId: 'seg1', chatId: 'c1', ordinal: 0, hostId: 'h1', sessionId: 's1', startedAt: '2026-01-01T00:00:00Z' } },
+      },
+      sessions: { s1: {} },
+    }),
+    chats: { requireChat: () => ({ chatId: 'c1', kind: 'side', revision: 1, contentRevision: 1 }) },
+    callBackend: (fn: any) => fn(),
+    publicHistoryEvent: (_o: string, _s: string, ev: any) => ev,
+    publicLiveEvents: () => [],
+    waitAccountChange: (_r: number, signal: AbortSignal) => new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })),
+    backend: {
+      readEvents: async () => ({ events: [], nextSeq: 10, liveSeq: 10, hasMore: false }),
+      waitForEvents: async () => { throw Object.assign(new Error('transient gateway glitch'), { code: 'BACKEND_UNAVAILABLE' }); },
+    },
+  };
+  const timeline = createChatTimeline(context);
+  const eventsPage = await timeline.query('o1', 'c1', 'events', new URLSearchParams({ limit: '1' }));
+  const changesPage = await timeline.query('o1', 'c1', 'changes', new URLSearchParams({ cursor: eventsPage.syncCursor, limit: '50' }));
+  const outcome = await timeline.waitForChange('o1', 'c1', 0, 5000, new AbortController().signal, changesPage);
+  assert.equal(outcome, 'changed');
+  await timeline.close();
+});
+
+test('composer triggers refreshHistory on acceptance and marks a second pending message queuedBehind instead of dual spinners', () => {
+  const context: any = {
+    WeftUiCore: {
+      factories: {},
+      projectTimeline: () => ({ groups: [], ordered: [], cards: [] }),
+      progressEvents: () => [],
+    },
+  };
+  runInNewContext(readFileSync('src/ui-core/composer.js', 'utf8'), context);
+  let historyRefreshes = 0;
+  const core: any = {
+    state: {
+      ownerId: 'o1', identityGeneration: 1, selectedChatId: 'c1', selectedSessionId: 's1',
+      newConversation: false, historyEvents: new Map(), sessions: [], models: [],
+    },
+    refreshHistory: async () => { historyRefreshes++; },
+  };
+  const composer = context.WeftUiCore.factories.composer(core, {
+    readMessageDraft: () => '',
+    clearMessageDraft() {},
+    renderOptimisticMessages() {},
+    updateAvailability() {},
+  }, { crypto: { randomUUID: () => 'id' } });
+
+  const row1 = composer.beginOptimistic({ requestId: 'r1', sessionId: 's1', text: 'first', at: '2026-12-14T05:28:47.000Z' });
+  composer.reconcileOptimistic({ requestId: 'r1', state: 'accepted_by_dsh', receiptId: 'rec-1' });
+  assert.equal(historyRefreshes, 1, 'transition from sending to accepted must trigger immediate history catch-up');
+
+  const row2 = composer.beginOptimistic({ requestId: 'r2', sessionId: 's1', text: 'second', at: '2026-12-14T05:30:42.000Z' });
+  composer.reconcileOptimistic({ requestId: 'r2', state: 'accepted_by_dsh', receiptId: 'rec-2' });
+  assert.equal(historyRefreshes, 2);
+
+  const processes = composer.messageProcesses([], [row1, row2]);
+  assert.equal(processes.length, 2);
+  assert.notEqual(processes[0].queuedBehind, true, 'first active pending message stays active');
+  assert.equal(processes[1].queuedBehind, true, 'second pending message behind unfinished turn must be marked queuedBehind');
+
+  // Once Turn 1 ends, Turn 2 is no longer queuedBehind.
+  const settledEvents = [
+    { seq: 1, type: 'turn.started', sessionId: 's1', at: '2026-12-14T05:28:48.000Z', data: { turn: 1 } },
+    { seq: 2, type: 'user.message', sessionId: 's1', at: '2026-12-14T05:28:48.000Z', data: { receiptId: 'rec-1', text: 'first' } },
+    { seq: 3, type: 'task.ended', sessionId: 's1', at: '2026-12-14T05:30:24.000Z', data: { turn: 1, receiptId: 'rec-1', reason: 'completed' } },
+    { seq: 4, type: 'turn.ended', sessionId: 's1', at: '2026-12-14T05:30:24.000Z', data: { turn: 1, reason: 'completed' } },
+  ];
+  const afterEnd = composer.messageProcesses(settledEvents, [row2]);
+  const secondProc = afterEnd.find((p: any) => p.requestId === 'r2');
+  assert.ok(secondProc);
+  assert.notEqual(secondProc.queuedBehind, true, 'once turn 1 finishes, turn 2 must become active');
+});

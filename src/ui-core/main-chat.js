@@ -295,8 +295,8 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     const page = await core.readChatChanges(chatId, sideWaitCursor, 200,
                         {ms:core.replyWaitMilliseconds(), liveRevision:sideWaitRevision, signal:controller.signal});
                     if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
-                    const liveChanged = page.liveRevision !== sideWaitRevision;
-                    sideWaitCursor = page.nextCursor; sideWaitRevision = page.liveRevision;
+                    const nextCursor = page.nextCursor, nextRevision = page.liveRevision;
+                    const liveChanged = nextRevision !== sideWaitRevision;
                     core.acceptAccountChanges?.(page.accountChanges);
                     const upserts = page.upserts || [];
                     let changed = false;
@@ -308,7 +308,14 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                             changed = true;
                         }
                     }
-                    if (page.removals?.length || upserts.some(event => !event.data?.live || /^turn\./.test(event.type))) {
+                    const hasUnconfirmedAccepted = core.optimisticMessages?.().some(row =>
+                        row.sessionId === core.state.selectedSessionId && row.status === 'accepted');
+                    const liveCleared = liveChanged && !(page.liveEvents?.length);
+                    const needsNativeSync = !!(page.removals?.length ||
+                        upserts.some(event => !event.data?.live || /^turn\./.test(event.type)) ||
+                        liveCleared ||
+                        (hasUnconfirmedAccepted && ['changed', 'timeout', 'snapshot'].includes(page.waitOutcome)));
+                    if (needsNativeSync) {
                         const history = await legacy.refreshHistory(false, true);
                         if (['failed','reset','cancelled'].includes(history?.kind)) return history;
                         changed = changed || history?.kind === 'changed' || !!(upserts.length || page.removals?.length);
@@ -318,6 +325,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                             .map(event => ({...event, seq:event.sourceRef?.seq ?? event.seq}));
                         changed = core.appendHistory([], live) || changed;
                     }
+                    sideWaitCursor = nextCursor; sideWaitRevision = nextRevision;
                     if (changed) effects.updateAvailability?.();
                     resetAttempted = false;
                     return core.historyReadResult(changed ? 'changed' : 'unchanged',
@@ -329,6 +337,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 return sideWaitRead;
             }
             if (sideWaitRead) { core.historyWaitAbort?.abort(); await sideWaitRead; }
+            if (reset) { sideWaitCursor = null; sideWaitRevision = 0; }
             return legacy.refreshHistory(reset, true);
         }
         if (!supports('chatTimeline')) return core.historyReadResult('cancelled');

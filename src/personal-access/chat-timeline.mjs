@@ -250,7 +250,7 @@ export function createChatTimeline(context) {
         const result = await Promise.race([changed, timeout, cancelled,
           context.waitAccountChange(revision, controller.signal, ownerId).then(() => 'changed'),
           ...native.map(({ sessionId, seq }) => context.backend.waitForEvents({ sessionId, seq,
-            timeoutMs, signal: controller.signal }).then(() => 'changed'))]);
+            timeoutMs, signal: controller.signal }).then(() => 'changed', () => (closed || context.closingSignal?.aborted || controller.signal.aborted ? 'cancelled' : 'changed')))]);
         // Closing is a protocol result; client disconnect is cancellation.
         if (closed || context.closingSignal?.aborted) throw failure('SERVICE_CLOSING', 503);
         return signal?.aborted ? 'cancelled' : result;

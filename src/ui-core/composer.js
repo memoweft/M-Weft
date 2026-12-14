@@ -204,7 +204,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const entry = canonicalEntry(messageEntry({...event.data,sessionId:eventSession(event)},event,conversation));
             if (!userByEntry.has(entry)) userByEntry.set(entry,event);
         }
-        return [...new Set([...entries].map(canonicalEntry))].map(entry=>{
+        const result = [...new Set([...entries].map(canonicalEntry))].map(entry=>{
             const assigned=assignments.get(entry) || [], latest=assigned.at(-1);
             const user=userByEntry.get(entry);
             const local=pending.find(row=>rememberTurnRequest(row)===entry) || (!entry.userSeen && entry.pending);
@@ -233,9 +233,21 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 : unaccepted && ['failed','undelivered'].includes(local?.status) ? 'failed' : undefined;
             const turnNumber = /^\d+$/.test(String(turn)) ? Number(turn) : null;
             const isContinuation = !!start && !user && !local && !entry.userSeen && !(entry.text!==undefined && !entry.userSeen) && !!latest && (turnNumber === null || turnNumber > 1);
-            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
+            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,sessionId:session,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
                 events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode};
         });
+        const unfinishedSessions = new Set();
+        for (const process of [...result].sort((a, b) => a.position - b.position)) {
+            const sessionKey = process.sessionId || '';
+            const ended = process.events.some(event => event.type === 'turn.ended');
+            if (!process.started && !ended && !process.submission && unfinishedSessions.has(sessionKey)) {
+                process.queuedBehind = true;
+            }
+            if (!ended && process.submission !== 'failed') {
+                unfinishedSessions.add(sessionKey);
+            }
+        }
+        return result;
     }
     function turnPresentationKey(events, block) {
         const process=messageProcesses(events).find(process=>process.taskId===block.taskId || process.events.some(event=>event.type==='turn.started' && event.data.turn===events.find(event=>event.seq===block.seq)?.data?.turn));
@@ -293,6 +305,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     function reconcileOptimistic(command) {
         const row = messages.get(command?.requestId);
         if (!row || row.ownerId !== core.state.ownerId || row.identity !== core.state.identityGeneration) return;
+        const previousStatus = row.status;
         row.command = command;
         row.receiptId = command.receiptId;
         rememberTurnRequest(row);
@@ -305,6 +318,9 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         // before repainting, rather than waiting for another history request.
         observeOptimistic([...core.state.historyEvents.values()], true);
         effects.renderOptimisticMessages?.();
+        if (previousStatus !== 'accepted' && row.status === 'accepted' && row.sessionId === core.state.selectedSessionId && messages.has(row.requestId)) {
+            void core.refreshHistory?.(false);
+        }
     }
     function observeOptimistic(events) {
         observeMessageProcesses(events);
@@ -710,7 +726,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     async function stopCurrentTurn() {
         const session = core.state.activeChatSource === 'phone' ? core.phoneBinding()?.sessionId : core.state.selectedSessionId;
         const context = core.conversationTaskContext();
-        if (session && conversationRunning(session) && !core.state.cancelSubmitting) {
+        const active = conversationRunning(session) || (core.state.activeChatSource !== 'phone' && (core.state.turnStatus === 'running' || optimisticMessages().some(row => row.sessionId === session && row.status === 'accepted')));
+        if (session && active && !core.state.cancelSubmitting) {
             const stoppedNotice = () => {
                 if (!core.conversationTaskCurrent(context)) return;
                 const queued = core.taskQueue().filter(row => row.state === 'queued').length;
@@ -718,7 +735,10 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             };
             const result = await core.submitCommand('session.cancel', { sessionId: session }, session);
             if (result?.state === 'accepted_by_dsh') stoppedNotice();
-            if (result) core.historyWaitAbort?.abort();
+            if (result) {
+                core.historyWaitAbort?.abort();
+                if (result.state === 'accepted_by_dsh') void core.refreshHistory?.(false);
+            }
             return result;
         }
     }

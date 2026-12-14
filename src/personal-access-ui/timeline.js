@@ -406,6 +406,7 @@
         turnKey: process.key,
         messageKey: process.messageKey,
         nativeStarted: process.started,
+        queuedBehind: process.queuedBehind === true,
         continuation: process.continuation === true,
         turnNumber: process.turnNumber ?? null,
         interimSegment: process.interimSegment === true,
@@ -501,7 +502,9 @@
           settledSummaryBadge = stepCountBadge;
         }
       } else {
-        if (!visibleSteps.length) {
+        if (block.queuedBehind && !visibleSteps.length) {
+          view.text = english ? 'Queued behind current reply…' : '排队等待上一条完成…'; view.running = false
+        } else if (!visibleSteps.length) {
           view.text = WeftUiCore.progressWaitingText(waiting || '正在思考…', block.language); view.running = true
         } else if (current?.toolName === '__thinking') {
           view.text = block.language==='en' ? 'Thinking…' : '正在思考…'; view.running = true
@@ -548,11 +551,13 @@
       if (!previous) details.dataset.replyProcess = 'true'
       details.dataset.motion = 'unfold'
       const justFinished = terminal && details.dataset.terminal === 'false';
+      const wasQueuedBehind = previous?.dataset.queuedBehind === 'true';
+      const justDequeued = wasQueuedBehind && !block.queuedBehind && !terminal && details.dataset.userToggled !== 'closed';
       const wasThinkingOnly = !!previous?.classList.contains('thinking-process');
       const toolsJustArrived = !terminal && wasThinkingOnly && !thinkingOnly && details.dataset.userToggled !== 'closed';
       const activeLiveThinking = !terminal && thought?.thinkingActive === true && (!thinkingOnly || options.thinkingDisplay === 'expanded') && details.dataset.userToggled !== 'closed';
       const closing = !!(previous?.open && justFinished && !view.failed && !thinkingOnly && globalThis.WeftMotion?.setDetailsOpen);
-      if (!closing) details.open = newFailure || toolsJustArrived || activeLiveThinking || (!previous ? !terminal : justFinished && !view.failed && !thinkingOnly ? false : previous.open);
+      if (!closing) details.open = newFailure || toolsJustArrived || activeLiveThinking || justDequeued || (!previous ? (!terminal && !block.queuedBehind) : justFinished && !view.failed && !thinkingOnly ? false : previous.open);
       if(thinkingOnly && (!wasThinkingOnly || details.dataset.thinkingDisplay!==(options.thinkingDisplay || 'collapsed'))) {
         delete details.dataset.userToggled;
         details.open = options.thinkingDisplay === 'expanded';
@@ -560,6 +565,7 @@
       details.dataset.thinkingDisplay=options.thinkingDisplay || 'collapsed';
       details.classList.toggle('thinking-process',thinkingOnly);
       details.dataset.terminal = String(!!terminal);
+      details.dataset.queuedBehind = String(!!block.queuedBehind);
       if (block.interimSegment) details.dataset.interimSegment = 'true';
       else delete details.dataset.interimSegment;
       const hasRecords = !!(visibleSteps.length || block.submission || view.failed || running);
