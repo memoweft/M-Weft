@@ -123,19 +123,31 @@ export function cleanExtractedCognitionText(text) {
 
 const CONSOLIDATE_PROMPT_EXTRA_ZH = `\n【额外质量底线（必须严格遵守）】\n- 严禁记录一次性任务或工具指令（如“设个定时/提醒”“查文件”“运行脚本”“帮我改代码”），这类内容全部输出空数组 []。\n- 严禁记录“不知道”“还不知道”“好的”“嗯”“继续”等无长期信息量的短答。\n- 严禁直接把“用户”+聊天原话生硬拼接，必须去口水词、去笑声语气词，提炼为自然、克制、可读的第三人称事实或偏好（例如把“你叫我亲爱的宝贝吧啊哈哈哈”提炼为“希望助手称呼自己为「亲爱的宝贝」”）。`;
 const CONSOLIDATE_PROMPT_EXTRA_EN = `\n[Extra Quality Guardrails (Strict)]\n- Never emit one-off operational/tool requests (setting a timer, checking a file, running a script, editing code) — output [] for those.\n- Never emit low-information replies like "don't know", "ok", "continue", or "haha".\n- Never paste raw colloquial utterances after "The user"; distill them into clean, concise third-person facts or preferences with filler words and laughter removed.`;
+const BATCH_V8_EXTRA_ZH = `\n【设备与环境信息规则】\n- 用户主动分享或要求记住的个人设备链（手机、电脑、平板、手表等）、硬件配置、服务器/网络环境、常用工具或公司/项目背景，均属于 target="owner_self"、statement_kind="attribute" 的稳定个人属性，应正常形成认知，不要误判为 out_of_scope（若消息同时包含敏感密码，可只记录设备、服务器地区/用途等属性事实，或如实保留用户明确要求记住的非口水内容）。`;
+const BATCH_V8_EXTRA_EN = `\n[Personal Devices & Environment Rule]\n- Personal devices, hardware specs, server/network environments, tools, and work setups that the user explicitly shares or asks to remember are valid durable attributes (target="owner_self", statement_kind="attribute") — form cognitions for them instead of rejecting them as out_of_scope.`;
 
-/** Tighten MemoWeft's consolidate system prompt in-flight without modifying the bundled runtime. */
+/** Tighten MemoWeft's consolidate & V8 batch-formation prompts in-flight without modifying the bundled runtime. */
 export function enhanceMemoryFormationRequest(payload) {
   if (!payload || typeof payload !== 'object' || !Array.isArray(payload.messages)) return { payload, isConsolidate: false };
   const first = payload.messages[0];
   if (first?.role !== 'system' || typeof first.content !== 'string') return { payload, isConsolidate: false };
   const isZh = first.content.includes('你在维护对用户的认知画像');
   const isEn = !isZh && first.content.includes('You maintain a cognitive profile of the user');
-  if (!isZh && !isEn) return { payload, isConsolidate: false };
-  const extra = isZh ? CONSOLIDATE_PROMPT_EXTRA_ZH : CONSOLIDATE_PROMPT_EXTRA_EN;
-  if (first.content.includes(extra)) return { payload, isConsolidate: true };
-  const messages = [{ ...first, content: first.content + extra }, ...payload.messages.slice(1)];
-  return { payload: { ...payload, messages }, isConsolidate: true };
+  if (isZh || isEn) {
+    const extra = isZh ? CONSOLIDATE_PROMPT_EXTRA_ZH : CONSOLIDATE_PROMPT_EXTRA_EN;
+    if (first.content.includes(extra)) return { payload, isConsolidate: true };
+    const messages = [{ ...first, content: first.content + extra }, ...payload.messages.slice(1)];
+    return { payload: { ...payload, messages }, isConsolidate: true };
+  }
+  const isBatchZh = first.content.includes('你是 MemoWeft 2.0 的批量解释器');
+  const isBatchEn = !isBatchZh && first.content.includes('"schema_version":8') && first.content.includes('out_of_scope');
+  if (isBatchZh || isBatchEn) {
+    const extra = isBatchZh ? BATCH_V8_EXTRA_ZH : BATCH_V8_EXTRA_EN;
+    if (first.content.includes(extra)) return { payload, isConsolidate: false };
+    const messages = [{ ...first, content: first.content + extra }, ...payload.messages.slice(1)];
+    return { payload: { ...payload, messages }, isConsolidate: false };
+  }
+  return { payload, isConsolidate: false };
 }
 
 /** Clean garbage entries from a non-streaming MemoWeft consolidate chat completion JSON body. */

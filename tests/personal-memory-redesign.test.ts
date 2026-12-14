@@ -17,6 +17,8 @@ import { createCuratedMemoryStore } from '../src/personal-memory/curated.mjs';
 import { createPersonalMemoryManager } from '../src/personal-memory/index.mjs';
 import { handlePersonalMemoryHttp } from '../src/personal-memory/http.mjs';
 import { createMemoryIngestion } from '../src/personal-access/memory-ingestion.mjs';
+import { handlePersonalMemoryTool } from '../src/personal-access/memory-runtime.mjs';
+import { toolNeedsComputer } from '../src/plugins/personal-work-mode.mjs';
 
 const OWNER_A = 'owner-11111111-1111-4111-8111-111111111111';
 
@@ -377,4 +379,117 @@ test('in-chat explicit remember pill appears only on explicit remember turns and
   const tempRow = makeNode('li', 'message assistant');
   messages.appendReplyMemory(tempRow, historyEvents.get(4));
   assert.equal(tempRow.querySelector('.memory-remembered-pill'), null, 'temporary chat never shows remember pill');
+});
+
+test('memory_remember saves durably, deduplicates, matches natural Chinese queries across windows, and supports manual update/forget', async () => {
+  assert.equal(toolNeedsComputer('memory_remember'), false, 'memory_remember must stay in chat mode without work-switch prompt');
+
+  const batchPrompt = enhanceMemoryFormationRequest({
+    messages: [{ role: 'system', content: '你是 MemoWeft 2.0 的批量解释器。{"schema_version":8,"result":"out_of_scope"}' }, { role: 'user', content: '设备链' }],
+  });
+  assert.equal(batchPrompt.isConsolidate, false);
+  assert.match(batchPrompt.payload.messages[0].content, /设备与环境信息规则/);
+
+  const root = mkdtempSync(join(tmpdir(), 'memory-remember-tool-'));
+  try {
+    const fakeRpc = () => {
+      const rpc: any = {
+        child: {},
+        async close() { rpc.child = null; },
+        async request(method: string) {
+          if (method === 'capabilities') {
+            return {
+              protocol: 'memoweft.dsh_rpc', protocol_version: 2, schema_version: 1,
+              methods: ['initialize', 'capabilities', 'health', 'shutdown', 'ingest_boundary',
+                'preview_recall', 'preview_recall_batch', 'query_interactions', 'query_world', 'query_evidence',
+                'query_provenance', 'submit_command', 'query_command_receipt', 'retry_delete_storage_cleanup'],
+            };
+          }
+          if (method === 'initialize') {
+            return {
+              runtime: { subject_id: OWNER_A, db_path: join(root, 'accounts', OWNER_A, 'memory-home', 'memoweft', 'memoweft.sqlite3') },
+              capabilities: { subject_id: OWNER_A, methods: ['preview_recall_batch'], services: { command: { operations: ['correct_world_item', 'mute_world_item', 'delete_world_item'] } } },
+            };
+          }
+          if (method === 'health') return { runtime: { subject_id: OWNER_A, route_ready: true } };
+          if (method === 'preview_recall_batch') {
+            return { snapshots: [{ world_revision: 1, preview: { rendered_recall: '', selected_item_ids: [] } }] };
+          }
+          if (method === 'query_interactions') return { rendered_context: '' };
+          return {};
+        },
+      };
+      return rpc;
+    };
+    const manager = createPersonalMemoryManager({
+      root,
+      enabled: true,
+      python: process.execPath,
+      pythonPath: root,
+      baseUrl: 'http://127.0.0.1:18080/v1',
+      model: '@current',
+      credential: () => 'synthetic-key',
+      rpcFactory: fakeRpc,
+    });
+
+    // Respects ingest=false (temporary chats).
+    const withheld = await handlePersonalMemoryTool(manager, OWNER_A, {
+      name: 'memory_remember',
+      arguments: { text: '临时测试记忆' },
+    }, { sessionId: 's-temp', memoryPolicy: { ingest: false, recall: false } });
+    assert.equal(withheld.state, 'withheld');
+    assert.equal(withheld.reasonCode, 'INGEST_DISABLED');
+
+    // Saves 7+ unpinned manual memories so matching is truly exercised (> 6 threshold).
+    for (let i = 1; i <= 7; i++) {
+      const saved = await handlePersonalMemoryTool(manager, OWNER_A, {
+        name: 'memory_remember',
+        arguments: { text: `普通测试条目 ${i}：日常备忘信息`, tags: ['测试'] },
+      }, { sessionId: 's-1', memoryPolicy: { ingest: true, recall: true } });
+      assert.equal(saved.state, 'applied');
+    }
+    const serverMem = await handlePersonalMemoryTool(manager, OWNER_A, {
+      name: 'memory_remember',
+      arguments: { text: '香港服务器：测试机 A，用于网站部署', tags: ['服务器', '运维'], pinned: false },
+    }, { sessionId: 's-1', memoryPolicy: { ingest: true, recall: true } });
+    assert.equal(serverMem.state, 'applied');
+    const serverId = serverMem.item.id;
+
+    // Duplicate save merges tags instead of creating a second copy.
+    const dup = await handlePersonalMemoryTool(manager, OWNER_A, {
+      name: 'memory_remember',
+      arguments: { text: '香港服务器：测试机 A，用于网站部署', tags: ['常用'] },
+    }, { sessionId: 's-1', memoryPolicy: { ingest: true, recall: true } });
+    assert.equal(dup.item.id, serverId);
+    assert.deepEqual(dup.item.tags, ['服务器', '运维', '常用']);
+
+    // Query from a brand-new session with a natural space-less Chinese question!
+    const queried = await handlePersonalMemoryTool(manager, OWNER_A, {
+      name: 'memory_query',
+      arguments: { query: '还记得我香港的服务器吗？' },
+    }, { sessionId: 's-new-window', modelTier: 'local', memoryPolicy: { ingest: true, recall: true } });
+    assert.equal(queried.state, 'ready');
+    assert.ok(queried.items.some((item: any) => item.id === serverId && item.kind === 'manual'), 'natural Chinese query must match saved manual memory');
+    assert.match(queried.contextText, /香港服务器：测试机 A/);
+
+    // Update and forget manual memory through memory_correct / memory_forget.
+    const updated = await handlePersonalMemoryTool(manager, OWNER_A, {
+      name: 'memory_correct',
+      arguments: { kind: 'manual', id: serverId, text: '香港服务器：测试机 B，已迁移' },
+    }, { sessionId: 's-new-window', memoryPolicy: { ingest: true, recall: true } });
+    assert.equal(updated.state, 'applied');
+    assert.equal(updated.item.text, '香港服务器：测试机 B，已迁移');
+
+    const forgotten = await handlePersonalMemoryTool(manager, OWNER_A, {
+      name: 'memory_forget',
+      arguments: { kind: 'manual', id: serverId },
+    }, { sessionId: 's-new-window', memoryPolicy: { ingest: true, recall: true } });
+    assert.equal(forgotten.state, 'applied');
+    assert.equal(forgotten.deleted, true);
+    const store = await manager.curated.read(OWNER_A);
+    assert.equal(store.manualItems.some((item: any) => item.id === serverId), false);
+    await manager.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

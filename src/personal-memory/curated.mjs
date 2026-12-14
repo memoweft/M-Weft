@@ -164,8 +164,15 @@ export function createCuratedMemoryStore({ root }) {
       const normalized = normalizeText(text);
       const cleanTags = normalizeTags(tags);
       return update(ownerId, data => {
-        if (data.manualItems.length >= MAX_MANUAL_ITEMS) throw failure('MEMORY_LIMIT_REACHED', 409);
         const now = new Date().toISOString();
+        const existing = data.manualItems.find(row => !row.muted && row.text === normalized);
+        if (existing) {
+          existing.tags = normalizeTags([...(existing.tags ?? []), ...cleanTags]);
+          if (pinned === true) existing.pinned = true;
+          existing.updatedAt = now;
+          return manualItemView(existing);
+        }
+        if (data.manualItems.length >= MAX_MANUAL_ITEMS) throw failure('MEMORY_LIMIT_REACHED', 409);
         const item = {
           id: `manual-${randomUUID()}`,
           text: normalized,

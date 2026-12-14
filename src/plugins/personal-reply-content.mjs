@@ -168,7 +168,7 @@ export function modelToolFailure(name, result, { approvalOutcome } = {}) {
     const detail = JSON.stringify([result.error,result.content]);
     name = detail.includes('这次没忘掉') ? 'memory_forget' : detail.includes('这次没记住') ? 'memory_correct'
       : detail.includes('这次没能查到记忆') ? 'memory_query'
-        : ['memory_forget','memory_correct','memory_query'].find(tool => detail.includes(tool)) ?? name;
+        : ['memory_forget','memory_correct','memory_remember','memory_query'].find(tool => detail.includes(tool)) ?? name;
   }
   const memory = name?.startsWith('memory_');
   const errorInfo=result.error?.info ?? result.error;

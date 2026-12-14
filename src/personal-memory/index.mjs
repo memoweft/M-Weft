@@ -739,6 +739,33 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     return cleaned.length ? cleaned : null;
   }
 
+  const MANUAL_QUERY_STOPWORDS = /(?:还记得|记不记得|记得吗|记得|请问|帮我|告诉我|查一下|查查|看看|有没有|是什么|怎么样|怎么|一下|那个|这个|那些|这些|我的|你的|我们的|关于|之前|刚才|吗|呢|啊|吧|呀|的|了|我|你|他|她|它)/gu;
+
+  function scoreManualMemoryMatch(item, query) {
+    const hay = `${item.text} ${(item.tags ?? []).join(' ')}`.normalize('NFKC').toLocaleLowerCase();
+    const rawQuery = String(query ?? '').normalize('NFKC').toLocaleLowerCase().trim();
+    if (!rawQuery) return 0;
+    let score = 0;
+    const asciiTokens = rawQuery.match(/[a-z0-9][a-z0-9._-]{1,}/g) ?? [];
+    for (const token of new Set(asciiTokens)) {
+      if (hay.includes(token)) score += 4;
+    }
+    const stripped = rawQuery.replace(MANUAL_QUERY_STOPWORDS, ' ');
+    const segments = stripped.split(/[\s，。！？,.!?、；;：:（）()【】\[\]《》“”"'`~～·\-—/]+/).filter(Boolean);
+    const seenBigrams = new Set();
+    for (const seg of segments) {
+      if (seg.length >= 2 && hay.includes(seg)) score += 5;
+      const cjk = seg.replace(/[^\p{Script=Han}]/gu, '');
+      for (let i = 0; i + 2 <= cjk.length; i++) {
+        const bi = cjk.slice(i, i + 2);
+        if (seenBigrams.has(bi)) continue;
+        seenBigrams.add(bi);
+        if (hay.includes(bi)) score += 2;
+      }
+    }
+    return score;
+  }
+
   function curatedRecallContext(store, query, budget) {
     const pinnedLines = [];
     const pinnedMemories = [];
@@ -748,7 +775,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       if (!clean || seenTexts.has(clean)) return;
       seenTexts.add(clean);
       pinnedLines.push(`- ${clean}`);
-      pinnedMemories.push({ kind, id, summary: clean.slice(0, 240), pinned: true });
+      pinnedMemories.push({ kind, id, summary: clean.slice(0, 600), pinned: true });
     };
     for (const item of store.manualItems) {
       if (!item.muted && item.pinned) pushPinned('manual', item.id, item.text);
@@ -762,31 +789,31 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
         if (text) pushPinned(kind, id, text);
       }
     }
-    const normalizedQuery = query.normalize('NFKC').toLocaleLowerCase();
-    const queryTerms = normalizedQuery.split(/[\s，。！？,.!?、；;：:]+/).filter(term => term.length >= 2);
     const manualLines = [];
     const manualMemories = [];
     const unpinnedManual = store.manualItems.filter(item => !item.muted && !item.pinned);
-    for (const item of unpinnedManual) {
-      const hay = `${item.text} ${(item.tags ?? []).join(' ')}`.normalize('NFKC').toLocaleLowerCase();
-      const matched = queryTerms.length > 0 && queryTerms.some(term => hay.includes(term));
-      if (!matched && unpinnedManual.length > 4) continue;
+    const ranked = unpinnedManual
+      .map((item, idx) => ({ item, idx, score: scoreManualMemoryMatch(item, query) }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx);
+    for (const { item, score } of ranked) {
+      if (score <= 0 && unpinnedManual.length > 6) continue;
       if (seenTexts.has(item.text)) continue;
       seenTexts.add(item.text);
-      manualLines.push(`- ${item.text}`);
-      manualMemories.push({ kind: 'manual', id: item.id, summary: item.text.slice(0, 240) });
-      if (manualLines.length >= 5) break;
+      const tagSuffix = item.tags?.length ? ` [${item.tags.join(' / ')}]` : '';
+      manualLines.push(`- ${item.text}${tagSuffix}`);
+      manualMemories.push({ kind: 'manual', id: item.id, summary: item.text.slice(0, 600), ...(item.tags?.length ? { tags: item.tags } : {}) });
+      if (manualLines.length >= 8) break;
     }
     const sections = [];
     if (pinnedLines.length) {
       sections.push(`【核心记忆（用户置顶，每次对话必须遵守）】\n${pinnedLines.join('\n')}`);
     }
     if (manualLines.length) {
-      sections.push(`【用户手动记录的记忆】\n${manualLines.join('\n')}`);
+      sections.push(`【已保存的个人记忆】\n${manualLines.join('\n')}`);
     }
     let text = sections.join('\n\n');
     if (text.length > budget) text = text.slice(0, budget);
-    return { text, memories: [...pinnedMemories, ...manualMemories], hasPinned: pinnedLines.length > 0 };
+    return { text, memories: [...pinnedMemories, ...manualMemories], hasPinned: pinnedLines.length > 0, hasAny: pinnedLines.length > 0 || manualLines.length > 0 };
   }
 
   const manager = {
@@ -1151,7 +1178,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
           modelTier !== undefined && !['local', 'cloud'].includes(modelTier)) throw error('MEMORY_REQUEST_INVALID');
       const curatedStore = await curated.read(ownerId);
       const hasCuratedData = curatedStore.manualItems.length > 0 || Object.keys(curatedStore.annotations ?? {}).length > 0;
-      const curatedBlock = hasCuratedData ? curatedRecallContext(curatedStore, query, Math.max(600, Math.floor(recallMaxChars * 0.6))) : { text: '', memories: [], hasPinned: false };
+      const curatedBlock = hasCuratedData ? curatedRecallContext(curatedStore, query, Math.max(1600, Math.floor(recallMaxChars * 1.5))) : { text: '', memories: [], hasPinned: false, hasAny: false };
       const fallbackPinnedResult = () => ({
         state: 'ready',
         contextText: curatedBlock.text,
@@ -1166,14 +1193,14 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       return withOwner(ownerId, async (entry) => {
         // Recheck the worker route too: a host route may have changed during acquire.
         if (entry.modelTier !== route.modelTier) return { state: 'withheld', reasonCode: 'MEMORY_DESTINATION_BLOCKED' };
-        if (!entry.routeReady) return curatedBlock.hasPinned ? fallbackPinnedResult() : { state: 'withheld', reasonCode: 'MEMORY_MODEL_UNAVAILABLE' };
+        if (!entry.routeReady) return curatedBlock.hasAny ? fallbackPinnedResult() : { state: 'withheld', reasonCode: 'MEMORY_MODEL_UNAVAILABLE' };
         const backlog = await outboxStatus(ownerId);
-        if (backlog.pendingBoundaryCount > 0) return curatedBlock.hasPinned ? fallbackPinnedResult() : { state: 'withheld',
+        if (backlog.pendingBoundaryCount > 0) return curatedBlock.hasAny ? fallbackPinnedResult() : { state: 'withheld',
           reasonCode: backlog.lastFailureCode === 'MEMORY_SOURCE_DELETED'
             ? 'MEMORY_BOUNDARY_PENDING' : backlog.lastFailureCode ?? 'MEMORY_BOUNDARY_PENDING' };
         const observed = await flushObservedEntry(ownerId, entry);
         if (observed.state === 'queued' && entry.capabilities?.observed_evidence === 1) {
-          return curatedBlock.hasPinned ? fallbackPinnedResult() : { state: 'withheld', reasonCode: 'MEMORY_OBSERVED_PENDING' };
+          return curatedBlock.hasAny ? fallbackPinnedResult() : { state: 'withheld', reasonCode: 'MEMORY_OBSERVED_PENDING' };
         }
         // Core owns the durable jobs and worker. A new turn can arrive before its
         // previous boundary's background model request finishes (local kick: 20s).

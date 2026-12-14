@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 const opening = '<tool_call>', closing = '</tool_call>';
-const memoryCall = text => /\bmemory_(?:query|correct|forget)\b/.test(text);
+const memoryCall = text => /\bmemory_(?:query|remember|correct|forget)\b/.test(text);
 
 /** Only model-emitted memory call markup; native tool blocks stay executable. */
 export function withoutMemoryToolMarkup(text) {
@@ -37,10 +37,10 @@ export function memoryReplyStream() {
 }
 
 
-export const personalMemoryGuidance = 'Natural statements and explicit requests to remember new facts are captured automatically after a successful turn. An empty memory_query means no existing match, not a need to write files or correct a nonexistent item. A request to remember is not permission to create a file; if the user explicitly requests a file deliverable, use the normal file workflow. If memory is temporary or unavailable, do not promise it will be saved. 本轮用户新提供具体人物的可用能力或有自然未来用途的关系，且未确认过相关决定时，即使当前没有相关任务，也要简短回应并提议一次：用一句问句邀请确认，以后相关情境由你提醒用户找这个人；无需用户先说“记住”。这是澄清限制之外的非阻塞提议，直接写在回复里，不调用 ask_user_question。用户有具体任务或限定回复格式时先完成请求，不提新建议；无持续用途的泛聊只简短回应。背景记忆不触发提议；结合对话和记忆，同一事不重复，一次只提一件，闲聊、拒绝或不回应时不坚持。确认后简短确认共同决定，之后整理进记忆；条件性的“以后遇到这种事”不是定时提醒，不调用 schedule_create、不追问时间频率、不写文件。只有明确要求具体时间通知或执行任务才用调度工具。问历史人物、关系或决定时，对话和记忆均无可靠依据就说明不能确定，不为猜旧事实查工作文件或阻塞提问；用户明确要求查文件或复用当前对话经验时仍按该目标处理。纠正后采用最新理解；旧来源仅可解释以前的理解，不是当前事实。本轮新事实在回复后整理保存。只有确认新的记住或纠正请求时才回复确认：只需说“我记下了，稍后整理进记忆”，不附加处理过程；不得说“已记住／已纠正”。这不替代首次有用人物的提议和确认问句。';
+export const personalMemoryGuidance = 'When the user explicitly asks you to remember facts, preferences, devices, servers, or environment setup ("记住/记一下/帮我记/认个家"), call memory_remember immediately so it is saved durably before you confirm; never claim you remembered something without calling memory_remember and receiving state "applied". Natural conversational statements are also organized after a successful turn. An empty memory_query means no existing match, not a need to write files or correct a nonexistent item. A request to remember is not permission to create a file; if the user explicitly requests a file deliverable, use the normal file workflow. If memory is temporary or unavailable, do not promise it will be saved. 本轮用户新提供具体人物的可用能力或有自然未来用途的关系，且未确认过相关决定时，即使当前没有相关任务，也要简短回应并提议一次：用一句问句邀请确认，以后相关情境由你提醒用户找这个人；无需用户先说“记住”。这是澄清限制之外的非阻塞提议，直接写在回复里，不调用 ask_user_question。用户有具体任务或限定回复格式时先完成请求，不提新建议；无持续用途的泛聊只简短回应。背景记忆不触发提议；结合对话和记忆，同一事不重复，一次只提一件，闲聊、拒绝或不回应时不坚持。确认后简短确认共同决定，之后整理进记忆；条件性的“以后遇到这种事”不是定时提醒，不调用 schedule_create、不追问时间频率、不写文件。只有明确要求具体时间通知或执行任务才用调度工具。问历史人物、关系或决定时，对话和记忆均无可靠依据就说明不能确定，不为猜旧事实查工作文件或阻塞提问；用户明确要求查文件或复用当前对话经验时仍按该目标处理。纠正后采用最新理解；旧来源仅可解释以前的理解，不是当前事实。';
 
 export const name = 'weftmate-personal-memory';
-export const personalMemoryToolsGuidance = 'In chat and work, explicit forgetting requires memory_forget and corrections require memory_correct, never file tools or a promise to organize later. Use query with the exact user topic, or memory_query then exact kind/id. If memory_query is unavailable, still submit the requested correction or forgetting by query so the host can retry it. The host durably retries queued writes; say its message plainly. Confirm only applied results. Withheld or partial forgetting is not complete: report the host message, preserve unrelated facts and the original conversation, and never say everything was forgotten or retry the same stopped action. Always finish this turn with a brief user-facing reply; never print tool names, ids, item types or error codes. When memory is unknown or forgotten, briefly say you do not know; do not guess, repeat old preferences, list examples, or ask the user to repeat a forgotten fact.';
+export const personalMemoryToolsGuidance = 'In chat and work, explicit remembering uses memory_remember, explicit forgetting requires memory_forget, and corrections require memory_correct — never file tools or an empty promise to remember later. Use query with the exact user topic, or memory_query then exact kind/id (including kind "manual" for remembered items). If memory_query is unavailable, still submit the requested correction or forgetting by query so the host can retry it. The host durably retries queued writes; say its message plainly. Confirm only applied results. Withheld or partial forgetting is not complete: report the host message, preserve unrelated facts and the original conversation, and never say everything was forgotten or retry the same stopped action. Always finish this turn with a brief user-facing reply; never print tool names, ids, item types or error codes. When memory is unknown or forgotten, briefly say you do not know; do not guess, repeat old preferences, list examples, or ask the user to repeat a forgotten fact.';
 export const inject = ['tools'];
 export const PERSONAL_MEMORY_PROTOCOL = 'weftmate.personal-memory.v1';
 const PRESETS = new Set(['personal-remote', 'personal-shared-chat']);
@@ -332,16 +332,22 @@ export function apply(ctx) {
     const { defineTool } = await import('@deepseek-ai/dsh-tools');
     const target = {
       query: { type: 'string', description: 'The exact topic the user asks to forget or correct. Use this OR kind/id/revision, never both. The host resolves and retries the action even when memory is temporarily unavailable.' },
-      kind: { type: 'string', enum: ['cognition', 'entity', 'relationship', 'event', 'evidence'], description: 'Use the kind returned by memory_query.' },
+      kind: { type: 'string', enum: ['cognition', 'entity', 'relationship', 'event', 'evidence', 'manual'], description: 'Use the kind returned by memory_query.' },
       id: { type: 'string', description: 'Exact item id returned by memory_query.' },
-      expectedWorldRevision: { type: 'integer', description: 'Latest worldRevision from memory_query.' },
+      expectedWorldRevision: { type: 'integer', description: 'Latest worldRevision from memory_query (omit for kind "manual").' },
     };
     for (const tool of [
       { name: 'memory_query', title: '查找记忆', description: 'Find account memories matching a topic, with ids and worldRevision. Use before forgetting or correcting. This queries memory, never computer files.',
         parameters: { query: { type: 'string', required: true, description: 'A focused memory topic or question.' } } },
-      { name: 'memory_forget', title: '忘掉记忆', description: 'Forget the requested topic and its sources and correction history. Prefer query with the user topic; the host resolves matching records and durably retries outages. Only claim success for applied. Does not edit computer files.', parameters: target },
-      { name: 'memory_correct', title: '纠正记忆', description: 'Correct a matching memory to the current user\'s new understanding. Use exact kind/id and latest worldRevision from memory_query. Only claim correction after an applied receipt.',
-        parameters: { ...target, kind: { ...target.kind, enum: ['cognition', 'relationship', 'event'] },
+      { name: 'memory_remember', title: '记住记忆', description: 'Durably save a clear fact, preference, device chain, server/environment setup, or explicit item the user asked you to remember so future conversations can immediately recall it. Distill into concise, readable facts. Only tell the user you remembered it after this tool returns applied.',
+        parameters: {
+          text: { type: 'string', required: true, description: 'Clear, self-contained fact(s) to remember (<= 2000 chars).' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'Optional short tags such as ["设备", "服务器", "偏好"].' },
+          pinned: { type: 'boolean', description: 'Set true only for core always-needed identity/preferences.' },
+        } },
+      { name: 'memory_forget', title: '忘掉记忆', description: 'Forget the requested topic and its sources and correction history. Prefer query with the user topic, or exact kind/id from memory_query (including kind "manual"). Only claim success for applied. Does not edit computer files.', parameters: target },
+      { name: 'memory_correct', title: '纠正记忆', description: 'Correct a matching memory to the current user\'s new understanding. Use exact kind/id and latest worldRevision from memory_query (or kind "manual" + id). Only claim correction after an applied receipt.',
+        parameters: { ...target, kind: { ...target.kind, enum: ['cognition', 'relationship', 'event', 'manual'] },
           text: { type: 'string', required: true, description: 'The corrected fact. It is a proposal, never the original source.' },
           sourceQuote: { type: 'string', required: true, description: 'One complete verbatim clause or sentence from the CURRENT user message that states the correction, including its punctuation. Preserve every word, number and name. Exclude independent other facts. The host supplies the real message identity.' } } },
     ]) agent.ctx.tools.register(defineTool({ ...tool,
@@ -371,8 +377,8 @@ export function apply(ctx) {
             dependencies: mergeRecallDependencies(previous?.turn === turn ? previous.dependencies : null,
               result.model_context_dependencies, result.items ?? []) };
         } else {
-          const message = result.message ?? (['applied', 'no_change'].includes(result.receipt?.state)
-            ? tool.name === 'memory_forget' ? '已忘掉这件事。' : '已按你刚才的说法更新记忆。'
+          const message = result.message ?? (['applied', 'no_change'].includes(result.receipt?.state ?? result.state)
+            ? tool.name === 'memory_forget' ? '已忘掉这件事。' : tool.name === 'memory_remember' ? '已记住这条信息。' : '已按你刚才的说法更新记忆。'
             : tool.name === 'memory_forget' ? '这次还没忘掉，请稍后再试。' : '这次还没记住，请稍后再试。');
           rememberReply(agent, turn, message);
         }
