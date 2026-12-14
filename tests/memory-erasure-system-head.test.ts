@@ -172,3 +172,25 @@ test('nativeSessionLifecycle cleanupMemory persists shadowed events without seq 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('repriceMemoryTokenClaims decodes v4 RLE [start, end] pairs in sourceEventSeqs', async () => {
+  const { repriceMemoryTokenClaims } = await import('../src/runtime/dsh-adapter/memory-erasure.mjs');
+  const sessionMod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session/lib/index.js');
+  const rows = [
+    { type: 'session', version: 4, id: 'session-rle-1' },
+    { type: 'system/message', seq: 0, time: 1000, surfaceOp: 'append', data: { turn: 1, step: 1, message: { id: 'sys-1', role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'sys' }] } } },
+    { type: 'user/message', seq: 1, time: 1001, surfaceOp: 'append', data: { id: 'u-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'msg1' }] } },
+    { type: 'user/message', seq: 2, time: 1002, surfaceOp: 'append', data: { id: 'u-2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'msg2' }] } },
+    { type: 'user/message', seq: 3, time: 1003, surfaceOp: 'append', data: { id: 'u-3', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'msg3' }] } },
+    { type: 'compaction/prune', seq: 4, time: 1004, data: { shadowedRange: { start: 1, end: 3 }, shadowedSeqs: [1, 2, 3], shadowedTokenCount: 0 } },
+    { type: 'user/message', seq: 5, time: 1005, surfaceOp: { op: 'replace', startSeq: 1, endSeq: 3 }, sourceEventSeqs: [[1, 3]], data: { id: 'e-1', role: 'user', source: { kind: 'weftmate-memory-erasure' }, content: [{ type: 'text', text: '[已遗忘的上下文]' }] } },
+  ];
+  const repaired = repriceMemoryTokenClaims(rows, {
+    ...sessionMod,
+    estimateMessage: () => 42,
+  });
+  assert.equal(repaired, 1);
+  assert.equal((rows[5] as any).data.shadowedTokenCount, 126);
+  // Original on-disk RLE encoding must remain intact on the row.
+  assert.deepEqual((rows[6] as any).sourceEventSeqs, [[1, 3]]);
+});

@@ -7,6 +7,19 @@ import { readSessionRaw } from './persistence-compat.mjs';
 const erasedTitle='[已遗忘的对话]';
 const sourceKind = s => s?.kind === 'plugin' ? s.plugin : s?.kind?.startsWith('plugin:') ? s.kind.slice(7) : s?.kind;
 
+function decodeSeqRanges(value) {
+  if (!Array.isArray(value)) return value;
+  const expanded = [];
+  for (const entry of value) {
+    if (Array.isArray(entry) && entry.length === 2 && Number.isSafeInteger(entry[0]) && Number.isSafeInteger(entry[1]) && entry[0] <= entry[1]) {
+      for (let seq = entry[0]; seq <= entry[1]; seq++) expanded.push(seq);
+    } else {
+      expanded.push(entry);
+    }
+  }
+  return expanded;
+}
+
 async function writeArtifact(persistence, artifact, content) {
   const location=persistence.locate(artifact.meta),inside=relative(resolve(persistence.config.root),resolve(location.path));
   if(!inside || inside.startsWith('..') || isAbsolute(inside))throw new Error('memory source outside session root');
@@ -21,7 +34,9 @@ async function writeArtifact(persistence, artifact, content) {
 }
 
 export function repriceMemoryTokenClaims(rows, {decodeStorageRecord,foldSurface,deriveEventMessage,estimateMessage}) {
-  const decode = typeof decodeStorageRecord === 'function' ? decodeStorageRecord : row => [row];
+  const decode = typeof decodeStorageRecord === 'function'
+    ? decodeStorageRecord
+    : row => [Array.isArray(row?.sourceEventSeqs) ? { ...row, sourceEventSeqs: decodeSeqRanges(row.sourceEventSeqs) } : row];
   const events=rows.filter(row=>row && row.type!=='session').flatMap(decode);
   foldSurface(events);
   const records=new Map(rows.filter(row=>Number.isSafeInteger(row?.seq)).map(row=>[row.seq,row]));
@@ -64,7 +79,7 @@ export async function repairMemoryErasureArtifact(persistence, sessionId, {repri
         for(const evt of row.events) if(evt?.type==='system/message' && Number.isSafeInteger(evt.seq)) systemSeqs.add(evt.seq);
       }
     }
-    const touchesSystem=(start,end,seqs)=>systemSeqs.has(start)||systemSeqs.has(end)||Array.isArray(seqs)&&seqs.some(s=>systemSeqs.has(s));
+    const touchesSystem=(start,end,seqs)=>systemSeqs.has(start)||systemSeqs.has(end)||Array.isArray(seqs)&&decodeSeqRanges(seqs).some(s=>systemSeqs.has(s));
     const neutralize=row=>({type:'plugin:weftmate/memory-erasure-repaired',seq:row.seq,time:row.time??Date.now(),ignorable:true,data:{}});
     for(let i=0;i<rows.length;i++) {
       const row=rows[i];if(!row || !Number.isSafeInteger(row.seq))continue;
