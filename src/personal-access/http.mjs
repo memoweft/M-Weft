@@ -1975,7 +1975,8 @@ export function createHttpHandler(context) {
       if (request.method === 'POST' && ['stop', 'cancel'].includes(taskActionMatch?.[2])) {
         const queuedOnly = taskActionMatch[2] === 'cancel';
         if (url.search) throw failure('INVALID_REQUEST');
-        const taskId = id(taskActionMatch[1]);
+        const requestedTaskId = id(taskActionMatch[1]);
+        let taskId = requestedTaskId;
         const body = await context.readJson(request);
         exactKeys(body, ['requestId'], ['requestId']);
         if (typeof body.requestId !== 'string' || !REQUEST_ID.test(body.requestId)) throw failure('INVALID_REQUEST');
@@ -1983,6 +1984,11 @@ export function createHttpHandler(context) {
           const current = context.authenticate(request, 'commands:write');
           if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
           const account = context.accountState(ownerId);
+          if (queuedOnly && !account.commands[taskId]) {
+            const byReceipt = Object.values(account.commands).find(cmd =>
+              cmd?.kind === 'session.message' && cmd.rootTaskId === undefined && cmd.receiptId === requestedTaskId);
+            if (byReceipt?.commandId) taskId = byReceipt.commandId;
+          }
           const source = context.taskSource(account, taskId);
           const prior = Object.values(account.commands).flatMap(command => command.taskControl?.stopRequests ?? [])
             .find(entry => entry.requestId === body.requestId);

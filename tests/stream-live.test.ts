@@ -388,3 +388,136 @@ test('composer triggers refreshHistory on acceptance and marks a second pending 
   assert.ok(secondProc);
   assert.notEqual(secondProc.queuedBehind, true, 'once turn 1 finishes, turn 2 must become active');
 });
+
+test('sideWaitRead awaits stale historyInFlight and refuses to advance cursor while behind latestNativeSeq', async () => {
+  const context: any = {
+    Intl, AbortController, URLSearchParams,
+    WeftUiCore: {
+      factories: {},
+      Presence: { authState: () => null },
+      ChatWindow: { create: () => ({ state: { generation: 0, contentRevision: null, events: new Map(), dayCounts: new Map(), expanded: new Set(), collapsed: new Set(), search: { query: '', hits: [], index: -1 }, syncCursor: null, liveRevision: 0, timeZone: 'Asia/Shanghai' }, reset() {}, ordered: () => [], days: () => [], merge() {} }) },
+    },
+  };
+  runInNewContext(readFileSync('src/ui-core/main-chat.js', 'utf8'), context);
+  let releaseInFlight!: () => void;
+  let inFlightDone = false;
+  let legacyCalls = 0;
+  const cursorsSeen: string[] = [];
+  const core: any = {
+    state: {
+      ownerId: 'owner-1', identityGeneration: 1, historyGeneration: 1,
+      selectedChatId: 'chat-side', selectedSessionId: 'session-side', activeChatSource: 'desktop',
+      personalCapabilities: { replyWait: 1, chats: 1, chatTimeline: 1 },
+      chats: [], sessions: [], historyEvents: new Map(), seenSeq: new Set(),
+      afterSeq: 86, turnStatus: 'running',
+      historyInFlight: null as any,
+      historyReadResult: { kind: 'unchanged' },
+    },
+    historyReadAllowed: () => true,
+    historyReadResult: (kind: string, fields = {}) => ({ kind, ...fields }),
+    canWaitForReply: () => true,
+    replyWaitMilliseconds: () => 5000,
+    optimisticMessages: () => [],
+    refreshSessions: async () => {},
+    refreshHistory: async () => {
+      legacyCalls++;
+      // First legacy call after seed returns unchanged; second catches up only when historyInFlight already drained.
+      if (legacyCalls === 2) {
+        assert.equal(inFlightDone, true, 'sideWaitRead must drain stale historyInFlight before calling legacy.refreshHistory');
+        // Simulate partial catch-up (still behind latestNativeSeq=118) on call #2.
+        core.state.afterSeq = 92;
+        return { kind: 'changed' };
+      }
+      if (legacyCalls === 3) {
+        core.state.afterSeq = 118;
+        return { kind: 'changed' };
+      }
+      return { kind: 'unchanged' };
+    },
+    loadOlderHistory: async () => {},
+    startNewConversation: async () => {},
+    composerState: () => ({}),
+    loadConversationResources: async () => ({}),
+    clearSession: () => {},
+    readChatEvents: async () => ({ syncCursor: 'c0', liveRevision: 0, items: [], latestNativeSeq: 86 }),
+    readChatChanges: async (_chatId: string, cursor: string) => {
+      cursorsSeen.push(cursor);
+      return { upserts: [], removals: [], nextCursor: 'c1', liveRevision: 0, latestNativeSeq: 118, waitOutcome: 'timeout' };
+    },
+    appendHistory: () => false,
+  };
+  Object.assign(core, context.WeftUiCore.factories.mainChat(core, { updateAvailability() {} }, { crypto: { randomUUID: () => 'u' } }));
+
+  // Seed cursor c0.
+  await core.refreshLogicalHistory(false, true);
+  assert.equal(legacyCalls, 1);
+
+  // Install a stale historyInFlight promise, then trigger sideWaitRead when server latestNativeSeq (118) > afterSeq (86).
+  core.state.historyInFlight = {
+    generation: 1,
+    promise: new Promise<void>(resolve => { releaseInFlight = () => { inFlightDone = true; core.state.historyInFlight = null; resolve(); }; }),
+  };
+  const sync1Promise = core.refreshLogicalHistory(false, true);
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(legacyCalls, 1, 'must wait for stale historyInFlight instead of sharing it');
+  releaseInFlight();
+  const sync1 = await sync1Promise;
+  assert.equal(sync1.kind, 'changed');
+  assert.equal(sync1.immediateRenew, true, 'must immediately renew when still behind latestNativeSeq');
+  assert.deepEqual(cursorsSeen, ['c0']);
+
+  // Because afterSeq (92) was still < latestNativeSeq (118), cursor must stay at c0 and replay to catch up to 118.
+  const sync2 = await core.refreshLogicalHistory(false, true);
+  assert.equal(sync2.kind, 'changed');
+  assert.equal(core.state.afterSeq, 118);
+  assert.deepEqual(cursorsSeen, ['c0', 'c0']);
+});
+
+test('queued unstarted messages stay below active interim replies, are not split by segmentProcess, and vanish when cancelled', () => {
+  const ctx: any = {
+    Math, Date, JSON, Set, Map, WeakMap, Array, Object, Number, String, Boolean, RegExp, Error, TypeError,
+    document: { createElement: () => ({}), getElementById: () => null },
+    WeftUiCore: { factories: {} },
+  };
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  runInNewContext(readFileSync('src/ui-core/timeline-model.js', 'utf8'), ctx);
+  runInNewContext(readFileSync('src/ui-core/composer.js', 'utf8'), ctx);
+  runInNewContext(readFileSync('src/personal-access-ui/timeline.js', 'utf8'), ctx);
+
+  let cancelledReceipt: string | null = null;
+  const core: any = {
+    state: { ownerId: 'o1', identityGeneration: 1, selectedSessionId: 's1', selectedChatId: 'c1', newConversation: false, sessions: [], models: [], tasks: [] },
+    isQueuedTaskCancelled: (receiptId: string | null) => !!receiptId && receiptId === cancelledReceipt,
+  };
+  Object.assign(core, ctx.WeftUiCore.factories.composer(core, {}, { crypto: { randomUUID: () => 'id' }, storage: { getItem: () => null } }));
+
+  const events = [
+    { seq: 1, type: 'turn.started', sessionId: 's1', at: '2026-12-14T08:01:46.000Z', data: { turn: 2 } },
+    { seq: 2, type: 'task.started', sessionId: 's1', at: '2026-12-14T08:01:46.100Z', data: { turn: 2, taskId: 's1:turn-2', receiptId: 'rec-active' } },
+    { seq: 3, type: 'user.message', sessionId: 's1', at: '2026-12-14T08:01:46.200Z', data: { receiptId: 'rec-active', text: 'check host' } },
+    { seq: 4, type: 'task.queued', sessionId: 's1', at: '2026-12-14T08:01:57.000Z', data: { taskId: 'rec-queued', receiptId: 'rec-queued', text: '10.0.0.2' } },
+    { seq: 5, type: 'step.started', sessionId: 's1', at: '2026-12-14T08:02:04.000Z', data: { turn: 2, taskId: 's1:turn-2', stepId: 'st1', toolName: 'pwsh', state: 'running', summary: 'ping' } },
+    { seq: 6, type: 'step.completed', sessionId: 's1', at: '2026-12-14T08:02:07.000Z', data: { turn: 2, taskId: 's1:turn-2', stepId: 'st1', toolName: 'pwsh', state: 'completed', summary: 'ping' } },
+    { seq: 7, type: 'assistant.message', sessionId: 's1', at: '2026-12-14T08:02:13.000Z', data: { text: 'interim update', interim: true, turnTaskId: 's1:turn-2' } },
+    { seq: 8, type: 'step.started', sessionId: 's1', at: '2026-12-14T08:02:14.000Z', data: { turn: 2, taskId: 's1:turn-2', stepId: 'st2', toolName: 'pwsh', state: 'running', summary: 'connect' } },
+  ];
+  const prepared = ctx.WeftTimeline.prepare(events, 'collapsed');
+  const processes = core.messageProcesses(prepared, []);
+  const queued = processes.find((p: any) => p.receiptId === 'rec-queued');
+  assert.ok(queued);
+  assert.equal(queued.queuedBehind, true);
+  assert.ok(queued.position > 8, 'queued message must be positioned below active turn interim replies and running step');
+  const segs = ctx.WeftTimeline.segmentProcess(queued, prepared);
+  assert.equal(segs.length, 1);
+  assert.equal(segs[0].position, queued.position, 'segmentProcess must not split or relocate queuedBehind process');
+
+  // Local cancellation hides queued process immediately.
+  cancelledReceipt = 'rec-queued';
+  assert.equal(core.messageProcesses(prepared, []).some((p: any) => p.receiptId === 'rec-queued'), false);
+
+  // Durable task.ended (canceled) also hides queued process without local flag.
+  cancelledReceipt = null;
+  const withEnded = [...prepared, { seq: 9, type: 'task.ended', sessionId: 's1', at: '2026-12-14T08:02:20.000Z', data: { taskId: 'rec-queued', receiptId: 'rec-queued', reason: 'canceled' } }];
+  assert.equal(core.messageProcesses(withEnded, []).some((p: any) => p.receiptId === 'rec-queued'), false);
+});

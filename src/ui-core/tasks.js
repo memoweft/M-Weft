@@ -34,21 +34,55 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
                 busy: operation?.busy === true, notice: operation?.notice || '' };
         });
     }
+    function queueScopeKey(context = core.conversationTaskContext()) {
+        return JSON.stringify([context.ownerId, context.identity, context.sessionId]);
+    }
+    function findQueuedRow(idOrReceipt) {
+        if (!idOrReceipt) return null;
+        return core.taskQueue().find(row => row.taskId === idOrReceipt || (row.receiptId && row.receiptId === idOrReceipt)) || null;
+    }
+    function isQueuedTaskCancelled(receiptId, commandId) {
+        if (!receiptId && !commandId) return false;
+        const scope = queueScopeKey();
+        if (core.queueOperationScope !== scope || !core.queueOperations?.size) return false;
+        for (const [taskKey, op] of core.queueOperations.entries()) {
+            if (op?.cancelled !== true) continue;
+            if ((commandId && taskKey === commandId) || (receiptId && (taskKey === receiptId || op.receiptId === receiptId))) return true;
+        }
+        return false;
+    }
+    function isQueuedTaskBusy(idOrReceipt) {
+        if (!idOrReceipt) return false;
+        const scope = queueScopeKey();
+        if (core.queueOperationScope !== scope || !core.queueOperations?.size) return false;
+        const row = findQueuedRow(idOrReceipt);
+        const key = row?.taskId || idOrReceipt;
+        const op = core.queueOperations.get(key);
+        if (op?.busy === true) return true;
+        for (const entry of core.queueOperations.values()) {
+            if (entry?.busy === true && entry.receiptId && entry.receiptId === idOrReceipt) return true;
+        }
+        return false;
+    }
     async function cancelQueuedTask(taskId) {
-        const context = core.conversationTaskContext(), row = core.taskQueue().find(row => row.taskId === taskId);
+        const context = core.conversationTaskContext(), row = findQueuedRow(taskId);
         if (!core.conversationTaskCurrent(context) || !row || row.state !== 'queued') return false;
-        const key = JSON.stringify([context.ownerId, context.identity, context.sessionId]);
+        const canonicalId = row.taskId;
+        const key = queueScopeKey(context);
         if (core.queueOperationScope !== key) { core.queueOperationScope = key; core.queueOperations = new Map(); }
-        const operation = core.queueOperations.get(taskId) || { requestId: environment.crypto.randomUUID() };
+        const operation = core.queueOperations.get(canonicalId) || { requestId: environment.crypto.randomUUID(), receiptId: row.receiptId };
+        if (row.receiptId && !operation.receiptId) operation.receiptId = row.receiptId;
         if (operation.busy) return false;
         operation.busy = true; operation.notice = '';
-        core.queueOperations.set(taskId, operation);
+        core.queueOperations.set(canonicalId, operation);
         effects.renderConversationTasks();
+        effects.renderTimeline?.();
         try {
-            await core.accessApi(`/tasks/${encodeURIComponent(taskId)}/cancel`, {
+            await core.accessApi(`/tasks/${encodeURIComponent(canonicalId)}/cancel`, {
                 method: 'POST', protectedWrite: true, body: { requestId: operation.requestId } });
             if (!core.conversationTaskCurrent(context)) return false;
             operation.cancelled = true;
+            core.removeOptimisticByReceipt?.(row.receiptId || canonicalId);
             return true;
         } catch (error) {
             if (core.conversationTaskCurrent(context)) {
@@ -59,12 +93,30 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             return false;
         } finally {
             operation.busy = false;
-            if (core.conversationTaskCurrent(context)) effects.renderConversationTasks();
+            if (core.conversationTaskCurrent(context)) {
+                effects.renderConversationTasks();
+                effects.renderOptimisticMessages?.();
+                effects.renderTimeline?.();
+            }
         }
     }
+    async function steerQueuedTask(taskId) {
+        const context = core.conversationTaskContext(), row = findQueuedRow(taskId);
+        if (!core.conversationTaskCurrent(context) || !row || row.state !== 'queued') return false;
+        const text = row.text;
+        const cancelled = await core.cancelQueuedTask(row.taskId);
+        if (!cancelled || !core.conversationTaskCurrent(context)) return false;
+        if (typeof text !== 'string' || !text.trim()) return false;
+        const result = await core.sendDraft?.(text, 'steer');
+        if (result?.sent === false) {
+            if (!effects.readMessageDraft?.().trim()) effects.restoreMainChatDraft?.(text);
+            return false;
+        }
+        return true;
+    }
     async function editQueuedTask(taskId) {
-        const row = core.taskQueue().find(row => row.taskId === taskId);
-        return row && await core.cancelQueuedTask(taskId) ? row.text : null;
+        const row = findQueuedRow(taskId);
+        return row && await core.cancelQueuedTask(row.taskId) ? row.text : null;
     }
     function messageTaskLabel(event) {
         const command = core.state.tasks.find(row => row.sessionId === core.conversationTaskContext().sessionId &&
@@ -317,5 +369,5 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             return '当前账户或设备无法操作这件事。';
         return '操作尚未确认，请重新核对任务记录。';
     }
-    return { taskQueue, cancelQueuedTask, editQueuedTask, messageTaskLabel, commandTitle, commandStatus, taskReplyText, conversationTaskContext, conversationTaskCurrent, relatedExecutionSteps, executionProgress, executionName, refreshConversationTasks, taskControlStatus, taskControlError, taskStopView };
+    return { taskQueue, cancelQueuedTask, steerQueuedTask, editQueuedTask, isQueuedTaskCancelled, isQueuedTaskBusy, messageTaskLabel, commandTitle, commandStatus, taskReplyText, conversationTaskContext, conversationTaskCurrent, relatedExecutionSteps, executionProgress, executionName, refreshConversationTasks, taskControlStatus, taskControlError, taskStopView };
 };

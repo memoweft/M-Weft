@@ -189,8 +189,10 @@ export function createChatTimeline(context) {
   function zone(index) { return context.usage?.settings(index.ownerId)?.timeZone ?? context.accountState(index.ownerId).chatIdentity.timeZone; }
   function info(index) {
     const chat = context.chats.requireChat(index.ownerId, index.chatId);
+    const activeHigh = index.segments.get(chat.activeSegmentId)?.high;
     return { contentRevision: index.contentRevision, chatRevision: chat.revision, unread: chat.unread === true,
       indexState: index.error ? 'failed' : building(index) ? 'building' : 'ready', timeZone: zone(index),
+      ...(Number.isSafeInteger(activeHigh) && activeHigh >= 0 ? { latestNativeSeq: activeHigh } : {}),
       ...(index.telemetry ? { telemetry: index.telemetry } : {}),
       ...(Array.isArray(index.subagents) && index.subagents.length ? { subagents: index.subagents } : {}) };
   }

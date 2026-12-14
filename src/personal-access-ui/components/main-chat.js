@@ -118,7 +118,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         for (const spec of visible) {
             let row = mounted.get(spec.key);
             if (!row) { row = buildRow(spec); row.dataset.eventId = spec.key; row.tabIndex = -1; mounted.set(spec.key, row); observer?.observe(row); }
-            const pendingState = spec.kind==='progress' ? [spec.process?.submission,[...core.conversationQuestions.entries.values()].map(entry=>[entry.row.questionRpcId,entry.row.status,entry.row.answer]),[...core.conversationApprovals.entries.values()].map(entry=>[entry.row.approvalId,entry.row.status,entry.row.outcome])] : null;
+            const queueBusy = spec.kind==='progress' && spec.process?.queuedBehind ? core.isQueuedTaskBusy?.(spec.process.queueTaskId || spec.process.receiptId) === true : false;
+            const pendingState = spec.kind==='progress' ? [spec.process?.submission,queueBusy,[...core.conversationQuestions.entries.values()].map(entry=>[entry.row.questionRpcId,entry.row.status,entry.row.answer]),[...core.conversationApprovals.entries.values()].map(entry=>[entry.row.approvalId,entry.row.status,entry.row.outcome])] : null;
             const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, core.state.chatWindow.search.query,pendingState,spec.process?.interimSegment,spec.process?.turnStartAt,spec.process?.queuedBehind]);
             if (row.dataset.chatSignature !== signature) { updateRow(row, spec); row.dataset.chatSignature = signature; }
             if (globalThis.WeftTimeline?.isFinalReply && spec.kind === 'message' && spec.event.type === 'assistant.message' && !spec.event.data?.live)
@@ -280,7 +281,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 downloadArtifact:ui.downloadTimelineArtifact,
                 onError:()=>ui.toast('文件操作未完成，请重试。'),
                 openArtifact: artifact => ui.openTimelinePreview(core.conversationTaskContext(), core.artifactPreviewPath(artifact.artifactId), artifact.fileName || '成果文件'),
-                appendArtifactActions: (target, artifact) => ui.appendResourceArtifactActions(target, artifact) });
+                appendArtifactActions: (target, artifact) => ui.appendResourceArtifactActions(target, artifact),
+                steerQueuedTask: id => core.steerQueuedTask?.(id),
+                cancelQueuedTask: id => core.cancelQueuedTask?.(id),
+                isQueuedTaskBusy: id => core.isQueuedTaskBusy?.(id) === true });
         }
         for (const state of expanded.get(spec.key) || []) {
             const detail = [...row.querySelectorAll('details')].find(detail => detailKey(detail) === state.key);
@@ -394,7 +398,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         const awaitingReceipt=optimistic.some(row=>row.createdSession && !row.receiptId && row.status==='sending');
         const source=days.flatMap(group=>group.events).filter(event=>!awaitingReceipt || event.type!=='user.message');
         const waiting = core.processingStageLabel(timelineChat().processing);
-        const config = JSON.stringify([logical(), core.state.selectedSessionId, core.state.personalization?.thinkingDisplay, optimistic,
+        const queueOpsState = core.queueOperations?.size ? [...core.queueOperations.entries()].map(([k, v]) => [k, !!v.cancelled, !!v.busy]) : [];
+        const config = JSON.stringify([logical(), core.state.selectedSessionId, core.state.personalization?.thinkingDisplay, optimistic, queueOpsState,
             core.state.chatWindow.timeZone, days.map(({date, collapsed, label}) => [date, collapsed, label]), [...core.state.chatWindow.dayCounts]]);
         const rebuild = config !== projectionConfig || source.length !== projectionSource.length || source.some((event, index) => event !== projectionSource[index]);
         if (rebuild) {

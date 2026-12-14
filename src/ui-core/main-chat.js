@@ -311,12 +311,24 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     const hasUnconfirmedAccepted = core.optimisticMessages?.().some(row =>
                         row.sessionId === core.state.selectedSessionId && row.status === 'accepted');
                     const liveCleared = liveChanged && !(page.liveEvents?.length);
+                    const serverHigh = Number.isSafeInteger(page.latestNativeSeq) ? page.latestNativeSeq : null;
+                    const behindServer = serverHigh !== null && serverHigh > (core.state.afterSeq ?? -1);
+                    const runningTimeout = page.waitOutcome === 'timeout' &&
+                        (core.state.turnStatus === 'running' || core.conversationRunning?.(core.state.selectedSessionId) === true);
                     const needsNativeSync = !!(page.removals?.length ||
                         upserts.some(event => !event.data?.live || /^turn\./.test(event.type)) ||
                         liveCleared ||
+                        behindServer ||
+                        runningTimeout ||
                         (hasUnconfirmedAccepted && ['changed', 'timeout', 'snapshot'].includes(page.waitOutcome)));
                     if (needsNativeSync) {
+                        // Never share an older in-flight native read started before these new events committed.
+                        if (core.state.historyInFlight?.generation === core.state.historyGeneration) {
+                            await core.state.historyInFlight.promise;
+                            if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
+                        }
                         const history = await legacy.refreshHistory(false, true);
+                        if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
                         if (['failed','reset','cancelled'].includes(history?.kind)) return history;
                         changed = changed || history?.kind === 'changed' || !!(upserts.length || page.removals?.length);
                     } else if (upserts.length || liveChanged && page.liveEvents !== undefined) {
@@ -325,11 +337,14 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                             .map(event => ({...event, seq:event.sourceRef?.seq ?? event.seq}));
                         changed = core.appendHistory([], live) || changed;
                     }
-                    sideWaitCursor = nextCursor; sideWaitRevision = nextRevision;
+                    const stillBehind = serverHigh !== null && serverHigh > (core.state.afterSeq ?? -1);
+                    if (!stillBehind) {
+                        sideWaitCursor = nextCursor; sideWaitRevision = nextRevision;
+                    }
                     if (changed) effects.updateAvailability?.();
                     resetAttempted = false;
                     return core.historyReadResult(changed ? 'changed' : 'unchanged',
-                        {immediateRenew:['timeout','changed'].includes(page.waitOutcome) || page.waitOutcome==='snapshot' && (changed || liveChanged || page.hasMore===true)});
+                        {immediateRenew:stillBehind || ['timeout','changed'].includes(page.waitOutcome) || page.waitOutcome==='snapshot' && (changed || liveChanged || page.hasMore===true)});
                 })().catch(error => failedRead(error, token)).finally(() => {
                     if (core.historyWaitAbort === controller) core.historyWaitAbort = null;
                     sideWaitRead = null;

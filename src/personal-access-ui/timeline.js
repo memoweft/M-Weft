@@ -156,6 +156,11 @@
     const realEnd = pEvents.findLast(e => ['turn.ended', 'task.ended'].includes(e.type));
     const facts = pEvents.filter(e => !['turn.started', 'turn.ended', 'task.ended', 'user.message'].includes(e.type));
     const turnStartAt = process.turnStartAt || realStart?.at || process.at || facts[0]?.at;
+    // Unstarted/queued messages have no steps or interim replies of their own;
+    // never split them across the currently running turn's interim replies.
+    if (process.queuedBehind === true || process.started === false) {
+      return [{ ...process, segmentKey: process.segmentKey || process.key, turnStartAt, segmented: true }];
+    }
     const eventsList = Array.isArray(allEvents) && allEvents.length ? [...allEvents].sort((a, b) => a.seq - b.seq) : [];
     if (!eventsList.length) return [{ ...process, segmentKey: process.segmentKey || process.key, turnStartAt, segmented: true }];
     const taskStr = String(process.taskId || '');
@@ -415,6 +420,8 @@
         messageKey: process.messageKey,
         nativeStarted: process.started,
         queuedBehind: process.queuedBehind === true,
+        queueTaskId: process.queueTaskId || null,
+        receiptId: process.receiptId || null,
         continuation: process.continuation === true,
         turnNumber: process.turnNumber ?? null,
         interimSegment: process.interimSegment === true,
@@ -535,7 +542,9 @@
         : elapsedSuffix.exec(waiting || '')?.[0] || '' : ''
       if (running) view.text = view.text.replace(new RegExp(`\\s*${elapsedSuffix.source}`), '')
       const countBadgeText = settledSummaryBadge || stepCountBadge;
-      const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay])
+      const queueKey = block.queuedBehind && !visibleSteps.length ? (block.queueTaskId || block.receiptId || null) : null;
+      const queueBusy = !!(queueKey && options.isQueuedTaskBusy?.(queueKey));
+      const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy])
       row.dataset.running = String(running)
       if (row.dataset.signature === signature) {
         // A stage/timer update must not detach a focused or scrolling summary.
@@ -641,11 +650,49 @@
       const outerExcerpt = thinkingOnly && thought?.modelThinking ? thinkingExcerpt(thought.modelThinking) : ''
       outerPreview.textContent = outerExcerpt
       outerPreview.hidden = !outerExcerpt
-      if (!summary.querySelector('.progress-chevron')) {
-        const arrow = node('span', 'progress-chevron'); arrow.setAttribute('aria-hidden', 'true')
+      const existingQueueActions = summary.querySelector(':scope > .queued-inline-actions')
+      if (queueKey && (options.steerQueuedTask || options.cancelQueuedTask)) {
+        const actions = existingQueueActions || node('span', 'queued-inline-actions')
+        actions.replaceChildren()
+        if (options.steerQueuedTask) {
+          const steerBtn = node('button', 'queued-inline-action is-steer', english ? 'Send now' : '插队发送')
+          steerBtn.type = 'button'
+          steerBtn.dataset.queueAction = 'steer'
+          steerBtn.disabled = queueBusy
+          steerBtn.title = english ? 'Send immediately into the current reply' : '取消排队并立即插队引导当前回复'
+          steerBtn.addEventListener('click', event => {
+            event.preventDefault(); event.stopPropagation()
+            void options.steerQueuedTask(queueKey)
+          })
+          actions.append(steerBtn)
+        }
+        if (options.cancelQueuedTask) {
+          const cancelBtn = node('button', 'queued-inline-action is-cancel', english ? 'Cancel' : '取消')
+          cancelBtn.type = 'button'
+          cancelBtn.dataset.queueAction = 'cancel'
+          cancelBtn.disabled = queueBusy
+          cancelBtn.title = english ? 'Cancel this queued message' : '取消这条排队消息'
+          cancelBtn.addEventListener('click', event => {
+            event.preventDefault(); event.stopPropagation()
+            void options.cancelQueuedTask(queueKey)
+          })
+          actions.append(cancelBtn)
+        }
+        const existingArrow = summary.querySelector(':scope > .progress-chevron')
+        if (!actions.parentNode) {
+          if (existingArrow) summary.insertBefore(actions, existingArrow)
+          else summary.append(actions)
+        }
+      } else {
+        existingQueueActions?.remove()
+      }
+      let arrow = summary.querySelector(':scope > .progress-chevron')
+      if (!arrow) {
+        arrow = node('span', 'progress-chevron'); arrow.setAttribute('aria-hidden', 'true')
         if (window.WeftIcons) arrow.append(window.WeftIcons.create('chevron', 16))
         summary.append(arrow)
       }
+      arrow.hidden = !hasRecords
       details.progressAccessibility = () => { summary.setAttribute('aria-expanded', String(details.open)); summary.setAttribute('aria-label', `${text.textContent}${english ? details.open ? ', expanded' : ', collapsed' : details.open ? '，已展开' : '，已收起'}`) }
       if (!previous) details.addEventListener('toggle', () => { details.progressAccessibility(); if (details.open && details.isConnected && !details.querySelector('.execution-records')?.children.length) { delete row.dataset.signature; renderCurrent() } }); details.progressAccessibility()
       const records = details.querySelector('.execution-records') || node('div', 'execution-records')

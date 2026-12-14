@@ -204,10 +204,16 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const entry = canonicalEntry(messageEntry({...event.data,sessionId:eventSession(event)},event,conversation));
             if (!userByEntry.has(entry)) userByEntry.set(entry,event);
         }
-        const result = [...new Set([...entries].map(canonicalEntry))].map(entry=>{
+        const result = [...new Set([...entries].map(canonicalEntry))].flatMap(entry=>{
             const assigned=assignments.get(entry) || [], latest=assigned.at(-1);
             const user=userByEntry.get(entry);
             const local=pending.find(row=>rememberTurnRequest(row)===entry) || (!entry.userSeen && entry.pending);
+            const receiptId=entry.receiptId || local?.receiptId || entry.queued?.data?.receiptId || null;
+            const commandId=entry.commandId || local?.command?.commandId || null;
+            if (!latest && !user && !entry.userSeen) {
+                const canceledReason = ['canceled', 'cancelled'].includes(entry.ended?.data?.reason);
+                if (canceledReason || core.isQueuedTaskCancelled?.(receiptId, commandId)) return [];
+            }
             let facts=assigned.flatMap(({facts})=>facts);
             // A message owns one disclosure, even when a continuation has more
             // than one native turn. Fold its steps under one presentation turn.
@@ -233,11 +239,13 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 : unaccepted && ['failed','undelivered'].includes(local?.status) ? 'failed' : undefined;
             const turnNumber = /^\d+$/.test(String(turn)) ? Number(turn) : null;
             const isContinuation = !!start && !user && !local && !entry.userSeen && !(entry.text!==undefined && !entry.userSeen) && !!latest && (turnNumber === null || turnNumber > 1);
-            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,sessionId:session,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
-                events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode};
+            const queueTaskId = commandId || receiptId || entry.queued?.data?.taskId || null;
+            return [{key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,receiptId,commandId,queueTaskId,sessionId:session,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
+                events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode}];
         });
         const unfinishedSessions = new Set();
-        for (const process of [...result].sort((a, b) => a.position - b.position)) {
+        const sortedByPos = [...result].sort((a, b) => a.position - b.position);
+        for (const process of sortedByPos) {
             const sessionKey = process.sessionId || '';
             const ended = process.events.some(event => event.type === 'turn.ended');
             if (!process.started && !ended && !process.submission && unfinishedSessions.has(sessionKey)) {
@@ -246,6 +254,22 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             if (!ended && process.submission !== 'failed') {
                 unfinishedSessions.add(sessionKey);
             }
+        }
+        // Keep unstarted queued messages cleanly at the bottom below the active turn's
+        // interim replies and running steps instead of splitting the active turn in half.
+        const queuedUnstarted = sortedByPos.filter(process => process.queuedBehind === true && !process.started && !process.user);
+        if (queuedUnstarted.length) {
+            const maxEventSeq = Math.max(-1, ...events.map(event => Number.isFinite(event.seq) ? event.seq : -1),
+                ...result.filter(p => !queuedUnstarted.includes(p)).map(p => Number.isFinite(p.position) ? p.position : -1));
+            const latestAtMs = Math.max(0, ...events.map(event => Date.parse(event.at) || 0));
+            queuedUnstarted.forEach((process, idx) => {
+                process.position = maxEventSeq + 1 + idx;
+                if (latestAtMs > 0) {
+                    const pMs = Date.parse(process.at) || 0;
+                    if (pMs < latestAtMs) process.at = new Date(latestAtMs + 1 + idx).toISOString();
+                }
+                if (process.events[0]?.type === 'turn.started') process.events[0].seq = process.position - 0.1;
+            });
         }
         return result;
     }
@@ -862,7 +886,20 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         const name = core.state.executionAccountName || '原账号';
         return `这台电脑由账号 ${name} 负责执行；当前账号只能聊天。切回 ${name} 或在 ${name} 的设置里移交。`;
     }
-    return { refreshHeld, heldDraft, reclaimDraft, rememberTurnRequest, observeMessageProcesses, messageProcesses, resetMessageProcesses:()=>{turnRequestScope=undefined;requestScope();}, turnPresentationKey, messagePresentationKey, executionAccountHint, refreshThinkingModels, thinkingView, setDeepThinking, handleOptimisticCreation, beginOptimistic, optimisticMessages, reconcileOptimistic, observeOptimistic, startNewConversation, retryOptimistic,
+    function removeOptimisticByReceipt(receiptId) {
+        if (!receiptId) return false;
+        let removed = false;
+        for (const row of [...messages.values()]) {
+            if (row.ownerId === core.state.ownerId && row.identity === core.state.identityGeneration &&
+                (row.receiptId === receiptId || row.command?.receiptId === receiptId || row.command?.commandId === receiptId)) {
+                messages.delete(row.requestId);
+                removed = true;
+            }
+        }
+        if (removed) { core.refreshHeld?.(); effects.renderOptimisticMessages?.(); }
+        return removed;
+    }
+    return { refreshHeld, heldDraft, reclaimDraft, rememberTurnRequest, observeMessageProcesses, messageProcesses, resetMessageProcesses:()=>{turnRequestScope=undefined;requestScope();}, turnPresentationKey, messagePresentationKey, executionAccountHint, refreshThinkingModels, thinkingView, setDeepThinking, handleOptimisticCreation, beginOptimistic, optimisticMessages, reconcileOptimistic, observeOptimistic, removeOptimisticByReceipt, startNewConversation, retryOptimistic,
         addAttachmentFiles, composerInputMode, conversationRunning, messageModePreference, loadMessageModePreference, sendBlocker, explainSendBlocker, sendDraft, stopCurrentTurn, composerState, selectModelProfile, setMessageMode, processingLabel, processingStageLabel };
 };
 

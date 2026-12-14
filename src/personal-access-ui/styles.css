@@ -778,6 +778,13 @@ kbd { font: inherit; font-size: var(--wm-font-size-10); color: var(--ink-muted);
 .resource-tool-summary { overflow-wrap: anywhere; padding: var(--wm-space-8) 0; }
 
 .queued-task .conversation-task-actions { margin: 0; gap: var(--wm-space-4); }
+.execution-block[data-has-records="false"] > summary .progress-chevron { display: none; }
+.queued-inline-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; flex-shrink: 0; }
+.queued-inline-action { appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-secondary); font: inherit; font-size: 12px; line-height: 1; font-weight: 500; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+.queued-inline-action:hover:not(:disabled) { background: var(--surface-soft); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 22%, transparent); }
+.queued-inline-action.is-steer { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 32%, transparent); color: var(--accent); }
+.queued-inline-action.is-steer:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 52%, transparent); }
+.queued-inline-action:disabled { opacity: 0.5; cursor: default; }
 .session-list .session-row { display: flex; align-items: center; border-radius: var(--wm-radius-7); }
 .session-list .session-row:hover, .session-list .session-row:focus-within, .session-list .session-row:has(.is-current) { background: var(--surface-soft); }
 .session-list .session-row > button, .session-list .session-row > button:hover, .session-list .session-row > button.is-current { background: transparent; }

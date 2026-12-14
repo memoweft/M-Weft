@@ -786,6 +786,18 @@ test('UI-3 cancel/edit retains request identity, handles 409 and never stops a r
   assert.equal(await f.core.cancelQueuedTask('task-one'), false)
 })
 
+test('UI-3 steerQueuedTask cancels queued message by receiptId and resends with steer intent', async () => {
+  const f = fixture(() => response({ task: {} }, 202))
+  const steered: any[] = []
+  f.core.sendDraft = async (text: string, intent: string) => { steered.push([text, intent]); return { sent: true } }
+  f.core.state.historyEvents.set(1, { seq: 1, type: 'turn.started', data: { turn: 1 } })
+  f.core.state.historyEvents.set(2, { seq: 2, type: 'task.queued', data: { taskId: 'receipt-q1', receiptId: 'receipt-q1', text: '优先处理这条' } })
+  assert.equal(await f.core.steerQueuedTask('receipt-q1'), true)
+  assert.ok(f.requests.some(r => r.path.endsWith('/tasks/receipt-q1/cancel')))
+  assert.equal(f.core.isQueuedTaskCancelled('receipt-q1', null), true)
+  assert.deepEqual(steered, [['优先处理这条', 'steer']])
+})
+
 test('UI-3 stale cancellation cannot populate another account or conversation', async () => {
   const wait = deferred(), f = fixture(() => wait.promise)
   f.core.state.historyEvents.set(1, { seq: 1, type: 'task.queued', data: { taskId: 'task-one', text: '原目标' } })
