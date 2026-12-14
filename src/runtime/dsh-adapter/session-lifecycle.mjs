@@ -107,13 +107,12 @@ export function nativeSessionLifecycle(ctx) {
         inheritedEventCount: writeHandle.inheritedEventCount, eventState: cold.eventState,
       });
       detach = ctx.sessions.enter(session); ctx.sessions.announce(session);
-      try { return await task(session, null); }
-      finally {
-        const current = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events;
-        const added = current.slice(cold.events.length);
-        if (added.length) { await writeHandle.append(added); await writeHandle.flush(); }
-        await ctx.sessions.flush(session);
-      }
+      const result = await task(session, null);
+      const current = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events;
+      const added = current.slice(cold.events.length);
+      if (added.length) { await writeHandle.append(added); await writeHandle.flush(); }
+      await ctx.sessions.flush(session);
+      return result;
     } finally { detach?.(); await writeHandle.close(); }
   }
   return {

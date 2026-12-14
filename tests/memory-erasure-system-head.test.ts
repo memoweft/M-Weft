@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
+import {
+  shadowForgottenSurface,
+  repairMemoryErasureArtifact,
+} from '../src/runtime/dsh-adapter/memory-erasure.mjs';
+
+test('shadowForgottenSurface never shadows system/message even when it uses surfaceOp replace', () => {
+  const appended: Array<{ type: string; data: any; meta?: any }> = [];
+  const events = [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, type: 'system/message', surfaceOp: 'append', data: { message: { role: 'system', content: 'sys1' } } },
+    { seq: 2, type: 'user/message', surfaceOp: 'append', data: { source: { kind: 'weftmate-personal-memory' }, content: [{ type: 'text', text: 'remembered' }] } },
+    { seq: 3, type: 'user/message', surfaceOp: 'append', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] } },
+    { seq: 4, type: 'system/message', surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 }, data: { message: { role: 'system', content: 'sys2' } } },
+    { seq: 5, type: 'user/message', surfaceOp: 'append', data: { source: { kind: 'weftmate-personal-memory' }, content: [{ type: 'text', text: 'remembered2' }] } },
+    { seq: 6, type: 'turn/end', data: { turn: 1 } },
+  ];
+  const session = {
+    events,
+    surface: { nodes: [4, 2, 3, 5] },
+    append(type: string, data: any, meta?: any) {
+      appended.push({ type, data, meta });
+    },
+  };
+  const shadowed = shadowForgottenSurface(session, [], (payload: any) => payload, [], []);
+  assert.ok(!shadowed.includes(4), 'system/message seq 4 must never be shadowed');
+  assert.deepEqual(shadowed, [2, 5]);
+  assert.equal(appended.filter((e) => e.type === 'compaction/prune').length, 2);
+  for (const row of appended) {
+    if (row.type === 'compaction/prune') {
+      assert.ok(!row.data.shadowedSeqs.includes(4));
+    }
+  }
+});
+
+test('repairMemoryErasureArtifact repairs orphaned compaction/prune shadowing system/message so JsonlSessionPersistence.open succeeds', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weftmate-repair-syshead-'));
+  const { Context } = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/cordis/lib/index.js');
+  const mod = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js');
+  const ctx = new Context();
+  const fiber = ctx.plugin(mod.default || mod, { root });
+  try {
+    await new Promise((r) => setTimeout(r, 150));
+    const { SESSION_FORMAT_VERSION } = await import('../vendor/dsh-runtime/node_modules/@deepseek-ai/dsh-session/lib/index.js');
+    const persistence = ctx.get('sessionPersistence');
+    const sessionId = 'session-repair-test-1';
+    const cwd = join(root, 'work');
+    mkdirSync(cwd, { recursive: true });
+    const header = { type: 'session', version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: Date.now(), cwd, agentPreset: 'personal-remote', isSeeded: false, delegationDepth: 0 };
+    const loc = persistence.locate(header);
+    mkdirSync(join(loc.path, '..'), { recursive: true });
+    const rows = [
+      header,
+      { type: 'turn/start', seq: 0, time: 1000, data: { turn: 1 } },
+      { type: 'step/start', seq: 1, time: 1001, data: { turn: 1, step: 1 } },
+      { type: 'system/message', seq: 2, time: 1002, surfaceOp: 'append', data: { turn: 1, step: 1, message: { id: 'sys-1', role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'sys1' }] } } },
+      { type: 'step/end', seq: 3, time: 1003, data: { turn: 1, step: 1 } },
+      { type: 'step/start', seq: 4, time: 1004, data: { turn: 1, step: 2 } },
+      { type: 'system/message', seq: 5, time: 1005, surfaceOp: { op: 'replace', startSeq: 2, endSeq: 2 }, sourceEventSeqs: [2], data: { turn: 1, step: 2, message: { id: 'sys-2', role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'sys2' }] } } },
+      { type: 'step/end', seq: 6, time: 1006, data: { turn: 1, step: 2 } },
+      { type: 'turn/end', seq: 7, time: 1007, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'compaction/prune', seq: 8, time: 1008, data: { shadowedRange: { start: 5, end: 5 }, shadowedSeqs: [5], shadowedTokenCount: 0 } },
+    ];
+    const headerLine = JSON.stringify(rows[0]) + '\n';
+    const bodyLines = rows.slice(1).map((r) => JSON.stringify(r)).join('\n') + '\n';
+    const bytes = loc.path.endsWith('.zstd')
+      ? Buffer.concat([zstdCompressSync(Buffer.from(headerLine)), zstdCompressSync(Buffer.from(bodyLines))])
+      : Buffer.from(headerLine + bodyLines);
+    writeFileSync(loc.path, bytes);
+
+    // Before repair, DSH rejects opening the corrupted log.
+    await assert.rejects(() => persistence.open(sessionId, 'read'), /compaction cannot shadow the protected system head/);
+
+    const repaired = await repairMemoryErasureArtifact(persistence, sessionId);
+    assert.equal(repaired.repaired, 1);
+
+    // After repair, DSH opens and reads the log cleanly without corruption errors.
+    const handle = await persistence.open(sessionId, 'write');
+    try {
+      const read = await handle.read(0);
+      assert.equal(read.events.length, 9);
+      assert.equal(read.events[8].type, 'plugin:weftmate/memory-erasure-repaired');
+      assert.equal(read.events[8].ignorable, true);
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    await fiber.dispose();
+    await ctx.fiber.dispose?.();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

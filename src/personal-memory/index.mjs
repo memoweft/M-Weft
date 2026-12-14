@@ -653,7 +653,8 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       }
       return result;
     }
-    catch {
+    catch (cause) {
+      console.error(`[weftmate-memory] cleanupAfterDelete pending (${marker?.requestId ?? command.command_id}): ${cause?.code || cause?.name || cause?.message || 'unknown'}`);
       const pending = { ...receipt,
         storage_cleanup: { state: 'pending', detail_code: 'host_journal_cleanup_pending' } };
       return result?.receipt ? { ...result, receipt: pending } : pending;
