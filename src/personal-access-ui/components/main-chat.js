@@ -504,6 +504,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             !rows.some(row => row.key === saved?.key) && !historyState().hasOlder && !core.state.olderLoading && !core.state.historyInFlight && !core.state.logicalHistoryLoading)) restoring = null;
         if(!rows.length && !ui.scopedChat && !core.state.newConversation)ui.byId('chat-intro').querySelector('h1').textContent='今天想做什么？';
         ui.byId('chat-intro').hidden = rows.length > 0;
+        ui.renderTaskQueue?.();
         if (!searchPanel) return;
         const search = core.state.chatWindow.search;
         const status = searchPanel.querySelector('[role=status]');
@@ -624,7 +625,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     let viewportObserver;
     return { mountMainChat, renderMainChat: scheduleRender, paintLiveChatMessages, focusMainEvent, resetMainChatView, renderChatOrigin, fixedPageNavigation: () => fixedNavigation,
         disposeChatTimeline() { disposed = true; observer?.disconnect(); viewportObserver?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); if (renderFrame !== null) cancelAnimationFrame(renderFrame); mounted.clear(); positions.clear(); },
-        clearHistoryView: (...args) => { if (!selectionCapture || selectionCapture.key !== viewKey) rememberView(); viewKey = null; projectionSource = []; projectionConfig = ''; original.clearHistoryView(...args); },
+        clearHistoryView: (...args) => { if (!selectionCapture || selectionCapture.key !== viewKey) rememberView(); viewKey = null; projectionSource = []; projectionConfig = ''; original.clearHistoryView(...args); ui.renderTaskQueue?.(); },
         paintHistoryMessages: (events, target) => {
             if (target || !main()) return original.paintHistoryMessages(events, target);
             if (Array.isArray(events) && events.length > 0 && events.every(event => event.data?.live) && paintLiveChatMessages() === true) return;

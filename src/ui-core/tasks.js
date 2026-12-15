@@ -3,6 +3,7 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
     function taskQueue(events = core.timelineEventsForContext(), commands = core.state.tasks) {
         const sessionId = core.conversationTaskContext().sessionId;
         const rows = new Map();
+        const byReceipt = new Map();
         const roots = commands.filter(row => row.kind === 'session.message' && !row.rootTaskId && row.sessionId === sessionId);
         const root = data => roots.find(row => row.commandId === data.taskId || data.receiptId && row.receiptId === data.receiptId);
         let replying = false, nativeTurn = false;
@@ -11,13 +12,27 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             if (event.type === 'turn.ended') { replying = false; nativeTurn = true; }
             if (!nativeTurn && event.type === 'task.started') replying = true;
             if (!nativeTurn && event.type === 'task.ended') replying = false;
+            if (event.type === 'user.message' && event.data?.receiptId) {
+                const matchedKey = byReceipt.get(event.data.receiptId);
+                const existing = matchedKey && rows.get(matchedKey);
+                if (existing && existing.state === 'queued') {
+                    rows.set(matchedKey, { ...existing, state: 'running' });
+                }
+                continue;
+            }
             if (event.type === 'task.queued' && event.data?.inherited) continue;
             if (!['task.queued', 'task.started', 'task.ended'].includes(event.type)) continue;
             for (const data of event.data?.tasks || [event.data || {}]) {
-                const command = root(data), taskId = command?.commandId || data.taskId;
+                const command = root(data);
+                const receiptId = data.receiptId || command?.receiptId;
+                const existingKey = receiptId ? byReceipt.get(receiptId) : undefined;
+                const taskId = command?.commandId || existingKey || data.taskId;
                 if (!taskId) continue;
-                const previous = rows.get(taskId) || {};
-                rows.set(taskId, { ...previous, taskId, receiptId: data.receiptId || command?.receiptId || previous.receiptId,
+                const previous = rows.get(taskId) || (existingKey ? rows.get(existingKey) : null) || {};
+                if (existingKey && existingKey !== taskId) rows.delete(existingKey);
+                const finalReceiptId = receiptId || previous.receiptId;
+                if (finalReceiptId) byReceipt.set(finalReceiptId, taskId);
+                rows.set(taskId, { ...previous, taskId, receiptId: finalReceiptId,
                     text: data.text || previous.text || command?.text || command?.taskLabel || '排队任务',
                     // Native inbox acceptance also occurs before an idle turn starts.
                     // Only a message behind existing work belongs in the queue UI.

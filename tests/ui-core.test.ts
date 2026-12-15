@@ -768,6 +768,21 @@ test('UI-3 queue projection follows sequence, batches, receipt reconciliation an
   rows = f.core.taskQueue([queued, started, { seq: 4, type: 'task.ended', data: { taskId: 'task-one', reason: 'completed' } },
     { seq: 5, type: 'task.ended', data: { taskId: 'task-two', reason: 'canceled' } }], commands)
   assert.deepEqual(plain(rows).map((r: any) => r.state), ['ended', 'cancelled'])
+
+  // Without cached commands (streaming mode), native task.started/task.ended use turn-N as taskId
+  // and must still reconcile with the queued row via receiptId instead of leaving a phantom queued card.
+  const streamingRows = f.core.taskQueue([
+    { seq: 1, type: 'turn.started', data: { turn: 2 } },
+    { seq: 2, type: 'task.queued', data: { taskId: 'rec-abc', receiptId: 'rec-abc', text: '10.0.0.2' } },
+    { seq: 3, type: 'turn.ended', data: { turn: 2, reason: 'completed' } },
+    { seq: 4, type: 'turn.started', data: { turn: 3 } },
+    { seq: 5, type: 'task.started', data: { taskId: 'turn-3', receiptId: 'rec-abc', turn: 3 } },
+    { seq: 6, type: 'user.message', data: { receiptId: 'rec-abc', text: '10.0.0.2' } },
+    { seq: 7, type: 'task.ended', data: { taskId: 'turn-3', receiptId: 'rec-abc', turn: 3, reason: 'completed' } },
+  ], [])
+  assert.equal(streamingRows.length, 1)
+  assert.equal(streamingRows[0].state, 'ended')
+  assert.equal(streamingRows.filter((r: any) => r.state === 'queued').length, 0)
 })
 
 test('UI-3 cancel/edit retains request identity, handles 409 and never stops a running task', async () => {
