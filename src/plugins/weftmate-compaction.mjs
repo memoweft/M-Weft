@@ -32,6 +32,13 @@ export function continuationState(ctx, agent) {
   return { ...(goal ? { goal } : {}), ...(todos ? { todos } : {}) };
 }
 
+export function isTransientNetworkFailure(failure) {
+  const text = [failure?.message, failure?.cause?.message, failure?.cause?.code]
+    .filter(value => typeof value === 'string' && value)
+    .join(' ');
+  return /UND_ERR_CONNECT_TIMEOUT|Connect Timeout Error|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|fetch failed/i.test(text);
+}
+
 export default class WeftMateCompaction extends BasicCompactionEngine {
   constructor(ctx, config) {
     super(ctx, { ...config, maxTokens: Math.max(config?.maxTokens ?? 0, 16384) });
@@ -41,7 +48,7 @@ export default class WeftMateCompaction extends BasicCompactionEngine {
       if (agent.session.header.agentPreset === 'personal-remote') agent.session[Symbol.for('weftmate.chatCompaction')] = this;
     });
     ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
-      if (failure.code !== 'TIMEOUT' || signal.aborted ||
+      if (failure.code !== 'TIMEOUT' || signal.aborted || isTransientNetworkFailure(failure) ||
           !researchPressure(agent.session, ctx.tokenMeter.measure(agent.session))) return next();
       const generation = agent.session.surface.replaceGeneration;
       try { await super.compactIfNeeded(agent, 'context-overflow', signal); }

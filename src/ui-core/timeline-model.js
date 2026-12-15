@@ -292,8 +292,11 @@
             const rawDetail = typeof outcome.errorDetail === 'string' && outcome.errorDetail.trim() ? outcome.errorDetail.trim() : '';
             const timeoutMatch = /pi-ai stream idle timeout after (\d+)ms/i.exec(rawDetail);
             const timeoutSecs = timeoutMatch ? Math.max(1, Math.round(Number(timeoutMatch[1]) / 1000)) : null;
+            const connectTimeout = /UND_ERR_CONNECT_TIMEOUT|Connect Timeout Error/i.test(rawDetail);
             const detail = timeoutSecs !== null
                 ? (english ? `Model waited ${timeoutSecs}s without streaming output (idle timeout)` : `模型等待输出超时（${timeoutSecs} 秒未收到响应），可重试或继续`)
+                : connectTimeout
+                ? (english ? 'Timed out connecting to the model server. Check network or service status and retry.' : '连接模型服务超时，请检查网络或模型服务是否正常后重试')
                 : rawDetail;
             if (english) return { text: limit ? 'Reply incomplete: the response length limit was reached. You can ask me to continue.'
                 : detail ? `Could not finish: ${detail}`
