@@ -2859,10 +2859,19 @@ async function bootstrap() {
       ...syntheticBrowserFixtureSettings(process.env, userDataDir) });
   if (personalBrowserReader && desktopRequested) {
     const { DesktopBrowser } = await import('./personal-browser/desktop.mjs');
-    personalBrowserReader = new DesktopBrowser({ WebContentsView, session,
-      fallbackReader: personalBrowserReader, getParent: () => personalDesktop?.window,
+    const desktopAppId = packageInfo.desktopAppId ?? packageInfo.build?.appId ?? 'com.memoweft.weftmate';
+    personalBrowserReader = new DesktopBrowser({
+      WebContentsView,
+      BrowserWindow,
+      nativeTheme,
+      getIcon: () => resolveWindowIcon(nativeImage),
+      applyWindowDetails: (win) => applyWindowsAppDetails(win, desktopAppId),
+      session,
+      fallbackReader: personalBrowserReader,
+      getParent: () => personalDesktop?.window,
       resolveScope: (ownerId, id, allowDeleting) => personalAccessService.browserScope(ownerId, id, allowDeleting),
-      ...syntheticBrowserFixtureSettings(process.env, userDataDir) });
+      ...syntheticBrowserFixtureSettings(process.env, userDataDir),
+    });
   }
   const accessBackend = accessPort === null ? null : createPersonalAccessBackend({
     currentOrigin: () => runtimeOrigin,

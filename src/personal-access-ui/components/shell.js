@@ -663,18 +663,39 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-        const RINGS = 26, MERIDIANS = 18, RING_SEGS = 48, STREAKS = 220, Z_MAX = 14, Z_MIN = 0.25, SPEED = 4.4;
-        const streaks = Array.from({ length: STREAKS }, (_, i) => ({
-            angle: (i / STREAKS) * Math.PI * 2 + (Math.random() - 0.5) * 0.4,
-            z: Z_MIN + Math.random() * (Z_MAX - Z_MIN),
-            radial: 0.72 + Math.random() * 0.48,
-            speedMul: 0.8 + Math.random() * 0.85,
-            tone: i % 6 === 0 ? 2 : i % 2 === 0 ? 1 : 0,
-            size: 0.75 + Math.random() * 1.15,
+        const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+
+        // Volumetric 3D Luminous Weft (织语 · 纬光穿梭) — mirrors Stage-1 startup splash seamlessly
+        const RIBBON_COUNT = 28;
+        const RIBBON_STEPS = 24;
+        const Z_MAX = 11.5;
+        const Z_MIN = 0.22;
+        const ribbons = Array.from({ length: RIBBON_COUNT }, (_, i) => ({
+            angle: (i / RIBBON_COUNT) * Math.PI * 2,
+            dir: i % 2 === 0 ? 1 : -1,
+            radial: 0.78 + (i % 4) * 0.14,
+            waveFreq: 0.55 + (i % 5) * 0.12,
+            waveAmp: 0.12 + (i % 3) * 0.06,
+            phase: (i * 1.17) % (Math.PI * 2),
+            pulseOffset: i / RIBBON_COUNT,
+            tone: i % 4,
+            weight: i % 3 === 0 ? 1.45 : 0.9,
         }));
+        const MOTES = 155;
+        const motes = Array.from({ length: MOTES }, (_, i) => ({
+            angle: (i / MOTES) * Math.PI * 2 + (Math.random() - 0.5) * 0.45,
+            z: Z_MIN + Math.random() * (Z_MAX - Z_MIN),
+            radial: 0.62 + Math.random() * 0.78,
+            speed: 2.1 + Math.random() * 2.8,
+            dir: i % 2 === 0 ? 1 : -1,
+            tone: i % 4,
+            bokeh: i % 7 === 0,
+            size: i % 7 === 0 ? (3.2 + Math.random() * 4.5) : (0.7 + Math.random() * 1.1),
+        }));
+
         let width = 0, height = 0, dpr = 1, raf = 0, last = performance.now(), elapsed = 0;
         let arriving = false, arriveAt = 0, arrivalOverlay = null, arrivalTimer = 0;
-        const ARRIVE_MS = 540;
+        const ARRIVE_MS = 640;
         const resize = () => {
             dpr = Math.min(window.devicePixelRatio || 1, 2);
             width = canvas.clientWidth || window.innerWidth;
@@ -683,15 +704,15 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             canvas.height = Math.max(1, Math.round(height * dpr));
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         };
-        const project = (angle, z, radialScale, cx, cy, focal, bendX, bendY, twistBase) => {
-            const invZ = 1 / Math.max(0.12, z);
-            const depthRatio = z / Z_MAX;
-            const theta = angle + twistBase + z * 0.16;
-            const worldR = 2.15 * radialScale;
-            return {
-                x: cx + (Math.cos(theta) * worldR + bendX * depthRatio * depthRatio) * focal * invZ,
-                y: cy + (Math.sin(theta) * worldR + bendY * depthRatio * depthRatio) * focal * invZ,
-            };
+        const projectWeft = (angle, z, radial, dir, waveFreq, waveAmp, phase, fx, fy, focal, bendX, bendY, t, spread) => {
+            const invZ = 1 / Math.max(0.14, z);
+            const depth = z / Z_MAX;
+            const ripple = Math.sin(z * waveFreq - t * 2.1 + phase) * waveAmp;
+            const theta = angle + dir * (z * 0.24 + t * 0.22) + ripple;
+            const r = (1.85 * radial * spread + ripple * 0.35) * (0.42 + depth * 0.68);
+            const wx = Math.cos(theta) * r + bendX * depth * depth;
+            const wy = Math.sin(theta) * r * 0.86 + bendY * depth * depth;
+            return { x: fx + wx * focal * invZ, y: fy + wy * focal * invZ };
         };
         const finishArrival = () => {
             arriving = false;
@@ -710,88 +731,178 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
             last = now;
             const arriveP = arriving ? Math.min(1, Math.max(0, (now - arriveAt) / ARRIVE_MS)) : 0;
-            // Smooth warp-exit surge: accelerates out of the wormhole mouth as the workspace emerges
-            const warpBoost = arriving ? (1 + arriveP * arriveP * 4.8) : 1;
-            const stepSpeed = SPEED * warpBoost;
-            if (!reduced.matches) elapsed += dt * (arriving ? (1 + arriveP * 2.4) : 1);
+            const easeArrive = 1 - Math.pow(1 - arriveP, 3);
+            if (!reduced.matches) elapsed += dt * (arriving ? (1 + easeArrive * 2.6) : 1);
             if (!width || !height) resize();
-            const dark = document.documentElement.dataset.theme === 'dark';
-            const cx = width * 0.5, cy = height * 0.5, maxDim = Math.hypot(cx, cy);
-            const focal = Math.min(width, height) * (0.56 + arriveP * 0.42);
-            const bendDecay = 1 - arriveP;
-            const bendX = Math.sin(elapsed * 0.42) * 1.45 * bendDecay, bendY = Math.cos(elapsed * 0.31) * 0.95 * bendDecay, twistBase = elapsed * 0.18;
-            const farCenter = project(0, Z_MAX, 0, cx, cy, focal, bendX, bendY, twistBase);
 
-            const bg = ctx.createRadialGradient(farCenter.x, farCenter.y, 12, cx, cy, maxDim * 1.1);
-            if (dark) { bg.addColorStop(0, '#0e1b38'); bg.addColorStop(0.22, '#080e20'); bg.addColorStop(0.55, '#050710'); bg.addColorStop(1, '#020307'); }
-            else { bg.addColorStop(0, '#ffffff'); bg.addColorStop(0.28, '#f3f7fe'); bg.addColorStop(0.68, '#e8eef8'); bg.addColorStop(1, '#dde6f4'); }
-            ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
+            const themeAttr = document.documentElement.dataset.theme;
+            const dark = themeAttr ? themeAttr === 'dark' : darkQuery.matches;
+            const maxDim = Math.hypot(width, height);
+            // Smoothly unfurl golden-ratio focal convergence toward center during arrival parting
+            const fx = width * (0.62 - easeArrive * 0.12 + Math.sin(elapsed * 0.26) * 0.02 * (1 - easeArrive));
+            const fy = height * (0.47 + easeArrive * 0.03 + Math.cos(elapsed * 0.21) * 0.022 * (1 - easeArrive));
+            const focal = Math.min(width, height) * (0.62 + easeArrive * 0.44);
+            const bendX = Math.sin(elapsed * 0.34) * 1.1 * (1 - easeArrive);
+            const bendY = Math.cos(elapsed * 0.27) * 0.72 * (1 - easeArrive);
+            const spread = 1 + easeArrive * 0.65;
 
-            const throat = ctx.createRadialGradient(farCenter.x, farCenter.y, 8, farCenter.x, farCenter.y, focal * 0.85);
-            if (dark) { throat.addColorStop(0, 'rgba(96, 165, 250, 0.22)'); throat.addColorStop(0.32, 'rgba(99, 102, 241, 0.11)'); throat.addColorStop(0.65, 'rgba(56, 189, 248, 0.04)'); throat.addColorStop(1, 'rgba(0, 0, 0, 0)'); }
-            else { throat.addColorStop(0, 'rgba(37, 99, 235, 0.10)'); throat.addColorStop(0.4, 'rgba(96, 165, 250, 0.045)'); throat.addColorStop(1, 'rgba(255, 255, 255, 0)'); }
-            ctx.fillStyle = throat; ctx.fillRect(0, 0, width, height);
+            const bg = ctx.createRadialGradient(fx, fy, 16, width * 0.5, height * 0.5, maxDim * 0.92);
+            if (dark) {
+                bg.addColorStop(0, '#0d1832');
+                bg.addColorStop(0.28, '#080e1f');
+                bg.addColorStop(0.62, '#05070f');
+                bg.addColorStop(1, '#030409');
+            } else {
+                bg.addColorStop(0, '#ffffff');
+                bg.addColorStop(0.32, '#f5f8fe');
+                bg.addColorStop(0.68, '#ecf2fa');
+                bg.addColorStop(1, '#e4ecf7');
+            }
+            ctx.fillStyle = bg;
+            ctx.fillRect(0, 0, width, height);
 
-            for (let m = 0; m < MERIDIANS; m++) {
-                const baseAngle = (m / MERIDIANS) * Math.PI * 2, highlight = m % 3 === 0;
-                const pFar = project(baseAngle, Z_MAX, 1, cx, cy, focal, bendX, bendY, twistBase);
-                const pNear = project(baseAngle, Z_MIN + 0.25, 1, cx, cy, focal, bendX, bendY, twistBase);
-                const grad = ctx.createLinearGradient(pFar.x, pFar.y, pNear.x, pNear.y);
-                const peakA = dark ? (highlight ? 0.26 : 0.11) : (highlight ? 0.17 : 0.075);
-                const rgb = dark ? (highlight ? '125, 211, 252' : '148, 163, 184') : (highlight ? '37, 99, 235' : '100, 116, 139');
-                grad.addColorStop(0, `rgba(${rgb}, 0)`); grad.addColorStop(0.28, `rgba(${rgb}, ${(peakA * 0.7).toFixed(3)})`);
-                grad.addColorStop(0.82, `rgba(${rgb}, ${peakA.toFixed(3)})`); grad.addColorStop(1, `rgba(${rgb}, 0)`);
-                ctx.beginPath();
-                for (let step = 0; step <= 18; step++) {
-                    const p = project(baseAngle, Z_MAX - (step / 18) * (Z_MAX - (Z_MIN + 0.15)), 1, cx, cy, focal, bendX, bendY, twistBase);
-                    if (step === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+            const sweepA = ctx.createRadialGradient(fx - width * 0.08, fy - height * 0.05, 10, fx, fy, maxDim * 0.54);
+            const sweepB = ctx.createRadialGradient(fx + width * 0.12, fy + height * 0.1, 10, fx + width * 0.06, fy + height * 0.06, maxDim * 0.48);
+            if (dark) {
+                sweepA.addColorStop(0, 'rgba(59, 130, 246, 0.24)');
+                sweepA.addColorStop(0.45, 'rgba(37, 99, 235, 0.08)');
+                sweepA.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                sweepB.addColorStop(0, 'rgba(139, 92, 246, 0.16)');
+                sweepB.addColorStop(0.45, 'rgba(56, 189, 248, 0.055)');
+                sweepB.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            } else {
+                sweepA.addColorStop(0, 'rgba(37, 99, 235, 0.12)');
+                sweepA.addColorStop(0.48, 'rgba(56, 189, 248, 0.055)');
+                sweepA.addColorStop(1, 'rgba(255, 255, 255, 0)');
+                sweepB.addColorStop(0, 'rgba(99, 102, 241, 0.085)');
+                sweepB.addColorStop(0.5, 'rgba(147, 197, 253, 0.04)');
+                sweepB.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            }
+            ctx.fillStyle = sweepA; ctx.fillRect(0, 0, width, height);
+            ctx.fillStyle = sweepB; ctx.fillRect(0, 0, width, height);
+
+            const darkSilk = ['96, 165, 250', '125, 211, 252', '167, 139, 250', '226, 238, 255'];
+            const lightSilk = ['37, 99, 235', '14, 165, 233', '99, 102, 241', '71, 85, 105'];
+            const silkPalette = dark ? darkSilk : lightSilk;
+
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            for (let i = 0; i < ribbons.length; i++) {
+                const r = ribbons[i];
+                const pts = [];
+                for (let s = 0; s <= RIBBON_STEPS; s++) {
+                    const z = Z_MAX - (s / RIBBON_STEPS) * (Z_MAX - Z_MIN);
+                    pts.push(projectWeft(r.angle, z, r.radial, r.dir, r.waveFreq, r.waveAmp, r.phase, fx, fy, focal, bendX, bendY, elapsed, spread));
                 }
-                ctx.strokeStyle = grad; ctx.lineWidth = highlight ? 1.05 : 0.65; ctx.stroke();
+                const p0 = pts[0], pEnd = pts[pts.length - 1];
+                const rgb = silkPalette[r.tone];
+                const pulsePos = (elapsed * 0.34 + r.pulseOffset) % 1;
+                const pLo = Math.max(0.06, pulsePos - 0.16);
+                const pHi = Math.min(0.96, pulsePos + 0.16);
+
+                const haloGrad = ctx.createLinearGradient(p0.x, p0.y, pEnd.x, pEnd.y);
+                const haloA = (dark ? 0.13 : 0.085) * (1 + easeArrive * 0.35);
+                haloGrad.addColorStop(0, `rgba(${rgb}, 0)`);
+                haloGrad.addColorStop(pLo, `rgba(${rgb}, ${(haloA * 0.45).toFixed(3)})`);
+                haloGrad.addColorStop(pulsePos, `rgba(${rgb}, ${haloA.toFixed(3)})`);
+                haloGrad.addColorStop(pHi, `rgba(${rgb}, ${(haloA * 0.45).toFixed(3)})`);
+                haloGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+
+                ctx.beginPath();
+                ctx.moveTo(pts[0].x, pts[0].y);
+                for (let s = 1; s < pts.length; s++) {
+                    const prev = pts[s - 1], cur = pts[s];
+                    ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + cur.x) * 0.5, (prev.y + cur.y) * 0.5);
+                }
+                ctx.strokeStyle = haloGrad;
+                ctx.lineWidth = r.weight * (5.2 + easeArrive * 1.8);
+                ctx.stroke();
+
+                const coreGrad = ctx.createLinearGradient(p0.x, p0.y, pEnd.x, pEnd.y);
+                const baseA = dark ? 0.18 : 0.13;
+                const peakA = dark ? 0.72 : 0.44;
+                const brightRgb = dark ? '240, 247, 255' : rgb;
+                coreGrad.addColorStop(0, `rgba(${rgb}, 0)`);
+                coreGrad.addColorStop(pLo, `rgba(${rgb}, ${baseA.toFixed(3)})`);
+                coreGrad.addColorStop(pulsePos, `rgba(${brightRgb}, ${peakA.toFixed(3)})`);
+                coreGrad.addColorStop(pHi, `rgba(${rgb}, ${baseA.toFixed(3)})`);
+                coreGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.strokeStyle = coreGrad;
+                ctx.lineWidth = r.weight;
+                ctx.stroke();
+            }
+            ctx.restore();
+
+            // Twin-ring optical caustic bloom
+            const ringShift = (18 + Math.sin(elapsed * 0.9) * 2.5) * (1 + easeArrive * 1.6);
+            const ringRad = 42 * (1 + easeArrive * 1.15);
+            const drawCausticRing = (ox, oy, rad, colorStr) => {
+                const g = ctx.createRadialGradient(ox, oy, rad * 0.62, ox, oy, rad * 1.45);
+                g.addColorStop(0, 'rgba(0,0,0,0)');
+                g.addColorStop(0.52, colorStr);
+                g.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(ox, oy, rad * 1.45, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            if (dark) {
+                drawCausticRing(fx - ringShift, fy, ringRad, 'rgba(226, 238, 255, 0.12)');
+                drawCausticRing(fx + ringShift, fy, ringRad, 'rgba(96, 165, 250, 0.18)');
+            } else {
+                drawCausticRing(fx - ringShift, fy, ringRad, 'rgba(15, 23, 42, 0.05)');
+                drawCausticRing(fx + ringShift, fy, ringRad, 'rgba(37, 99, 235, 0.095)');
             }
 
-            const zOffset = (elapsed * SPEED) % (Z_MAX / RINGS);
-            for (let i = RINGS - 1; i >= 0; i--) {
-                const z = ((i + 1) * (Z_MAX / RINGS)) - zOffset;
-                if (z <= Z_MIN) continue;
-                const norm = (z - Z_MIN) / (Z_MAX - Z_MIN);
-                const alpha = Math.min(1, (1 - norm) * 4.5) * Math.min(1, norm * 7.5) * (dark ? 0.34 : 0.2);
-                if (alpha <= 0.005) continue;
-                ctx.beginPath();
-                for (let s = 0; s <= RING_SEGS; s++) {
-                    const p = project((s / RING_SEGS) * Math.PI * 2, z, 1, cx, cy, focal, bendX, bendY, twistBase);
-                    if (s === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
-                }
-                ctx.closePath();
-                const rgb = dark ? (i % 2 === 0 ? '96, 165, 250' : '165, 180, 252') : (i % 2 === 0 ? '37, 99, 235' : '71, 85, 105');
-                ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`; ctx.lineWidth = 0.55 + (1 - norm) * 1.45; ctx.stroke();
-            }
-
-            const palette = dark ? ['255, 255, 255', '125, 211, 252', '196, 181, 253'] : ['37, 99, 235', '59, 130, 246', '71, 85, 105'];
-            for (let i = 0; i < streaks.length; i++) {
-                const s = streaks[i];
+            const warpBoost = arriving ? (1 + easeArrive * 4.2) : 1;
+            for (let i = 0; i < motes.length; i++) {
+                const m = motes[i];
                 if (!reduced.matches) {
-                    s.z -= stepSpeed * s.speedMul * dt;
-                    if (s.z <= Z_MIN) { s.z = Z_MAX - Math.random() * 1.2; s.angle = Math.random() * Math.PI * 2; s.radial = 0.72 + Math.random() * 0.48; }
+                    m.z -= m.speed * warpBoost * dt;
+                    if (m.z <= Z_MIN) {
+                        m.z = Z_MAX - Math.random() * 1.1;
+                        m.angle = Math.random() * Math.PI * 2;
+                        m.radial = 0.62 + Math.random() * 0.78;
+                    }
                 }
-                const zHead = s.z, zTail = Math.min(Z_MAX, zHead + (0.55 + (1 - zHead / Z_MAX) * 1.35) * (arriving ? (1 + arriveP * 1.8) : 1));
-                const pTail = project(s.angle, zTail, s.radial, cx, cy, focal, bendX, bendY, twistBase);
-                const pHead = project(s.angle, zHead, s.radial, cx, cy, focal, bendX, bendY, twistBase);
-                const dist = Math.hypot(pHead.x - cx, pHead.y - cy);
-                if (dist < 36 || dist > maxDim * 1.3) continue;
-                const norm = (zHead - Z_MIN) / (Z_MAX - Z_MIN);
-                const alpha = Math.min(1, (1 - norm) * 1.5) * Math.min(1, (dist - 36) / 60) * (dark ? 0.92 : 0.54);
-                if (alpha <= 0.015) continue;
-                const rgb = palette[s.tone];
-                const grad = ctx.createLinearGradient(pTail.x, pTail.y, pHead.x, pHead.y);
-                grad.addColorStop(0, `rgba(${rgb}, 0)`); grad.addColorStop(0.7, `rgba(${rgb}, ${(alpha * 0.55).toFixed(3)})`); grad.addColorStop(1, `rgba(${rgb}, ${alpha.toFixed(3)})`);
-                ctx.beginPath(); ctx.moveTo(pTail.x, pTail.y); ctx.lineTo(pHead.x, pHead.y);
-                ctx.lineWidth = s.size * (0.45 + (1 - norm) * 1.45); ctx.lineCap = 'round'; ctx.strokeStyle = grad; ctx.stroke();
-            }
+                const norm = (m.z - Z_MIN) / (Z_MAX - Z_MIN);
+                const pHead = projectWeft(m.angle, m.z, m.radial, m.dir, 0.6, 0.1, i, fx, fy, focal, bendX, bendY, elapsed, spread);
+                const dist = Math.hypot(pHead.x - fx, pHead.y - fy);
+                if (dist < 18 || dist > maxDim * 1.25) continue;
 
-            const shield = ctx.createRadialGradient(cx, cy, 10, cx, cy, 102);
-            if (dark) { shield.addColorStop(0, 'rgba(5, 8, 18, 0.90)'); shield.addColorStop(0.55, 'rgba(6, 10, 22, 0.52)'); shield.addColorStop(0.82, 'rgba(96, 165, 250, 0.08)'); shield.addColorStop(1, 'rgba(5, 8, 18, 0)'); }
-            else { shield.addColorStop(0, 'rgba(255, 255, 255, 0.90)'); shield.addColorStop(0.58, 'rgba(245, 249, 255, 0.50)'); shield.addColorStop(0.84, 'rgba(37, 99, 235, 0.05)'); shield.addColorStop(1, 'rgba(244, 248, 255, 0)'); }
-            ctx.fillStyle = shield; ctx.beginPath(); ctx.arc(cx, cy, 102, 0, Math.PI * 2); ctx.fill();
+                const rgb = silkPalette[m.tone];
+                const depthFade = Math.min(1, (1 - norm) * 1.8) * Math.min(1, norm * 5.2);
+                if (m.bokeh) {
+                    const radius = m.size * (0.5 + (1 - norm) * 2.6);
+                    const alpha = depthFade * (dark ? 0.34 : 0.2);
+                    if (alpha <= 0.01) continue;
+                    const orb = ctx.createRadialGradient(pHead.x, pHead.y, 0, pHead.x, pHead.y, radius);
+                    orb.addColorStop(0, `rgba(${dark ? '248, 250, 252' : rgb}, ${alpha.toFixed(3)})`);
+                    orb.addColorStop(0.45, `rgba(${rgb}, ${(alpha * 0.45).toFixed(3)})`);
+                    orb.addColorStop(1, `rgba(${rgb}, 0)`);
+                    ctx.fillStyle = orb;
+                    ctx.beginPath();
+                    ctx.arc(pHead.x, pHead.y, radius, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    const zTail = Math.min(Z_MAX, m.z + (0.42 + (1 - norm) * 1.15) * (arriving ? (1 + easeArrive * 1.6) : 1));
+                    const pTail = projectWeft(m.angle, zTail, m.radial, m.dir, 0.6, 0.1, i, fx, fy, focal, bendX, bendY, elapsed, spread);
+                    const alpha = depthFade * (dark ? 0.85 : 0.46);
+                    if (alpha <= 0.015) continue;
+                    const grad = ctx.createLinearGradient(pTail.x, pTail.y, pHead.x, pHead.y);
+                    grad.addColorStop(0, `rgba(${rgb}, 0)`);
+                    grad.addColorStop(0.7, `rgba(${rgb}, ${(alpha * 0.5).toFixed(3)})`);
+                    grad.addColorStop(1, `rgba(${dark ? '255, 255, 255' : rgb}, ${alpha.toFixed(3)})`);
+                    ctx.beginPath();
+                    ctx.moveTo(pTail.x, pTail.y);
+                    ctx.lineTo(pHead.x, pHead.y);
+                    ctx.lineWidth = m.size * (0.45 + (1 - norm) * 1.2);
+                    ctx.lineCap = 'round';
+                    ctx.strokeStyle = grad;
+                    ctx.stroke();
+                }
+            }
 
             if (arriving && arriveP >= 1) { finishArrival(); return; }
             if (!reduced.matches && !document.hidden && (!view.hidden || arriving)) raf = requestAnimationFrame(render);
@@ -808,9 +919,9 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             const overlay = document.createElement('div');
             overlay.className = 'wm-wormhole-arrival';
             overlay.setAttribute('aria-hidden', 'true');
-            const centerClone = view.querySelector('.wm-boot-center')?.cloneNode(true);
+            const sigClone = view.querySelector('.wm-editorial-sig')?.cloneNode(true);
             overlay.append(canvas);
-            if (centerClone) overlay.append(centerClone);
+            if (sigClone) overlay.append(sigClone);
             document.body.append(overlay);
             arrivalOverlay = overlay;
             const appView = document.getElementById('assistant-view');

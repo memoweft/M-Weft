@@ -12,48 +12,14 @@
 <body>
   <header class="startup-dragbar" aria-hidden="true"></header>
   <main class="startup-stage">
-    <canvas id="wormhole-canvas" class="wm-wormhole-canvas" aria-hidden="true"></canvas>
-    <section id="preparing" class="startup-loader" role="status" aria-live="polite" aria-label="WeftMate">
-      <div class="wm-weave-loader" aria-hidden="true">
-        <svg class="wm-weave-svg" viewBox="0 0 64 64" width="68" height="68" fill="none">
-          <defs>
-            <linearGradient id="wm-silk-a-light" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#1e293b" stop-opacity="0.18"/>
-              <stop offset="55%" stop-color="#0f172a" stop-opacity="0.94"/>
-              <stop offset="100%" stop-color="#334155" stop-opacity="0.32"/>
-            </linearGradient>
-            <linearGradient id="wm-silk-b-light" x1="52" y1="18" x2="12" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#2563eb" stop-opacity="0.2"/>
-              <stop offset="55%" stop-color="#2563eb" stop-opacity="1"/>
-              <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.38"/>
-            </linearGradient>
-            <linearGradient id="wm-silk-a-dark" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.16"/>
-              <stop offset="55%" stop-color="#ffffff" stop-opacity="0.98"/>
-              <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.28"/>
-            </linearGradient>
-            <linearGradient id="wm-silk-b-dark" x1="52" y1="18" x2="12" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.18"/>
-              <stop offset="55%" stop-color="#93c5fd" stop-opacity="1"/>
-              <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.32"/>
-            </linearGradient>
-            <mask id="wm-start-a" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
-              <rect width="64" height="64" fill="#fff"/>
-              <circle cx="32" cy="21.05" r="5.1" fill="#000"/>
-            </mask>
-            <mask id="wm-start-k" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
-              <rect width="64" height="64" fill="#fff"/>
-              <circle cx="32" cy="42.95" r="5.1" fill="#000"/>
-            </mask>
-          </defs>
-          <circle class="wm-track wm-track-b" cx="39" cy="32" r="13" stroke-width="3.6" mask="url(#wm-start-a)"/>
-          <circle class="wm-track wm-track-a" cx="25" cy="32" r="13" stroke-width="3.6" mask="url(#wm-start-k)"/>
-          <circle class="wm-thread wm-thread-b" cx="39" cy="32" r="13" stroke-width="3.8" stroke-linecap="round" mask="url(#wm-start-a)"/>
-          <circle class="wm-thread wm-thread-a" cx="25" cy="32" r="13" stroke-width="3.8" stroke-linecap="round" mask="url(#wm-start-k)"/>
-          <circle class="wm-nexus" cx="32" cy="32" r="2.3"/>
-        </svg>
+    <canvas id="wormhole-canvas" class="wm-weft-canvas" aria-hidden="true"></canvas>
+    <section id="preparing" class="wm-editorial-sig" role="status" aria-live="polite" aria-label="WeftMate">
+      <div class="wm-editorial-lockup">
+        <span class="wm-editorial-name">WeftMate</span>
+        <span class="wm-editorial-sep" aria-hidden="true"></span>
+        <span class="wm-editorial-cn">织语</span>
       </div>
-      <span class="wm-loader-wordmark">WeftMate</span>
+      <div class="wm-editorial-thread" aria-hidden="true"><span class="wm-editorial-thread-beam"></span></div>
     </section>
     <section id="failed" class="startup-card startup-failed" role="alert" hidden>
       <div class="startup-failed-icon" aria-hidden="true">

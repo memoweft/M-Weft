@@ -298,3 +298,137 @@ test('timeline describeTool and plan-mode policy recognize interactive browser a
   assert.equal(isPlanReadOnlyTool({ name: 'browser', arguments: { action: 'type', value: 'hi' } }, [], null), false);
   assert.equal(isPlanReadOnlyTool({ name: 'browser', arguments: { action: 'upload', filePaths: ['C:\\a.png'] } }, [], null), false);
 });
+
+test('DesktopBrowser detach/dock reparents the exact WebContentsView into a standalone window while keeping AI control active', async () => {
+  const fake = makeFakeElectron();
+  const parentChildren = new Set<any>();
+  fake.parent.contentView = {
+    addChildView(v: any) { parentChildren.add(v); },
+    removeChildView(v: any) { parentChildren.delete(v); },
+  };
+  (fake.parent as any).getBounds = () => ({ x: 100, y: 80, width: 1280, height: 800 });
+
+  const popouts: any[] = [];
+  class FakeBrowserWindow extends EventEmitter {
+    options: any;
+    destroyed = false;
+    shown = false;
+    focused = false;
+    title = '';
+    size: [number, number];
+    children = new Set<any>();
+    ipcHandlers = new Map<string, any>();
+    ipcListeners = new Map<string, any[]>();
+    sentStates: any[] = [];
+    contentView = {
+      addChildView: (v: any) => { this.children.add(v); },
+      removeChildView: (v: any) => { this.children.delete(v); },
+    };
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler() {},
+      send: (ch: string, payload: any) => { if (ch === 'wm:browser-popout:state') this.sentStates.push(payload); },
+      ipc: {
+        handle: (ch: string, fn: any) => { this.ipcHandlers.set(ch, fn); },
+        on: (ch: string, fn: any) => {
+          const arr = this.ipcListeners.get(ch) ?? [];
+          arr.push(fn);
+          this.ipcListeners.set(ch, arr);
+        },
+      },
+    });
+    constructor(opts: any) {
+      super();
+      this.options = opts;
+      this.size = [opts.width || 1240, opts.height || 840];
+      popouts.push(this);
+    }
+    isDestroyed() { return this.destroyed; }
+    isMinimized() { return false; }
+    getContentSize() { return this.size; }
+    setTitle(t: string) { this.title = t; }
+    setBackgroundColor() {}
+    removeMenu() {}
+    show() { this.shown = true; }
+    focus() { this.focused = true; }
+    destroy() { this.destroyed = true; }
+  }
+
+  const screenshots: any[] = [];
+  const browser = new DesktopBrowser({
+    WebContentsView: fake.WebContentsView as any,
+    BrowserWindow: FakeBrowserWindow as any,
+    session: fake.session as any,
+    getParent: () => fake.parent as any,
+    resolveScope: (_ownerId: string, id: string) => id,
+    fallbackReader: { close: async () => {}, cancelTask() {}, status: () => ({ available: true }) } as any,
+  });
+  browser.on('screenshot', (shot) => screenshots.push(shot));
+
+  try {
+    const created = await browser.request('owner-1', 'create', { conversationId: 'conv-pop' });
+    assert.equal(created.canPopout, true);
+    assert.equal(created.detached, false);
+    await browser.request('owner-1', 'navigate', { conversationId: 'conv-pop', tabId: created.tabId, url: 'https://mp.weixin.qq.com/cgi-bin/home' });
+    const tabRecord = browser.tabs.get(created.tabId);
+    const originalView = tabRecord.view;
+    const originalWcId = originalView.webContents.id;
+    assert.equal(parentChildren.has(originalView), true);
+
+    // Pop out into standalone WeftMate child window.
+    const detachedState = await browser.request('owner-1', 'detach', { conversationId: 'conv-pop', tabId: created.tabId });
+    assert.equal(detachedState.detached, true);
+    assert.equal(popouts.length, 1);
+    const popWin = popouts[0];
+    assert.equal(parentChildren.has(originalView), false, 'reparented out of main window');
+    assert.equal(popWin.children.has(originalView), true, 'attached to standalone browser window');
+    assert.equal(tabRecord.view.webContents.id, originalWcId, 'exact same live WebContents preserved');
+    assert.equal(originalView.visible, true);
+    assert.deepEqual(originalView.bounds, { x: 0, y: 48, width: 1240, height: 792 });
+
+    // Chrome height update (e.g. live AI collaboration banner shown) shifts WebContentsView smoothly.
+    for (const listener of popWin.ipcListeners.get('wm:browser-popout:chrome-height') ?? []) {
+      listener({}, 82);
+    }
+    assert.deepEqual(originalView.bounds, { x: 0, y: 82, width: 1240, height: 758 });
+
+    // Main window hideAll() must NOT hide a detached standalone browser window.
+    browser.hideAll();
+    assert.equal(originalView.visible, true);
+
+    // AI Agent continues interacting with the exact same live tab while detached!
+    const snap = await browser.interact({
+      ownerId: 'owner-1',
+      taskId: 'cmd-pop-1',
+      sessionId: 'conv-pop',
+      browserAction: 'click',
+      ref: 'e1',
+    });
+    assert.match(snap.actionSummary, /新建图文/);
+    assert.ok(popWin.sentStates.some((s: any) => s.agentBusy === true), 'standalone toolbar receives live AI busy banner');
+
+    // Screenshot button inside standalone window emits screenshot to main chat composer.
+    const cmdHandler = popWin.ipcHandlers.get('wm:browser-popout:command');
+    const shotRes = await cmdHandler({}, 'screenshotToChat');
+    assert.deepEqual(shotRes, { sent: true });
+    assert.equal(screenshots.length, 1);
+    assert.equal(screenshots[0].conversationId, 'conv-pop');
+    assert.match(screenshots[0].dataUrl, /^data:image\/png;base64,/);
+
+    // Closing the standalone window natively re-docks the exact WebContentsView without destroying it!
+    popWin.emit('close');
+    assert.equal(tabRecord.detached, false);
+    assert.equal(originalView.webContents.isDestroyed(), false);
+    assert.equal(parentChildren.has(originalView), true, 're-attached back to main window on popout close');
+
+    // Re-detach and explicit dock destroys popout window cleanly.
+    await browser.request('owner-1', 'detach', { conversationId: 'conv-pop', tabId: created.tabId });
+    assert.equal(popouts.length, 2);
+    const popWin2 = popouts[1];
+    const dockedState = await browser.request('owner-1', 'dock', { conversationId: 'conv-pop', tabId: created.tabId });
+    assert.equal(dockedState.detached, false);
+    assert.equal(popWin2.isDestroyed(), true);
+    assert.equal(parentChildren.has(originalView), true);
+  } finally {
+    await browser.close();
+  }
+});

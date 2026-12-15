@@ -3613,8 +3613,8 @@ body.preview-open .welcome-cards {
 }
 
 /* ==========================================================================
-   11. Seamless Stage-2 Kinetic Boot Loader (Exact Visual Match to Splash)
-       Zero duplicate headers, zero verbose status text, zero flash
+   11. Seamless Stage-2 Opening — 「织语 · 纬光穿梭 / The Luminous Weft」
+       Exact visual continuation of Stage-1 splash + 640ms arrival parting
    ========================================================================== */
 body.weftmate-desktop:has(#loading-view:not([hidden])) .site-header,
 body.weftmate-desktop:has(#loading-view:not([hidden])) .site-footer,
@@ -3622,22 +3622,45 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
   display: none !important;
 }
 #loading-view.startup-loading {
+  --weft-bg: #f6f8fc;
+  --weft-ink: #121826;
+  --weft-cn: rgba(18, 24, 38, 0.52);
+  --weft-sep: rgba(18, 24, 38, 0.18);
+  --weft-thread-track: rgba(18, 24, 38, 0.1);
+  --weft-thread-beam: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.92), rgba(56, 189, 248, 0.8), transparent);
   position: fixed;
   inset: 0;
   z-index: 200;
   margin: 0 !important;
-  display: grid !important;
-  place-items: center;
+  display: block !important;
   overflow: hidden;
-  background: #eef2f8;
+  background: var(--weft-bg);
 }
 #loading-view.startup-loading[hidden] {
   display: none !important;
 }
-:root[data-theme="dark"] #loading-view.startup-loading {
-  background: #05070d;
+:root[data-theme="dark"] #loading-view.startup-loading,
+:root[data-theme="dark"] .wm-wormhole-arrival {
+  --weft-bg: #04060c;
+  --weft-ink: #f4f7ff;
+  --weft-cn: rgba(214, 226, 255, 0.52);
+  --weft-sep: rgba(214, 226, 255, 0.2);
+  --weft-thread-track: rgba(255, 255, 255, 0.1);
+  --weft-thread-beam: linear-gradient(90deg, transparent, rgba(147, 197, 253, 0.96), rgba(167, 139, 250, 0.85), transparent);
 }
-#loading-view .wm-wormhole-canvas {
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #loading-view.startup-loading,
+  :root:not([data-theme="light"]) .wm-wormhole-arrival {
+    --weft-bg: #04060c;
+    --weft-ink: #f4f7ff;
+    --weft-cn: rgba(214, 226, 255, 0.52);
+    --weft-sep: rgba(214, 226, 255, 0.2);
+    --weft-thread-track: rgba(255, 255, 255, 0.1);
+    --weft-thread-beam: linear-gradient(90deg, transparent, rgba(147, 197, 253, 0.96), rgba(167, 139, 250, 0.85), transparent);
+  }
+}
+#loading-view .wm-weft-canvas,
+.wm-wormhole-arrival .wm-weft-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -3646,131 +3669,111 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
   pointer-events: none;
   z-index: 0;
 }
-#loading-view .wm-boot-center {
-  position: relative;
-  z-index: 1;
+#loading-view .wm-editorial-sig,
+.wm-wormhole-arrival .wm-editorial-sig {
+  position: absolute;
+  left: clamp(32px, 5.2vw, 64px);
+  bottom: clamp(28px, 5.4vh, 56px);
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 16px;
-}
-#loading-view .wm-weave-loader {
-  display: grid;
-  place-items: center;
-  width: 72px;
-  height: 72px;
-}
-#loading-view .wm-weave-svg {
-  display: block;
-  overflow: visible;
-}
-#loading-view .wm-boot-track-a { stroke: rgba(15, 23, 42, 0.085); }
-#loading-view .wm-boot-track-b { stroke: rgba(37, 99, 235, 0.13); }
-#loading-view .wm-boot-thread {
-  stroke-dasharray: 29 52.68;
-  will-change: stroke-dashoffset;
-}
-#loading-view .wm-boot-thread-a {
-  stroke: url(#wm-boot-a-light);
-  animation: wm-boot-orbit-fwd 2.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
-}
-#loading-view .wm-boot-thread-b {
-  stroke: url(#wm-boot-b-light);
-  animation: wm-boot-orbit-rev 2.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
-}
-#loading-view .wm-boot-nexus {
-  fill: #2563eb;
-  transform-origin: 32px 32px;
-  animation: wm-boot-nexus-breath 2.1s ease-in-out infinite;
-}
-#loading-view .wm-loader-wordmark {
-  font-size: 12.5px;
-  font-weight: 560;
-  letter-spacing: 0.16em;
-  color: rgba(23, 26, 33, 0.46);
+  gap: 12px;
   user-select: none;
-  animation: wm-boot-wordmark 2.6s ease-in-out infinite;
 }
-:root[data-theme="dark"] #loading-view .wm-boot-track-a { stroke: rgba(255, 255, 255, 0.08); }
-:root[data-theme="dark"] #loading-view .wm-boot-track-b { stroke: rgba(96, 165, 250, 0.14); }
-:root[data-theme="dark"] #loading-view .wm-boot-thread-a { stroke: url(#wm-boot-a-dark); }
-:root[data-theme="dark"] #loading-view .wm-boot-thread-b {
-  stroke: url(#wm-boot-b-dark);
-  filter: drop-shadow(0 0 8px rgba(96, 165, 250, 0.34));
+#loading-view .wm-editorial-lockup,
+.wm-wormhole-arrival .wm-editorial-lockup {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
 }
-:root[data-theme="dark"] #loading-view .wm-boot-nexus { fill: #93c5fd; }
-:root[data-theme="dark"] #loading-view .wm-loader-wordmark { color: rgba(244, 246, 251, 0.42); }
-@keyframes wm-boot-orbit-fwd {
-  from { stroke-dashoffset: 0; }
-  to { stroke-dashoffset: -81.68; }
+#loading-view .wm-editorial-name,
+.wm-wormhole-arrival .wm-editorial-name {
+  font-size: clamp(22px, 2.4vw, 28px);
+  font-weight: 500;
+  letter-spacing: -0.028em;
+  line-height: 1;
+  color: var(--weft-ink, #121826);
 }
-@keyframes wm-boot-orbit-rev {
-  from { stroke-dashoffset: 40.84; }
-  to { stroke-dashoffset: 122.52; }
+#loading-view .wm-editorial-sep,
+.wm-wormhole-arrival .wm-editorial-sep {
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  background: var(--weft-sep, rgba(18, 24, 38, 0.18));
+  transform: translateY(1px);
 }
-@keyframes wm-boot-nexus-breath {
-  0%, 100% { opacity: 0.45; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.18); }
+#loading-view .wm-editorial-cn,
+.wm-wormhole-arrival .wm-editorial-cn {
+  font-size: 13px;
+  font-weight: 450;
+  letter-spacing: 0.34em;
+  color: var(--weft-cn, rgba(18, 24, 38, 0.52));
+  line-height: 1;
 }
-@keyframes wm-boot-wordmark {
-  0%, 100% { opacity: 0.55; }
-  50% { opacity: 0.92; }
+#loading-view .wm-editorial-thread,
+.wm-wormhole-arrival .wm-editorial-thread {
+  position: relative;
+  width: 118px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: var(--weft-thread-track, rgba(18, 24, 38, 0.1));
+  overflow: hidden;
 }
-@media (prefers-reduced-motion: reduce) {
-  #loading-view .wm-boot-thread-a,
-  #loading-view .wm-boot-thread-b,
-  #loading-view .wm-boot-nexus,
-  #loading-view .wm-loader-wordmark { animation: none; }
-  #loading-view .wm-boot-thread { stroke-dasharray: none; }
+#loading-view .wm-editorial-thread-beam,
+.wm-wormhole-arrival .wm-editorial-thread-beam {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 56%;
+  border-radius: 999px;
+  background: var(--weft-thread-beam, linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.92), rgba(56, 189, 248, 0.8), transparent));
+  animation: wm-weft-thread-glide 2.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+@keyframes wm-weft-thread-glide {
+  0% { transform: translateX(-115%); }
+  100% { transform: translateX(220%); }
 }
 
-/* Wormhole Hyperspace Arrival Exit -> Whole WeftMate Workspace Emerges */
+/* Luminous Weft Arrival Parting -> Whole WeftMate Workspace Emerges */
 .wm-wormhole-arrival {
+  --weft-bg: #f6f8fc;
+  --weft-ink: #121826;
+  --weft-cn: rgba(18, 24, 38, 0.52);
+  --weft-sep: rgba(18, 24, 38, 0.18);
+  --weft-thread-track: rgba(18, 24, 38, 0.1);
+  --weft-thread-beam: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.92), rgba(56, 189, 248, 0.8), transparent);
   position: fixed;
   inset: 0;
   z-index: 260;
-  display: grid;
-  place-items: center;
   overflow: hidden;
   pointer-events: none;
   will-change: opacity, transform;
-  animation: wm-wormhole-exit 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: wm-weft-parting 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
-.wm-wormhole-arrival .wm-wormhole-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.wm-wormhole-arrival .wm-boot-center {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  animation: wm-emblem-burst 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.wm-wormhole-arrival .wm-editorial-sig {
+  animation: wm-sig-exit 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 #assistant-view.wm-wormhole-emerge {
   transform-origin: center center;
   will-change: transform, opacity, filter;
-  animation: wm-workspace-emerge 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: wm-workspace-emerge 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
-@keyframes wm-wormhole-exit {
+@keyframes wm-weft-parting {
   0% { opacity: 1; transform: scale(1); }
-  45% { opacity: 0.92; transform: scale(1.06); }
-  100% { opacity: 0; transform: scale(1.18); }
+  45% { opacity: 0.92; transform: scale(1.045); }
+  100% { opacity: 0; transform: scale(1.13); }
 }
-@keyframes wm-emblem-burst {
-  0% { opacity: 1; transform: scale(1); }
-  100% { opacity: 0; transform: scale(1.32); filter: blur(4px); }
+@keyframes wm-sig-exit {
+  0% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-10px); }
 }
 @keyframes wm-workspace-emerge {
-  0% { opacity: 0; transform: scale(0.945); filter: blur(6px); }
+  0% { opacity: 0; transform: scale(0.96); filter: blur(5px); }
   100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
 @media (prefers-reduced-motion: reduce) {
+  #loading-view .wm-editorial-thread-beam,
   .wm-wormhole-arrival,
+  .wm-wormhole-arrival .wm-editorial-sig,
   #assistant-view.wm-wormhole-emerge { animation: none !important; }
+  #loading-view .wm-editorial-thread-beam { width: 62%; left: 19%; }
 }

@@ -16,11 +16,30 @@
     return new File([bytes], name, { type: mime });
   };
 
+  const attachScreenshotToComposer = (shot, sourceHint = '浏览器当前页面') => {
+    if (!shot?.dataUrl || typeof globalThis.WeftPanels?.services?.addFiles !== 'function') return false;
+    const safeTitle = String(shot.title || '网页截图').replace(/[\\/:*?"<>|]/g, '_').slice(0, 32);
+    const file = dataUrlToFile(shot.dataUrl, `${safeTitle}.png`);
+    globalThis.WeftPanels.services.addFiles([file]);
+    const composerInput = document.getElementById('message-text');
+    if (composerInput && !composerInput.value.trim()) {
+      composerInput.value = `请看${sourceHint}（${shot.title || shot.url}），`;
+      composerInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    composerInput?.focus();
+    return true;
+  };
+
   // Auto-open the visible browser panel when the assistant starts controlling
-  // a webpage for the currently active conversation.
+  // a webpage for the currently active conversation (unless already detached in a standalone window),
+  // or when the user explicitly docks a popped-out window back into the side panel.
   let lastAutoOpenKey = '';
   globalThis.weftmateDesktop?.onBrowserState?.(state => {
-    if (!state?.agentAutoOpen || !state.conversationId) return;
+    if (state?.justDocked && !state.detached) {
+      globalThis.WeftPanels?.open?.('browser', null, { focus: false });
+      return;
+    }
+    if (!state?.agentAutoOpen || state.detached || !state.conversationId) return;
     const ctx = globalThis.WeftPanels?.context;
     const activeConversation = ctx?.conversationId || ctx?.sessionId;
     if (!activeConversation || state.conversationId !== activeConversation) return;
@@ -29,6 +48,10 @@
     lastAutoOpenKey = key;
     setTimeout(() => { if (lastAutoOpenKey === key) lastAutoOpenKey = ''; }, 1500);
     globalThis.WeftPanels?.open?.('browser', null, { focus: false });
+  });
+  globalThis.weftmateDesktop?.onBrowserScreenshot?.(shot => {
+    if (!shot?.dataUrl) return;
+    attachScreenshotToComposer(shot, '独立浏览器当前页面');
   });
 
   const definition = { title: '浏览器', icon: 'web', create(ctx) {
@@ -54,9 +77,10 @@
     omnibox.append(scheme, address, title, go);
 
     const actionGroup = node('div', 'browser-action-group');
+    const popoutBtn = button('独立窗口打开', 'open'); popoutBtn.classList.add('browser-popout');
     const snapBtn = button('截当前网页发给助手', 'camera'); snapBtn.classList.add('browser-snap');
     const moreBtn = button('更多浏览器操作', 'more'); moreBtn.classList.add('browser-more'); moreBtn.setAttribute('aria-haspopup', 'menu');
-    actionGroup.append(snapBtn, moreBtn);
+    actionGroup.append(popoutBtn, snapBtn, moreBtn);
     bar.append(navGroup, omnibox, actionGroup);
 
     const agentBar = node('div', 'browser-agent-bar'); agentBar.hidden = true;
@@ -84,8 +108,13 @@
       };
       shortcuts.append(chip);
     }
+    const detachedActions = node('div', 'browser-detached-actions');
+    const focusPopoutBtn = node('button', 'browser-detached-btn is-primary', '切到独立窗口'); focusPopoutBtn.type = 'button';
+    const dockBtn = node('button', 'browser-detached-btn', '收回侧栏'); dockBtn.type = 'button';
+    detachedActions.append(focusPopoutBtn, dockBtn);
+    detachedActions.hidden = true;
     const retry = node('button', 'browser-retry', '重试'); retry.type = 'button';
-    message.append(badge, heading, explanation, shortcuts, retry);
+    message.append(badge, heading, explanation, shortcuts, detachedActions, retry);
     viewport.append(progress, message);
     el.append(bar, agentBar, status, viewport);
 
@@ -121,6 +150,17 @@
       reload.classList.toggle('is-loading', !!state?.loading);
       address.disabled = go.disabled = !ready;
       const pageTitle = state?.title || '新网页', url = state?.url || '';
+      const detached = Boolean(ready && state?.detached);
+      const canPopout = state?.canPopout !== false;
+      popoutBtn.hidden = !desktop || !canPopout;
+      popoutBtn.disabled = !ready;
+      popoutBtn.classList.toggle('is-active', detached);
+      const popoutLabel = detached ? '收回侧栏' : '独立窗口打开';
+      if (popoutBtn.title !== popoutLabel) {
+        popoutBtn.title = popoutLabel;
+        popoutBtn.setAttribute('aria-label', popoutLabel);
+        popoutBtn.replaceChildren(WeftIcons.create(detached ? 'collapse' : 'open', 16));
+      }
       snapBtn.disabled = !ready || !url;
       moreBtn.disabled = !ready;
       const isHttps = /^https:\/\//i.test(url);
@@ -135,6 +175,7 @@
 
       const agentBusy = Boolean(ready && state?.agentBusy);
       el.dataset.agentBusy = String(agentBusy);
+      el.dataset.detached = String(detached);
       if (agentBusy) {
         agentBar.hidden = false;
         agentBar.classList.remove('is-toast');
@@ -150,17 +191,26 @@
       }
 
       const statusText = error ? '加载失败' : !desktop ? '电脑浏览器'
-        : !ready ? '正在准备浏览器…' : state.loading ? '正在加载…' : state.url ? '已打开' : '等待打开网页';
+        : !ready ? '正在准备浏览器…' : detached ? '独立窗口运行中' : state.loading ? '正在加载…' : state.url ? '已打开' : '等待打开网页';
       if (status.textContent !== statusText) status.textContent = statusText;
       el.setAttribute('aria-busy', String(desktop && (!ready || !!state?.loading) && !error));
 
-      heading.textContent = error ? '网页暂时打不开' : !desktop ? '电脑端协同浏览器' : '协同浏览器';
+      const nextBadgeIcon = detached ? 'open' : 'web';
+      if (badge.dataset.icon !== nextBadgeIcon) {
+        badge.dataset.icon = nextBadgeIcon;
+        badge.replaceChildren(WeftIcons.create(nextBadgeIcon, 22));
+      }
+      heading.textContent = error ? '网页暂时打不开' : !desktop ? '电脑端协同浏览器'
+        : detached ? '已在独立窗口中打开' : '协同浏览器';
       explanation.textContent = !desktop ? '请在电脑上的 WeftMate 中打开网页；手机暂不嵌入浏览器。'
         : error ? errorText(error)
-          : !ready ? '正在准备浏览器…' : '登录态自动保留，助手可直接帮你点击、填写与传图，你随时可手动接管。';
-      shortcuts.hidden = !(ready && !url && !error);
-      message.hidden = !!(ready && state.url && !error);
-      retry.hidden = !desktop || !error || state?.closed === true;
+          : !ready ? '正在准备浏览器…'
+            : detached ? `${pageTitle && pageTitle !== '新网页' ? `当前页面「${pageTitle}」· ` : ''}AI 助手仍可直接操作此窗口，你也可以放大查看完整页面。`
+              : '登录态自动保留，助手可直接帮你点击、填写与传图，你随时可手动接管。';
+      shortcuts.hidden = !(ready && !url && !error && !detached);
+      detachedActions.hidden = !detached;
+      message.hidden = !!(ready && state.url && !error && !detached);
+      retry.hidden = !desktop || !error || state?.closed === true || detached;
       layout();
     }
     function sendLayout(binding, visible, bounds = null) {
@@ -225,22 +275,16 @@
     };
     address.onfocus = () => address.select();
     back.onclick = () => void command('back'); forward.onclick = () => void command('forward'); reload.onclick = () => void command('reload');
+    popoutBtn.onclick = () => void command(current?.state?.detached ? 'dock' : 'detach');
+    focusPopoutBtn.onclick = () => void command('focusPopout');
+    dockBtn.onclick = () => void command('dock');
     takeoverBtn.onclick = () => { void command('abortAgent'); flashToast('已暂停助手操作，现在由你接管'); };
     snapBtn.onclick = async () => {
       const binding = current;
       if (!binding?.state?.registered || !binding.state.url) return;
       try {
         const shot = await bridge.browser('screenshot', { conversationId: binding.conversationId, tabId: binding.state.tabId });
-        if (shot?.dataUrl && typeof globalThis.WeftPanels?.services?.addFiles === 'function') {
-          const safeTitle = String(shot.title || '网页截图').replace(/[\\/:*?"<>|]/g, '_').slice(0, 32);
-          const file = dataUrlToFile(shot.dataUrl, `${safeTitle}.png`);
-          globalThis.WeftPanels.services.addFiles([file]);
-          const composerInput = document.getElementById('message-text');
-          if (composerInput && !composerInput.value.trim()) {
-            composerInput.value = `请看右侧浏览器当前页面（${shot.title || shot.url}），`;
-            composerInput.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-          composerInput?.focus();
+        if (attachScreenshotToComposer(shot, binding.state.detached ? '独立浏览器当前页面' : '右侧浏览器当前页面')) {
           flashToast('已将当前网页截图放入输入框');
         }
       } catch {
@@ -249,7 +293,15 @@
     };
     moreBtn.onclick = () => {
       const url = current?.state?.url || '';
+      const detached = Boolean(current?.state?.detached);
       const items = [];
+      if (current?.state?.canPopout !== false) {
+        items.push({
+          name: detached ? '收回浏览器到侧栏' : '在独立窗口中打开（AI 仍可操控）',
+          icon: detached ? 'collapse' : 'open',
+          action: () => { void command(detached ? 'dock' : 'detach'); },
+        });
+      }
       if (url) {
         items.push({
           name: '复制当前网址',

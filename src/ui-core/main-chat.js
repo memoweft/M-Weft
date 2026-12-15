@@ -187,7 +187,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 const resolved = await core.accessApi(`/sessions/${encodeURIComponent(id)}/chat`);
                 const chat = (await core.readChat(resolved.chatId)).chat;
                 if (generation !== selectionGeneration || identity !== core.state.identityGeneration) return;
-                core.state.chats.push(chat);
+                (core.state.chats ||= []).push(chat);
             }
             if (environment.mobileState) await effects.selectNativeSideSession(id, empty, () => generation === selectionGeneration && identity === core.state.identityGeneration);
             else await core.selectNativeSession(id, !empty, { restore });

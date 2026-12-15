@@ -45,15 +45,18 @@ export function preparePersonalDesktopWindow() {
   const stateFile = join(app.getPath('userData'), 'desktop-window.json');
   let saved = {};
   try { saved = JSON.parse(readFileSync(stateFile, 'utf8')); } catch { /* first launch */ }
+  // Apply saved theme source before BrowserWindow creation so Frame-0 native background,
+  // titlebar symbols, and startup prefers-color-scheme match Light/Dark seamlessly.
+  if (['system', 'light', 'dark'].includes(saved.themeSource)) {
+    nativeTheme.themeSource = saved.themeSource;
+  }
   const desktopSession = session.fromPartition('persist:weftmate-desktop');
-  const tokenCss = readFileSync(new URL('./personal-access-ui/tokens.css', import.meta.url), 'utf8');
-  const tokenValues = name => [...tokenCss.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map(match => match[1]);
   const palette = () => {
-    const index = nativeTheme.shouldUseDarkColors ? 1 : 0;
+    const dark = nativeTheme.shouldUseDarkColors;
     return {
       color: '#00000000',
-      background: tokenValues('--canvas')[index],
-      symbolColor: index === 1 ? '#e8eaef' : '#1f2328',
+      background: dark ? '#04060c' : '#f6f8fc',
+      symbolColor: dark ? '#e8edf5' : '#171a21',
       height: 44,
     };
   };
@@ -140,7 +143,21 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     }).catch(() => {}).finally(() => { browserOwnerProbe = null; });
     void browserOwnerProbe.then(() => sendBrowserState(state));
   };
+  const sendBrowserScreenshot = shot => {
+    if (shot.ownerId !== browserOwner || contentOrigin !== origin || win.isDestroyed()) return;
+    const { ownerId, ...publicShot } = shot;
+    win.webContents.send('wm:desktop:browser-screenshot', publicShot);
+  };
+  const browserScreenshot = shot => {
+    if (contentOrigin !== origin || win.isDestroyed()) return;
+    if (browserOwner) { sendBrowserScreenshot(shot); return; }
+    browserOwnerProbe ||= jsonLocal('/auth/me').then(({ account }) => {
+      if (account?.ownerId) browserOwner = account.ownerId;
+    }).catch(() => {}).finally(() => { browserOwnerProbe = null; });
+    void browserOwnerProbe.then(() => sendBrowserScreenshot(shot));
+  };
   browserReader?.on?.('change', browserChanged);
+  browserReader?.on?.('screenshot', browserScreenshot);
   const hideBrowsers = () => browserReader?.hideAll?.();
   win.webContents.on('did-start-navigation', hideBrowsers);
   const diagnosticOwner = async () => {
@@ -397,15 +414,20 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     }
   };
   handle('wm:desktop:theme', ({ color, symbolColor, themeSource } = {}) => {
-    if (process.platform !== 'win32') return;
-    // Keep the Windows caption overlay fully transparent (#00000000) so — □ × float cleanly
-    // over light/dark surfaces, right panels, dimmed Settings backdrops, and frosted Voice Call modals.
-    const overlayColor = color === '#00000000' || !color ? '#00000000' : color;
-    const colors = { color: overlayColor, symbolColor: symbolColor || palette().symbolColor, height: 44 };
-    win.setTitleBarOverlay(colors);
-    resolvedPalette = colors;
-    if (['system', 'light', 'dark'].includes(themeSource) && nativeTheme.themeSource !== themeSource) {
-      nativeTheme.themeSource = themeSource;
+    if (['system', 'light', 'dark'].includes(themeSource)) {
+      if (nativeTheme.themeSource !== themeSource) nativeTheme.themeSource = themeSource;
+      if (saved.themeSource !== themeSource) {
+        saved.themeSource = themeSource;
+        scheduleSave();
+      }
+    }
+    if (process.platform === 'win32') {
+      // Keep the Windows caption overlay fully transparent (#00000000) so — □ × float cleanly
+      // over light/dark surfaces, right panels, dimmed Settings backdrops, and frosted Voice Call modals.
+      const overlayColor = color === '#00000000' || !color ? '#00000000' : color;
+      const colors = { color: overlayColor, symbolColor: symbolColor || palette().symbolColor, height: 44 };
+      win.setTitleBarOverlay(colors);
+      resolvedPalette = colors;
     }
     if (themeSource === 'system') publishSystemTheme();
   });
@@ -517,7 +539,8 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   let boundsTimer;
   const save = () => {
     clearTimeout(boundsTimer);
-    if (boundsRestored && !win.isDestroyed()) return writeBounds(JSON.stringify({ bounds: win.getNormalBounds(), maximized: lifecycle.maximizeOnShow || win.isMaximized() })).catch(() => {});
+    const themeSource = ['system', 'light', 'dark'].includes(saved.themeSource) ? saved.themeSource : nativeTheme.themeSource;
+    if (boundsRestored && !win.isDestroyed()) return writeBounds(JSON.stringify({ bounds: win.getNormalBounds(), maximized: lifecycle.maximizeOnShow || win.isMaximized(), themeSource })).catch(() => {});
   };
   const scheduleSave = () => { if (!boundsRestored) return; clearTimeout(boundsTimer); boundsTimer = setTimeout(save, 200); };
   win.on('close', event => { void save(); if (!isQuitting()) { event.preventDefault(); win.hide(); } });
@@ -689,6 +712,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     lifecycle.stopped = true; clearTimeout(timer);
     await preparedWindow.close();
     browserReader?.removeListener?.('change', browserChanged);
+    browserReader?.removeListener?.('screenshot', browserScreenshot);
     win.webContents.removeListener('did-start-navigation', hideBrowsers);
     await browserReader?.releaseAll?.();
     ipcMain.removeHandler('wm:desktop:browser');

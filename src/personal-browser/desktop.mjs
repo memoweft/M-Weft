@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { isAbsolute, resolve as resolvePath } from 'node:path';
+import { isAbsolute, join, resolve as resolvePath } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPinnedProxy, canonicalPublicUrl } from './network.mjs';
 import { browserExtractScript, browserCaptureSegments, browserCaptureVersion,
@@ -52,11 +53,12 @@ function shortLabel(text, max = 36) {
 
 /** The account browser reader and desktop panel share these actual WebContents. */
 export class DesktopBrowser extends EventEmitter {
-  constructor({ WebContentsView, session, getParent, resolveScope, fallbackReader,
+  constructor({ WebContentsView, BrowserWindow = null, nativeTheme = null, getIcon = null,
+    applyWindowDetails = null, session, getParent, resolveScope, fallbackReader,
     resolver, connect, syntheticFixture = null }) {
     super();
-    Object.assign(this, { WebContentsView, session, getParent, resolveScope, fallbackReader,
-      resolver, connect, syntheticFixture });
+    Object.assign(this, { WebContentsView, BrowserWindow, nativeTheme, getIcon, applyWindowDetails,
+      session, getParent, resolveScope, fallbackReader, resolver, connect, syntheticFixture });
     this.tabs = new Map();
     this.ownerSessions = new Map();
     this.jobs = new Set();
@@ -84,6 +86,9 @@ export class DesktopBrowser extends EventEmitter {
       canGoBack: !!(previous && previous.url !== 'about:blank'),
       canGoForward: live && wc.navigationHistory.canGoForward(),
       closed: tab.closed,
+      detached: Boolean(tab.detached),
+      canPopout: typeof this.BrowserWindow === 'function',
+      justDocked: Boolean(tab.justDocked),
       agentBusy: Boolean(tab.agentActivity),
       agentAction: tab.agentActivity?.action ?? null,
       agentLabel: tab.agentActivity?.label ?? '',
@@ -92,11 +97,28 @@ export class DesktopBrowser extends EventEmitter {
   }
   changed(tab) {
     if (!tab.closed) this.paint(tab);
-    this.emit('change', { ownerId: tab.ownerId, ...this.state(tab) });
+    const snapshot = this.state(tab);
+    if (tab.detached && tab.popout && !tab.popout.win.isDestroyed()) {
+      const nextTitle = snapshot.title ? `${snapshot.title} — WeftMate 浏览器` : 'WeftMate 浏览器';
+      try { tab.popout.win.setTitle?.(nextTitle); } catch {}
+      try { tab.popout.win.webContents?.send?.('wm:browser-popout:state', snapshot); } catch {}
+    }
+    this.emit('change', { ownerId: tab.ownerId, ...snapshot });
   }
   paint(tab) {
     if (!tab.view || tab.closed) return;
+    if (tab.detached && tab.popout) {
+      const win = tab.popout.win;
+      if (!win || win.isDestroyed()) return;
+      const [width, height] = win.getContentSize();
+      const top = Math.max(0, Math.min(height, Math.round(tab.popout.chromeHeight || 48)));
+      const viewHeight = Math.max(0, height - top);
+      tab.view.setBounds({ x: 0, y: top, width: Math.max(0, width), height: viewHeight });
+      tab.view.setVisible(Boolean(width > 0 && viewHeight > 0 && !tab.error && tab.url));
+      return;
+    }
     const parent = tab.parent, wc = parent.webContents;
+    if (!parent || parent.isDestroyed()) return;
     const zoom = wc.getZoomFactor();
     const [width, height] = parent.getContentSize();
     const box = tab.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
@@ -107,7 +129,11 @@ export class DesktopBrowser extends EventEmitter {
     tab.view.setVisible(Boolean(tab.visible && box.width > 0 && box.height > 0 && !tab.error && tab.url));
   }
   hideAll() {
-    for (const tab of this.tabs.values()) { tab.visible = false; this.paint(tab); }
+    for (const tab of this.tabs.values()) {
+      if (tab.detached) continue;
+      tab.visible = false;
+      this.paint(tab);
+    }
   }
   async acquireOwnerSession(ownerId) {
     let entry = this.ownerSessions.get(ownerId);
@@ -190,6 +216,8 @@ export class DesktopBrowser extends EventEmitter {
       selected: ++this.order,
       visible: false,
       bounds: null,
+      detached: false,
+      popout: null,
       queue: Promise.resolve(),
       agentActivity: null,
       agentAutoOpen: false,
@@ -310,10 +338,18 @@ export class DesktopBrowser extends EventEmitter {
         throw fault('BROWSER_BOUNDS_INVALID');
       tab.bounds = box; tab.visible = input.visible === true;
       if (tab.visible) {
-        for (const other of this.tabs.values()) if (other !== tab) { other.visible = false; this.paint(other); }
+        for (const other of this.tabs.values()) {
+          if (other !== tab && !other.detached) { other.visible = false; this.paint(other); }
+        }
         tab.selected = ++this.order;
       }
       this.paint(tab);
+    } else if (action === 'detach') {
+      return this.detach(tab);
+    } else if (action === 'dock') {
+      return this.dock(tab);
+    } else if (action === 'focusPopout') {
+      return this.focusPopout(tab);
     } else if (action === 'navigate' || action === 'retry') {
       await this.navigate(tab, action === 'retry' ? tab.url : input.url);
     } else if (action === 'back' || action === 'forward') {
@@ -349,6 +385,217 @@ export class DesktopBrowser extends EventEmitter {
         title: wc.getTitle() || '',
       };
     } else if (action !== 'state') throw fault('BROWSER_ACTION_INVALID');
+    return this.state(tab);
+  }
+  detach(tab) {
+    if (tab.closed || !tab.view) throw fault('BROWSER_CLOSED');
+    if (typeof this.BrowserWindow !== 'function') throw fault('BROWSER_UNAVAILABLE');
+    if (tab.detached && tab.popout && !tab.popout.win.isDestroyed()) {
+      return this.focusPopout(tab);
+    }
+    const dark = Boolean(this.nativeTheme?.shouldUseDarkColors);
+    let x, y;
+    try {
+      const parentBounds = tab.parent && !tab.parent.isDestroyed() ? tab.parent.getBounds?.() : null;
+      if (parentBounds && Number.isFinite(parentBounds.x) && Number.isFinite(parentBounds.y)) {
+        x = parentBounds.x + 36;
+        y = parentBounds.y + 36;
+      }
+    } catch {}
+    const icon = typeof this.getIcon === 'function' ? this.getIcon() : undefined;
+    const popoutWin = new this.BrowserWindow({
+      width: 1240,
+      height: 840,
+      minWidth: 520,
+      minHeight: 420,
+      ...(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {}),
+      title: 'WeftMate 浏览器',
+      ...(icon ? { icon } : {}),
+      show: false,
+      autoHideMenuBar: true,
+      backgroundColor: dark ? '#11151d' : '#ffffff',
+      webPreferences: {
+        preload: join(import.meta.dirname, 'popout-preload.cjs'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+      },
+    });
+    try { popoutWin.removeMenu?.(); } catch {}
+    try { this.applyWindowDetails?.(popoutWin); } catch {}
+
+    const popoutHtmlPath = join(import.meta.dirname, 'popout.html');
+    const popoutHtmlUrl = pathToFileURL(popoutHtmlPath).href;
+    const popout = {
+      win: popoutWin,
+      chromeHeight: 48,
+      docking: false,
+      showTimer: null,
+      onResize: () => this.paint(tab),
+      onTheme: () => {
+        if (popoutWin.isDestroyed()) return;
+        const isDark = Boolean(this.nativeTheme?.shouldUseDarkColors);
+        try { popoutWin.setBackgroundColor?.(isDark ? '#11151d' : '#ffffff'); } catch {}
+      },
+      onClose: () => {
+        if (!tab.closed && tab.detached) this.dock(tab, { fromClose: true });
+      },
+    };
+
+    const pwc = popoutWin.webContents;
+    if (pwc?.on) {
+      pwc.on('will-navigate', (event, url) => {
+        if (url !== popoutHtmlUrl) event.preventDefault();
+      });
+      pwc.setWindowOpenHandler?.(() => ({ action: 'deny' }));
+    }
+    if (pwc?.ipc) {
+      pwc.ipc.handle('wm:browser-popout:state', () => this.state(tab));
+      pwc.ipc.handle('wm:browser-popout:command', async (_event, action, payload = {}) => {
+        if (tab.closed) throw fault('BROWSER_CLOSED');
+        if (action === 'dock') return this.dock(tab, { focusMain: true });
+        if (action === 'navigate') { await this.navigate(tab, payload?.url); return this.state(tab); }
+        if (action === 'retry') { await this.navigate(tab, tab.url); return this.state(tab); }
+        if (action === 'reload') { await this.navigate(tab, tab.url, true); return this.state(tab); }
+        if (action === 'back' || action === 'forward') {
+          const history = tab.view.webContents.navigationHistory;
+          if (action === 'back' && this.state(tab).canGoBack) history.goToIndex(history.getActiveIndex() - 1);
+          if (action === 'forward' && history.canGoForward()) history.goToIndex(history.getActiveIndex() + 1);
+          return this.state(tab);
+        }
+        if (action === 'abortAgent') {
+          for (const job of this.jobs) {
+            if (job.tabId === tab.id && job.ownerId === tab.ownerId) job.abort();
+          }
+          tab.agentActivity = null;
+          tab.agentAutoOpen = false;
+          this.changed(tab);
+          return this.state(tab);
+        }
+        if (action === 'clearSession') {
+          await tab.session?.clearStorageData?.();
+          await tab.session?.clearAuthCache?.();
+          tab.session?.flushStorageData?.();
+          if (tab.url) await this.navigate(tab, tab.url, true).catch(() => {});
+          return this.state(tab);
+        }
+        if (action === 'screenshotToChat') {
+          const wc = tab.view?.webContents;
+          if (!wc || wc.isDestroyed() || !tab.url) throw fault('BROWSER_URL_REQUIRED');
+          const image = await wc.capturePage();
+          const size = image.getSize();
+          const shot = {
+            ownerId: tab.ownerId,
+            conversationId: tab.conversationId,
+            tabId: tab.id,
+            dataUrl: image.toDataURL(),
+            width: size.width,
+            height: size.height,
+            url: wc.getURL() || tab.url,
+            title: wc.getTitle() || '',
+          };
+          this.emit('screenshot', shot);
+          return { sent: true };
+        }
+        throw fault('BROWSER_ACTION_INVALID');
+      });
+      pwc.ipc.on('wm:browser-popout:chrome-height', (_event, height) => {
+        if (tab.popout !== popout || !Number.isFinite(height)) return;
+        const clamped = Math.max(36, Math.min(240, Math.round(height)));
+        if (popout.chromeHeight !== clamped) {
+          popout.chromeHeight = clamped;
+          this.paint(tab);
+        }
+      });
+    }
+
+    // Reparent the live WebContentsView without destroying its WebContents or login session.
+    if (tab.parent && !tab.parent.isDestroyed()) {
+      try { tab.parent.contentView.removeChildView(tab.view); } catch {}
+    }
+    popoutWin.contentView.addChildView(tab.view);
+    tab.detached = true;
+    tab.popout = popout;
+    tab.selected = ++this.order;
+
+    for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+      popoutWin.on?.(ev, popout.onResize);
+    }
+    popoutWin.on?.('close', popout.onClose);
+    this.nativeTheme?.on?.('updated', popout.onTheme);
+
+    const reveal = () => {
+      if (popout.showTimer) { clearTimeout(popout.showTimer); popout.showTimer = null; }
+      if (tab.popout !== popout || popoutWin.isDestroyed()) return;
+      popoutWin.show?.();
+      popoutWin.focus?.();
+      this.paint(tab);
+      this.changed(tab);
+    };
+    if (typeof popoutWin.loadFile === 'function') {
+      popoutWin.once?.('ready-to-show', reveal);
+      pwc?.once?.('did-finish-load', () => {
+        if (tab.popout === popout && !popoutWin.isDestroyed()) {
+          this.paint(tab);
+          this.changed(tab);
+        }
+      });
+      popout.showTimer = setTimeout(reveal, 220);
+      void Promise.resolve(popoutWin.loadFile(popoutHtmlPath)).catch(reveal);
+    } else {
+      reveal();
+    }
+
+    this.paint(tab);
+    this.changed(tab);
+    return this.state(tab);
+  }
+  dock(tab, { fromClose = false, focusMain = false } = {}) {
+    if (!tab.detached || !tab.popout) return this.state(tab);
+    const popout = tab.popout;
+    if (popout.docking) return this.state(tab);
+    popout.docking = true;
+    if (popout.showTimer) { clearTimeout(popout.showTimer); popout.showTimer = null; }
+    const win = popout.win;
+    for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+      win.removeListener?.(ev, popout.onResize);
+    }
+    win.removeListener?.('close', popout.onClose);
+    this.nativeTheme?.removeListener?.('updated', popout.onTheme);
+    if (tab.view) {
+      if (!win.isDestroyed()) {
+        try { win.contentView.removeChildView(tab.view); } catch {}
+      }
+      if (!tab.closed && tab.parent && !tab.parent.isDestroyed()) {
+        try { tab.parent.contentView.addChildView(tab.view); } catch {}
+      }
+    }
+    tab.detached = false;
+    tab.popout = null;
+    if (!fromClose && !win.isDestroyed()) {
+      win.destroy?.();
+    }
+    if (!tab.closed) {
+      if (focusMain) tab.justDocked = true;
+      this.paint(tab);
+      this.changed(tab);
+      tab.justDocked = false;
+      if (focusMain && tab.parent && !tab.parent.isDestroyed()) {
+        if (tab.parent.isMinimized?.()) tab.parent.restore?.();
+        tab.parent.show?.();
+        tab.parent.focus?.();
+      }
+    }
+    return this.state(tab);
+  }
+  focusPopout(tab) {
+    if (tab.detached && tab.popout && !tab.popout.win.isDestroyed()) {
+      const win = tab.popout.win;
+      if (win.isMinimized?.()) win.restore?.();
+      win.show?.();
+      win.focus?.();
+    }
     return this.state(tab);
   }
   navigate(tab, value, reload = false, signal) {
@@ -461,7 +708,10 @@ export class DesktopBrowser extends EventEmitter {
       const needsLogin = Boolean(extracted.needsLogin || snap?.needsLogin);
       const rawText = String(extracted.text || '').trim();
       const effectiveText = rawText
-        || (needsLogin ? '当前页面需要登录或扫码验证，请让用户在右侧浏览器完成登录后继续。'
+        || (needsLogin
+          ? (tab.detached
+            ? '当前页面需要登录或扫码验证，请让用户在独立浏览器窗口完成登录后继续。'
+            : '当前页面需要登录或扫码验证，请让用户在右侧浏览器完成登录后继续。')
           : snap?.elements?.length ? `当前页面已打开（${extracted.title || finalUrl}），包含 ${snap.elements.length} 个可交互元素。` : '');
       const capture = captureText(effectiveText), capturedText = capture.bytes.toString('utf8');
       if (!capturedText.trim()) throw fault('BROWSER_EMPTY_PAGE');
@@ -702,8 +952,26 @@ export class DesktopBrowser extends EventEmitter {
     if (tab.closed) return;
     tab.closed = true; tab.registered = false; this.tabs.delete(tab.id);
     if (wait) await tab.ready.catch(() => {});
+    if (tab.popout) {
+      const popout = tab.popout;
+      tab.popout = null;
+      tab.detached = false;
+      if (popout.showTimer) { clearTimeout(popout.showTimer); popout.showTimer = null; }
+      const win = popout.win;
+      for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+        win.removeListener?.(ev, popout.onResize);
+      }
+      win.removeListener?.('close', popout.onClose);
+      this.nativeTheme?.removeListener?.('updated', popout.onTheme);
+      if (tab.view && !win.isDestroyed()) {
+        try { win.contentView.removeChildView(tab.view); } catch {}
+      }
+      if (!win.isDestroyed()) win.destroy?.();
+    }
     if (tab.view) {
-      if (!tab.parent.isDestroyed()) tab.parent.contentView.removeChildView(tab.view);
+      if (!tab.parent.isDestroyed()) {
+        try { tab.parent.contentView.removeChildView(tab.view); } catch {}
+      }
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
     }
     if (tab.onParentClosed) tab.parent.removeListener('closed', tab.onParentClosed);
