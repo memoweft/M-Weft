@@ -23,23 +23,38 @@
   --ink-muted: #7b8394;
 }
 :root[data-theme="dark"]:not([style*="--appearance-background"]) {
-  --canvas: #101217;
-  --surface: #191c23;
-  --surface-soft: #232732;
-  --composer-surface: #1e222b;
-  --sidebar: #101217;
-  --panel: #191c23;
-  --window-frame: #101217;
-  --line: rgba(255, 255, 255, 0.08);
-  --panel-divider: rgba(255, 255, 255, 0.06);
-  --wm-pane-shadow: 0 2px 12px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
-  --shadow-float: 0 26px 72px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --canvas: #0c0e13;
+  --surface: #14171f;
+  --surface-raised: #1a1e29;
+  --surface-soft: #222736;
+  --floating-surface: #1e2330;
+  --composer-surface: #1a1e29;
+  --sidebar: #0c0e13;
+  --panel: #14171f;
+  --window-frame: #0c0e13;
+  --line: rgba(255, 255, 255, 0.085);
+  --panel-divider: rgba(255, 255, 255, 0.075);
+  --wm-pane-shadow: 0 4px 20px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.075);
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
+  --shadow-float: 0 24px 64px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --wm-color-settings-canvas-dark: #14171f;
+  --wm-color-settings-surface-dark: #1a1e29;
+  --wm-color-settings-soft-dark: #222736;
+  --wm-color-settings-ink-dark: #f4f6fb;
+  --wm-color-settings-secondary-dark: #b8c2d4;
+  --wm-color-settings-muted-dark: #8793a8;
+  --wm-color-settings-line-dark: rgba(255, 255, 255, 0.09);
+  --wm-color-model-picker-surface-dark: rgba(24, 28, 38, 0.95);
+  --wm-color-model-picker-soft-dark: rgba(255, 255, 255, 0.07);
+  --wm-color-model-picker-ink-dark: #f4f6fb;
+  --wm-color-model-picker-secondary-dark: #b8c2d4;
+  --wm-color-model-picker-muted-dark: #8793a8;
+  --wm-color-model-picker-line-dark: rgba(255, 255, 255, 0.1);
 }
 :root[data-theme="dark"]:not([style*="--appearance-foreground"]) {
-  --ink: #f0f2f7;
-  --ink-secondary: #a4acb9;
-  --ink-muted: #767e8f;
+  --ink: #f4f6fb;
+  --ink-secondary: #b8c2d4;
+  --ink-muted: #8793a8;
 }
 :root[data-accent="blue"] {
   --accent: #2563eb;
@@ -205,30 +220,34 @@
   transition: box-shadow var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease-out);
 }
 :root[data-theme="dark"] .weftmate-desktop .rail-new-group {
-  background: rgba(255, 255, 255, 0.06);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07);
+  background: #171b24;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
 }
 .weftmate-desktop .rail-new-group:hover {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07), 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+}
+:root[data-theme="dark"] .weftmate-desktop .rail-new-group:hover {
+  background: #1b202b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 .weftmate-desktop .session-rail #new-session.rail-new {
   order: 0;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 34px;
-  padding: 0 8px 0 10px;
+  padding: 0 10px 0 10px;
   gap: 8px;
   border: 0 !important;
   border-radius: 11px 0 0 11px;
   background: transparent;
   color: var(--ink);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 560;
   box-shadow: none !important;
   transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
 }
 .weftmate-desktop .session-rail #new-session.rail-new:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
 .weftmate-desktop .session-rail #new-session.rail-new > svg {
   width: 15px;
@@ -240,7 +259,7 @@
   padding: 1px 5px;
   border: 0;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
   font-size: 10px;
   font-weight: 500;
   color: var(--ink-muted);
@@ -265,14 +284,19 @@
   content: "";
   position: absolute;
   left: 0;
-  top: 7px;
-  bottom: 7px;
+  top: 8px;
+  bottom: 8px;
   width: 1px;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.weftmate-desktop .rail-new-group .rail-new-dropdown:hover::before,
+.weftmate-desktop .rail-new-group .rail-new-dropdown[aria-expanded="true"]::before {
+  opacity: 0;
 }
 .weftmate-desktop .rail-new-group .rail-new-dropdown:hover,
 .weftmate-desktop .rail-new-group .rail-new-dropdown[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
 }
 .weftmate-desktop .rail-new-group .rail-new-dropdown svg {
@@ -344,6 +368,30 @@
   letter-spacing: 0.02em;
   color: var(--ink-muted);
   gap: 4px;
+  background: transparent !important;
+  border-radius: 7px;
+  transition: color var(--dur-2) var(--ease-out);
+}
+.session-list .sidebar-section-toggle:hover,
+.session-list .sidebar-section-toggle:focus-visible {
+  background: transparent !important;
+  color: var(--ink) !important;
+}
+.session-list .sidebar-section-heading .project-action {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  border-radius: 6px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), opacity var(--dur-2) var(--ease-out);
+}
+.session-list .sidebar-section-heading .project-action:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent) !important;
+  color: var(--ink) !important;
 }
 .session-list .sidebar-section-toggle svg {
   width: 13px;
@@ -354,6 +402,39 @@
 .sidebar-section-heading:hover .sidebar-section-toggle svg,
 .sidebar-section-heading:focus-within .sidebar-section-toggle svg {
   opacity: 0.9 !important;
+}
+/* Single unified row hover for project folders — NEVER double nested pills! */
+.session-list .sidebar-project-heading {
+  border-radius: 8px;
+  margin-block: 1px;
+  padding-right: 4px;
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+.session-list .sidebar-project-heading:hover,
+.session-list .sidebar-project-heading:focus-within {
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent) !important;
+}
+.session-list .sidebar-project-heading .sidebar-project-toggle {
+  background: transparent !important;
+}
+.session-list .sidebar-project-heading .sidebar-project-toggle:hover {
+  background: transparent !important;
+  color: var(--ink);
+}
+.session-list .sidebar-project-heading .project-action {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  border-radius: 6px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+.session-list .sidebar-project-heading .project-action:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent) !important;
+  color: var(--ink) !important;
 }
 .session-list .sidebar-project-toggle,
 .session-list .session-row > button:first-child {
@@ -369,15 +450,15 @@
   transition: background-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
 }
 .session-list .session-row:hover {
-  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
 }
 .session-list .session-row:has(> button.is-current) {
   background: var(--surface) !important;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.055) !important;
 }
 :root[data-theme="dark"] .session-list .session-row:has(> button.is-current) {
-  background: rgba(255, 255, 255, 0.09) !important;
-  box-shadow: none !important;
+  background: #1b202b !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06) !important;
 }
 .session-list .session-row > button:first-child:hover,
 .session-list .session-row > button:first-child.is-current {
@@ -387,9 +468,6 @@
 .session-list .session-row > button:first-child.is-current {
   color: var(--ink);
   font-weight: 560;
-}
-.session-list .sidebar-project-toggle:hover {
-  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
 .session-rail .session-list .project-conversations .session-row > button:first-child {
   padding-inline-start: 28px;
@@ -2354,6 +2432,86 @@ body.preview-open .welcome-cards {
   color: var(--ink-secondary);
 }
 
+/* Work Mode Folder Strip — sits cleanly ABOVE composer, understated after picking, vanishes on send */
+.weftmate-desktop .work-mode-fold {
+  max-width: min(780px, 100%);
+  width: 100%;
+  margin: 0 auto;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, margin-bottom 200ms ease;
+}
+.weftmate-desktop .work-mode-fold.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-bottom: 8px;
+}
+.weftmate-desktop .work-mode-fold > .work-mode-toolbar {
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+.weftmate-desktop .work-mode-toolbar .work-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 300px;
+  min-height: 29px;
+  padding: 4px 10px !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line)) !important;
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface)) !important;
+  color: var(--ink) !important;
+  font-size: 12.5px !important;
+  font-weight: 540;
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
+}
+.weftmate-desktop .work-mode-toolbar .work-select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line)) !important;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface)) !important;
+}
+.weftmate-desktop .work-mode-toolbar .work-select svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+.weftmate-desktop .work-mode-toolbar .work-select svg:last-child {
+  width: 13px;
+  height: 13px;
+  color: var(--ink-muted);
+}
+.weftmate-desktop .work-mode-toolbar.is-selected .work-select {
+  border-color: var(--line) !important;
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent) !important;
+  color: var(--ink-secondary) !important;
+  font-weight: 500;
+}
+.weftmate-desktop .work-mode-toolbar.is-selected .work-select svg {
+  color: var(--ink-muted);
+}
+.weftmate-desktop .work-mode-toolbar.is-selected .work-select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ink) 18%, transparent) !important;
+  background: color-mix(in srgb, var(--ink) 7.5%, transparent) !important;
+  color: var(--ink) !important;
+}
+.weftmate-desktop .work-mode-toolbar .work-mode-hint {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--ink-muted) !important;
+  font-size: 11.5px !important;
+  font-weight: 450;
+}
+
 /* ==========================================================================
    9. Settings Center Deep Craft (#settings-dialog)
    ========================================================================== */
@@ -2370,8 +2528,197 @@ body.preview-open .welcome-cards {
   backdrop-filter: blur(7px);
 }
 :root[data-theme="dark"] #settings-dialog::backdrop {
-  background: rgba(5, 7, 11, 0.56);
-  backdrop-filter: blur(8px);
+  background: rgba(4, 6, 10, 0.66);
+  backdrop-filter: blur(10px);
+}
+/* Enforce bright high-contrast setting titles across BOTH light and dark modes */
+.settings-dialog .settings-row :is(label, .wm-row-title) {
+  color: var(--ink) !important;
+  font-weight: 560 !important;
+}
+.settings-dialog .settings-row .muted {
+  color: var(--ink-muted) !important;
+}
+
+/* ==========================================================================
+   9b. Complete Obsidian Dark Mode Architecture (Zero Muddy Brown-Gray!)
+   ========================================================================== */
+:root[data-theme="dark"][data-accent="neutral"] {
+  --accent: #cbd5e1;
+  --accent-hover: #e2e8f0;
+  --accent-soft: rgba(203, 213, 225, 0.14);
+}
+:root[data-theme="dark"] :is(.settings-dialog, .account-menu, .account-help-menu) {
+  --canvas: var(--appearance-background, #0f1218) !important;
+  --panel: #14171f !important;
+  --sidebar: #0e1117 !important;
+  --surface: #1a1e29 !important;
+  --surface-soft: #232837 !important;
+  --ink: var(--appearance-foreground, #f4f6fb) !important;
+  --ink-secondary: var(--appearance-secondary, #bcc6d8) !important;
+  --ink-muted: var(--appearance-muted, #8b97ac) !important;
+  --line: var(--appearance-line, rgba(255, 255, 255, 0.085)) !important;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent) !important;
+}
+:root[data-theme="dark"] #settings-dialog {
+  background: #0e1117 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+:root[data-theme="dark"] .settings-sidebar {
+  background: #0e1117 !important;
+  border-right-color: rgba(255, 255, 255, 0.08) !important;
+}
+:root[data-theme="dark"] .settings-sidebar-title,
+:root[data-theme="dark"] .settings-head h1 {
+  color: #f8fafc !important;
+}
+:root[data-theme="dark"] .settings-nav-group {
+  color: #8b97ac !important;
+}
+:root[data-theme="dark"] .settings-nav-item {
+  color: #b8c2d4 !important;
+}
+:root[data-theme="dark"] .settings-nav-item:hover {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] .settings-nav-item.is-selected {
+  background: color-mix(in srgb, var(--accent) 16%, #1a1e29) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent) !important;
+}
+:root[data-theme="dark"] .settings-main,
+:root[data-theme="dark"] .settings-head {
+  background: #14171f !important;
+}
+:root[data-theme="dark"] .settings-head {
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+:root[data-theme="dark"] .settings-dialog :is(.settings-section-title, .settings-group-title) {
+  color: #cfd7e6 !important;
+}
+:root[data-theme="dark"] .settings-dialog :is(.settings-group-card, .settings-category > .card, .permission-rules, .usage-form, .data-categories, .record-list, #cloud-directory) {
+  background: #1a1e29 !important;
+  border-color: rgba(255, 255, 255, 0.085) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.03) !important;
+}
+:root[data-theme="dark"] .settings-dialog .settings-row {
+  border-bottom-color: rgba(255, 255, 255, 0.07) !important;
+}
+:root[data-theme="dark"] .settings-dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, .settings-select) {
+  background: #12151e !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] .settings-dialog :is(input, textarea, select, .settings-select):focus {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent) !important;
+  background: #151924 !important;
+}
+:root[data-theme="dark"] .settings-dialog .appearance-modes button {
+  background: #14171f !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  color: #b8c2d4 !important;
+}
+:root[data-theme="dark"] .settings-dialog .appearance-modes button:hover {
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] .settings-dialog .appearance-modes button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, #181c27) !important;
+  border-color: var(--accent) !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"] .appearance-swatch {
+  background: #14171f !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #b8c2d4 !important;
+}
+:root[data-theme="dark"] .appearance-swatch:hover {
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] .appearance-swatch.is-selected {
+  background: color-mix(in srgb, var(--accent) 16%, #181c27) !important;
+  border-color: var(--accent) !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"] .appearance-swatch-dot {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24) !important;
+}
+:root[data-theme="dark"] .settings-segmented,
+:root[data-theme="dark"] .appearance-segmented {
+  background: #12151e !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+:root[data-theme="dark"] .settings-segmented button[aria-pressed="true"],
+:root[data-theme="dark"] .appearance-segmented button[aria-pressed="true"] {
+  background: #252b3b !important;
+  color: #ffffff !important;
+}
+
+/* Dark Mode Chat Typography, Bubbles, Code & Composer Clarity */
+:root[data-theme="dark"] .message.user {
+  background: color-mix(in srgb, var(--accent) 15%, #1a2030) !important;
+  border-color: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.08)) !important;
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] .markdown-body {
+  color: #e6ebf5;
+}
+:root[data-theme="dark"] .markdown-body :is(h1, h2, h3, h4, strong, b) {
+  color: #ffffff;
+}
+:root[data-theme="dark"] .markdown-body :not(pre) > code {
+  background: rgba(148, 163, 184, 0.14);
+  color: #e2ebff;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+:root[data-theme="dark"] .markdown-body pre {
+  background: #0d1017 !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+}
+:root[data-theme="dark"] #conversation-pane.chat-workspace .message-form {
+  background: #1a1e29 !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.03) !important;
+}
+:root[data-theme="dark"] #conversation-pane.chat-workspace .message-form:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, rgba(255, 255, 255, 0.16)) !important;
+}
+:root[data-theme="dark"] #conversation-pane.chat-workspace #message-text {
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] #conversation-pane.chat-workspace #message-text::placeholder {
+  color: #828fa5 !important;
+}
+:root[data-theme="dark"] #conversation-pane.chat-workspace .composer-actions #send-message {
+  background: #f4f6fb !important;
+  color: #0c0e13 !important;
+}
+:root[data-theme="dark"] #conversation-pane.chat-workspace .composer-actions #send-message:disabled {
+  background: #232837 !important;
+  color: #6b768c !important;
+}
+:root[data-theme="dark"] .composer-actions #model-trigger.wm-model-trigger {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] .composer-actions #model-trigger.wm-model-trigger:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12) !important;
+}
+:root[data-theme="dark"] .welcome-card {
+  background: #1a1e29 !important;
+  border-color: rgba(255, 255, 255, 0.085) !important;
+}
+:root[data-theme="dark"] .welcome-card:hover {
+  background: #202533 !important;
+  border-color: color-mix(in srgb, var(--accent) 42%, rgba(255, 255, 255, 0.12)) !important;
+}
+:root[data-theme="dark"] .welcome-card-copy strong {
+  color: #f4f6fb !important;
+}
+:root[data-theme="dark"] .welcome-card-copy small {
+  color: #93a0b6 !important;
 }
 .settings-sidebar {
   background: var(--sidebar);

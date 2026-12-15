@@ -89,9 +89,8 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     }
     const newLabel = ui.byId('new-session').querySelector('.rail-new-label'); if (newLabel) newLabel.textContent = '新对话';
     ui.byId('new-session').setAttribute('aria-label','新建对话');
-    const form = ui.byId('message-form'), phoneLayout = globalThis.WeftPhoneUnify?.isPhone() === true;
-    if (phoneLayout && fold.nextSibling !== form) form.before(fold);
-    else if (!phoneLayout && fold.nextSibling !== form.querySelector('.composer-actions')) form.querySelector('.composer-actions').before(fold);
+    const form = ui.byId('message-form');
+    if (fold.nextSibling !== form) form.before(fold);
     const intro = ui.byId('chat-intro');
     if (intro) {
       const cards = intro.querySelector('.welcome-cards');
@@ -106,7 +105,8 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     const fresh = core.state.newConversation, selected = project(), id = (fresh ? core.state.workDraftHostId : null) || core.currentExecutionComputer?.() || core.state.hostId;
     const choices = core.workComputers(), online = choices.filter(row => row.online);
     const showComputer = fresh && choices.length > 1;
-    const showToolbar = enabled && working && core.state.activeChatSource !== 'phone' && (fresh || !selected || !online.length);
+    const sendingStarted = Boolean(core.state.submitting || core.state.unresolvedSubmission);
+    const showToolbar = enabled && working && core.state.activeChatSource !== 'phone' && ((fresh && !sendingStarted) || !selected || !online.length);
     if (showToolbar) {
       selectLabel(computer,computerName(id),'desktop');computer.hidden = !showComputer;
       computer.disabled = !fresh || !choices.length; computer.setAttribute('aria-label', `电脑：${computerName(id)}`);
@@ -114,7 +114,8 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
       folder.setAttribute('aria-label', selected ? `项目或文件夹：${selected.name}` : '选择项目或文件夹');
       folder.title = selected ? `${selected.name}\n${selected.rootPath || selected.pathHint || ''}` : '选择项目或文件夹';
       folder.disabled = core.state.online === false || !!core.folderChoiceBusy?.();
-      error.textContent = !online.length ? '电脑不在线' : !selected ? '先选文件夹' : selected.permission==='write'?'可读写':'只读';
+      toolbar.classList.toggle('is-selected', Boolean(selected && online.length));
+      error.textContent = !online.length ? '电脑不在线' : !selected ? '' : (selected.permission === 'write' ? '可读写 · 点击可更改' : '只读 · 点击可更改');
       toolbar.title = !online.length ? '电脑暂时不在线。连接后就能在文件夹里工作。' : '只在所选文件夹里工作，写入仍按权限设置确认。';
       error.hidden = !error.textContent;
     }
