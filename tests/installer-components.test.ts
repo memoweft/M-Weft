@@ -66,6 +66,10 @@ SectionEnd\n`);
   const before = (await stat(memory)).mtimeMs;
   run(exe, []);
   assert.equal((await stat(memory)).mtimeMs, before, 'same version must skip File extraction');
+  // A UTF-16LE BOM + CRLF in .complete (e.g., written by PowerShell tools) must still match cleanly.
+  await writeFile(componentPath('memory-runtime') + '.complete', Buffer.from(`\uFEFF${descriptor.components['memory-runtime']}\r\n`, 'utf16le'));
+  run(exe, []);
+  assert.equal((await stat(memory)).mtimeMs, before, 'BOM-prefixed .complete marker must still match and skip extraction');
   exe = await stage('DSH second'); run(exe, []);
   assert.equal((await stat(memory)).mtimeMs, before, 'changing DSH must not reinstall memory');
   assert.equal(await readFile(join(componentPath('dsh-runtime'), 'entry.js'), 'utf8'), 'DSH first', 'old runtime remains available for rollback');

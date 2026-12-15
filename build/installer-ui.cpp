@@ -28,9 +28,10 @@ struct InstallerTheme {
   Gdiplus::Color bg, heroTop, heroBot, surface, surfaceHover, border, borderStrong;
   Gdiplus::Color ink, secondary, muted;
   Gdiplus::Color accent, accentLight, accentViolet, accentSoft, accentText;
+  Gdiplus::Color success, successSoft;
   Gdiplus::Color glowPrimary, glowSecondary, arcA, arcB;
   Gdiplus::Color trackBg, closeHover, closeHoverInk, warnInk;
-  COLORREF canvasRef, surfaceRef, inkRef, secondaryRef, mutedRef;
+  COLORREF canvasRef, surfaceRef, inkRef, secondaryRef, mutedRef, borderRef;
 };
 
 static InstallerTheme themeColors(bool isDark) {
@@ -51,6 +52,8 @@ static InstallerTheme themeColors(bool isDark) {
       Gdiplus::Color(255, 167, 139, 250),  // accentViolet (#a78bfa)
       Gdiplus::Color(36, 96, 165, 250),    // accentSoft
       Gdiplus::Color(255, 255, 255, 255),  // accentText
+      Gdiplus::Color(255, 52, 211, 153),   // success (#34d399)
+      Gdiplus::Color(36, 52, 211, 153),    // successSoft
       Gdiplus::Color(72, 59, 130, 246),    // glowPrimary
       Gdiplus::Color(46, 139, 92, 246),    // glowSecondary
       Gdiplus::Color(115, 125, 211, 252),  // arcA
@@ -59,7 +62,7 @@ static InstallerTheme themeColors(bool isDark) {
       Gdiplus::Color(28, 255, 255, 255),   // closeHover
       Gdiplus::Color(255, 240, 244, 252),  // closeHoverInk
       Gdiplus::Color(255, 248, 113, 113),  // warnInk
-      RGB(13, 17, 26), RGB(22, 28, 42), RGB(240, 244, 252), RGB(152, 165, 189), RGB(110, 124, 150)
+      RGB(13, 17, 26), RGB(22, 28, 42), RGB(240, 244, 252), RGB(152, 165, 189), RGB(110, 124, 150), RGB(38, 51, 74)
     };
   }
   return {
@@ -78,6 +81,8 @@ static InstallerTheme themeColors(bool isDark) {
     Gdiplus::Color(255, 99, 102, 241),     // accentViolet (#6366f1)
     Gdiplus::Color(22, 37, 99, 235),       // accentSoft
     Gdiplus::Color(255, 255, 255, 255),    // accentText
+    Gdiplus::Color(255, 16, 185, 129),     // success (#10b981)
+    Gdiplus::Color(26, 16, 185, 129),      // successSoft
     Gdiplus::Color(42, 37, 99, 235),       // glowPrimary
     Gdiplus::Color(30, 99, 102, 241),      // glowSecondary
     Gdiplus::Color(92, 37, 99, 235),       // arcA
@@ -86,14 +91,15 @@ static InstallerTheme themeColors(bool isDark) {
     Gdiplus::Color(18, 15, 23, 42),        // closeHover
     Gdiplus::Color(255, 18, 24, 38),       // closeHoverInk
     Gdiplus::Color(255, 220, 38, 38),      // warnInk
-    RGB(248, 250, 253), RGB(255, 255, 255), RGB(18, 24, 38), RGB(86, 98, 120), RGB(125, 138, 160)
+    RGB(248, 250, 253), RGB(255, 255, 255), RGB(18, 24, 38), RGB(86, 98, 120), RGB(125, 138, 160), RGB(214, 223, 236)
   };
 }
 
 static constexpr int WIN_W = 540;
-static constexpr int WIN_H_READY = 428;
+static constexpr int WIN_H_READY = 452;
+static constexpr int WIN_H_FINISH = 428;
 static constexpr int WIN_H_PROGRESS = 360;
-static constexpr int HERO_H = 128;
+static constexpr int HERO_H = 124;
 
 static HINSTANCE module;
 static HICON mark;
@@ -101,6 +107,9 @@ static ULONG_PTR gdipToken;
 static std::vector<std::pair<DWORD,HHOOK>> messageHooks;
 static bool errorShown;
 static bool english, dark;
+static bool optDesktopShortcut = true;
+static bool optAutoStart = false;
+static bool optLaunchNow = true;
 static HWND installParent;
 static std::wstring selectedDirectory, locationExecutable, locationData;
 static unsigned int locationKilobytes;
@@ -112,6 +121,11 @@ static LRESULT CALLBACK hiddenProc(HWND,UINT,WPARAM,LPARAM,UINT_PTR,DWORD_PTR);
 static BOOL CALLBACK findProgress(HWND,LPARAM);
 static const wchar_t* tr(const wchar_t* zh, const wchar_t* en) { return english ? en : zh; }
 static InstallerTheme currentTheme() { return themeColors(dark); }
+
+static bool hasExistingAutoStart() {
+  DWORD type = 0, bytes = 0;
+  return RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"WeftMate", RRF_RT_REG_SZ, &type, nullptr, &bytes) == ERROR_SUCCESS && bytes > sizeof(wchar_t);
+}
 
 static void addRoundRect(Gdiplus::GraphicsPath& path, Gdiplus::REAL x, Gdiplus::REAL y, Gdiplus::REAL w, Gdiplus::REAL h, Gdiplus::REAL r) {
   Gdiplus::REAL d = std::min({ r * 2.0f, w, h });
@@ -125,9 +139,12 @@ static void addRoundRect(Gdiplus::GraphicsPath& path, Gdiplus::REAL x, Gdiplus::
 
 struct Surface {
   HWND window{}, progress{}, primary{}, secondary{}, headingLabel{}, bodyLabel{}, close{}, change{}, pathLabel{};
+  HWND chkShortcut{}, chkAutoStart{}, chkLaunch{};
   std::wstring title, body;
   int result{}, operation{}, percent{}, focus{}, animTick{};
-  bool prompt{}, message{}, ready{}, hoverPrimary{}, hoverSecondary{}, hoverChange{}, hoverClose{}, fullPathHover{};
+  bool prompt{}, message{}, ready{}, finishMode{}, finishDone{}, dwmBorderStyled{};
+  bool hoverPrimary{}, hoverSecondary{}, hoverChange{}, hoverClose{}, fullPathHover{};
+  bool hoverChkShortcut{}, hoverChkAutoStart{}, hoverChkLaunch{};
   UINT dpi{96};
   HBRUSH background{};
   HFONT brandFont{}, badgeFont{}, heading{}, text{}, small{}, pctFont{};
@@ -307,10 +324,10 @@ static void draw(Surface* s, HDC targetDc) {
       g.FillPath(&pillFill, &pill);
     }
 
-    // Ready state: elevated location card + trust indicator icon
+    // Ready state: elevated location card (no clutter footer hint)
     if (s->ready) {
       Gdiplus::GraphicsPath card;
-      addRoundRect(card, s->pxf(32.0f), s->pxf(240.0f), s->pxf(476.0f), s->pxf(66.0f), s->pxf(13.0f));
+      addRoundRect(card, s->pxf(32.0f), s->pxf(224.0f), s->pxf(476.0f), s->pxf(66.0f), s->pxf(13.0f));
       Gdiplus::SolidBrush cardFill(t.surface);
       Gdiplus::Pen cardEdge(t.border, 1.0f);
       g.FillPath(&cardFill, &card);
@@ -318,7 +335,7 @@ static void draw(Surface* s, HDC targetDc) {
 
       // Folder icon chip inside path card
       Gdiplus::GraphicsPath chip;
-      addRoundRect(chip, s->pxf(44.0f), s->pxf(255.0f), s->pxf(36.0f), s->pxf(36.0f), s->pxf(9.0f));
+      addRoundRect(chip, s->pxf(44.0f), s->pxf(239.0f), s->pxf(36.0f), s->pxf(36.0f), s->pxf(9.0f));
       Gdiplus::SolidBrush chipFill(t.accentSoft);
       g.FillPath(&chipFill, &chip);
 
@@ -326,7 +343,7 @@ static void draw(Surface* s, HDC targetDc) {
       Gdiplus::Pen folderPen(t.accent, s->pxf(1.5f));
       folderPen.SetLineJoin(Gdiplus::LineJoinRound);
       Gdiplus::GraphicsPath folder;
-      const float fx = s->pxf(54.0f), fy = s->pxf(267.0f), u = s->pxf(1.0f);
+      const float fx = s->pxf(54.0f), fy = s->pxf(251.0f), u = s->pxf(1.0f);
       folder.AddLine(fx, fy + 2.0f * u, fx + 5.5f * u, fy + 2.0f * u);
       folder.AddLine(fx + 5.5f * u, fy + 2.0f * u, fx + 7.5f * u, fy + 4.2f * u);
       folder.AddLine(fx + 7.5f * u, fy + 4.2f * u, fx + 15.5f * u, fy + 4.2f * u);
@@ -334,32 +351,41 @@ static void draw(Surface* s, HDC targetDc) {
       folder.AddLine(fx + 15.5f * u, fy + 12.5f * u, fx, fy + 12.5f * u);
       folder.CloseFigure();
       g.DrawPath(&folderPen, &folder);
-
-      // Trust shield mini-icon at bottom-left
-      Gdiplus::Pen shieldPen(t.accent, s->pxf(1.35f));
-      shieldPen.SetLineJoin(Gdiplus::LineJoinRound);
-      const float sx = s->pxf(34.0f), sy = s->pxf(360.0f);
-      Gdiplus::PointF sp[6] = {
-        { sx + 6.0f * u, sy },
-        { sx + 11.6f * u, sy + 2.2f * u },
-        { sx + 11.6f * u, sy + 6.8f * u },
-        { sx + 6.0f * u, sy + 12.2f * u },
-        { sx + 0.4f * u, sy + 6.8f * u },
-        { sx + 0.4f * u, sy + 2.2f * u }
-      };
-      Gdiplus::GraphicsPath shield;
-      shield.AddPolygon(sp, 6);
-      g.DrawPath(&shieldPen, &shield);
-    } else if (!s->prompt) {
-      // Progress state: elevated progress card + luminous animated Weft gradient rail
+    } else if (s->finishMode) {
+      // Finish state: elevated installed-location summary card with crisp emerald checkmark
       Gdiplus::GraphicsPath card;
-      addRoundRect(card, s->pxf(32.0f), s->pxf(242.0f), s->pxf(476.0f), s->pxf(82.0f), s->pxf(13.0f));
+      addRoundRect(card, s->pxf(32.0f), s->pxf(224.0f), s->pxf(476.0f), s->pxf(66.0f), s->pxf(13.0f));
       Gdiplus::SolidBrush cardFill(t.surface);
       Gdiplus::Pen cardEdge(t.border, 1.0f);
       g.FillPath(&cardFill, &card);
       g.DrawPath(&cardEdge, &card);
 
-      const float rx = s->pxf(48.0f), ry = s->pxf(264.0f), rw = s->pxf(444.0f), rh = s->pxf(9.0f);
+      Gdiplus::GraphicsPath chip;
+      addRoundRect(chip, s->pxf(44.0f), s->pxf(239.0f), s->pxf(36.0f), s->pxf(36.0f), s->pxf(9.0f));
+      Gdiplus::SolidBrush chipFill(t.successSoft);
+      g.FillPath(&chipFill, &chip);
+
+      Gdiplus::Pen checkPen(t.success, s->pxf(2.0f));
+      checkPen.SetStartCap(Gdiplus::LineCapRound);
+      checkPen.SetEndCap(Gdiplus::LineCapRound);
+      checkPen.SetLineJoin(Gdiplus::LineJoinRound);
+      const float cx = s->pxf(55.0f), cy = s->pxf(257.0f), u = s->pxf(1.0f);
+      Gdiplus::PointF pts[3] = {
+        { cx, cy + 0.5f * u },
+        { cx + 4.8f * u, cy + 5.2f * u },
+        { cx + 14.0f * u, cy - 4.8f * u }
+      };
+      g.DrawLines(&checkPen, pts, 3);
+    } else if (!s->prompt) {
+      // Progress state: elevated progress card + luminous animated Weft gradient rail
+      Gdiplus::GraphicsPath card;
+      addRoundRect(card, s->pxf(32.0f), s->pxf(236.0f), s->pxf(476.0f), s->pxf(84.0f), s->pxf(13.0f));
+      Gdiplus::SolidBrush cardFill(t.surface);
+      Gdiplus::Pen cardEdge(t.border, 1.0f);
+      g.FillPath(&cardFill, &card);
+      g.DrawPath(&cardEdge, &card);
+
+      const float rx = s->pxf(48.0f), ry = s->pxf(258.0f), rw = s->pxf(444.0f), rh = s->pxf(9.0f);
       Gdiplus::GraphicsPath rail;
       addRoundRect(rail, rx, ry, rw, rh, rh * 0.5f);
       Gdiplus::SolidBrush railFill(t.trackBg);
@@ -396,33 +422,32 @@ static void draw(Surface* s, HDC targetDc) {
       g.Restore(clipSaved);
     }
 
-    // Crisp outer window border (1px anti-aliased)
-    {
-      Gdiplus::GraphicsPath framePath;
-      addRoundRect(framePath, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f, s->pxf(8.0f));
+    // Fallback hairline border only when Windows 11 DWMWA_BORDER_COLOR is unavailable
+    if (!s->dwmBorderStyled) {
       Gdiplus::Pen borderPen(t.borderStrong, 1.0f);
-      g.DrawPath(&borderPen, &framePath);
+      g.DrawRectangle(&borderPen, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
     }
   }
 
   // Crisp GDI ClearType text & icon on top of GDI+ art
-  DrawIconEx(dc, s->px(32), s->px(29), mark, s->px(42), s->px(42), 0, nullptr, DI_NORMAL);
-  text(dc, s, L"WeftMate", 88, 31, 100, 26, s->brandFont, t.inkRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-  text(dc, s, L"织语", 202, 35, 36, 20, s->small, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  DrawIconEx(dc, s->px(32), s->px(27), mark, s->px(42), s->px(42), 0, nullptr, DI_NORMAL);
+  text(dc, s, L"WeftMate", 88, 29, 100, 26, s->brandFont, t.inkRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  text(dc, s, L"织语", 202, 33, 36, 20, s->small, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
   if (WEFT_APP_VERSION[0]) {
-    text(dc, s, std::wstring(L"v") + WEFT_APP_VERSION, 242, 35, 138, 18, s->badgeFont, dark ? RGB(147, 197, 253) : RGB(37, 99, 235), DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+    text(dc, s, std::wstring(L"v") + WEFT_APP_VERSION, 242, 33, 138, 18, s->badgeFont, dark ? RGB(147, 197, 253) : RGB(37, 99, 235), DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
   }
-  text(dc, s, tr(L"同一个助手，陪你把事情做完。", L"One companion. From thought to done."), 88, 57, 320, 20, s->small, t.secondaryRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  text(dc, s, tr(L"同一个助手，陪你把事情做完。", L"One companion. From thought to done."), 88, 55, 320, 20, s->small, t.secondaryRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
   if (s->ready) {
-    text(dc, s, tr(L"安装位置", L"Install location"), 92, 252, 240, 18, s->badgeFont, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-    text(dc, s, tr(L"当前用户安装 · 无需管理员权限", L"Current user install · No admin required"), 54, 358, 250, 20, s->small, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+    text(dc, s, tr(L"安装位置", L"Install location"), 92, 236, 240, 18, s->badgeFont, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  } else if (s->finishMode) {
+    text(dc, s, tr(L"已安装至", L"Installed in"), 92, 236, 240, 18, s->badgeFont, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
   } else if (!s->prompt) {
     text(dc, s, s->operation == 2
       ? tr(L"你的对话、记忆与设置会完整保留", L"Your conversations, memories and settings stay safe")
-      : tr(L"完成后会自动打开 WeftMate", L"WeftMate will open automatically when ready"),
-      48, 288, 360, 22, s->small, t.secondaryRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-    text(dc, s, std::to_wstring(s->percent) + L"%", 422, 286, 70, 24, s->pctFont, dark ? RGB(147, 197, 253) : RGB(37, 99, 235), DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+      : tr(L"正在配置程序与本地运行环境，请勿关闭", L"Setting up app and local runtime components…"),
+      48, 282, 360, 22, s->small, t.secondaryRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+    text(dc, s, std::to_wstring(s->percent) + L"%", 422, 280, 70, 24, s->pctFont, dark ? RGB(147, 197, 253) : RGB(37, 99, 235), DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
   }
 
   BitBlt(targetDc, 0, 0, w, h, dc, 0, 0, SRCCOPY);
@@ -437,26 +462,33 @@ static void drawButton(Surface* s, const DRAWITEMSTRUCT* item) {
   const int h = std::max(1, static_cast<int>(item->rcItem.bottom - item->rcItem.top));
 
   if (item->CtlType == ODT_STATIC) {
+    HDC sdc = CreateCompatibleDC(item->hDC);
+    HBITMAP sbmp = CreateCompatibleBitmap(item->hDC, w, h);
+    HGDIOBJ oldSbmp = SelectObject(sdc, sbmp);
     bool heading = item->hwndItem == s->headingLabel;
     bool path = item->hwndItem == s->pathLabel;
     COLORREF bgRef = path ? t.surfaceRef : t.canvasRef;
+    RECT local{ 0, 0, w, h };
     HBRUSH br = CreateSolidBrush(bgRef);
-    FillRect(item->hDC, &item->rcItem, br);
+    FillRect(sdc, &local, br);
     DeleteObject(br);
-    auto old = SelectObject(item->hDC, heading ? s->heading : s->text);
-    SetTextColor(item->hDC, heading ? t.inkRef : (path ? t.inkRef : t.secondaryRef));
-    SetBkMode(item->hDC, TRANSPARENT);
-    RECT r = item->rcItem;
+    auto old = SelectObject(sdc, heading ? s->heading : s->text);
+    SetTextColor(sdc, heading ? t.inkRef : (path ? t.inkRef : t.secondaryRef));
+    SetBkMode(sdc, TRANSPARENT);
     std::wstring caption = heading ? s->title : (s->fullPathHover ? selectedDirectory : s->body);
     if (path) {
       wchar_t value[32768]{};
       GetWindowText(s->pathLabel, value, 32768);
       caption = value;
     }
-    DrawText(item->hDC, caption.c_str(), -1, &r,
+    DrawText(sdc, caption.c_str(), -1, &local,
       path ? (DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX)
            : (DT_LEFT | DT_WORDBREAK | DT_NOPREFIX));
-    SelectObject(item->hDC, old);
+    SelectObject(sdc, old);
+    BitBlt(item->hDC, item->rcItem.left, item->rcItem.top, w, h, sdc, 0, 0, SRCCOPY);
+    SelectObject(sdc, oldSbmp);
+    DeleteObject(sbmp);
+    DeleteDC(sdc);
     return;
   }
 
@@ -467,6 +499,69 @@ static void drawButton(Surface* s, const DRAWITEMSTRUCT* item) {
   const bool disabled = (item->itemState & ODS_DISABLED) != 0;
   const bool pressed = (item->itemState & ODS_SELECTED) != 0;
   const bool focused = (item->itemState & ODS_FOCUS) != 0 && (item->itemState & ODS_NOFOCUSRECT) == 0;
+
+  if (item->hwndItem == s->chkShortcut || item->hwndItem == s->chkAutoStart || item->hwndItem == s->chkLaunch) {
+    const bool isShortcut = item->hwndItem == s->chkShortcut;
+    const bool isAuto = item->hwndItem == s->chkAutoStart;
+    const bool checked = isShortcut ? optDesktopShortcut : (isAuto ? optAutoStart : optLaunchNow);
+    const bool hover = isShortcut ? s->hoverChkShortcut : (isAuto ? s->hoverChkAutoStart : s->hoverChkLaunch);
+    {
+      Gdiplus::Graphics g(dc);
+      g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+      g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+
+      Gdiplus::SolidBrush under(t.bg);
+      g.FillRectangle(&under, 0, 0, w, h);
+
+      if (hover || pressed) {
+        Gdiplus::GraphicsPath rowBg;
+        addRoundRect(rowBg, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f, s->pxf(8.0f));
+        Gdiplus::SolidBrush hb(pressed ? t.accentSoft : t.surface);
+        g.FillPath(&hb, &rowBg);
+      }
+
+      const float box = s->pxf(18.0f);
+      const float bx = s->pxf(6.0f);
+      const float by = (static_cast<float>(h) - box) * 0.5f;
+      Gdiplus::GraphicsPath boxPath;
+      addRoundRect(boxPath, bx, by, box, box, s->pxf(5.5f));
+      if (checked) {
+        Gdiplus::LinearGradientBrush fill(Gdiplus::PointF(bx, by), Gdiplus::PointF(bx + box, by + box), t.accent, t.accentLight);
+        g.FillPath(&fill, &boxPath);
+        Gdiplus::Pen checkPen(Gdiplus::Color(255, 255, 255, 255), s->pxf(1.9f));
+        checkPen.SetStartCap(Gdiplus::LineCapRound);
+        checkPen.SetEndCap(Gdiplus::LineCapRound);
+        checkPen.SetLineJoin(Gdiplus::LineJoinRound);
+        Gdiplus::PointF pts[3] = {
+          { bx + box * 0.24f, by + box * 0.52f },
+          { bx + box * 0.43f, by + box * 0.71f },
+          { bx + box * 0.77f, by + box * 0.31f }
+        };
+        g.DrawLines(&checkPen, pts, 3);
+      } else {
+        Gdiplus::SolidBrush fill(t.surface);
+        g.FillPath(&fill, &boxPath);
+        Gdiplus::Pen edge(hover ? t.accent : t.borderStrong, s->pxf(1.3f));
+        g.DrawPath(&edge, &boxPath);
+      }
+      if (focused) {
+        Gdiplus::GraphicsPath ring;
+        addRoundRect(ring, 1.0f, 1.0f, static_cast<float>(w) - 2.0f, static_cast<float>(h) - 2.0f, s->pxf(8.0f));
+        Gdiplus::Pen fpen(t.accent, s->pxf(1.4f));
+        g.DrawPath(&fpen, &ring);
+      }
+    }
+    wchar_t caption[128]{}; GetWindowText(item->hwndItem, caption, 128);
+    auto font = SelectObject(dc, s->text);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, t.inkRef);
+    RECT r{ s->px(32), 0, w - s->px(4), h };
+    DrawText(dc, caption, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, font);
+    BitBlt(item->hDC, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldBmp); DeleteObject(bmp); DeleteDC(dc);
+    return;
+  }
 
   if (item->hwndItem == s->close) {
     Gdiplus::Graphics g(dc);
@@ -565,17 +660,24 @@ static void createLabels(Surface* s) {
   // Standard Static semantics expose all copy to screen readers. Owner drawing
   // keeps the same fonts/colors as the surrounding GDI surface.
   s->headingLabel = CreateWindow(L"STATIC", s->title.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW,
-    s->px(32), s->px(150), s->px(476), s->px(34), s->window, nullptr, module, nullptr);
+    s->px(32), s->px(144), s->px(476), s->px(32), s->window, nullptr, module, nullptr);
   s->bodyLabel = CreateWindow(L"STATIC", s->body.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW,
-    s->px(32), s->px(190), s->px(476), s->px(s->prompt ? 130 : 44), s->window, nullptr, module, nullptr);
+    s->px(32), s->px(182), s->px(476), s->px(s->prompt ? 148 : 36), s->window, nullptr, module, nullptr);
 }
 static LRESULT CALLBACK buttonProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) {
   auto s = reinterpret_cast<Surface*>(data);
+  if (msg == WM_SETCURSOR && IsWindowEnabled(hwnd)) {
+    SetCursor(LoadCursor(nullptr, IDC_HAND));
+    return TRUE;
+  }
   if (msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE) {
     bool entered = msg == WM_MOUSEMOVE;
     if (hwnd == s->close) s->hoverClose = entered;
     else if (hwnd == s->primary) s->hoverPrimary = entered;
     else if (hwnd == s->change) s->hoverChange = entered;
+    else if (hwnd == s->chkShortcut) s->hoverChkShortcut = entered;
+    else if (hwnd == s->chkAutoStart) s->hoverChkAutoStart = entered;
+    else if (hwnd == s->chkLaunch) s->hoverChkLaunch = entered;
     else s->hoverSecondary = entered;
     if (entered) { TRACKMOUSEEVENT event{ sizeof(event), TME_LEAVE, hwnd, 0 }; TrackMouseEvent(&event); }
     InvalidateRect(hwnd, nullptr, FALSE);
@@ -616,7 +718,14 @@ static LRESULT CALLBACK surfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: drawButton(s, reinterpret_cast<DRAWITEMSTRUCT*>(lp)); return TRUE;
     case WM_COMMAND: if (HIWORD(wp) == BN_CLICKED) {
       int id = LOWORD(wp);
-      if (id == 90) { SendMessage(s->prompt ? hwnd : GetParent(hwnd), WM_CLOSE, 0, 0); return 0; }
+      if (id == 90) {
+        if (s->finishMode) {
+          s->finishDone = true; s->result = 0; PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
+          return 0;
+        }
+        SendMessage(s->prompt ? hwnd : GetParent(hwnd), WM_CLOSE, 0, 0);
+        return 0;
+      }
       if (s->ready) {
         if (id == 81) {
           auto folder = chooseInstallFolder(GetParent(hwnd), selectedDirectory);
@@ -626,33 +735,60 @@ static LRESULT CALLBACK surfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (error.empty()) {
               selectedDirectory = target;
               SetWindowText(s->pathLabel, target.c_str());
-              s->body = tr(L"准备好后，点击「立即安装」即可开始。", L"Click Install when you are ready.");
+              s->body = tr(L"确认安装位置与偏好选项，点击「立即安装」即可开始。", L"Confirm install folder and options, then click Install.");
             } else {
               s->body = error;
             }
             SetWindowText(s->bodyLabel, s->body.c_str());
-            InvalidateRect(hwnd, nullptr, FALSE);
+            InvalidateRect(s->bodyLabel, nullptr, FALSE);
+            InvalidateRect(s->pathLabel, nullptr, FALSE);
           }
+        } else if (id == 82) {
+          optDesktopShortcut = !optDesktopShortcut;
+          InvalidateRect(s->chkShortcut, nullptr, FALSE);
+        } else if (id == 83) {
+          optAutoStart = !optAutoStart;
+          InvalidateRect(s->chkAutoStart, nullptr, FALSE);
+        } else if (id == 80) {
+          PostMessage(GetParent(hwnd), WM_COMMAND, IDOK, 0);
         }
-        if (id == 80) PostMessage(GetParent(hwnd), WM_COMMAND, IDOK, 0);
+        return 0;
+      }
+      if (s->finishMode) {
+        if (id == 84) {
+          optLaunchNow = !optLaunchNow;
+          SetWindowText(s->primary, optLaunchNow ? tr(L"完成并启动", L"Finish & Launch") : tr(L"完成", L"Finish"));
+          InvalidateRect(s->chkLaunch, nullptr, FALSE);
+          InvalidateRect(s->primary, nullptr, FALSE);
+        } else if (id == 85) {
+          s->finishDone = true; s->result = optLaunchNow ? 1 : 0;
+          PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
+        }
         return 0;
       }
       s->result = id; DestroyWindow(hwnd); PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
     } return 0;
-    case WM_CLOSE: s->result = IDCANCEL; DestroyWindow(hwnd); PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0); return 0;
+    case WM_CLOSE:
+      if (s->finishMode) {
+        s->finishDone = true; s->result = 0; PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
+        return 0;
+      }
+      s->result = IDCANCEL; DestroyWindow(hwnd); PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0); return 0;
     case WM_TIMER: {
       HWND parent = GetParent(hwnd);
       if (parent) {
         if (IsWindowEnabled(GetDlgItem(parent, IDCANCEL))) {
           KillTimer(hwnd, 1); PostMessage(parent, WM_COMMAND, IDCANCEL, 0); return 0;
         }
-        EnumChildWindows(parent, findProgress, reinterpret_cast<LPARAM>(&s->progress));
+        if (!s->progress) EnumChildWindows(parent, findProgress, reinterpret_cast<LPARAM>(&s->progress));
         HWND child = GetWindow(parent, GW_CHILD);
         while (child) {
-          if (child != hwnd) { SetWindowSubclass(child, hiddenProc, 1, 0); ShowWindow(child, SW_HIDE); }
+          if (child != hwnd && IsWindowVisible(child)) { SetWindowSubclass(child, hiddenProc, 1, 0); ShowWindow(child, SW_HIDE); }
           child = GetWindow(child, GW_HWNDNEXT);
         }
-        SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (GetTopWindow(parent) != hwnd) {
+          SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
       }
       s->animTick++;
       if (s->progress) {
@@ -661,8 +797,8 @@ static LRESULT CALLBACK surfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int percent = range ? static_cast<int>(position * 100 / range) : 0;
         s->percent = std::clamp(percent, 0, 100);
       }
-      // Smoothly animate luminous sheen & portal drift on progress view
-      RECT progBand{ 0, 0, s->px(WIN_W), s->px(WIN_H_PROGRESS) };
+      // Invalidate ONLY the progress rail & percentage band so hero/labels never flicker
+      RECT progBand{ s->px(40), s->px(248), s->px(500), s->px(314) };
       InvalidateRect(hwnd, &progBand, FALSE);
       return 0;
     }
@@ -680,12 +816,17 @@ static void resizeWindow(HWND hwnd, Surface* s, int height) {
 }
 static void frame(HWND hwnd, Surface* s) {
   auto style = GetWindowLongPtr(hwnd, GWL_STYLE);
-  SetWindowLongPtr(hwnd, GWL_STYLE, (style & ~(WS_CAPTION | WS_MAXIMIZEBOX | DS_MODALFRAME)) | WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME);
-  SetWindowLongPtr(hwnd, GWL_EXSTYLE, (GetWindowLongPtr(hwnd, GWL_EXSTYLE) & ~WS_EX_DLGMODALFRAME) | WS_EX_APPWINDOW);
+  SetWindowLongPtr(hwnd, GWL_STYLE,
+    (style & ~(WS_CAPTION | WS_MAXIMIZEBOX | DS_MODALFRAME | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME)) |
+    WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS);
+  auto exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+  SetWindowLongPtr(hwnd, GWL_EXSTYLE,
+    (exStyle & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE)) | WS_EX_APPWINDOW);
   SetWindowSubclass(hwnd, frameProc, 2, reinterpret_cast<DWORD_PTR>(s));
-  MARGINS margins{ 1, 1, 1, 1 }; DwmExtendFrameIntoClientArea(hwnd, &margins);
-  DWORD round = 2; DwmSetWindowAttribute(hwnd, 33, &round, sizeof(round));
   BOOL theme = dark; DwmSetWindowAttribute(hwnd, 20, &theme, sizeof(theme));
+  DWORD round = 2; DwmSetWindowAttribute(hwnd, 33, &round, sizeof(round));
+  COLORREF borderCol = currentTheme().borderRef;
+  s->dwmBorderStyled = SUCCEEDED(DwmSetWindowAttribute(hwnd, 34, &borderCol, sizeof(borderCol)));
   SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 static void closeControl(Surface* s, bool enabled) {
@@ -696,25 +837,43 @@ static void closeControl(Surface* s, bool enabled) {
 }
 static void layout(Surface* s) {
   SetWindowPos(s->close, nullptr, s->px(WIN_W - 50), s->px(16), s->px(34), s->px(34), SWP_NOZORDER);
-  SetWindowPos(s->headingLabel, nullptr, s->px(32), s->px(150), s->px(476), s->px(34), SWP_NOZORDER);
-  SetWindowPos(s->bodyLabel, nullptr, s->px(32), s->px(190), s->px(476), s->px(s->prompt ? 130 : 44), SWP_NOZORDER);
+  SetWindowPos(s->headingLabel, nullptr, s->px(32), s->px(144), s->px(476), s->px(32), SWP_NOZORDER);
+  SetWindowPos(s->bodyLabel, nullptr, s->px(32), s->px(182), s->px(476), s->px(s->prompt ? 148 : 36), SWP_NOZORDER);
   if (s->ready) {
-    SetWindowPos(s->pathLabel, nullptr, s->px(92), s->px(272), s->px(312), s->px(22), SWP_NOZORDER);
-    SetWindowPos(s->change, nullptr, s->px(416), s->px(255), s->px(78), s->px(36), SWP_NOZORDER);
+    SetWindowPos(s->pathLabel, nullptr, s->px(92), s->px(256), s->px(312), s->px(22), SWP_NOZORDER);
+    SetWindowPos(s->change, nullptr, s->px(416), s->px(239), s->px(78), s->px(36), SWP_NOZORDER);
+    if (s->chkShortcut) SetWindowPos(s->chkShortcut, nullptr, s->px(32), s->px(306), s->px(218), s->px(34), SWP_NOZORDER);
+    if (s->chkAutoStart) SetWindowPos(s->chkAutoStart, nullptr, s->px(268), s->px(306), s->px(240), s->px(34), SWP_NOZORDER);
+  } else if (s->finishMode) {
+    if (s->pathLabel) SetWindowPos(s->pathLabel, nullptr, s->px(92), s->px(256), s->px(400), s->px(22), SWP_NOZORDER);
+    if (s->chkLaunch) SetWindowPos(s->chkLaunch, nullptr, s->px(32), s->px(304), s->px(260), s->px(34), SWP_NOZORDER);
   }
-  if (s->primary) SetWindowPos(s->primary, nullptr, s->px(372), s->px(346), s->px(136), s->px(42), SWP_NOZORDER);
-  if (s->secondary) SetWindowPos(s->secondary, nullptr, s->px(262), s->px(346), s->px(98), s->px(42), SWP_NOZORDER);
+  const int btnY = s->ready ? 378 : 356;
+  if (s->primary) SetWindowPos(s->primary, nullptr, s->px(372), s->px(btnY), s->px(136), s->px(42), SWP_NOZORDER);
+  if (s->secondary) SetWindowPos(s->secondary, nullptr, s->px(262), s->px(btnY), s->px(98), s->px(42), SWP_NOZORDER);
 }
 static LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) {
   auto s = reinterpret_cast<Surface*>(data);
   if (msg == WM_NCCALCSIZE) return 0;
+  if (msg == WM_ERASEBKGND) return 1;
+  if (msg == WM_PAINT && !s->prompt) {
+    PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+    RECT r{}; GetClientRect(hwnd, &r);
+    HBRUSH br = CreateSolidBrush(currentTheme().canvasRef);
+    FillRect(dc, &r, br); DeleteObject(br);
+    EndPaint(hwnd, &ps);
+    return 0;
+  }
   if (msg == WM_NCHITTEST) {
     POINT p{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }; ScreenToClient(hwnd, &p);
     if (p.y < s->px(HERO_H) && p.x < s->px(WIN_W - 56)) return HTCAPTION;
     return HTCLIENT;
   }
   if (msg == WM_SYSCOMMAND && (wp & 0xfff0) == SC_MAXIMIZE) return 0;
-  if ((msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL)) && !s->prompt && !s->ready && !IsWindowEnabled(GetDlgItem(hwnd, IDCANCEL))) return 0;
+  if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL)) {
+    if (s->finishMode) { SendMessage(s->window, WM_CLOSE, 0, 0); return 0; }
+    if (!s->prompt && !s->ready && !IsWindowEnabled(GetDlgItem(hwnd, IDCANCEL))) return 0;
+  }
   if (msg == WM_SIZE && !s->prompt && IsWindow(s->window)) {
     RECT r; GetClientRect(hwnd, &r);
     SetWindowPos(s->window, nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -731,15 +890,15 @@ static LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UIN
 }
 static void styleButton(HWND button, Surface* s, int x, int width) {
   SetWindowLongPtr(button, GWL_STYLE, (GetWindowLongPtr(button, GWL_STYLE) & ~BS_TYPEMASK) | BS_OWNERDRAW | WS_TABSTOP);
-  SetWindowPos(button, nullptr, s->px(x), s->px(346), s->px(width), s->px(42), SWP_NOZORDER);
+  SetWindowPos(button, nullptr, s->px(x), s->px(356), s->px(width), s->px(42), SWP_NOZORDER);
   SetWindowSubclass(button, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
 }
 static int prompt(const std::wstring& title, const std::wstring& body, bool retry = false, bool cancel = true) {
   Surface s; s.prompt = true; s.title = title; s.body = body;
   HWND hwnd = CreateWindowEx(WS_EX_APPWINDOW | WS_EX_CONTROLPARENT, L"WeftMateInstallerPrompt", L"WeftMate",
-    WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, 0, 0, WIN_W, WIN_H_READY, installParent, nullptr, module, &s);
+    WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, WIN_W, WIN_H_FINISH, installParent, nullptr, module, &s);
   frame(hwnd, &s);
-  resizeWindow(hwnd, &s, WIN_H_READY);
+  resizeWindow(hwnd, &s, WIN_H_FINISH);
   createLabels(&s);
   s.primary = CreateWindow(L"BUTTON", retry ? tr(L"重试", L"Retry") : tr(L"卸载程序", L"Uninstall"),
     WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(retry ? IDRETRY : IDOK), module, nullptr);
@@ -751,6 +910,7 @@ static int prompt(const std::wstring& title, const std::wstring& body, bool retr
     styleButton(s.secondary, &s, 262, 98);
   }
   closeControl(&s, true);
+  SendMessage(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
   if (installParent) EnableWindow(installParent, FALSE);
   ShowWindow(hwnd, SW_SHOWNOACTIVATE); SetFocus(cancel ? s.secondary : s.primary);
   MSG msg; while (IsWindow(hwnd) && GetMessage(&msg, nullptr, 0, 0) > 0) {
@@ -809,7 +969,7 @@ static LRESULT CALLBACK hookProc(int code, WPARAM wp, LPARAM lp) {
           s->body = tr(L"程序文件正在被使用，暂时无法替换或移除。请关闭 WeftMate 后重试；如果已经关闭，请稍等片刻再试。你的数据会保留。", L"The app files are in use and cannot be replaced or removed yet. Close WeftMate and retry. If it is already closed, wait a moment and try again. Your data is kept.");
         else if (reason.find(L"denied") != std::wstring::npos || reason.find(L"拒绝") != std::wstring::npos)
           s->body = tr(L"Windows 暂时不允许写入程序文件。请查看安全软件是否拦截了安装包，核对下载来源后再重试。你的数据会保留。", L"Windows did not allow the app files to be written. Check whether security software blocked the installer, verify the download source and retry. Your data is kept.");
-        initSurface(s, hwnd); frame(hwnd, s); resizeWindow(hwnd, s, WIN_H_READY); SetWindowText(hwnd, L"WeftMate");
+        initSurface(s, hwnd); frame(hwnd, s); resizeWindow(hwnd, s, WIN_H_FINISH); SetWindowText(hwnd, L"WeftMate");
         HWND child = GetWindow(hwnd, GW_CHILD);
         while (child) {
           auto next = GetWindow(child, GW_HWNDNEXT); wchar_t name[64]{}; GetClassName(child, name, 64);
@@ -878,7 +1038,7 @@ static LRESULT CALLBACK hiddenProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UI
   }
   return DefSubclassProc(hwnd, msg, wp, lp);
 }
-extern "C" void __stdcall Attach(HWND parent, int operation) {
+static Surface* attachSurface(HWND parent, int operation, bool forReady, bool forFinish) {
   if (progressSurface) {
     RemoveWindowSubclass(parent, frameProc, 2);
     if (IsWindow(progressSurface->window)) DestroyWindow(progressSurface->window);
@@ -886,36 +1046,44 @@ extern "C" void __stdcall Attach(HWND parent, int operation) {
   }
   installParent = parent;
   Work();
-  auto s = new Surface; s->operation = operation;
-  s->title = operation == 2 ? tr(L"正在卸载 WeftMate", L"Uninstalling WeftMate")
+  auto s = new Surface; s->operation = operation; s->ready = forReady; s->finishMode = forFinish;
+  const int winH = forReady ? WIN_H_READY : (forFinish ? WIN_H_FINISH : WIN_H_PROGRESS);
+  s->title = forReady ? tr(L"欢迎安装 WeftMate", L"Install WeftMate")
+           : forFinish ? tr(L"WeftMate 安装完成", L"WeftMate is ready")
+           : operation == 2 ? tr(L"正在卸载 WeftMate", L"Uninstalling WeftMate")
            : operation == 1 ? tr(L"正在更新 WeftMate", L"Updating WeftMate")
                             : tr(L"正在安装 WeftMate", L"Installing WeftMate");
-  s->body = operation == 2
-    ? tr(L"仅移除程序文件，你的对话、记忆和设置都会保留。", L"Removing app files only. Conversations, memories and settings stay.")
-    : operation == 1
-      ? tr(L"正在为你部署新版 WeftMate，原有数据会完整保留。", L"Preparing your new WeftMate. Existing data stays intact.")
-      : tr(L"正在将 WeftMate 与本地组件安装到这台电脑，请稍候片刻。", L"Setting up WeftMate and local components on this computer.");
-  EnumChildWindows(parent, findProgress, reinterpret_cast<LPARAM>(&s->progress));
+  s->body = forReady ? tr(L"确认安装位置与偏好选项，点击「立即安装」即可开始。", L"Confirm install folder and options, then click Install.")
+          : forFinish ? tr(L"一切已准备就绪，点击下方按钮即可开启使用。", L"Everything is set up and ready to use.")
+          : operation == 2
+            ? tr(L"仅移除程序文件，你的对话、记忆和设置都会保留。", L"Removing app files only. Conversations, memories and settings stay.")
+            : operation == 1
+              ? tr(L"正在为你部署新版 WeftMate，原有数据会完整保留。", L"Preparing your new WeftMate. Existing data stays intact.")
+              : tr(L"正在将 WeftMate 与本地组件安装到这台电脑，请稍候片刻。", L"Setting up WeftMate and local components on this computer.");
+  if (!forReady && !forFinish) EnumChildWindows(parent, findProgress, reinterpret_cast<LPARAM>(&s->progress));
   HWND child = GetWindow(parent, GW_CHILD);
   while (child) { SetWindowSubclass(child, hiddenProc, 1, 0); ShowWindow(child, SW_HIDE); child = GetWindow(child, GW_HWNDNEXT); }
-  SetWindowText(parent, L"WeftMate"); s->dpi = surfaceDpi(parent); frame(parent, s); resizeWindow(parent, s, WIN_H_PROGRESS);
+  SetWindowText(parent, L"WeftMate"); s->dpi = surfaceDpi(parent); frame(parent, s); resizeWindow(parent, s, winH);
   HWND overlay = CreateWindowEx(WS_EX_CONTROLPARENT, L"WeftMateInstallerSurface", s->title.c_str(),
-    WS_CHILD | WS_VISIBLE, 0, 0, s->px(WIN_W), s->px(WIN_H_PROGRESS), parent, nullptr, module, s);
+    WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, s->px(WIN_W), s->px(winH), parent, nullptr, module, s);
   progressSurface = s; createLabels(s);
-  closeControl(s, false);
+  closeControl(s, forReady || forFinish);
   SetWindowPos(overlay, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-  SetTimer(overlay, 1, 45, nullptr);
+  if (!forReady && !forFinish) SetTimer(overlay, 1, 45, nullptr);
+  return s;
+}
+extern "C" void __stdcall Attach(HWND parent, int operation) {
+  attachSurface(parent, operation, false, false);
 }
 extern "C" const wchar_t* __stdcall DefaultDirectory(const wchar_t* directory) {
   selectedDirectory = defaultInstallFolder(directory); return selectedDirectory.c_str();
 }
 extern "C" void __stdcall Ready(HWND parent, const wchar_t* directory, unsigned int kilobytes, const wchar_t* executable, const wchar_t* config, const wchar_t* fallback) {
-  Attach(parent, 0); auto s = progressSurface; KillTimer(s->window, 1); s->ready = true;
-  s->title = tr(L"欢迎安装 WeftMate", L"Install WeftMate");
-  s->body = tr(L"确认下方的安装目录，准备好后点击「立即安装」即可开始。", L"Confirm the install folder below, then click Install when ready.");
+  auto s = attachSurface(parent, 0, true, false);
+  optDesktopShortcut = true;
+  optAutoStart = hasExistingAutoStart();
   selectedDirectory = directory; locationExecutable = executable; locationKilobytes = kilobytes;
   wchar_t data[32768]{}; ExpandEnvironmentStrings(dataPath(config, fallback).c_str(), data, 32768); locationData = data;
-  SetWindowText(s->window, s->title.c_str()); SetWindowText(s->headingLabel, s->title.c_str()); SetWindowText(s->bodyLabel, s->body.c_str());
   std::wstring display = directory;
 #ifdef WEFT_QA
   wchar_t local[32768]{}; GetEnvironmentVariable(L"LOCALAPPDATA", local, 32768);
@@ -924,12 +1092,59 @@ extern "C" void __stdcall Ready(HWND parent, const wchar_t* directory, unsigned 
   s->pathLabel = CreateWindow(L"STATIC", display.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, 0, 0, 0, s->window, nullptr, module, nullptr);
   SetWindowSubclass(s->pathLabel, pathProc, 1, reinterpret_cast<DWORD_PTR>(s));
   s->change = CreateWindow(L"BUTTON", tr(L"更改", L"Change"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(81), module, nullptr);
+  s->chkShortcut = CreateWindow(L"BUTTON", tr(L"创建桌面快捷方式", L"Create desktop shortcut"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(82), module, nullptr);
+  s->chkAutoStart = CreateWindow(L"BUTTON", tr(L"开机自动启动 WeftMate", L"Launch at Windows sign-in"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(83), module, nullptr);
   s->primary = CreateWindow(L"BUTTON", tr(L"立即安装", L"Install"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(80), module, nullptr);
   SetWindowSubclass(s->primary, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
   SetWindowSubclass(s->change, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
-  EnableWindow(s->close, TRUE); resizeWindow(parent, s, WIN_H_READY);
-  SetWindowPos(s->window, nullptr, 0, 0, s->px(WIN_W), s->px(WIN_H_READY), SWP_NOZORDER);
-  layout(s); InvalidateRect(s->window, nullptr, FALSE); SetFocus(s->primary);
+  SetWindowSubclass(s->chkShortcut, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
+  SetWindowSubclass(s->chkAutoStart, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
+  layout(s);
+  SendMessage(parent, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
+  InvalidateRect(s->window, nullptr, FALSE);
+  SetFocus(s->primary);
+}
+extern "C" int __stdcall OptionDesktopShortcut() { return optDesktopShortcut ? 1 : 0; }
+extern "C" int __stdcall OptionAutoStart() { return optAutoStart ? 1 : 0; }
+extern "C" int __stdcall Finish(HWND parent, const wchar_t* directory) {
+  auto s = attachSurface(parent, 0, false, true);
+  optLaunchNow = true;
+  selectedDirectory = directory ? directory : L"";
+  std::wstring display = selectedDirectory;
+#ifdef WEFT_QA
+  wchar_t local[32768]{}; GetEnvironmentVariable(L"LOCALAPPDATA", local, 32768);
+  if (_wcsnicmp(display.c_str(), local, wcslen(local)) == 0) display = L"%LOCALAPPDATA%" + display.substr(wcslen(local));
+#endif
+  s->pathLabel = CreateWindow(L"STATIC", display.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, 0, 0, 0, s->window, nullptr, module, nullptr);
+  SetWindowSubclass(s->pathLabel, pathProc, 1, reinterpret_cast<DWORD_PTR>(s));
+  s->chkLaunch = CreateWindow(L"BUTTON", tr(L"立即启动 WeftMate", L"Launch WeftMate now"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(84), module, nullptr);
+  s->primary = CreateWindow(L"BUTTON", tr(L"完成并启动", L"Finish & Launch"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(85), module, nullptr);
+  SetWindowSubclass(s->chkLaunch, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
+  SetWindowSubclass(s->primary, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
+  layout(s);
+  SendMessage(parent, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
+  ShowWindow(parent, SW_SHOW);
+  InvalidateRect(s->window, nullptr, FALSE);
+  SetFocus(s->primary);
+  MSG msg;
+  while (IsWindow(parent) && IsWindow(s->window) && !s->finishDone && GetMessage(&msg, nullptr, 0, 0) > 0) {
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+      SendMessage(s->window, WM_CLOSE, 0, 0);
+      continue;
+    }
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+      HWND focused = GetFocus();
+      int cid = focused ? GetDlgCtrlID(focused) : 85;
+      if (cid != 84 && cid != 85 && cid != 90) cid = 85;
+      SendMessage(s->window, WM_COMMAND, MAKEWPARAM(cid, BN_CLICKED), reinterpret_cast<LPARAM>(focused));
+      continue;
+    }
+    if (!IsDialogMessage(parent, &msg)) {
+      TranslateMessage(&msg);
+      DispatchMessage(&msg);
+    }
+  }
+  return s->result;
 }
 extern "C" int __stdcall Validate() {
   auto error = validateInstallFolder(selectedDirectory, locationExecutable, locationData, locationKilobytes, english);
@@ -1026,6 +1241,7 @@ extern "C" void __stdcall CleanupWarning() {
        L"Your data is kept. Close WeftMate, reinstall and retry uninstalling. You can also disable launch at login in Settings."), false, false);
 }
 extern "C" void __stdcall AdminRequired() {
+  errorShown = true;
   prompt(tr(L"请重新打开安装包", L"Reopen the installer"),
     tr(L"请右键安装包，选择“以管理员身份运行”，再继续更新。原有程序和数据会保留。",
        L"Right-click the installer and choose Run as administrator to continue updating. Your current app and data are kept."), false, false);

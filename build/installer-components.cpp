@@ -13,9 +13,13 @@ static bool textMatches(const std::wstring& path,const wchar_t* expected) {
   BY_HANDLE_FILE_INFORMATION info{};
   wchar_t text[256]{};DWORD bytes=0;
   const bool ok=GetFileInformationByHandle(file,&info)&&!(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&
-    ReadFile(file,text,sizeof(text)-sizeof(wchar_t),&bytes,nullptr)&&bytes==wcslen(expected)*sizeof(wchar_t)&&
-    std::wstring(text,bytes/sizeof(wchar_t))==expected;
-  CloseHandle(file);return ok;
+    ReadFile(file,text,sizeof(text)-sizeof(wchar_t),&bytes,nullptr)&&(bytes%sizeof(wchar_t))==0;
+  CloseHandle(file);
+  if(!ok)return false;
+  std::wstring actual(text,bytes/sizeof(wchar_t));
+  if(!actual.empty()&&actual.front()==0xfeff)actual.erase(0,1);
+  while(!actual.empty()&&(actual.back()==L'\r'||actual.back()==L'\n'))actual.pop_back();
+  return actual==expected;
 }
 static bool writeText(const std::wstring& path,const wchar_t* text) {
   auto file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);

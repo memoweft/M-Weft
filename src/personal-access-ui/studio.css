@@ -3616,6 +3616,20 @@ body.preview-open .welcome-cards {
    11. Seamless Stage-2 Opening — 「织语 · 纬光虫洞 / WeftWarp Portal」
        Zero-flash Frame-0 sync + 920ms expanding Portal-Iris breach into WeftMate
    ========================================================================== */
+html:has(#loading-view:not([hidden])),
+body:has(#loading-view:not([hidden])) {
+  background: #f2f6fc !important;
+}
+:root[data-theme="dark"]:has(#loading-view:not([hidden])),
+:root[data-theme="dark"] body:has(#loading-view:not([hidden])) {
+  background: #040711 !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):has(#loading-view:not([hidden])),
+  :root:not([data-theme="light"]) body:has(#loading-view:not([hidden])) {
+    background: #040711 !important;
+  }
+}
 .weftmate-desktop:has(#loading-view:not([hidden])) .site-header,
 .weftmate-desktop:has(#loading-view:not([hidden])) .site-footer {
   display: none !important;
@@ -3752,23 +3766,22 @@ body.preview-open .welcome-cards {
   100% { transform: translateX(220%); }
 }
 
-/* Portal-Iris Arrival -> Whole WeftMate Workspace Glides Forward Out of the Wormhole */
+/* Portal-Iris Arrival -> GPU-only smooth glide forward into WeftMate (zero blur jank, zero white bleed) */
 .wm-wormhole-arrival .wm-editorial-sig {
-  animation: wm-sig-exit 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: wm-sig-exit 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 #assistant-view.wm-portal-emerge {
   transform-origin: center center;
-  will-change: transform, opacity, filter;
-  animation: wm-portal-workspace-emerge 1020ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+  animation: wm-portal-workspace-emerge 660ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
 }
 @keyframes wm-sig-exit {
   0% { opacity: 1; transform: translate(0, 0); }
-  100% { opacity: 0; transform: translate(-14px, 10px); }
+  100% { opacity: 0; transform: translate(-12px, 8px); }
 }
 @keyframes wm-portal-workspace-emerge {
-  0% { opacity: 0.25; transform: scale(0.86); filter: blur(9px); }
-  38% { opacity: 0.78; transform: scale(0.955); filter: blur(3px); }
-  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+  0% { opacity: 0.94; transform: scale(0.972); }
+  100% { opacity: 1; transform: scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
   #loading-view .wm-editorial-thread-beam,

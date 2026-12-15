@@ -150,6 +150,11 @@ Var weftOldMachine
   FileOpen $R7 "$TEMP\${APP_FILENAME}-setup.log" a
   FileWrite $R7 "${message}$\r$\n"
   FileClose $R7
+  ${IfNot} ${Silent}
+    ${If} ${FileExists} "$PLUGINSDIR\WeftInstaller.dll"
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::Failed()'
+    ${EndIf}
+  ${EndIf}
   SetErrorLevel ${code}
   Quit
 !macroend
@@ -318,6 +323,20 @@ Var weftOldMachine
 !macro customInstall
   !insertmacro WeftInstallRuntimeComponents
   !insertmacro WeftSendToInstall
+  ${IfNot} ${Silent}
+    ${IfNot} ${isUpdated}
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::OptionDesktopShortcut() i.r0'
+      ${If} $0 == 0
+        Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+      ${EndIf}
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::OptionAutoStart() i.r0'
+      ${If} $0 == 1
+        WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_FILENAME}" '"$appExe" --personal-host --start-in-tray'
+      ${Else}
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_FILENAME}"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
   FileOpen $0 "$INSTDIR\resources\weftmate-install.json" w
   FileWrite $0 '{"scope":"$installMode","externalQuit":true}'
   FileClose $0
@@ -332,7 +351,6 @@ Var weftOldMachine
     !insertmacro quitSuccess
   ${EndIf}
   ${IfNot} ${Silent}
-    HideWindow
     StrCpy $1 ""
     ${If} ${isUpdated}
     ${OrIf} $weftOldUser != ""
@@ -350,10 +368,17 @@ Var weftOldMachine
         StrCpy $1 "$1 --force-dark-mode"
       ${EndIf}
     !endif
-    System::Call '$PLUGINSDIR\WeftInstaller.dll::Launch(w "$appExe", w "$1") i.r0'
-    ${If} $0 != 1
-      SetErrorLevel 2
-      Quit
+    StrCpy $2 1
+    ${IfNot} ${isUpdated}
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::Finish(p $HWNDPARENT, w "$INSTDIR") i.r2'
+    ${EndIf}
+    HideWindow
+    ${If} $2 == 1
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::Launch(w "$appExe", w "$1") i.r0'
+      ${If} $0 != 1
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
     ${EndIf}
     !insertmacro quitSuccess
   ${EndIf}

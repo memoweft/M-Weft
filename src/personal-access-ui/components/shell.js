@@ -621,8 +621,9 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         if (wasMemory && view!=='memory') ui.closeSyncedMemory?.();
         for (const name of ui.views)
             ui.byId(`${name}-view`).hidden = name !== view && !(['account', 'memory'].includes(view) && name === 'assistant');
+        const fromLoading = !ui.motionView || ui.motionView === 'loading';
         const retainedWorkspace=view==='assistant'&&['account','memory'].includes(ui.motionView);
-        if (ui.motionView !== view&&!retainedWorkspace) globalThis.WeftMotion?.enter(ui.byId(`${view}-view`), view === 'account' || view === 'memory' ? 'enter-fade' : 'view-enter');
+        if (ui.motionView !== view&&!retainedWorkspace&&!(fromLoading && view === 'assistant')) globalThis.WeftMotion?.enter(ui.byId(`${view}-view`), view === 'account' || view === 'memory' ? 'enter-fade' : 'view-enter');
         ui.motionView = view;
         document.body.classList.toggle('assistant-active', ['assistant', 'account', 'memory'].includes(view));
         if (view === 'account') {
