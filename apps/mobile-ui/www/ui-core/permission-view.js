@@ -20,6 +20,39 @@
       if (!project) rules = { ...saved.rules };
       body.append(node('p','muted',project ? '未单独设置的操作沿用通用设置。' : '选择助手动手前是否询问你。未调整的操作继续沿用现在的做法。'));
       if (!project) {
+        if (typeof core.saveWorkSwitchMode === 'function') {
+          const switchSelect = node('select');
+          switchSelect.id = 'work-switch-mode';
+          switchSelect.setAttribute('aria-label', '对话转工作方式');
+          for (const [value, label] of [['seamless', '无感切换'], ['ask', '选择切换']]) {
+            const option = node('option', '', label);
+            option.value = value;
+            switchSelect.append(option);
+          }
+          switchSelect.value = saved.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
+          body.append(WeftSettingsControls.row(
+            '对话转工作方式',
+            '无感切换：聊天中需要读大文件或操作电脑时直接在当前对话执行；选择切换：先弹窗让你确认并选文件夹再交接。',
+            switchSelect,
+          ));
+          switchSelect.addEventListener('change', async () => {
+            const mode = switchSelect.value === 'seamless' ? 'seamless' : 'ask';
+            switchSelect.disabled = true;
+            switchSelect.dispatchEvent(new Event('weft:sync'));
+            try {
+              const next = await core.saveWorkSwitchMode(mode);
+              if (current()) { saved = next; toast('已保存'); }
+            } catch {
+              if (current()) {
+                switchSelect.value = saved.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
+                toast('保存未完成，请重试。');
+              }
+            } finally {
+              if (current()) { switchSelect.disabled = false; switchSelect.dispatchEvent(new Event('weft:sync')); }
+            }
+          });
+          decorateSelect(switchSelect, '对话转工作方式');
+        }
         const toggle=node('input');toggle.type='checkbox';toggle.id='second-opinion-enabled';toggle.checked=saved.secondOpinionEnabled!==false;
         WeftSettingsControls.toggle(toggle);
         body.append(WeftSettingsControls.row('动手前多看一眼','涉及删除、覆盖、发送等操作时，请另一个模型核对你的要求。仍由你批准。',toggle));

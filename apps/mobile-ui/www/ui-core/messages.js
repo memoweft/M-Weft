@@ -162,14 +162,20 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             return core.state.historyInFlight.promise;
         const stillCurrent = () => core.state.activeChatSource === 'desktop' && core.state.historyGeneration === generation && core.state.ownerId === ownerId &&
             core.state.selectedSessionId === sessionId && !!core.state.csrfToken;
+        const waitEligible = waitForChange && !reset && core.canWaitForReply?.() && !core.state.submitting && !core.state.unresolvedSubmission;
+        const controller = waitEligible ? new AbortController() : null;
+        if (controller) core.historyWaitAbort = controller;
         const run = async () => {
             let changed = false;
             try {
                 const maxPages = reset ? 10 : 5;
                 for (let pageNo = 0; pageNo < maxPages; pageNo++) {
                     const cursor = core.state.afterSeq;
-                    const page = await core.accessApi(`/sessions/${encodeURIComponent(sessionId)}/events?${reset && pageNo === 0 ? '' : `afterSeq=${cursor}&`}limit=100`);
-                    if (!stillCurrent())
+                    const useWait = controller && pageNo === 0;
+                    const waitParams = useWait ? `&waitMs=${core.replyWaitMilliseconds()}&waitSeq=${Math.max(cursor, core.state.liveMessageSeq ?? -1)}` : '';
+                    const page = await core.accessApi(`/sessions/${encodeURIComponent(sessionId)}/events?${reset && pageNo === 0 ? '' : `afterSeq=${cursor}&`}limit=100${waitParams}`,
+                        useWait ? { signal: controller.signal } : undefined);
+                    if (!stillCurrent() || controller?.signal.aborted)
                         return core.historyReadResult('cancelled');
                     if (!Array.isArray(page.events) || !Number.isSafeInteger(page.nextSeq) || page.nextSeq < cursor)
                         throw { code: 'REQUEST_FAILED' };
@@ -177,6 +183,15 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                     if (page.telemetry && typeof page.telemetry === 'object') {
                         core.state.sessionTelemetry ||= {};
                         core.state.sessionTelemetry[sessionId] = page.telemetry;
+                    }
+                    if (Array.isArray(page.subagents)) {
+                        core.state.sessionSubagents ||= {};
+                        if (JSON.stringify(core.state.sessionSubagents[sessionId] || []) !== JSON.stringify(page.subagents)) {
+                            core.state.sessionSubagents[sessionId] = page.subagents;
+                            changed = true;
+                        }
+                    } else if (reset && core.state.sessionSubagents?.[sessionId]?.length) {
+                        core.state.sessionSubagents[sessionId] = [];
                     }
                     if (reset && pageNo === 0) {
                         core.state.nextBeforeSeq = page.nextBeforeSeq;
@@ -197,10 +212,11 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                         effects.historyNotice('历史仍在补读，当前只显示已读取的一部分。');
                 }
                 if (!reset) nativeResetAttempted = false;
-                return core.historyReadResult(changed ? 'changed' : 'unchanged');
+                return core.historyReadResult(changed ? 'changed' : 'unchanged',
+                    controller && !core.state.historyHasMore ? { immediateRenew: true } : undefined);
             }
             catch (error) {
-                if (!stillCurrent())
+                if (!stillCurrent() || controller?.signal.aborted || error?.code === 'ABORTED' || error?.name === 'AbortError')
                     return core.historyReadResult('cancelled');
                 if (error.code === 'CURSOR_RESET_REQUIRED' || error.status === 409) {
                     if (!nativeResetAttempted) {nativeResetAttempted=true;await core.refreshHistory(true,true);}
@@ -219,6 +235,7 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             return await promise;
         }
         finally {
+            if (controller && core.historyWaitAbort === controller) core.historyWaitAbort = null;
             if (stillCurrent() && reset) effects.finishHistoryLoading?.();
             if (core.state.historyInFlight?.promise === promise)
                 core.state.historyInFlight = null;

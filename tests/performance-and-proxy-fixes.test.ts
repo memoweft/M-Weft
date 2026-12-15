@@ -280,7 +280,102 @@ test('windows system proxy parser resolves host:port, per-scheme rules, and loop
     {},
   );
   assert.deepEqual(
-    resolveWindowsSystemProxyEnv({}, { platform: 'darwin', queryRegistry: () => enabledReg }),
+    resolveWindowsSystemProxyEnv({} as any, { platform: 'darwin', queryRegistry: () => enabledReg }),
     {},
   );
+});
+
+test('personal-memory keeps Step 1 recall snapshot intact on Step 2 after memory_remember to preserve KV cache, while refreshing after memory_forget', async () => {
+  const vendorPkgUrl = pathToFileURL(join(process.cwd(), 'vendor', 'dsh-runtime', 'package.json')).href;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier.startsWith('@deepseek-ai/') && context.parentURL !== vendorPkgUrl) {
+        return next(specifier, { ...context, parentURL: vendorPkgUrl });
+      }
+      return next(specifier, context);
+    },
+  });
+  const prevEnabled = process.env.WEFTMATE_PERSONAL_MEMORY_ENABLED;
+  const prevSend = (process as any).send;
+  const prevConnected = Object.getOwnPropertyDescriptor(process, 'connected');
+  process.env.WEFTMATE_PERSONAL_MEMORY_ENABLED = '1';
+  let recallCalls = 0;
+  const registeredTools = new Map<string, any>();
+  const listeners = new Map<string, any>();
+  const cleanups: Array<() => void> = [];
+  let applyMemory: any;
+  ({ apply: applyMemory } = await import('../src/plugins/weftmate-personal-memory.mjs'));
+  Object.defineProperty(process, 'connected', { value: true, configurable: true });
+  (process as any).send = (frame: any, cb?: (err: any) => void) => {
+    cb?.(null);
+    if (frame?.protocol === 'weftmate.personal-memory.v1') {
+      queueMicrotask(() => {
+        if (frame.action === 'recall') {
+          recallCalls++;
+          process.emit('message' as any, {
+            protocol: frame.protocol,
+            id: frame.id,
+            ok: true,
+            result: { state: 'ready', contextText: `记忆快照 v${recallCalls}`, memories: [] },
+          });
+        } else if (frame.action === 'tool') {
+          process.emit('message' as any, {
+            protocol: frame.protocol,
+            id: frame.id,
+            ok: true,
+            result: { state: 'applied', message: frame.tool?.name === 'memory_forget' ? '已忘掉这件事。' : '已记住这条信息。' },
+          });
+        }
+      });
+    }
+    return true;
+  };
+  try {
+    applyMemory({
+      on(event: string, fn: any) { listeners.set(event, fn); },
+      effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') cleanups.push(d); },
+    });
+    const session: any = {
+      id: 'sess-mem-kv',
+      header: { agentPreset: 'personal-remote', origin: 'user' },
+      events: [
+        { seq: 1, type: 'turn/start', data: { turn: 1 } },
+        { seq: 2, type: 'user/message', data: { id: 'u1', source: { kind: 'user' }, content: [{ type: 'text', text: '帮我记住这台机器' }] } },
+      ],
+    };
+    const agent: any = {
+      id: session.id,
+      session,
+      ctx: { tools: { register(def: any) { registeredTools.set(def.name, def); } } },
+    };
+    await listeners.get('agent/created')({ agent });
+    const preStep = listeners.get('agent/pre-step');
+    const userMsg = { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '帮我记住这台机器' }] };
+    // Step 1 recalls memory once and commits memoryMessage into session.events
+    const step1 = await preStep({ agent, turn: 1, step: 1, messages: [userMsg] }, async () => ({ kind: 'enter', messages: [userMsg] }));
+    assert.equal(recallCalls, 1);
+    const memMsg1 = step1.messages.find((m: any) => m.source?.kind === 'weftmate-personal-memory');
+    assert.ok(memMsg1);
+    session.events.push({ seq: 3, type: 'user/message', data: memMsg1 });
+    // Execute memory_remember on Step 1
+    const rememberTool = registeredTools.get('memory_remember');
+    await rememberTool.execute({ text: '测试服务器' }, { callId: 'c1' });
+    // Step 2 must reuse Step 1's recall snapshot without issuing another recall IPC call or mutating prompt prefix
+    const step2 = await preStep({ agent, turn: 1, step: 2, messages: [] }, async () => ({ kind: 'enter', messages: [] }));
+    assert.equal(recallCalls, 1, 'memory_remember must NOT trigger a Step-2 recall that busts KV cache');
+    assert.equal(step2.messages.length, 0, 'already-visible Step-1 snapshot must not be re-emitted');
+    // In contrast, memory_forget mutates existing memories and MUST refresh recall on Step 3
+    const forgetTool = registeredTools.get('memory_forget');
+    await forgetTool.execute({ query: '旧服务器' }, { callId: 'c2' });
+    await preStep({ agent, turn: 1, step: 3, messages: [] }, async () => ({ kind: 'enter', messages: [] }));
+    assert.equal(recallCalls, 2, 'memory_forget still refreshes recall on the next step');
+  } finally {
+    hooks.deregister();
+    for (const d of cleanups) d();
+    if (prevEnabled === undefined) delete process.env.WEFTMATE_PERSONAL_MEMORY_ENABLED;
+    else process.env.WEFTMATE_PERSONAL_MEMORY_ENABLED = prevEnabled;
+    (process as any).send = prevSend;
+    if (prevConnected) Object.defineProperty(process, 'connected', prevConnected);
+    else delete (process as any).connected;
+  }
 });

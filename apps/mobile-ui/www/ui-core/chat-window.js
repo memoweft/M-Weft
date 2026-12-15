@@ -28,7 +28,7 @@ globalThis.WeftUiCore.mergeHistoryMessage = (prior, event) => {
     function create(limit = 1000) {
         const state = { events: new Map(), syncCursor: null, olderCursor: null, newerCursor: null, hasOlder: false, hasNewer: false,
             contentRevision: null, timeZone: 'UTC', indexState: 'building', anchorId: null, expanded: new Set(), collapsed: new Set(), dayCounts: new Map(), search: { query: '', hits: [], index: -1 }, generation: 0 };
-        const reset = () => { state.events.clear(); state.liveEvents = []; state.liveRevision = -1; state.telemetry = null; state.syncCursor = state.olderCursor = state.newerCursor = null;
+        const reset = () => { state.events.clear(); state.liveEvents = []; state.liveRevision = -1; state.telemetry = null; state.subagents = []; state.syncCursor = state.olderCursor = state.newerCursor = null;
             state.hasOlder = state.hasNewer = false; state.contentRevision = null; state.search = { query: '', hits: [], index: -1 };
             state.anchorId=null;state.expanded.clear(); state.collapsed.clear(); state.dayCounts.clear(); state.generation++; };
         const ordered = () => {
@@ -47,6 +47,7 @@ globalThis.WeftUiCore.mergeHistoryMessage = (prior, event) => {
             }
             state.timeZone = page.timeZone || state.timeZone; state.indexState = page.indexState || state.indexState;
             if (page.telemetry && typeof page.telemetry === 'object') state.telemetry = page.telemetry;
+            if (Array.isArray(page.subagents)) state.subagents = page.subagents;
             for (const removal of page.removals || []) state.events.delete(removal.eventId);
             for (const event of page.items || page.upserts || []) {
                 const prior = state.events.get(event.eventId);

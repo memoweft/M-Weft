@@ -909,7 +909,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         if (core.state.connection && core.state.connection.kind !== 'online') return `${core.state.connection.label} · 等待接续`;
         if (value?.phase === 'loading') return `正在加载模型${value.modelName ? ` ${value.modelName}` : ''}…`;
         if (value?.phase === 'queued' && Number.isSafeInteger(value.ahead) && value.ahead > 0) return `模型排队中，前面还有 ${value.ahead} 个请求`;
-        return { memory: '正在读取记忆…', retrying: '模型响应慢，正在重试…', reasoning: '正在思考…', answering: '正在回复…' }[value?.phase] || '正在思考…';
+        return { memory: '正在读取记忆…', retrying: '模型响应慢，正在重试…', waiting: '等待模型响应…', reasoning: '正在思考…', answering: '正在回复…' }[value?.phase] || '正在思考…';
     }
     function executionAccountHint() {
         if (core.state.executionAccount !== false) return '';

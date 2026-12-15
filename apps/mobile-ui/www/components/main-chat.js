@@ -9,9 +9,19 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     const logical = () => core.inLogicalTimeline?.() === true;
     const main = () => logical() || !ui.mobile && core.state.activeChatSource === 'desktop' && (!!core.state.selectedSessionId || core.state.newConversation);
     const historyState = () => logical() ? core.state.chatWindow : core.state;
-    const detailKey = detail => detail.dataset.step || (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
-    const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, terminal: detail.dataset.terminal, thinkingDisplay: detail.dataset.thinkingDisplay });
+    const detailKey = detail => detail.dataset.step ? `step:${detail.dataset.step}` : (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('file-changes-disclosure') ? 'file-changes' : detail.classList.contains('question-record-disclosure') ? 'question-record' : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
+    const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, wasThinkingOnly: detail.dataset.wasThinkingOnly || '', terminal: detail.dataset.terminal, thinkingDisplay: detail.dataset.thinkingDisplay, userToggled: detail.dataset.userToggled || '' });
     const timelineChat = () => logical() ? core.currentTimelineChat() : core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId) || { activeSessionId: core.state.selectedSessionId };
+    const currentProcessing = () => {
+        const chat = timelineChat();
+        const sid = chat.activeSessionId || core.state.selectedSessionId;
+        const liveSession = sid ? core.state.sessions?.find(row => row.sessionId === sid) : null;
+        return liveSession?.processing || chat.processing || null;
+    };
+    const currentThinkingOff = () => {
+        const view = core.thinkingView?.();
+        return Boolean(view && view.supported && view.effort === 'off');
+    };
     let renderFrame = null, projectionSource = [], projectionConfig = '', ready = false, disposed = false;
     function scheduleRender() {
         if (disposed || renderFrame !== null) return;
@@ -47,7 +57,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if (!selectionCapture || selectionCapture.key !== viewKey) rememberView();
             const capture = { key: viewKey }; selectionCapture = capture;
             const done = () => { if (selectionCapture === capture) selectionCapture = null; };
-            try { const result=name.startsWith('startNew')&&globalThis.WeftMotion?globalThis.WeftMotion.handoff(box(),()=>action.apply(this,args)):action.apply(this,args);return Promise.resolve(result).then(value=>{if(name.startsWith('startNew'))globalThis.WeftMotion?.content(box(),Symbol());return value;}).finally(done); }
+            try { const result = action.apply(this, args); return Promise.resolve(result).then(value => { if (name.startsWith('startNew')) globalThis.WeftMotion?.content(box(), Symbol()); return value; }).finally(done); }
             catch (error) { done(); throw error; }
         };
     }
@@ -93,7 +103,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         observer?.unobserve(row); mounted.delete(row.dataset.eventId); row.remove();
     }
     function renderVisible() {
-        if (!main() || !top) return;
+        if (!main() || !top || top.parentNode !== list()) return;
         if (restoring && !restoring.pinned) ui.conversationScroll?.hold();
         const total = measureOffsets(), scroll = box().scrollTop - listStart(), viewport = box().clientHeight;
         const from = Math.max(0, scroll - viewport), to = scroll + viewport * 2;
@@ -101,28 +111,64 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         if (first < 0) first = Math.max(0, rows.length - 1);
         let end = first; while (end < rows.length && offsets[end] < to) end++;
         const visible = rows.slice(first, end), keys = new Set(visible.map(row => row.key));
-        // A keyboard-focused row stays mounted until focus moves.
-        const focused = document.activeElement?.closest?.('[data-event-id]'); if (focused && list().contains(focused) && rows.some(row => row.key === focused.dataset.eventId)) keys.add(focused.dataset.eventId);
+        // A keyboard-focused row stays mounted until focus moves, positioned on its
+        // own side of the spacers so an off-screen focused row never teleports past
+        // the bottom spacer (or above the top spacer).
+        const focused = document.activeElement?.closest?.('[data-event-id]');
+        const focusedIndex = focused && list().contains(focused) ? rows.findIndex(row => row.key === focused.dataset.eventId) : -1;
+        const focusedKey = focusedIndex >= 0 ? rows[focusedIndex].key : null;
+        if (focusedKey) keys.add(focusedKey);
         for (const [key, node] of mounted) if (!keys.has(key)) rememberRow(node);
-        top.style.height = `${offsets[first] || 0}px`; bottom.style.height = `${Math.max(0, total - (offsets[end] ?? total))}px`;
+        const focusedRow = focusedKey ? mounted.get(focusedKey) : null;
+        const focusedAbove = focusedRow && focusedIndex < first ? focusedRow : null;
+        const focusedBelow = focusedRow && focusedIndex >= end ? focusedRow : null;
+        const focusedHeight = focusedKey ? (heights.get(focusedKey) ?? rows[focusedIndex].estimate ?? 0) : 0;
+        top.style.height = `${Math.max(0, (offsets[first] || 0) - (focusedAbove ? focusedHeight : 0))}px`;
+        bottom.style.height = `${Math.max(0, total - (offsets[end] ?? total) - (focusedBelow ? focusedHeight : 0))}px`;
         for (const spec of visible) {
             let row = mounted.get(spec.key);
             if (!row) { row = buildRow(spec); row.dataset.eventId = spec.key; row.tabIndex = -1; mounted.set(spec.key, row); observer?.observe(row); }
-            const pendingState = spec.kind==='progress' ? [spec.process?.submission,[...core.conversationQuestions.entries.values()].map(entry=>[entry.row.questionRpcId,entry.row.status,entry.row.answer]),[...core.conversationApprovals.entries.values()].map(entry=>[entry.row.approvalId,entry.row.status,entry.row.outcome])] : null;
-            const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, core.state.chatWindow.search.query,pendingState]);
+            const queueBusy = spec.kind==='progress' && spec.process?.queuedBehind ? core.isQueuedTaskBusy?.(spec.process.queueTaskId || spec.process.receiptId) === true : false;
+            const pendingState = spec.kind==='progress' ? [spec.process?.submission,queueBusy,[...core.conversationQuestions.entries.values()].map(entry=>[entry.row.questionRpcId,entry.row.status,entry.row.answer]),[...core.conversationApprovals.entries.values()].map(entry=>[entry.row.approvalId,entry.row.status,entry.row.outcome])] : null;
+            const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, spec.processing || null, spec.thinkingOff === true, core.state.chatWindow.search.query,pendingState,spec.process?.interimSegment,spec.process?.turnStartAt,spec.process?.queuedBehind]);
             if (row.dataset.chatSignature !== signature) { updateRow(row, spec); row.dataset.chatSignature = signature; }
             if (globalThis.WeftTimeline?.isFinalReply && spec.kind === 'message' && spec.event.type === 'assistant.message' && !spec.event.data?.live)
                 bindMessage(row,spec.event);
-            row.classList.toggle('is-last-assistant', !historyState().hasNewer && spec.event?.type === 'assistant.message' && spec.key === rows.findLast(item => item.event?.type === 'assistant.message')?.key);
+            row.classList.toggle('is-last-assistant', !historyState().hasNewer && spec.event?.type === 'assistant.message' && !spec.event.data?.interim && spec.key === rows.findLast(item => item.event?.type === 'assistant.message' && !item.event.data?.interim)?.key);
         }
         // Move only rows out of order; never detach the focused control on a stream update.
-        let previous = top;
+        const desired = [
+            ...(focusedAbove ? [focusedAbove] : []),
+            top,
+            ...visible.map(spec => mounted.get(spec.key)),
+            bottom,
+            ...(focusedBelow ? [focusedBelow] : []),
+        ];
+        const anchorIndex = focusedRow && focusedRow.parentNode === list() ? desired.indexOf(focusedRow) : -1;
+        if (anchorIndex >= 0) {
+            let next = focusedRow;
+            for (let i = anchorIndex - 1; i >= 0; i--) {
+                if (desired[i].nextSibling !== next) next.before(desired[i]);
+                next = desired[i];
+            }
+            let prev = focusedRow;
+            for (let i = anchorIndex + 1; i < desired.length; i++) {
+                if (prev.nextSibling !== desired[i]) prev.after(desired[i]);
+                prev = desired[i];
+            }
+        } else if (desired.length) {
+            if (list().firstChild !== desired[0]) list().prepend(desired[0]);
+            let prev = desired[0];
+            for (let i = 1; i < desired.length; i++) {
+                if (prev.nextSibling !== desired[i]) prev.after(desired[i]);
+                prev = desired[i];
+            }
+        }
         for (const spec of visible) {
-            const row = mounted.get(spec.key); if (previous.nextSibling !== row) previous.after(row); previous = row;
+            const row = mounted.get(spec.key);
             const entrance=row.dataset.motionSent;
             if(entrance==='pending'||entrance==='pending-first'){row.dataset.motionSent='true';globalThis.WeftReplyMotion?.reveal(row,entrance==='pending-first'?'status':'send');}
         }
-        if (previous.nextSibling !== bottom) previous.after(bottom);
         globalThis.WeftTimeline?.placeDecisions(list());
         if (restoring && !restoring.pinned) restoreAnchor(restoring.anchor);
         ui.conversationScroll?.follow();
@@ -165,7 +211,9 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 bindMessage(row, spec.event); highlight(row); return;
             }
             if (spec.event.type==='assistant.message' && row.dataset.messageType==='assistant.message' && row.dataset.streamSearch===core.state.chatWindow.search.query && row.querySelector('.message-text,.markdown,.model-thinking')) {
+                const isInterim = spec.event.data?.interim === true;
                 row.classList.add('message','assistant');
+                row.classList.toggle('is-interim-reply', isInterim);
                 row.setAttribute('aria-label',`助手消息：${Array.from(spec.event.data.text).slice(0,80).join('')}`);
                 row.dataset.seq = String(spec.event.sourceRef?.seq ?? spec.event.seq);
                 if (spec.event.data.text && !row.querySelector('.message-text,.markdown')) row.append(WeftContent.create('', 'message-text markdown-body'));
@@ -179,10 +227,15 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                         if(body.isConnected && identity===core.state.identityGeneration && owner===core.state.ownerId)
                             WeftContent.messageCompletionNotice(row, core, spec.event, spec.event.sourceRef?.sessionId || core.state.selectedSessionId, true);
                     });
-                } else if (body && !spec.event.data.truncated) WeftContent.update(body, spec.event.data.text, { streaming: spec.event.data.streaming === true, motionFrame: true });
+                } else if (body && !spec.event.data.truncated) {
+                    WeftContent.update(body, spec.event.data.text, { streaming: spec.event.data.streaming === true, motionFrame: true });
+                    const complete = isInterim || (Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key);
+                    globalThis.WeftReplyMotion?.indicator(body, !complete);
+                }
                 WeftContent.messageCompletionNotice(row, core, spec.event, spec.event.sourceRef?.sessionId || core.state.selectedSessionId);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,row,spec.event);
-                if (!spec.event.data.live) { bindMessage(row,spec.event); ui.appendReplyMemory?.(row,spec.event); }
+                if (!spec.event.data.live) { bindMessage(row,spec.event); if (!isInterim) ui.appendReplyMemory?.(row,spec.event); }
+                if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
                 if(core.state.chatWindow.search.query.trim())highlight(row);
                 return;
             }
@@ -200,8 +253,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             row.dataset.messageType=spec.event.type;
             if(spec.event.data?.live && !heights.has(spec.key))requestAnimationFrame(()=>globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-text'),'arrival'));
             row.dataset.memorySession=spec.event.sourceRef?.sessionId||'';
+            const isInterim = spec.event.type === 'assistant.message' && spec.event.data?.interim === true;
+            row.classList.toggle('is-interim-reply', isInterim);
             if (!spec.event.data?.live) bindMessage(row, spec.event);
-            const complete = Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.type === 'user.message' || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key;
+            if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
+            const complete = spec.event.data?.interim === true || (Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.type === 'user.message' || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key);
             globalThis.WeftReplyMotion?.indicator(row.querySelector('.message-text,.markdown'),!complete && spec.event.type==='assistant.message');
             if(complete)globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-actions'),'arrival');
             highlight(row);
@@ -225,7 +281,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             }
         } else {
             const nested = row.querySelector('ol') || ui.element('ol', 'chat-progress'); if (!nested.parentNode) row.replaceChildren(nested);
-            globalThis.WeftTimeline.render(spec.events, nested, { processKey:()=>spec.key, processes:spec.process ? [spec.process] : undefined, waiting:spec.waiting, quietFailure:spec.finalTaskBlock===false, stopViews:Object.fromEntries([...core.conversationTasks.entries.values()].filter(entry=>entry.payload?.control?.state==='stopped'||entry.payload?.control?.stopStatus==='stopped').map(entry=>[`${entry.sessionId}:turn-${entry.payload?.source?.dshTurn??entry.payload?.replyEvidence?.turn}`,{terminal:true,text:'已停止'}])), executions:[...core.conversationTasks.entries.values()].flatMap(entry=>entry.payload?core.relatedExecutionSteps(entry.payload).map(row=>({...row,sessionId:entry.sessionId})):[]), approvals: [...core.conversationApprovals.entries.values()].map(entry=>entry.row),
+            globalThis.WeftTimeline.render(spec.events, nested, { processKey:()=>spec.key, processes:spec.process ? [spec.process] : undefined, waiting:spec.waiting, processing:spec.processing, thinkingOff:spec.thinkingOff, quietFailure:spec.finalTaskBlock===false, stopViews:Object.fromEntries([...core.conversationTasks.entries.values()].filter(entry=>entry.payload?.control?.state==='stopped'||entry.payload?.control?.stopStatus==='stopped').map(entry=>[`${entry.sessionId}:turn-${entry.payload?.source?.dshTurn??entry.payload?.replyEvidence?.turn}`,{terminal:true,text:'已停止'}])), executions:[...core.conversationTasks.entries.values()].flatMap(entry=>entry.payload?core.relatedExecutionSteps(entry.payload).map(row=>({...row,sessionId:entry.sessionId})):[]), approvals: [...core.conversationApprovals.entries.values()].map(entry=>entry.row),
                 thinkingDisplay:core.state.personalization?.thinkingDisplay,
                 readDetail: seq => { const event = spec.events.find(event => event.sourceRef?.seq === seq || event.data?.detailRef?.seq === seq); return event ? core.readTimelineDetail(event.sourceRef.sessionId, seq) : Promise.reject({ code: 'SOURCE_UNAVAILABLE' }); },
                 readOutput:(seq,offset)=>{const event=spec.events.find(event=>event.data?.detailRef?.seq===seq);return core.readTimelineOutput(event.sourceRef.sessionId,seq,offset);},
@@ -235,29 +291,38 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 downloadArtifact:ui.downloadTimelineArtifact,
                 onError:()=>ui.toast('文件操作未完成，请重试。'),
                 openArtifact: artifact => ui.openTimelinePreview(core.conversationTaskContext(), core.artifactPreviewPath(artifact.artifactId), artifact.fileName || '成果文件'),
-                appendArtifactActions: (target, artifact) => ui.appendResourceArtifactActions(target, artifact) });
+                appendArtifactActions: (target, artifact) => ui.appendResourceArtifactActions(target, artifact),
+                steerQueuedTask: id => core.steerQueuedTask?.(id),
+                cancelQueuedTask: id => core.cancelQueuedTask?.(id),
+                isQueuedTaskBusy: id => core.isQueuedTaskBusy?.(id) === true });
         }
         for (const state of expanded.get(spec.key) || []) {
             const detail = [...row.querySelectorAll('details')].find(detail => detailKey(detail) === state.key);
-            if (detail && !(detail.classList.contains('model-thinking') && detail.closest('.thinking-process')) && state.terminal === detail.dataset.terminal && state.thinkingDisplay === detail.dataset.thinkingDisplay && (!detail.classList.contains('model-thinking') || state.active === detail.dataset.active)) detail.open = state.open;
+            if (detail && state.userToggled) detail.dataset.userToggled = state.userToggled;
+            if (detail && !(detail.classList.contains('model-thinking') && detail.closest('.thinking-process')) && state.terminal === detail.dataset.terminal && state.thinkingDisplay === detail.dataset.thinkingDisplay && (!detail.classList.contains('model-thinking') || (state.active === detail.dataset.active && (state.wasThinkingOnly || '') === (detail.dataset.wasThinkingOnly || '')))) detail.open = state.open;
         }
         if (focus && !row.contains(document.activeElement)) ([...row.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusName) || row).focus({ preventScroll: true });
     }
     function paintLiveChatMessages() {
-        if(!logical()||core.state.chatWindow.search.query.trim())return false;
-        const live=core.mainChatDays().flatMap(group=>group.events).filter(event=>event.data?.live);
-        const keys=new Set(live.map(event=>event.presentationKey||event.eventId));
+        if(!main()||core.state.chatWindow.search.query.trim())return false;
+        const isLogical=logical();
+        const rawLive=(isLogical ? core.mainChatDays().flatMap(group=>group.events) : core.timelineEventsForContext()).filter(event=>event.data?.live);
+        const live=isLogical ? rawLive : rawLive.map(event=>({...event,
+            eventId:event.eventId || event.presentationKey || `${core.state.selectedSessionId}:${event.seq}`,
+            sourceRef:event.sourceRef || {kind:'native',sessionId:core.state.selectedSessionId,seq:event.seq}}));
+        const keys=new Set(live.map(event=>core.messagePresentationKey(event)));
         if(rows.some(spec=>spec.event?.data?.live&&!keys.has(spec.key)))return false;
         for(const event of live){
-            const key=event.presentationKey||event.eventId,spec=rows.find(spec=>spec.key===key);
+            const key=core.messagePresentationKey(event),spec=rows.find(spec=>spec.key===key);
             if(globalThis.WeftTimeline?.prepare){
                 const stepId=`thinking-${event.data.streamSeq ?? event.seq}`;
+                const eventSession=event.sourceRef?.sessionId || core.state.selectedSessionId;
                 const progress=rows.find(item=>item.kind==='progress' && item.events.some(thought=>
-                    thought.data?.stepId===stepId && thought.sourceRef?.sessionId===event.sourceRef?.sessionId));
+                    thought.data?.stepId===stepId && (thought.sourceRef?.sessionId || core.state.selectedSessionId)===eventSession));
                 const visible=!!event.data.modelThinking && core.state.personalization?.thinkingDisplay!=='hidden';
                 if(visible!==!!progress)return false;
                 if(progress){
-                    const thought=progress.events.find(item=>item.data?.stepId===stepId && item.sourceRef?.sessionId===event.sourceRef?.sessionId);
+                    const thought=progress.events.find(item=>item.data?.stepId===stepId && (item.sourceRef?.sessionId || core.state.selectedSessionId)===eventSession);
                     const progressRow=mounted.get(progress.key);
                     const detail=progressRow && [...progressRow.querySelectorAll('.model-thinking')].find(node=>node.dataset.step===stepId);
                     if(progressRow && !detail)return false;
@@ -272,7 +337,12 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                         if(changed)updateRow(progressRow,progress);
                         else {
                             const text=detail.querySelector('p');
-                            if(text.textContent!==event.data.modelThinking)text.textContent=event.data.modelThinking;
+                            const scroller=detail.querySelector('.thinking-body');
+                            const nearBottom=!scroller || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 48);
+                            if(text.textContent!==event.data.modelThinking){
+                                text.textContent=event.data.modelThinking;
+                                if(active && scroller && nearBottom) scroller.scrollTop = scroller.scrollHeight;
+                            }
                             const excerpt=String(event.data.modelThinking || '').replace(/\s+/g,' ').trim().slice(0,120);
                             const preview=detail.querySelector(':scope > summary .thinking-preview');
                             if(preview && preview.textContent!==excerpt)preview.textContent=excerpt;
@@ -289,9 +359,12 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if(row){
                 const body = row.querySelector('.message-text,.markdown');
                 if (!!event.data.text !== !!body) return false;
-                if (body) WeftContent.update(body,event.data.text,{streaming:event.data.streaming===true});
+                if (body) {
+                    WeftContent.update(body,event.data.text,{streaming:event.data.streaming===true});
+                    globalThis.WeftReplyMotion?.indicator(body,event.data.streaming===true && !event.data.interim);
+                }
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,row,event);
-                row.dataset.chatSignature=JSON.stringify([event,spec.collapsed,core.state.chatWindow.search.query,null]);
+                row.dataset.chatSignature=JSON.stringify([event,spec.collapsed,spec.waiting,core.state.chatWindow.search.query,null]);
             }
         }
         ui.conversationScroll?.follow();
@@ -334,29 +407,45 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         // arrives; retain the event in state, without guessing a match by text.
         const awaitingReceipt=optimistic.some(row=>row.createdSession && !row.receiptId && row.status==='sending');
         const source=days.flatMap(group=>group.events).filter(event=>!awaitingReceipt || event.type!=='user.message');
-        const waiting = core.processingStageLabel(timelineChat().processing);
-        const config = JSON.stringify([logical(), core.state.selectedSessionId, core.state.personalization?.thinkingDisplay, optimistic,
+        const processing = currentProcessing();
+        const thinkingOff = currentThinkingOff();
+        const waiting = core.processingStageLabel(processing);
+        const queueOpsState = core.queueOperations?.size ? [...core.queueOperations.entries()].map(([k, v]) => [k, !!v.cancelled, !!v.busy]) : [];
+        const config = JSON.stringify([logical(), core.state.selectedSessionId, core.state.personalization?.thinkingDisplay, optimistic, queueOpsState,
             core.state.chatWindow.timeZone, days.map(({date, collapsed, label}) => [date, collapsed, label]), [...core.state.chatWindow.dayCounts]]);
         const rebuild = config !== projectionConfig || source.length !== projectionSource.length || source.some((event, index) => event !== projectionSource[index]);
         if (rebuild) {
         projectionSource = source; projectionConfig = config;
-        const sourced = logical() ? source : source.map(event => ({...event,
+        const orderedSource = logical() ? source : [...source].sort((a, b) => (a.sourceRef?.seq ?? a.seq) - (b.sourceRef?.seq ?? b.seq));
+        const sourced = logical() ? orderedSource : orderedSource.map(event => ({...event,
             eventId: event.eventId || event.presentationKey || `${core.state.selectedSessionId}:${event.seq}`,
             sourceRef: event.sourceRef || {kind:'native', sessionId:core.state.selectedSessionId, seq:event.seq}}));
-        const activeTurns = new Map();
+        const activeTurns = new Map(), seenTurnStart = new Set();
+        for (const event of sourced) {
+            const sid = event.sourceRef?.sessionId;
+            if (!sid || seenTurnStart.has(sid)) continue;
+            if (event.type === 'turn.started') { seenTurnStart.add(sid); continue; }
+            const d = event.data || {};
+            const q = t => sid && t?.startsWith('turn-') ? `${sid}:${t}` : t;
+            const candidate = (d.taskId && q(d.taskId)) || (Number.isSafeInteger(d.turn) ? `${sid}:turn-${d.turn}` : null);
+            if (candidate && !activeTurns.has(sid)) activeTurns.set(sid, candidate);
+        }
         const mappedEvents = sourced.map((event, seq) => {
             const sessionId = event.sourceRef?.sessionId, data = { ...event.data };
             const qualify = taskId => sessionId && taskId?.startsWith('turn-') ? `${sessionId}:${taskId}` : taskId;
             const turn = qualify(`turn-${data.turn}`);
             if (event.type === 'turn.started') activeTurns.set(sessionId, turn);
-            if (event.type === 'turn.ended' && activeTurns.get(sessionId) === turn) activeTurns.delete(sessionId);
             const activeTurn = activeTurns.get(sessionId);
             if (data.taskId) data.taskId = qualify(data.taskId);
-            // Older step records can lack an explicit owner inside a native turn.
-            else if (event.type.startsWith('step.') && activeTurn) data.taskId = activeTurn;
+            // Older step records and paged mid-turn thoughts can lack an explicit owner inside a native turn.
+            else if ((event.type.startsWith('step.') || event.type === 'assistant.message') && activeTurn) {
+                if (event.type === 'assistant.message') data.turnTaskId = activeTurn;
+                else data.taskId = activeTurn;
+            }
             if (data.completedStep) {
                 data.completedStep = { ...data.completedStep, taskId: qualify(data.completedStep.taskId) || activeTurn };
             }
+            if (event.type === 'turn.ended' && activeTurns.get(sessionId) === turn) activeTurns.delete(sessionId);
             return { ...event, seq, progressSeq: seq, data };
         });
         const mapped=globalThis.WeftTimeline?.prepare ? WeftTimeline.prepare(mappedEvents,core.state.personalization?.thinkingDisplay) : mappedEvents;
@@ -364,16 +453,26 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         for (const process of processes) {
             const event=process.user, pending=process.pending;
             const key=process.key.startsWith('request:') ? process.key.slice(8) : process.key;
-            const specs=[];
-            if(event)specs.push({kind:'message',key,event,estimate:100});
-            else if(pending)specs.push({kind:'optimistic',key,event:pending,estimate:90});
-            specs.push({kind:'progress',key:`progress:${process.key}`,events:process.events,process,estimate:48,
-                waiting});
-            units.push({at:process.at,seq:process.position,specs});
-            if(globalThis.WeftTimelineCards?.changes(process.events).length) {
+            const segments=globalThis.WeftTimeline?.segmentProcess ? globalThis.WeftTimeline.segmentProcess(process,mapped) : [process];
+            const firstAtStart=segments[0] && segments[0].position===process.position;
+            const userSpecs=[];
+            if(event)userSpecs.push({kind:'message',key,event,estimate:100});
+            else if(pending)userSpecs.push({kind:'optimistic',key,event:pending,estimate:90});
+            if(firstAtStart) {
+                const seg=segments[0], segKey=segments.length===1 ? process.key : (seg.segmentKey || process.key);
+                userSpecs.push({kind:'progress',key:`progress:${segKey}`,events:seg.events,process:seg,estimate:48,waiting});
+            }
+            if(userSpecs.length)units.push({at:process.at,seq:process.position,specs:userSpecs});
+            for(const seg of firstAtStart ? segments.slice(1) : segments) {
+                const segKey=segments.length===1 && !seg.interimSegment ? process.key : (seg.segmentKey || process.key);
+                units.push({at:seg.at || process.at,seq:seg.position,specs:[{kind:'progress',key:`progress:${segKey}`,events:seg.events,process:seg,estimate:48,waiting}]});
+            }
+            const settled = process.events.some(item => item.type === 'turn.ended');
+            if(settled && !process.steered && globalThis.WeftTimelineCards?.changes(process.events).length) {
                 const answer=WeftTimeline.replyForProcess(mapped,process);
                 const last=answer || process.events.at(-1);
-                units.push({at:last.at,seq:last.seq+0.2,specs:[{kind:'changes',key:`changes:${process.key}`,events:process.events,estimate:90}]});
+                const lastSeq=Number.isFinite(last?.seq) ? last.seq : process.position;
+                units.push({at:last?.at || process.at,seq:lastSeq+0.2,specs:[{kind:'changes',key:`changes:${process.key}`,events:process.events,estimate:90}]});
             }
         }
         for (const event of mapped.filter(event=>event.type==='assistant.message'))
@@ -396,7 +495,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if(!collapsed)rows.push(...specs);
         }
         }
-        for (const row of rows) if (row.kind === 'progress') row.waiting = waiting;
+        for (const row of rows) if (row.kind === 'progress') {
+            row.waiting = row.process?.interimSegment ? '' : waiting;
+            row.processing = row.process?.interimSegment ? null : processing;
+            row.thinkingOff = row.process?.interimSegment ? false : thinkingOff;
+        }
         if (!top?.isConnected) { top = ui.element('li', 'chat-spacer'); bottom = ui.element('li', 'chat-spacer'); top.setAttribute('aria-hidden', 'true'); bottom.setAttribute('aria-hidden', 'true'); list().replaceChildren(top, ...mounted.values(), bottom); list().setAttribute('aria-live','off'); }
         const total = measureOffsets();
         if (restoring && !restoring.pinned && saved && !rows.some(row => row.key === saved.key) && historyState().hasOlder && !core.state.olderLoading) void core.loadOlderHistory();
@@ -417,6 +520,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             !rows.some(row => row.key === saved?.key) && !historyState().hasOlder && !core.state.olderLoading && !core.state.historyInFlight && !core.state.logicalHistoryLoading)) restoring = null;
         if(!rows.length && !ui.scopedChat && !core.state.newConversation)ui.byId('chat-intro').querySelector('h1').textContent='今天想做什么？';
         ui.byId('chat-intro').hidden = rows.length > 0;
+        ui.renderTaskQueue?.();
         if (!searchPanel) return;
         const search = core.state.chatWindow.search;
         const status = searchPanel.querySelector('[role=status]');
@@ -537,8 +641,12 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     let viewportObserver;
     return { mountMainChat, renderMainChat: scheduleRender, paintLiveChatMessages, focusMainEvent, resetMainChatView, renderChatOrigin, fixedPageNavigation: () => fixedNavigation,
         disposeChatTimeline() { disposed = true; observer?.disconnect(); viewportObserver?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); if (renderFrame !== null) cancelAnimationFrame(renderFrame); mounted.clear(); positions.clear(); },
-        clearHistoryView: (...args) => { if (!selectionCapture || selectionCapture.key !== viewKey) rememberView(); viewKey = null; projectionSource = []; projectionConfig = ''; original.clearHistoryView(...args); },
-        paintHistoryMessages: (events, target) => target || !main() ? original.paintHistoryMessages(events, target) : scheduleRender(),
+        clearHistoryView: (...args) => { if (!selectionCapture || selectionCapture.key !== viewKey) rememberView(); viewKey = null; projectionSource = []; projectionConfig = ''; original.clearHistoryView(...args); ui.renderTaskQueue?.(); },
+        paintHistoryMessages: (events, target) => {
+            if (target || !main()) return original.paintHistoryMessages(events, target);
+            if (Array.isArray(events) && events.length > 0 && events.every(event => event.data?.live) && paintLiveChatMessages() === true) return;
+            scheduleRender();
+        },
         mainChatAnchor: () => {const saved=rememberAnchor();const index=rows.findIndex(row=>row.key===saved?.key);const row=rows.slice(Math.max(0,index)).find(row=>row.event?.eventId||row.events?.length);return row?.event?.eventId||row?.events?.[0]?.eventId||null;},
         restoreMainChatDraft: text => { ui.byId('message-text').value = text; ui.updateAvailability(); },
         renderSessions: () => { original.renderSessions(); scheduleRender(); },
@@ -546,7 +654,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         renderOlderControl: () => { if (!logical()) return original.renderOlderControl(); const button = ui.byId('load-older'); button.hidden = !core.state.chatWindow.hasOlder; button.disabled = core.state.olderLoading; },
         renderOptimisticMessages: () => main() ? scheduleRender() : original.renderOptimisticMessages(),
         renderConversationTasks: () => { if (!main()) return original.renderConversationTasks(); ui.renderTaskQueue?.(); ui.renderConversationApprovals(); ui.renderConversationQuestions(); },
-        renderTurnStatus: () => { if (!logical()) return original.renderTurnStatus(); },
+        renderTurnStatus: () => {
+            if (!logical()) return original.renderTurnStatus();
+            if (main() && (core.mainReplyActive?.() || core.state.turnStatus === 'running')) scheduleRender();
+        },
         renderTimeline: (...args) => main() ? scheduleRender() : original.renderTimeline(...args),
         beginOlderHistory: () => { if (!main()) return original.beginOlderHistory(); ui.conversationScroll?.hold(); if (!restoring) restoring = { anchor: rememberAnchor(), pinned: false }; },
         restoreOlderHistoryPosition: () => main() ? scheduleRender() : original.restoreOlderHistoryPosition(),

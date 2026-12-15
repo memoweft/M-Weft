@@ -322,10 +322,17 @@ export function apply(ctx) {
   function rememberPendingForget(agent, result) {
     if (result.state === 'queued' || result.receipt?.storageCleanup?.state === 'pending') pendingForgets.add(agent.id);
   }
-  function rememberReply(agent, turn, message) {
+  function rememberReply(agent, turn, message, { requiresRecallRefresh = true } = {}) {
     const previous = actionReplies.get(agent);
-    const messages = [...new Set([...(previous?.turn === turn ? previous.messages : []), message])];
-    actionReplies.set(agent, { turn, afterSeq: sessionEvents(agent.session)?.at(-1)?.seq ?? -1, messages, message: messages.join('') });
+    const sameTurn = previous?.turn === turn;
+    const messages = [...new Set([...(sameTurn ? previous.messages : []), message])];
+    actionReplies.set(agent, {
+      turn,
+      afterSeq: sessionEvents(agent.session)?.at(-1)?.seq ?? -1,
+      messages,
+      message: messages.join(''),
+      requiresRecallRefresh: (sameTurn ? previous.requiresRecallRefresh === true : false) || requiresRecallRefresh,
+    });
   }
   ctx.on('agent/created', async ({ agent }) => {
     if (!PRESETS.has(agent.session?.header?.agentPreset) || agent.session.header.origin === 'subagent') return;
@@ -380,7 +387,11 @@ export function apply(ctx) {
           const message = result.message ?? (['applied', 'no_change'].includes(result.receipt?.state ?? result.state)
             ? tool.name === 'memory_forget' ? '已忘掉这件事。' : tool.name === 'memory_remember' ? '已记住这条信息。' : '已按你刚才的说法更新记忆。'
             : tool.name === 'memory_forget' ? '这次还没忘掉，请稍后再试。' : '这次还没记住，请稍后再试。');
-          rememberReply(agent, turn, message);
+          // Purely additive memory_remember already returns an applied receipt in
+          // the tool result at the tail of the prompt; keep Step 1's recall
+          // snapshot intact across Step 2..N of the same turn so the LLM keeps its
+          // full KV prompt-cache prefix instead of re-prefilling thousands of tokens.
+          rememberReply(agent, turn, message, { requiresRecallRefresh: tool.name !== 'memory_remember' });
         }
         if (result.receipt?.storageCleanup?.state === 'pending') {
           let requests = cleanupRequests.get(agent.id);
@@ -484,9 +495,10 @@ export function apply(ctx) {
     // new user message arrived, preserving LLM KV prompt-cache prefix hits and
     // eliminating redundant memory IPC calls on every tool-loop iteration.
     const cachedRecall = turnRecallCache.get(session);
-    const hasMemoryAction = actionReplies.get(payload.agent)?.turn === turn;
+    const turnAction = actionReplies.get(payload.agent);
+    const hasMemoryMutation = turnAction?.turn === turn && turnAction.requiresRecallRefresh !== false;
     if (Number.isSafeInteger(payload.step) && payload.step >= 2 &&
-        claimed.length === 0 && !hasMemoryAction &&
+        claimed.length === 0 && !hasMemoryMutation &&
         cachedRecall?.key === recallKey && !explicit?.message && !explicit?.context) {
       if (cachedRecall.resetContext && session[Symbol.for('weftmate.privateContextStart')] !== undefined) {
         messages = ordinaryContextAfterTemporary(messages, sessionEvents(session) ?? [], session[Symbol.for('weftmate.privateContextStart')]);

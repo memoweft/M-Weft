@@ -475,6 +475,8 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
         }
     }
     function clearSession() {
+        core.state.rememberedCallName = '';
+        core.state.preferredCallName = '';
         core.presence?.reset();
         core.resetMessageBodies?.();
         core.resetActivity?.();

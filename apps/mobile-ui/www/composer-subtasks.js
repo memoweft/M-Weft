@@ -1,7 +1,8 @@
-/* Shared desktop/phone presentation. Actions open the original timeline step. */
+/* Shared desktop/phone presentation. Actions open the original timeline step or inspect live subagents. */
 globalThis.WeftComposerSubtasks = {
     snapshot: null,
     openStep(row, root) {
+        if (!row?.stepId || !root) return;
         root.revealStep?.(row.stepId);
         const step = [...root.querySelectorAll('.execution-step')].find(detail => detail.dataset.step === String(row.stepId));
         if (!step) return;
@@ -11,8 +12,10 @@ globalThis.WeftComposerSubtasks = {
     paint(container, rows, {scope,root}) {
         this.snapshot = { rows, scope, root };
         document.dispatchEvent(new CustomEvent('weftmate:subtasks'));
-        // The compact composer badge remains scoped to active work; the panel also keeps settled rows.
-        if (!rows.some(row => row.state === 'running')) rows = [];
+        const hasSubagent = rows.some(row => row.isSubagent);
+        const runningRows = rows.filter(row => row.state === 'running');
+        // Keep the compact badge visible while active work is running, or when child subagents ran in this conversation.
+        if (!runningRows.length && !hasSubagent) rows = [];
         if (!container) return;
         const changed = container.dataset.scope !== scope;
         container.dataset.scope = scope;
@@ -23,7 +26,7 @@ globalThis.WeftComposerSubtasks = {
             trigger = document.createElement('button'); trigger.type = 'button'; trigger.className = 'subtasks-trigger';
             trigger.setAttribute('aria-expanded','false'); trigger.setAttribute('aria-haspopup','dialog');
             menu = document.createElement('div'); menu.className = 'subtasks-popover'; menu.hidden = true;
-            menu.setAttribute('role','dialog'); menu.setAttribute('aria-label','当前回合子任务');
+            menu.setAttribute('role','dialog'); menu.setAttribute('aria-label','当前回合子代理与子任务');
             const close = focus => {menu.hidden=true;trigger.setAttribute('aria-expanded','false');if(focus)trigger.focus();};
             trigger.onclick = () => { menu.hidden = !menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden));
                 if(!menu.hidden){globalThis.WeftPopover.position(menu,trigger);menu.querySelector('button')?.focus();} };
@@ -31,23 +34,79 @@ globalThis.WeftComposerSubtasks = {
             container.onfocusout = event => {if(!container.contains(event.relatedTarget))close(false);};
             container.append(trigger,menu);
         }
-        trigger.textContent = `${rows.length} 个子任务`; trigger.setAttribute('aria-label',`${rows.length} 个子任务`);
+        const subagents = rows.filter(row => row.isSubagent);
+        const runningSubagents = subagents.filter(row => row.state === 'running');
+        let label;
+        if (runningSubagents.length) {
+            label = `${runningSubagents.length} 个子代理正在并行工作 · 查看进度`;
+        } else if (subagents.length && !runningRows.length) {
+            label = `${subagents.length} 个子代理已完成 · 查看明细`;
+        } else {
+            label = `${rows.length} 个子任务`;
+        }
+        trigger.classList.toggle('is-running', runningRows.length > 0);
+        if (trigger.dataset.label !== label) {
+            trigger.dataset.label = label;
+            const dot = document.createElement('span');
+            dot.className = `subtasks-dot ${runningRows.length ? 'is-running' : 'is-done'}`;
+            dot.setAttribute('aria-hidden', 'true');
+            const text = document.createElement('span');
+            text.textContent = label;
+            trigger.replaceChildren(dot, text);
+            trigger.setAttribute('aria-label', label);
+        }
         const signature = JSON.stringify(rows); if (menu.dataset.signature === signature) return;
         const focused = document.activeElement?.dataset.subtask;
         menu.dataset.signature = signature;
-        const existing = new Map([...menu.children].map(button=>[button.dataset.subtask,button]));
-        for(const button of existing.values())if(!rows.some(row=>row.key===button.dataset.subtask))button.remove();
+        const existing = new Map([...menu.children].map(item=>[item.dataset.subtask,item]));
+        for(const item of existing.values())if(!rows.some(row=>row.key===item.dataset.subtask))item.remove();
         for (const row of rows) {
-            const button = existing.get(row.key) || document.createElement('button'); button.type = 'button'; button.dataset.subtask = row.key;
+            const card = existing.get(row.key) || document.createElement(row.isSubagent ? 'div' : 'button');
+            if (!row.isSubagent) card.type = 'button';
+            card.dataset.subtask = row.key;
+            card.className = `${row.isSubagent ? 'subagent-card' : 'subtask-row'} is-${row.state}`;
+            const head = document.createElement('div'); head.className = 'subtask-head';
+            const dot = document.createElement('span'); dot.className = `subtasks-dot is-${row.state === 'running' ? 'running' : row.state === 'failed' ? 'failed' : 'done'}`;
+            dot.setAttribute('aria-hidden', 'true');
             const name = document.createElement('strong'); name.textContent = row.name;
-            const status = document.createElement('span'); status.textContent = `${row.status} · ${row.duration}`;
-            button.className = row.state === 'failed' ? 'is-failed' : ''; button.replaceChildren(name,status);
-            button.setAttribute('aria-label',`${row.name}，${row.status}，${row.duration}，查看步骤`);
-            button.onclick = () => {
-                menu.hidden=true;trigger.setAttribute('aria-expanded','false');
-                globalThis.WeftComposerSubtasks.openStep(row, root);
-            };
-            if(!button.parentNode)menu.append(button); if(focused===row.key)button.focus({preventScroll:true});
+            const status = document.createElement('span'); status.className = 'subtask-meta';
+            status.textContent = `${row.status} · ${row.duration}`;
+            head.append(dot, name, status);
+            const parts = [head];
+            if (row.isSubagent) {
+                const detailLine = [
+                    row.currentTool ? `当前：${row.currentTool}` : (row.state === 'running' ? '正在思考与处理…' : ''),
+                    row.stepCount > 0 ? `已执行 ${row.stepCount} 步` : '',
+                ].filter(Boolean).join(' · ');
+                if (detailLine) {
+                    const sub = document.createElement('div'); sub.className = 'subagent-activity'; sub.textContent = detailLine;
+                    parts.push(sub);
+                }
+                if (row.livePreview) {
+                    const preview = document.createElement('p'); preview.className = 'subagent-preview'; preview.textContent = row.livePreview;
+                    parts.push(preview);
+                }
+                if (row.recentSteps?.length) {
+                    const chips = document.createElement('div'); chips.className = 'subagent-steps';
+                    for (const step of row.recentSteps.slice(-4)) {
+                        const chip = document.createElement('span');
+                        chip.className = `subagent-step-chip is-${step.state}`;
+                        chip.textContent = step.summary;
+                        chips.append(chip);
+                    }
+                    parts.push(chips);
+                }
+            }
+            card.replaceChildren(...parts);
+            if (!row.isSubagent) {
+                card.setAttribute('aria-label',`${row.name}，${row.status}，${row.duration}，查看步骤`);
+                card.onclick = () => {
+                    menu.hidden=true;trigger.setAttribute('aria-expanded','false');
+                    globalThis.WeftComposerSubtasks.openStep(row, root);
+                };
+            }
+            if(!card.parentNode)menu.append(card);
+            if(focused===row.key && typeof card.focus === 'function')card.focus({preventScroll:true});
         }
         if(!menu.hidden)globalThis.WeftPopover.position(menu,trigger);
     }

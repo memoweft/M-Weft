@@ -1,6 +1,6 @@
 import { accountPersonalization } from './personalization.mjs';
 import { boundedUpstreamBody, exactKeys, failure } from './common.mjs';
-import { sameSelfHostedEndpoint } from '../background-model-selection.mjs';
+import { isSelfHostedModelUrl, sameSelfHostedEndpoint } from '../background-model-selection.mjs';
 import { REQUEST_ID } from './constants.mjs';
 
 const empty = requestId => ({ requestId, suggestions: [], completion: '' });
@@ -145,6 +145,17 @@ export function createNextSuggestions(context, { timeoutMs = 5000, watchMs = 150
       const bgModel = sameSelfHostedGpu ? null : bgCandidate;
       const model = bgModel ?? sessionModel;
       if (!model) return context.json(response, 200, result);
+      // On a self-hosted GPU endpoint without an independent background model,
+      // speculative requests send a different system prompt onto the foreground
+      // session's slot and evict its KV cache (turning a 2s reply into a 2-3 min
+      // cold prefill). Never run per-keystroke completion against a self-hosted
+      // foreground model, and skip post-reply chips once a session carries
+      // multi-turn history worth keeping warm in KV cache.
+      if (!bgModel && isSelfHostedModelUrl(sessionModel?.baseUrl)) {
+        if (body.kind === 'completion') return context.json(response, 200, result);
+        const totalEventChars = events.reduce((sum, item) => sum + (typeof item.data?.text === 'string' ? item.data.text.length : 0), 0);
+        if (events.length >= 12 || totalEventChars >= 4000) return context.json(response, 200, result);
+      }
       const targetProfileId = model.id;
       reconcile(ownerId); controller.signal.throwIfAborted();
       const instruction = body.kind === 'replies'

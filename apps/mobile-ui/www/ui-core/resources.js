@@ -51,8 +51,11 @@ globalThis.WeftUiCore.factories.resources = (core, effects, environment) => {
     }
     function timelineEventsForContext(context = core.conversationTaskContext()) {
         if (core.inLogicalTimeline?.()) return [...core.state.chatWindow.events.values()].filter(event => event.sourceRef?.kind === 'native' && event.sourceRef.sessionId === context.sessionId)
-            .map(event => ({...event,seq:event.sourceRef.seq,sessionId:event.sourceRef.sessionId}));
-        return context.source === 'phone' ? core.state.phoneHostEvents.get(context.conversationId) || [] : [...core.state.historyEvents.values()];
+            .map(event => ({...event,seq:event.sourceRef.seq,sessionId:event.sourceRef.sessionId}))
+            .sort((a, b) => a.seq - b.seq);
+        return context.source === 'phone'
+            ? core.state.phoneHostEvents.get(context.conversationId) || []
+            : [...core.state.historyEvents.values()].sort((a, b) => a.seq - b.seq);
     }
     async function loadConversationResources(legacy = false) {
         if (!legacy && core.loadMainResources) return core.loadMainResources();

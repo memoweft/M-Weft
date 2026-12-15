@@ -12,6 +12,16 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     const detailKey = detail => detail.dataset.step ? `step:${detail.dataset.step}` : (detail.dataset.stepGroup ? `steps:${detail.dataset.stepGroup}` : detail.closest('[data-inline-decision]') ? `decision:${detail.closest('[data-inline-decision]').id}:${detail.className}` : detail.classList.contains('file-changes-disclosure') ? 'file-changes' : detail.classList.contains('question-record-disclosure') ? 'question-record' : detail.classList.contains('model-thinking') ? 'thinking' : 'process');
     const detailState = detail => ({ key: detailKey(detail), open: detail.open, active: detail.dataset.active, wasThinkingOnly: detail.dataset.wasThinkingOnly || '', terminal: detail.dataset.terminal, thinkingDisplay: detail.dataset.thinkingDisplay, userToggled: detail.dataset.userToggled || '' });
     const timelineChat = () => logical() ? core.currentTimelineChat() : core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId) || { activeSessionId: core.state.selectedSessionId };
+    const currentProcessing = () => {
+        const chat = timelineChat();
+        const sid = chat.activeSessionId || core.state.selectedSessionId;
+        const liveSession = sid ? core.state.sessions?.find(row => row.sessionId === sid) : null;
+        return liveSession?.processing || chat.processing || null;
+    };
+    const currentThinkingOff = () => {
+        const view = core.thinkingView?.();
+        return Boolean(view && view.supported && view.effort === 'off');
+    };
     let renderFrame = null, projectionSource = [], projectionConfig = '', ready = false, disposed = false;
     function scheduleRender() {
         if (disposed || renderFrame !== null) return;
@@ -120,7 +130,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if (!row) { row = buildRow(spec); row.dataset.eventId = spec.key; row.tabIndex = -1; mounted.set(spec.key, row); observer?.observe(row); }
             const queueBusy = spec.kind==='progress' && spec.process?.queuedBehind ? core.isQueuedTaskBusy?.(spec.process.queueTaskId || spec.process.receiptId) === true : false;
             const pendingState = spec.kind==='progress' ? [spec.process?.submission,queueBusy,[...core.conversationQuestions.entries.values()].map(entry=>[entry.row.questionRpcId,entry.row.status,entry.row.answer]),[...core.conversationApprovals.entries.values()].map(entry=>[entry.row.approvalId,entry.row.status,entry.row.outcome])] : null;
-            const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, core.state.chatWindow.search.query,pendingState,spec.process?.interimSegment,spec.process?.turnStartAt,spec.process?.queuedBehind]);
+            const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, spec.processing || null, spec.thinkingOff === true, core.state.chatWindow.search.query,pendingState,spec.process?.interimSegment,spec.process?.turnStartAt,spec.process?.queuedBehind]);
             if (row.dataset.chatSignature !== signature) { updateRow(row, spec); row.dataset.chatSignature = signature; }
             if (globalThis.WeftTimeline?.isFinalReply && spec.kind === 'message' && spec.event.type === 'assistant.message' && !spec.event.data?.live)
                 bindMessage(row,spec.event);
@@ -271,7 +281,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             }
         } else {
             const nested = row.querySelector('ol') || ui.element('ol', 'chat-progress'); if (!nested.parentNode) row.replaceChildren(nested);
-            globalThis.WeftTimeline.render(spec.events, nested, { processKey:()=>spec.key, processes:spec.process ? [spec.process] : undefined, waiting:spec.waiting, quietFailure:spec.finalTaskBlock===false, stopViews:Object.fromEntries([...core.conversationTasks.entries.values()].filter(entry=>entry.payload?.control?.state==='stopped'||entry.payload?.control?.stopStatus==='stopped').map(entry=>[`${entry.sessionId}:turn-${entry.payload?.source?.dshTurn??entry.payload?.replyEvidence?.turn}`,{terminal:true,text:'已停止'}])), executions:[...core.conversationTasks.entries.values()].flatMap(entry=>entry.payload?core.relatedExecutionSteps(entry.payload).map(row=>({...row,sessionId:entry.sessionId})):[]), approvals: [...core.conversationApprovals.entries.values()].map(entry=>entry.row),
+            globalThis.WeftTimeline.render(spec.events, nested, { processKey:()=>spec.key, processes:spec.process ? [spec.process] : undefined, waiting:spec.waiting, processing:spec.processing, thinkingOff:spec.thinkingOff, quietFailure:spec.finalTaskBlock===false, stopViews:Object.fromEntries([...core.conversationTasks.entries.values()].filter(entry=>entry.payload?.control?.state==='stopped'||entry.payload?.control?.stopStatus==='stopped').map(entry=>[`${entry.sessionId}:turn-${entry.payload?.source?.dshTurn??entry.payload?.replyEvidence?.turn}`,{terminal:true,text:'已停止'}])), executions:[...core.conversationTasks.entries.values()].flatMap(entry=>entry.payload?core.relatedExecutionSteps(entry.payload).map(row=>({...row,sessionId:entry.sessionId})):[]), approvals: [...core.conversationApprovals.entries.values()].map(entry=>entry.row),
                 thinkingDisplay:core.state.personalization?.thinkingDisplay,
                 readDetail: seq => { const event = spec.events.find(event => event.sourceRef?.seq === seq || event.data?.detailRef?.seq === seq); return event ? core.readTimelineDetail(event.sourceRef.sessionId, seq) : Promise.reject({ code: 'SOURCE_UNAVAILABLE' }); },
                 readOutput:(seq,offset)=>{const event=spec.events.find(event=>event.data?.detailRef?.seq===seq);return core.readTimelineOutput(event.sourceRef.sessionId,seq,offset);},
@@ -397,7 +407,9 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         // arrives; retain the event in state, without guessing a match by text.
         const awaitingReceipt=optimistic.some(row=>row.createdSession && !row.receiptId && row.status==='sending');
         const source=days.flatMap(group=>group.events).filter(event=>!awaitingReceipt || event.type!=='user.message');
-        const waiting = core.processingStageLabel(timelineChat().processing);
+        const processing = currentProcessing();
+        const thinkingOff = currentThinkingOff();
+        const waiting = core.processingStageLabel(processing);
         const queueOpsState = core.queueOperations?.size ? [...core.queueOperations.entries()].map(([k, v]) => [k, !!v.cancelled, !!v.busy]) : [];
         const config = JSON.stringify([logical(), core.state.selectedSessionId, core.state.personalization?.thinkingDisplay, optimistic, queueOpsState,
             core.state.chatWindow.timeZone, days.map(({date, collapsed, label}) => [date, collapsed, label]), [...core.state.chatWindow.dayCounts]]);
@@ -483,7 +495,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if(!collapsed)rows.push(...specs);
         }
         }
-        for (const row of rows) if (row.kind === 'progress') row.waiting = row.process?.interimSegment ? '' : waiting;
+        for (const row of rows) if (row.kind === 'progress') {
+            row.waiting = row.process?.interimSegment ? '' : waiting;
+            row.processing = row.process?.interimSegment ? null : processing;
+            row.thinkingOff = row.process?.interimSegment ? false : thinkingOff;
+        }
         if (!top?.isConnected) { top = ui.element('li', 'chat-spacer'); bottom = ui.element('li', 'chat-spacer'); top.setAttribute('aria-hidden', 'true'); bottom.setAttribute('aria-hidden', 'true'); list().replaceChildren(top, ...mounted.values(), bottom); list().setAttribute('aria-live','off'); }
         const total = measureOffsets();
         if (restoring && !restoring.pinned && saved && !rows.some(row => row.key === saved.key) && historyState().hasOlder && !core.state.olderLoading) void core.loadOlderHistory();
@@ -638,7 +654,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         renderOlderControl: () => { if (!logical()) return original.renderOlderControl(); const button = ui.byId('load-older'); button.hidden = !core.state.chatWindow.hasOlder; button.disabled = core.state.olderLoading; },
         renderOptimisticMessages: () => main() ? scheduleRender() : original.renderOptimisticMessages(),
         renderConversationTasks: () => { if (!main()) return original.renderConversationTasks(); ui.renderTaskQueue?.(); ui.renderConversationApprovals(); ui.renderConversationQuestions(); },
-        renderTurnStatus: () => { if (!logical()) return original.renderTurnStatus(); },
+        renderTurnStatus: () => {
+            if (!logical()) return original.renderTurnStatus();
+            if (main() && (core.mainReplyActive?.() || core.state.turnStatus === 'running')) scheduleRender();
+        },
         renderTimeline: (...args) => main() ? scheduleRender() : original.renderTimeline(...args),
         beginOlderHistory: () => { if (!main()) return original.beginOlderHistory(); ui.conversationScroll?.hold(); if (!restoring) restoring = { anchor: rememberAnchor(), pinned: false }; },
         restoreOlderHistoryPosition: () => main() ? scheduleRender() : original.restoreOlderHistoryPosition(),

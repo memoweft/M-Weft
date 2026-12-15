@@ -314,6 +314,61 @@
     if (hours > 0) return english ? `${hours}h ${minutes}m` : `${hours} 小时 ${minutes} 分`;
     return english ? `${minutes}m ${seconds % 60}s` : `${minutes} 分 ${seconds % 60} 秒`;
   }
+  function liveWaitingStatus({ hasSteps, afterCompaction, processing, elapsedMs, roundElapsedMs, english, thinkingOff }) {
+    const phase = processing?.phase || '';
+    const modelName = typeof processing?.modelName === 'string' && processing.modelName.trim() ? processing.modelName.trim() : '';
+    const modelTag = modelName ? (english ? modelName : `「${modelName}」`) : (english ? 'the model' : '模型');
+    if (phase === 'memory') {
+      return english ? 'Recalling relevant memories and conversation context…' : '正在检索相关记忆与对话上下文…';
+    }
+    if (phase === 'queued') {
+      const ahead = Number.isSafeInteger(processing?.ahead) && processing.ahead > 0 ? processing.ahead : 0;
+      if (english) return ahead ? `Queued (${ahead} ${ahead === 1 ? 'request' : 'requests'} ahead); waiting for ${modelTag}…` : `Queued; waiting for ${modelTag}…`;
+      return ahead ? `请求已排队（前面还有 ${ahead} 个请求），等待${modelTag}空闲…` : `请求已进入队列，等待${modelTag}空闲…`;
+    }
+    if (phase === 'loading') {
+      return english ? `Loading ${modelTag}, please wait…` : `正在切换并加载${modelTag}，请稍候…`;
+    }
+    if (phase === 'retrying') {
+      return english ? `The model responded slowly; retrying ${modelTag}…` : `模型响应较慢或连接波动，正在自动重试…`;
+    }
+    if (phase === 'waiting') {
+      const waitMs = hasSteps && Number.isFinite(roundElapsedMs) ? roundElapsedMs : elapsedMs;
+      const waitStr = Number.isFinite(waitMs) && waitMs >= 12_000 ? elapsedText(waitMs, english) : '';
+      if (!hasSteps) {
+        if (english) {
+          return waitStr
+            ? `Sent to ${modelTag}; processing context and waiting for first token (${waitStr}; long context or cache miss takes longer)${thinkingOff ? ' · deep thinking off' : ''}…`
+            : `Sent to ${modelTag}; processing context and waiting for first token…`;
+        }
+        return waitStr
+          ? `已发送给${modelTag}，正在处理上下文并等待首字响应（已等待 ${waitStr}；长对话或未命中缓存时耗时较久）${thinkingOff ? ' · 当前已关闭深度思考' : ''}…`
+          : `已发送给${modelTag}，正在处理上下文并等待首字响应…`;
+      }
+      if (afterCompaction) {
+        if (english) return `Context compacted; waiting for ${modelTag} to continue${waitStr ? ` (${waitStr})` : ''}…`;
+        return `上下文压缩已完成，正在等待${modelTag}继续生成${waitStr ? `（本轮已等待 ${waitStr}）` : ''}…`;
+      }
+      if (english) return `Previous step finished; waiting for ${modelTag} to continue${waitStr ? ` (${waitStr})` : ''}…`;
+      return `上一步已完成，正在等待${modelTag}继续输出${waitStr ? `（本轮已等待 ${waitStr}）` : ''}…`;
+    }
+    if (phase === 'reasoning') {
+      return english ? 'Model is thinking…' : '模型正在深度思考中…';
+    }
+    if (phase === 'answering') {
+      return english ? `Receiving output from ${modelTag}…` : `正在接收${modelTag}输出…`;
+    }
+    if (!hasSteps) {
+      if (Number.isFinite(elapsedMs) && elapsedMs >= 15_000) {
+        return english
+          ? `Preparing context and waiting for the model to start generating (${elapsedText(elapsedMs, true)})…`
+          : `正在准备上下文并等待模型开始输出（已等待 ${elapsedText(elapsedMs, false)}；长对话或模型繁忙时耗时较久）…`;
+      }
+      return english ? 'Preparing context and waiting for the model to start generating…' : '正在准备上下文并等待模型开始输出…';
+    }
+    if (afterCompaction) return english ? 'Context compacted; waiting for the model to generate the next step…' : '上下文压缩已完成，正在等待模型继续生成…';
+    return english ? 'Previous step finished; waiting for the model to continue…' : '上一步已完成，正在等待模型继续输出…';
+  }
   const isStandaloneRecord = step => step.toolName === '__progress' || step.toolName === '__thinking';
   function processSegments(steps) {
     const segments = [];
@@ -537,14 +592,29 @@
       }
       const running = view.running
       const startedAt=Date.parse(block.turnStartAt || started?.at || current?.at);
+      const elapsedMs = Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : NaN;
+      const lastStepAt = Date.parse(visibleSteps.at(-1)?.at || '');
+      const roundElapsedMs = Number.isFinite(lastStepAt) ? Math.max(0, Date.now() - lastStepAt) : NaN;
       const elapsedSuffix = /(?:\d+ (?:小时|h) \d+ (?:分|m)|\d+ (?:分|m) \d+ (?:秒|s)|\d+ (?:秒|s))$/;
-      const elapsed = running ? Number.isFinite(startedAt) ? elapsedText(Date.now()-startedAt, english)
+      const elapsed = running ? Number.isFinite(startedAt) ? elapsedText(elapsedMs, english)
         : elapsedSuffix.exec(waiting || '')?.[0] || '' : ''
       if (running) view.text = view.text.replace(new RegExp(`\\s*${elapsedSuffix.source}`), '')
+      const liveWaitingText = running && !block.submission && !view.failed && !current && !thinkingOnly
+        ? liveWaitingStatus({
+            hasSteps: visibleSteps.length > 0,
+            afterCompaction: visibleSteps.at(-1)?.toolName === 'compaction',
+            processing: block.nativeStarted === false ? null : options.processing,
+            elapsedMs,
+            roundElapsedMs,
+            english,
+            thinkingOff: options.thinkingOff === true,
+          })
+        : '';
       const countBadgeText = settledSummaryBadge || stepCountBadge;
       const queueKey = block.queuedBehind && !visibleSteps.length ? (block.queueTaskId || block.receiptId || null) : null;
       const queueBusy = !!(queueKey && options.isQueuedTaskBusy?.(queueKey));
-      const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy])
+      const procSig = block.nativeStarted === false || !options.processing ? null : [options.processing.phase || '', options.processing.ahead ?? null, options.processing.modelName || ''];
+      const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy, procSig, options.thinkingOff === true])
       row.dataset.running = String(running)
       if (row.dataset.signature === signature) {
         // A stage/timer update must not detach a focused or scrolling summary.
@@ -552,6 +622,8 @@
         if (text) {if(globalThis.WeftReplyMotion)WeftReplyMotion.status(text,view.text,running,block.steps.length <= (globalThis.WeftMotion?.listLimit || 20));else if(text.textContent!==view.text)text.textContent=view.text}
         text?.classList.toggle('is-running', running)
         const timer = previous?.querySelector('.progress-elapsed'); if(timer)timer.textContent=elapsed
+        const liveStatusNode = previous?.querySelector('.execution-live-status');
+        if (liveStatusNode && liveWaitingText && liveStatusNode.textContent !== liveWaitingText) liveStatusNode.textContent = liveWaitingText;
         if(previous?.querySelector('summary'))previous.querySelector('summary').title=[view.text,countBadgeText,elapsed].filter(Boolean).join(' · ');
         const indicator = previous?.querySelector('.progress-indicator'); if(indicator)indicator.hidden=!running
         previous?.querySelector('summary')?.setAttribute('aria-label', `${view.text}${english ? previous.open ? ', expanded' : ', collapsed' : previous.open ? '，已展开' : '，已收起'}`)
@@ -740,15 +812,9 @@
         const failure=records.querySelector('.execution-failure') || node('p','execution-failure');
         if(failure.textContent!==view.text)failure.textContent=view.text;recordNodes.unshift(failure);
       }
-      if (running && !block.submission && !view.failed && !current && !thinkingOnly) {
+      if (liveWaitingText) {
         const liveStatus = records.querySelector('.execution-live-status') || node('p', 'execution-live-status');
-        const afterCompaction = visibleSteps.at(-1)?.toolName === 'compaction';
-        const liveText = !recordNodes.length
-          ? (english ? 'Preparing context and waiting for the model to start generating…' : '正在准备上下文并等待模型开始输出…')
-          : afterCompaction
-            ? (english ? 'Context compacted; waiting for the model to generate the next step…' : '上下文压缩已完成，正在等待模型继续生成…')
-            : (english ? 'Previous step finished; waiting for the model to continue…' : '上一步已完成，正在等待模型继续输出…');
-        if (liveStatus.textContent !== liveText) liveStatus.textContent = liveText;
+        if (liveStatus.textContent !== liveWaitingText) liveStatus.textContent = liveWaitingText;
         recordNodes.push(liveStatus);
       }
       reconcile(records,recordNodes);

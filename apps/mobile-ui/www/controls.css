@@ -30,10 +30,11 @@
 }
 @supports (-webkit-appearance: none) {
   * { scrollbar-width:auto!important; scrollbar-color:auto!important; }
-  ::-webkit-scrollbar { width:var(--wm-space-8); height:var(--wm-space-8); }
+  ::-webkit-scrollbar { width:6px; height:6px; }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
-  ::-webkit-scrollbar-thumb { background:var(--scroll-thumb); border:var(--wm-space-2) solid transparent; background-clip:padding-box; border-radius:var(--wm-radius-999); }
-  ::-webkit-scrollbar-thumb:hover { background-color:var(--scroll-thumb-hover); border-width:var(--wm-space-1); }
+  ::-webkit-scrollbar-thumb { background:transparent; border:1px solid transparent; background-clip:padding-box; border-radius:var(--wm-radius-999); }
+  *:hover::-webkit-scrollbar-thumb, *:focus-within::-webkit-scrollbar-thumb { background-color:var(--scroll-thumb); }
+  ::-webkit-scrollbar-thumb:hover, *:hover::-webkit-scrollbar-thumb:hover { background-color:var(--scroll-thumb-hover); }
   ::-webkit-scrollbar-button:single-button, ::-webkit-scrollbar-button { display:none!important; width:0!important; height:0!important; }
 }
 @supports not (-webkit-appearance: none) { * { scrollbar-width:thin; scrollbar-color:var(--scroll-thumb) transparent; } }

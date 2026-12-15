@@ -397,7 +397,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 void Promise.all([core.refreshConversationApprovals?.(), core.refreshConversationQuestions?.()]).catch(() => {});
             }
             if (page.upserts?.length || page.removals?.length) void core.refreshConversationFacts?.();
-            if (page.upserts?.length || page.removals?.length) {
+            if (page.upserts?.length || page.removals?.length || (page.waitOutcome === 'timeout' && timelineChat().running)) {
                 const main = core.state.workTimeline ? await core.readChat(core.state.selectedChatId) : await core.readMainChat();
                 if (token === scope()) { const changed = JSON.stringify(timelineChat()) !== JSON.stringify(main.chat);
                     if (core.state.workTimeline) core.state.workTimeline = main.chat; else installMain(main.chat); if (changed) notify(); }

@@ -751,7 +751,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             stop: core.stopCurrentTurn, isAssistant: () => core.state.currentView === 'assistant', openSearch: () => ui.openSearch?.(), openShortcuts: () => ui.openShortcuts?.(), resources: core.loadConversationResources, openResource: ui.openConversationResource });
         if (window.WeftDesktop)
             setInterval(() => {
-                if (core.state.currentView === 'assistant' && core.state.turnStatus === 'running')
+                if (core.state.currentView === 'assistant' && (core.state.turnStatus === 'running' || core.mainReplyActive?.()))
                     ui.renderTurnStatus();
             }, 1000);
         ui.byId('open-notepad').addEventListener('click', async () => {

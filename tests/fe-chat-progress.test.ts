@@ -569,6 +569,52 @@ test('FE-CHAT process and in-place question controls', {timeout:30000}, async t=
       assert.equal(result.header1,'正在压缩对话上下文…');
       assert.match(result.stepTitle1,/压缩对话上下文/);
       assert.equal(result.details1HasRecords,'true');
+
+      // 3. Detailed live waiting status surfaces real model phase, long-wait reason & thinkingOff, and updates in-place on fast-path ticks
+      const waitResult = await page.evaluate(() => {
+        const scope = window as any;
+        const list = document.getElementById('transcript')!;
+        list.replaceChildren();
+        const tLong = new Date(Date.now() - 45_000).toISOString();
+        const core = {
+          state: { ownerId: 'owner-1', identityGeneration: 1, selectedChatId: 'chat-1', selectedSessionId: 'sess-1', sessions: [{ sessionId: 'sess-1', running: true, sendAvailable: true }], models: [], personalization: {}, historyEvents: new Map() },
+          refreshHeld: () => {},
+        };
+        const comp = scope.WeftUiCore.factories.composer(core, { updateAvailability: () => {} }, { storage: { getItem: () => null, setItem: () => {} }, crypto: { randomUUID: () => 'u-wait' } });
+        const events = [
+          { seq: 800, at: tLong, type: 'turn.started', sessionId: 'sess-1', sourceRef: { sessionId: 'sess-1', seq: 800 }, data: { turn: 6 } },
+          { seq: 801, at: tLong, type: 'user.message', sessionId: 'sess-1', sourceRef: { sessionId: 'sess-1', seq: 801 }, data: { text: '记一下服务器信息' } },
+        ];
+        const procs = comp.messageProcesses(events, []);
+        const proc = { phase: 'waiting', modelName: 'Synthetic Fast' };
+        const waitingLabel = comp.processingLabel(proc);
+        scope.WeftTimeline.render(events, list, { processes: procs, thinkingDisplay: 'collapsed', waiting: comp.processingStageLabel(proc, events), processing: proc, thinkingOff: true });
+        const details = list.querySelector('.execution-block') as HTMLDetailsElement;
+        const headerWait = details?.querySelector('.inline-progress-text')?.textContent || '';
+        const liveWaitLong = details?.querySelector('.execution-live-status')?.textContent || '';
+        // Transition to queued phase updates live status cleanly
+        const queuedProc = { phase: 'queued', ahead: 2, modelName: 'Synthetic Fast' };
+        scope.WeftTimeline.render(events, list, { processes: procs, thinkingDisplay: 'collapsed', waiting: comp.processingStageLabel(queuedProc, events), processing: queuedProc, thinkingOff: true });
+        const liveQueued = details?.querySelector('.execution-live-status')?.textContent || '';
+        // After memory_remember completes on Round 1, Round 2 shows completed step + waiting-to-continue message
+        const tStep = new Date(Date.now() - 15_000).toISOString();
+        const eventsAfter = [
+          ...events,
+          { seq: 802, at: tStep, type: 'step.started', sessionId: 'sess-1', sourceRef: { sessionId: 'sess-1', seq: 802 }, data: { taskId: 'turn-6', stepId: 'mem-1', callId: 'mem-1', toolName: 'memory_remember', summary: '记住记忆', turn: 6, state: 'running' } },
+          { seq: 803, at: tStep, type: 'step.completed', sessionId: 'sess-1', sourceRef: { sessionId: 'sess-1', seq: 803 }, data: { taskId: 'turn-6', stepId: 'mem-1', callId: 'mem-1', toolName: 'memory_remember', summary: '记住记忆', turn: 6, state: 'completed' } },
+        ];
+        const procsAfter = comp.messageProcesses(eventsAfter, []);
+        scope.WeftTimeline.render(eventsAfter, list, { processes: procsAfter, thinkingDisplay: 'collapsed', waiting: comp.processingStageLabel(proc, eventsAfter), processing: proc, thinkingOff: true });
+        const liveAfterStep = list.querySelector('.execution-live-status')?.textContent || '';
+        const enWait = scope.WeftUiCore.progressWaitingText(waitingLabel, 'en');
+        return { waitingLabel, enWait, headerWait, liveWaitLong, liveQueued, liveAfterStep };
+      });
+      assert.equal(waitResult.waitingLabel, '等待模型响应…');
+      assert.equal(waitResult.enWait, 'Waiting for model response…');
+      assert.equal(waitResult.headerWait, '等待模型响应…');
+      assert.match(waitResult.liveWaitLong, /已发送给「Synthetic Fast」.*首字响应.*当前已关闭深度思考/);
+      assert.match(waitResult.liveQueued, /前面还有 2 个请求/);
+      assert.match(waitResult.liveAfterStep, /上一步已完成，正在等待「Synthetic Fast」继续输出/);
     });
   } finally { await browser.close(); }
 });

@@ -81,6 +81,10 @@ globalThis.WeftPersonalizationView = (core, target, category, {toast = () => {}}
     function fill(settings) {
         for (const [key, control] of fields) { if (control.type === 'checkbox') control.checked = settings[key]; else control.value = settings[key]; control.dispatchEvent(new Event('weft:sync')); }
         for (const [key, control] of texts) { control.value = settings[key]; control.updateCount(); }
+        if (typeof settings.preferredName === 'string') {
+            core.state.preferredCallName = settings.preferredName.trim();
+            document.dispatchEvent(new CustomEvent('weft:call-name-changed'));
+        }
     }
     function receive(event) {
         if (!current()) {document.removeEventListener('weft:settings-sync',receive);return;}
@@ -119,7 +123,8 @@ globalThis.WeftModelThinking = (core, row, event) => {
     if (fresh || details.dataset.active === 'true' && !active) details.open = display === 'expanded';
     details.dataset.active = String(active);
     details.hidden = display === 'hidden';
-    const duration = Number.isFinite(event.data.thinkingMs) ? `${Math.round(event.data.thinkingMs / 1000)} 秒` : '';
+    const secs = Number.isFinite(event.data.thinkingMs) ? Math.max(0, Math.round(event.data.thinkingMs / 1000)) : null;
+    const duration = secs === null ? '' : secs < 60 ? `${secs} 秒` : `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`;
     details.querySelector('summary').textContent = [active?'正在思考…':'思考过程',duration].filter(Boolean).join(' · ');
     details.querySelector('p').textContent = text;
     if (!globalThis.WeftThinkingListener) {
