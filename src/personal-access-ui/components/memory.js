@@ -27,8 +27,11 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     const itemKey = (kind, id) => `${kind}:${id}`;
     const isMutedItem = item => Boolean(item?.lifecycle?.mutedAt);
     const kindDisplayName = kind => kind === 'manual' ? '手动记录' : (core.memoryKinds?.[kind] ?? '记忆');
-    function maskTextView(rawText, key) {
-        const text = typeof rawText === 'string' ? rawText : '';
+    function maskTextView(rawText, key, { personalize = true } = {}) {
+        const base = typeof rawText === 'string' ? rawText : '';
+        const text = personalize && typeof core.personalizeMemoryText === 'function'
+            ? core.personalizeMemoryText(base)
+            : base;
         const res = typeof core.maskMemorySecrets === 'function' ? core.maskMemorySecrets(text) : { text, masked: false };
         const revealed = Boolean(key && revealedSecretKeys.has(key));
         return { text: revealed ? text : res.text, hasSecrets: res.masked === true, revealed };
@@ -422,6 +425,10 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         const empty = maybeById('memory-portrait-empty');
         const updated = maybeById('memory-portrait-updated');
         const editor = maybeById('memory-portrait-editor');
+        const titleEl = maybeById('memory-portrait-title');
+        const callName = core.resolveRememberedCallName?.() || '';
+        if (titleEl) titleEl.textContent = callName ? `AI 眼中的${callName}` : 'AI 眼中的你';
+        ui.syncRememberedCallName?.();
         if (!list || !empty) return;
         const bullets = Array.isArray(portrait?.bullets) ? portrait.bullets : [];
         if (editor && !editor.hidden) return;
@@ -457,6 +464,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             const portrait = force ? await core.refreshMemoryPortrait() : await core.loadMemoryPortrait();
             if (gen !== portraitGeneration || !core.memoryViewCurrent(token)) return;
             renderPortrait(portrait);
+            renderMemoryItems();
             if (force) ui.toast?.('「AI 眼中的你」已更新。');
         } catch {
             // Mock fixtures without /portrait return 404; degrade quietly.
@@ -777,6 +785,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     }
 
     function renderMemoryItems() {
+        ui.syncRememberedCallName?.();
         mountHistoryImports();
         renderFilterBar();
         syncBatchBar();

@@ -81,6 +81,10 @@ globalThis.WeftPersonalizationView = (core, target, category, {toast = () => {}}
     function fill(settings) {
         for (const [key, control] of fields) { if (control.type === 'checkbox') control.checked = settings[key]; else control.value = settings[key]; control.dispatchEvent(new Event('weft:sync')); }
         for (const [key, control] of texts) { control.value = settings[key]; control.updateCount(); }
+        if (typeof settings.preferredName === 'string') {
+            core.state.preferredCallName = settings.preferredName.trim();
+            document.dispatchEvent(new CustomEvent('weft:call-name-changed'));
+        }
     }
     function receive(event) {
         if (!current()) {document.removeEventListener('weft:settings-sync',receive);return;}

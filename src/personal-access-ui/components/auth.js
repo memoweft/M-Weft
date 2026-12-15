@@ -1,9 +1,45 @@
 /* Desktop auth component: paint data, bind controls, invoke shared actions. */
 globalThis.WeftUiComponents.factories.auth = (core, ui) => {
+    let baseAccountName = '';
+    function syncRememberedCallName() {
+        const callName = core.resolveRememberedCallName?.() || '';
+        const effective = callName || baseAccountName || core.profileName?.() || '我的账户';
+        const railName = ui.byId('rail-account-name');
+        if (railName) railName.textContent = effective;
+        const avatarInitial = ui.byId('rail-avatar-initial');
+        if (avatarInitial) avatarInitial.textContent = Array.from(effective)[0] || 'W';
+        const menuName = ui.byId('account-menu-name');
+        if (menuName && menuName.textContent) menuName.textContent = effective;
+        const portraitTitle = document.getElementById('memory-portrait-title');
+        if (portraitTitle) portraitTitle.textContent = callName ? `AI 眼中的${callName}` : 'AI 眼中的你';
+    }
+    let callNameHydrateGen = 0;
+    async function hydrateRememberedCallName() {
+        const gen = ++callNameHydrateGen;
+        const ownerId = core.state.account?.ownerId;
+        const idGen = core.state.identityGeneration;
+        try {
+            const [portrait, itemsRes, personalRes] = await Promise.all([
+                core.loadMemoryPortrait?.().catch(() => null),
+                core.memoryRequest?.('/items?limit=40').catch(() => null),
+                core.accessApi?.('/settings/personalization').catch(() => null),
+            ]);
+            if (gen !== callNameHydrateGen || core.state.identityGeneration !== idGen || core.state.account?.ownerId !== ownerId) return;
+            if (portrait && core.memory) core.memory.portrait = portrait;
+            if (Array.isArray(itemsRes?.items) && core.memory && (!Array.isArray(core.memory.items) || !core.memory.items.length)) {
+                core.memory.items = itemsRes.items;
+            }
+            if (typeof personalRes?.settings?.preferredName === 'string') {
+                core.state.preferredCallName = personalRes.settings.preferredName.trim();
+            }
+            syncRememberedCallName();
+        } catch { /* Silent optional enhancement. */ }
+    }
     function paintIdentity(payload) {
         ui.closeChatDirectory?.();
         const cloudEmail = core.state.cloudAuth?.mode === 'authenticated' ? core.state.cloudAuth.email : core.cloudAuthView?.().email || '';
         const name = [payload.account.displayName, payload.account.username].find(value => value && value !== 'local-owner') || (cloudEmail || '我的账户');
+        baseAccountName = name;
         ui.byId('account-name').textContent = name;
         const accountSub = ui.byId('account-identity-subtitle');
         if (accountSub) {
@@ -11,8 +47,9 @@ globalThis.WeftUiComponents.factories.auth = (core, ui) => {
                 ? `${cloudEmail} · 已登录远程访问`
                 : '本机账户 · 对话和记忆保存在这台电脑';
         }
-        ui.byId('rail-account-name').textContent = name;
-        ui.byId('rail-avatar-initial').textContent = Array.from(name)[0] || 'W';
+        const effective = core.resolveRememberedCallName?.() || name;
+        ui.byId('rail-account-name').textContent = effective;
+        ui.byId('rail-avatar-initial').textContent = Array.from(effective)[0] || 'W';
         const avatar = payload.account.avatar, image = ui.byId('rail-avatar-image');
         image.hidden = !avatar;
         ui.byId('rail-avatar-initial').hidden = !!avatar;
@@ -20,6 +57,7 @@ globalThis.WeftUiComponents.factories.auth = (core, ui) => {
             image.src = `data:${avatar.mimeType};base64,${avatar.dataBase64}`;
         else
             image.removeAttribute('src');
+        void hydrateRememberedCallName();
     }
     function loginBusy(busy) {
         ui.setBusy(ui.byId('login-form'), busy);
@@ -196,5 +234,6 @@ globalThis.WeftUiComponents.factories.auth = (core, ui) => {
         if (value.retrySeconds) ui.errorAt('cloud-auth-error', `尝试太多次，请等待 ${value.retrySeconds} 秒后重试。`);
     }
     function restoreCloudDraft(draft) { if (draft) { ui.byId('message-text').value = draft; ui.updateAvailability(); } }
-    return { openLegal: showLegal, paintIdentity, loginBusy, setupBusy, loginError, setupError, loginClearPasswords, setupClearPasswords, mountAuth, paintCloudAuth, restoreCloudDraft, restoreLoginView };
+    document.addEventListener('weft:call-name-changed', syncRememberedCallName);
+    return { openLegal: showLegal, paintIdentity, syncRememberedCallName, loginBusy, setupBusy, loginError, setupError, loginClearPasswords, setupClearPasswords, mountAuth, paintCloudAuth, restoreCloudDraft, restoreLoginView };
 };

@@ -55,6 +55,85 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         return { text: lines.join('\n'), masked };
     }
     core.maskMemorySecrets = maskMemorySecrets;
+
+    const NON_CALL_NAMES = new Set(['用户', '自己', '我', '你', '您', '他', '她', '它', '什么', '名字', '昵称', '称呼', '语气', '亲切', '礼貌', '温暖', '自然', '随意', '对方', '本人', '先生', '女士']);
+    const TECH_USER_PREFIX_RE = /(?:多|单|新|老|普通|系统|管理员|本地|当前|注册|匿名|终端|目标|所有|全部|每个|其他|外部|内部|测试|访客|默认|根)$/;
+    const TECH_USER_SUFFIX_RE = /^(?:名|目录|组|权限|态|端|账户|账号|体验|界面|中心|手册|协议|反馈|群体|画像|信息|列表|数据|ID|id|数|量|级|侧|层|池|表|键|空间|密码)/;
+    function cleanCallName(candidate) {
+        if (typeof candidate !== 'string') return '';
+        let name = candidate.trim().replace(/^[「『“"《【'‘(\[]+|[」』”"》】'’)\]]+$/g, '').trim();
+        name = name.replace(/(?:就好|就行|即可|吧|呀|哦|啊|呢|了)$/, '').trim();
+        if (!name || name.length > 16 || NON_CALL_NAMES.has(name)) return '';
+        if (/^[\d\p{P}\p{S}\s_]+$/u.test(name)) return '';
+        return name;
+    }
+    function extractCallNameFromText(rawText) {
+        if (typeof rawText !== 'string' || !rawText.trim()) return '';
+        const text = rawText.trim();
+        // 1. Quoted forms (highest precision, e.g. 称呼「亲爱的宝贝」 / 叫我“云”)
+        const quoted = text.match(/(?:称呼(?:用户|我|他|她)?(?:为)?|叫(?:我|用户|他|她)|希望被(?:称呼为|称为|叫作?|唤作?)|喜欢被(?:称呼为|称为|叫作?)|偏好称呼(?:为)?|怎么称呼)\s*[「『“"《【'‘]([^「『“”"《》【】'’\n，。；,;、]{1,16})[」』”"》】'’]/u);
+        if (quoted) {
+            const name = cleanCallName(quoted[1]);
+            if (name) return name;
+        }
+        // 2. Unquoted explicit preference (e.g. 以后叫我云 / 用户要求叫我宝贝 / 称呼用户为：云)
+        const unquoted = text.match(/(?:以后|平时|请|希望|要求|改为|改叫|想让(?:我|你|助手|AI)?)?(?:称呼(?:用户|我)(?:为)?|叫(?:我|用户)|叫作|唤作|偏好称呼(?:为)?)\s*[:：]?\s*([^\s「『“”"《》【】'’\n，。；,;、()（）]{1,12})/u);
+        if (unquoted) {
+            const name = cleanCallName(unquoted[1]);
+            if (name) return name;
+        }
+        return '';
+    }
+    function resolveRememberedCallName() {
+        const items = Array.isArray(core.memory?.items) ? core.memory.items : [];
+        let bestMemoryName = '';
+        let bestMemoryTime = -1;
+        for (const item of items) {
+            if (!item || typeof item.text !== 'string') continue;
+            const life = item.lifecycle || {};
+            if (life.mutedAt || life.invalidAt || life.archivedAt) continue;
+            const found = extractCallNameFromText(item.text);
+            if (!found) continue;
+            const ts = Date.parse(item.updatedAt || item.createdAt || '') || 0;
+            if (ts >= bestMemoryTime) {
+                bestMemoryTime = ts;
+                bestMemoryName = found;
+            }
+        }
+        let portraitName = '';
+        const portrait = core.memory?.portrait;
+        const portraitTime = Date.parse(portrait?.updatedAt || '') || 0;
+        if (Array.isArray(portrait?.bullets)) {
+            for (const bullet of portrait.bullets) {
+                const found = extractCallNameFromText(bullet);
+                if (found) { portraitName = found; break; }
+            }
+        }
+        const preferred = cleanCallName(core.state?.preferredCallName || '');
+        let chosen = '';
+        if (bestMemoryName && portraitName) {
+            chosen = bestMemoryTime > portraitTime ? bestMemoryName : portraitName;
+        } else {
+            chosen = bestMemoryName || portraitName || preferred;
+        }
+        if (chosen) core.state.rememberedCallName = chosen;
+        else if (items.length || portrait) core.state.rememberedCallName = '';
+        return chosen || cleanCallName(core.state?.rememberedCallName || '');
+    }
+    function personalizeMemoryText(rawText, callName = resolveRememberedCallName()) {
+        if (typeof rawText !== 'string' || !rawText || !callName) return String(rawText ?? '');
+        return rawText.replace(/用户/g, (match, offset, full) => {
+            const before = full.slice(Math.max(0, offset - 4), offset);
+            const after = full.slice(offset + match.length, offset + match.length + 4);
+            if (TECH_USER_PREFIX_RE.test(before) || TECH_USER_SUFFIX_RE.test(after)) return match;
+            const nextChar = after[0] || '';
+            const needsSpace = /[\u4e00-\u9fff]$/.test(callName) && /^[A-Za-z0-9]/.test(nextChar);
+            return needsSpace ? `${callName} ` : callName;
+        });
+    }
+    core.extractCallNameFromText = extractCallNameFromText;
+    core.resolveRememberedCallName = resolveRememberedCallName;
+    core.personalizeMemoryText = personalizeMemoryText;
     function memoryHealthText(status) {
         if (!status) return '正在检查记忆健康…';
         if (status.pendingCleanup?.length) return '还有删除未清理完，请重试清理。';

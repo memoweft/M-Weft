@@ -710,7 +710,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             accountHelp?.close(false); accountHelp = null;
             const authenticated = core.state.cloudAuth?.mode === 'authenticated' || core.state.device?.authKind !== 'desktop';
             logout.hidden = !authenticated; login.hidden = authenticated;
-            name.textContent = core.profileName();
+            name.textContent = core.resolveRememberedCallName?.() || core.profileName();
             email.textContent = WeftUiCore.accountLabel(core.state.account || {},core.state.cloudAuth?.mode === 'authenticated' ? core.state.cloudAuth.email : '');
             usage.replaceChildren(WeftControls.skeleton({rows:1,compact:true}));
             const token = core.accountToken();
