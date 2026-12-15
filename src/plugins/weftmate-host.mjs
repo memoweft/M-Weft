@@ -53,7 +53,7 @@ export function apply(ctx) {
     ? new InProcessApiClient(toFetchHandler(apiProxy))
     : createTypertAdapterClient(ctx);
   mountNativeSpeech(ctx, { dshHome: process.env.DSH_HOME });
-  const applyReasoning = async (sessionId, deepThinking) => {
+  const applyReasoning = async (sessionId, deepThinking, thinkingEffort) => {
     if (typeof deepThinking !== 'boolean') return;
     const agent = ctx.get('agents')?.get(sessionId);
     if (!agent || typeof agent.model?.current !== 'function' || typeof agent.model?.select !== 'function') return;
@@ -67,9 +67,12 @@ export function apply(ctx) {
         : [];
     } catch { return; }
     if (deepThinking) {
-      const target = efforts.includes('high') ? 'high'
-        : efforts.includes('medium') ? 'medium'
-        : efforts.includes('low') ? 'low' : undefined;
+      const requested = ['low', 'medium', 'high', 'xhigh'].includes(thinkingEffort) ? thinkingEffort : 'high';
+      const fallbackOrder = requested === 'xhigh' ? ['xhigh', 'high', 'medium', 'low']
+        : requested === 'low' ? ['low', 'medium', 'high']
+        : requested === 'medium' ? ['medium', 'high', 'low']
+        : ['high', 'medium', 'low'];
+      const target = fallbackOrder.find(level => efforts.includes(level));
       if (target) agent.model.select({ provider: current.provider, model: current.model, reasoningEffort: target });
     } else if (efforts.length) {
       const target = efforts.includes('off') ? 'off' : undefined;

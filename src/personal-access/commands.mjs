@@ -203,6 +203,8 @@ export function createCommandOperations(context) {
               ...(snapshot.payload.modelProfileId ? { modelProfileId: snapshot.payload.modelProfileId } : {}),
               ...((chatForSession(context.accountState(ownerId),snapshot.sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[snapshot.sessionId]?.deepThinking) !== undefined ?
                 { deepThinking: chatForSession(context.accountState(ownerId),snapshot.sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[snapshot.sessionId].deepThinking } : {}),
+              ...((chatForSession(context.accountState(ownerId),snapshot.sessionId)?.thinkingEffort ?? context.accountState(ownerId).sessions[snapshot.sessionId]?.thinkingEffort) ?
+                { thinkingEffort: chatForSession(context.accountState(ownerId),snapshot.sessionId)?.thinkingEffort ?? context.accountState(ownerId).sessions[snapshot.sessionId].thinkingEffort } : {}),
               attachments: staged.filter((item) => !TEXT_ATTACHMENT_TYPES.has(item.contentType))
                 .map((item) => ({ name: item.name, contentType: item.contentType,
                 data: item.bytes.toString('base64') })),

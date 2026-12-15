@@ -72,15 +72,17 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
         ui.byId('message-form').dataset.composerState=core.state.submitting?'sending':value.running?'responding':'ready';
         folderChoice?.paint();
         const thinking = core.thinkingView();
+        const phone = globalThis.WeftPhoneUnify?.isPhone();
         const thinkingBadge = ui.byId('thinking-badge');
         if (thinkingBadge) {
-            thinkingBadge.hidden = !thinking.supported;
+            thinkingBadge.hidden = !phone || !thinking.supported;
             thinkingBadge.disabled = !!thinking.busy;
             thinkingBadge.classList.toggle('is-active', !!thinking.enabled);
             thinkingBadge.setAttribute('aria-pressed', String(!!thinking.enabled));
             thinkingBadge.setAttribute('aria-label', thinking.enabled ? '已开启深入思考，点击关闭' : '开启深入思考');
             thinkingBadge.title = thinking.enabled ? '已开启深入思考（点击关闭）' : '点击开启深入思考';
         }
+        ui.updateModelPicker?.();
         if (value.attachmentsDisabled) closeComposerMenu();
         const activeSubagents = core.inLogicalTimeline?.()
             ? (core.state.chatWindow?.subagents || [])

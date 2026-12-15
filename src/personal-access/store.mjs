@@ -141,6 +141,7 @@ export function validateSingleStore(store, previous = null) {
     try { validateMemorySettings(session); } catch { throw failure('STORE_CORRUPT', 500); }
     if (session.expiresAt !== undefined && session.expiresAt !== null && !Number.isFinite(Date.parse(session.expiresAt))) throw failure('STORE_CORRUPT', 500);
     if (session.deepThinking !== undefined && typeof session.deepThinking !== 'boolean') throw failure('STORE_CORRUPT', 500);
+    if (session.thinkingEffort !== undefined && !['off', 'low', 'medium', 'high', 'xhigh'].includes(session.thinkingEffort)) throw failure('STORE_CORRUPT', 500);
     if (session.approvalMode !== undefined && !APPROVAL_MODES.includes(session.approvalMode) ||
         session.previousApprovalMode !== undefined && (!APPROVAL_MODES.includes(session.previousApprovalMode) || session.previousApprovalMode === 'plan') ||
         session.allowedApprovalCategories !== undefined && (!Array.isArray(session.allowedApprovalCategories) ||

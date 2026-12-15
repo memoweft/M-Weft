@@ -4,7 +4,7 @@ export function modelReasoning(profile) {
   let host; try { host = new URL(profile.baseUrl).hostname; } catch { return null; }
   const id = profile.model ?? profile.modelId ?? '';
   const hint = `${id} ${profile.name ?? ''}`;
-  const levels = { off: null, low: 'low', medium: 'medium', high: 'high' };
+  const levels = { off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' };
   if (host === 'api.xiaomimimo.com' && /^mimo-v2\.[56]/i.test(id))
     return { reasoningEfforts: levels, compat: { thinkingFormat: 'deepseek', supportsReasoningEffort: false } };
   if (host === 'api.deepseek.com' && /reasoner|deepseek-(?:v4|flash|r1)/i.test(id))

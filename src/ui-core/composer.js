@@ -291,25 +291,52 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         const value = await core.accessApi('/models');
         if (identity === core.state.identityGeneration) {core.state.modelsKnown=Array.isArray(value.models);core.state.models = (value.models || []).filter(row => row.configured);}
     }
+    const VALID_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh'];
+    function normalizeEffort(value, enabledFallback = false) {
+        if (typeof value === 'string' && VALID_EFFORTS.includes(value)) return value;
+        return enabledFallback ? 'high' : 'off';
+    }
     function thinkingView() {
         const session = core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId);
         const model = core.state.models.find(row => row.id === (core.state.modelProfileId || session?.selectedModelProfileId || session?.modelProfileId));
+        const enabled = core.state.newConversation ? core.state.newConversationThinking === true : session?.deepThinking === true;
+        const rawEffort = core.state.newConversation ? core.state.newConversationThinkingEffort : session?.thinkingEffort;
+        const effort = enabled ? normalizeEffort(rawEffort, true) : 'off';
         return { supported: model?.deepThinking?.supported === true,
-            enabled: core.state.newConversation ? core.state.newConversationThinking === true : session?.deepThinking === true,
+            enabled,
+            effort: model?.deepThinking?.supported === true ? effort : 'off',
             busy: thinkingWrites.has(`${core.state.ownerId}/${core.state.selectedSessionId}`) };
     }
-    async function setDeepThinking(enabled) {
-        if (typeof enabled !== 'boolean' || !thinkingView().supported || thinkingView().busy) return;
-        if (core.state.newConversation) { core.state.newConversationThinking = enabled; core.state.newConversationThinkingTouched = true; core.refreshHeld?.(); effects.updateAvailability(); return; }
+    async function setDeepThinking(value) {
+        let enabled, effort;
+        if (typeof value === 'boolean') {
+            enabled = value;
+            effort = value ? 'high' : 'off';
+        } else if (typeof value === 'string' && VALID_EFFORTS.includes(value)) {
+            effort = value;
+            enabled = value !== 'off';
+        } else {
+            return;
+        }
+        if (!thinkingView().supported || thinkingView().busy) return;
+        if (core.state.newConversation) {
+            core.state.newConversationThinking = enabled;
+            core.state.newConversationThinkingEffort = effort;
+            core.state.newConversationThinkingTouched = true;
+            core.refreshHeld?.(); effects.updateAvailability(); return;
+        }
         const context = core.conversationTaskContext(), key = `${context.ownerId}/${context.sessionId}`;
         const write = core.accessApi(`/sessions/${encodeURIComponent(context.sessionId)}/thinking`,
-            { method: 'PATCH', protectedWrite: true, body: { enabled } });
+            { method: 'PATCH', protectedWrite: true, body: { enabled, effort } });
         thinkingWrites.set(key, write); core.refreshHeld?.(); effects.updateAvailability();
         try {
             const saved = await write;
             if (core.conversationTaskCurrent(context)) {
                 const row = core.state.sessions.find(row => row.sessionId === context.sessionId);
-                if (row) row.deepThinking = saved.enabled === true;
+                if (row) {
+                    row.deepThinking = saved.enabled === true;
+                    row.thinkingEffort = normalizeEffort(saved.effort, saved.enabled === true);
+                }
             }
         } catch { write.failed=true; if (core.conversationTaskCurrent(context)) effects.toast('深入思考未保存，请重试'); }
         finally { thinkingWrites.delete(key); core.refreshHeld?.(); effects.updateAvailability(); }
@@ -405,6 +432,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         core.state.newConversationId = environment.crypto.randomUUID();
         core.state.newConversationApprovalMode = null;
         core.state.newConversationThinking = core.state.personalization?.defaultDeepThinking === true;
+        core.state.newConversationThinkingEffort = core.state.newConversationThinking ? 'high' : 'off';
         core.state.newConversationThinkingTouched = false;
         core.state.selectedSessionId = null;
         core.state.historyGeneration++;
@@ -477,12 +505,13 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             if(core.state.selectedSessionId===row.sessionId)void core.refreshApprovalMode(row.sessionId);
         }
         if (row.deepThinking === true) {
+            const effort = normalizeEffort(row.thinkingEffort, true);
             await core.accessApi(`/sessions/${encodeURIComponent(row.sessionId)}/thinking`,
-                {method:'PATCH', protectedWrite:true, body:{enabled:true}});
+                {method:'PATCH', protectedWrite:true, body:{enabled:true, effort}});
             if (heldTargetLost()) {retainDraft(row);return;}
             if (!current()) return;
             const session = core.state.sessions.find(item => item.sessionId === row.sessionId);
-            if (session) session.deepThinking = true;
+            if (session) { session.deepThinking = true; session.thinkingEffort = effort; }
         }
         if (heldTargetLost()) {retainDraft(row);return;}
         const submitted = row.attachments ? await core.sendDesktopMessageWithAttachments(row.text,row.requestId,row.intent,row.captured && row)
@@ -693,6 +722,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             requestId: attachments.length && !detached ? core.attachmentAttempt(core.attachmentDraftKey(), text, attachments).requestId : environment.crypto.randomUUID(), createRequestId: environment.crypto.randomUUID(),
             text, at:new Date().toISOString(), attachments: attachments.length > 0, fileIds:attachments.map(item=>item.attachmentId), files: attachments.map(item => item.file?.name || '附件'),
             deepThinking: core.state.newConversation ? thinkingView().supported && thinkingView().enabled : undefined,
+            thinkingEffort: core.state.newConversation ? thinkingView().effort : undefined,
             approvalMode: core.state.newConversation ? core.state.newConversationApprovalMode : null,
             intent: intent === 'queue' || intent === 'steer' ? intent : core.composerInputMode(core.state.selectedSessionId), status: 'sending'};
     }

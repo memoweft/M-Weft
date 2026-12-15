@@ -140,6 +140,8 @@
   }
   const media = window.matchMedia?.('(prefers-color-scheme: dark)')
   const railMedia = window.matchMedia?.('(max-width: 640px)')
+  const railAutoMedia = window.matchMedia?.('(max-width: 760px)')
+  let userCollapsedRail = false, autoCollapsedRail = false
   let nativeSystemDark
   function applyAppearance(value = appearance) {
     appearance = { ...defaults, ...value }
@@ -364,14 +366,18 @@
     byId('rail-open').setAttribute('aria-expanded', String(!collapsed))
     if (collapsed && rail.contains(document.activeElement)) byId('rail-open').focus()
   }
-  function toggleRail(force) {
+  function toggleRail(force, { auto = false } = {}) {
     const narrow = !!railMedia?.matches
     const collapsed = force === undefined ? narrow ? byId('session-rail').classList.contains('is-open') : !document.body.classList.contains('rail-collapsed') : force
+    if (!auto && !narrow) {
+      userCollapsedRail = collapsed
+      autoCollapsedRail = false
+    }
     byId('session-rail').classList.toggle('is-open', narrow && !collapsed)
     if (!collapsed) { lastSide = 'left'; if (compact()) hidePreview(false) }
     syncRailState(collapsed, narrow)
     preview?.setWidth()
-    if (collapsed) byId('rail-open').focus()
+    if (collapsed && !auto) byId('rail-open').focus()
   }
   function init(callbacks) {
     actions = callbacks
@@ -389,12 +395,41 @@
       const collapsed = narrow ? !rail.classList.contains('is-open') : document.body.classList.contains('rail-collapsed')
       syncRailState(collapsed, narrow)
     }
-    syncCurrentRail()
+    if (railAutoMedia?.matches && !document.body.classList.contains('rail-collapsed')) {
+      autoCollapsedRail = true
+      rail.classList.remove('is-open')
+      syncRailState(true, !!railMedia?.matches)
+    } else {
+      syncCurrentRail()
+    }
+    railAutoMedia?.addEventListener('change', event => {
+      const narrow = !!railMedia?.matches
+      if (event.matches) {
+        if (!document.body.classList.contains('rail-collapsed') || rail.classList.contains('is-open')) {
+          autoCollapsedRail = true
+          rail.classList.remove('is-open')
+          syncRailState(true, narrow)
+        }
+      } else if (autoCollapsedRail && !userCollapsedRail) {
+        autoCollapsedRail = false
+        rail.classList.remove('is-open')
+        syncRailState(false, false)
+      }
+      preview?.setWidth()
+    })
     railMedia?.addEventListener('change', event => {
-      const collapsed = wasNarrow ? !rail.classList.contains('is-open') : document.body.classList.contains('rail-collapsed')
       wasNarrow = event.matches
-      rail.classList.toggle('is-open', wasNarrow && !collapsed)
-      syncRailState(collapsed, wasNarrow)
+      if (wasNarrow) {
+        if (!document.body.classList.contains('rail-collapsed')) autoCollapsedRail = true
+        rail.classList.remove('is-open')
+        syncRailState(true, true)
+      } else {
+        rail.classList.remove('is-open')
+        const shouldOpen = autoCollapsedRail && !userCollapsedRail && !railAutoMedia?.matches
+        if (shouldOpen) autoCollapsedRail = false
+        syncRailState(shouldOpen ? false : document.body.classList.contains('rail-collapsed'), false)
+      }
+      preview?.setWidth()
     })
     // Existing navigation closes the drawer by removing is-open. Keep that
     // path's accessibility state aligned without changing feature handlers.

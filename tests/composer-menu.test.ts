@@ -124,3 +124,61 @@ test('UX-3 script-wrapped native background results retain the launch step and n
  const fileCall={...call,data:{...call.data,name:'read'}};assert.equal((projectHistoryEvent(result,fileCall) as any).data.subtask,undefined);
  const empty={...result,data:{...result.data,message:{...result.data.message,content:[{type:'tool-result',toolCallId:'script-child',content:[{type:'text',text:'null'}]}]}}};assert.equal((projectHistoryEvent(empty,call) as any).data.subtask,undefined);
 });
+
+test('5-level thinkingEffort persists across PATCH/GET, ui-core setDeepThinking, and gateway applyReasoning',async(t)=>{
+ const f=await startTimelineCandidate({inlineProgress:true,composerMenu:true,historyCount:0});
+ t.after(async()=>{await f.close();await rm(f.root,{recursive:true,force:true});});
+ for (const [effort,expectedEnabled] of [['low',true],['medium',true],['high',true],['xhigh',true],['off',false]] as const) {
+  const res=await f.request(`/sessions/${f.sessionId}/thinking`,{effort},'PATCH');
+  assert.equal(res.effort,effort);
+  assert.equal(res.enabled,expectedEnabled);
+  const read=await f.request(`/sessions/${f.sessionId}/thinking`);
+  assert.equal(read.effort,effort);
+  assert.equal(read.enabled,expectedEnabled);
+  const list=await f.request('/sessions');
+  assert.equal(list.sessions[0].thinkingEffort,effort);
+ }
+ await assert.rejects(()=>f.request(`/sessions/${f.sessionId}/thinking`,{effort:'ultra'},'PATCH'));
+
+ const sentBodies:any[]=[];
+ const {core}=coreFixture(async(_url:string,init:any)=>{
+  const body=JSON.parse(init.body);sentBodies.push(body);
+  return {ok:true,status:200,json:async()=>({enabled:body.enabled,effort:body.effort})};
+ });
+ await core.setDeepThinking('xhigh');
+ assert.equal(core.thinkingView().effort,'xhigh');
+ assert.equal(core.thinkingView().enabled,true);
+ await core.setDeepThinking('low');
+ assert.equal(core.thinkingView().effort,'low');
+ await core.setDeepThinking('off');
+ assert.equal(core.thinkingView().effort,'off');
+ assert.equal(core.thinkingView().enabled,false);
+ assert.deepEqual(sentBodies,[{enabled:true,effort:'xhigh'},{enabled:true,effort:'low'},{enabled:false,effort:'off'}]);
+
+ const calls:string[]=[];
+ const gateway=createGatewayV1({
+  client:{
+   sessions:{
+    list:async()=>({result:{ok:true,value:{items:[{sessionId:'s2',agentPreset:'personal-remote'}]}}}),
+    create:async()=>({result:{ok:true,value:{sessionId:'s2'}}}),
+    history:async()=>({result:{ok:true,value:{events:[],hasMore:false}}}),
+    prompt:async()=>{calls.push('prompt');return {result:{ok:true,value:{accepted:true}}};},
+   },
+   events:{},workspace:{},llm:{},settings:{},
+  },
+  applyReasoning:async(sid:string,enabled:boolean,effort?:string)=>{calls.push(`reasoning:${sid}:${enabled}:${effort ?? ''}`);},
+ });
+ async function* ReadableFrom(str:string){if(str)yield Buffer.from(str);}
+ const invoke=async(method:string,url:string,body?:any)=>{
+  let status=0;
+  const req:any=Object.assign(ReadableFrom(body?JSON.stringify(body):''),{method,url,headers:{host:'127.0.0.1'},socket:{remoteAddress:'127.0.0.1'},on:()=>{},off:()=>{}});
+  const res:any={writeHead:(s:number)=>{status=s;},end:()=>{},on:()=>{},once:()=>{},off:()=>{}};
+  await gateway.handle(req,res);
+  return status;
+ };
+ assert.equal(await invoke('POST','/weftmate/api/v1/sessions',{sessionId:'s2'}),201);
+ assert.equal(await invoke('POST','/weftmate/api/v1/sessions/s2/messages',{content:'你好',deepThinking:true,thinkingEffort:'xhigh'}),202);
+ assert.equal(await invoke('POST','/weftmate/api/v1/sessions/s2/messages',{content:'你好',deepThinking:false,thinkingEffort:'off'}),202);
+ assert.deepEqual(calls,['reasoning:s2:true:xhigh','prompt','reasoning:s2:false:off','prompt']);
+ await gateway.close();
+});

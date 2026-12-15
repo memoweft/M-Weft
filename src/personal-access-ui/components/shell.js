@@ -37,9 +37,9 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             select: async item => item.serviceId === 'legacy' ? core.selectModelProfile(item.profileId) : core.selectServiceModel(item),
             refresh: () => core.refreshModelServices(true),
             add: () => { ui.openSettings('models'); ui.openModelServiceEditor?.(); },
-            ...(globalThis.WeftPhoneUnify?.isPhone()
-                ? { thinking: () => core.thinkingView(), toggleThinking: value => core.setDeepThinking(value) }
-                : {}),
+            thinking: () => core.thinkingView(),
+            toggleThinking: value => core.setDeepThinking(value),
+            compactSlider: !globalThis.WeftPhoneUnify?.isPhone(),
             toast: ui.toast,
         });
     }

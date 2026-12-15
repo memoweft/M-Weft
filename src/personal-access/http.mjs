@@ -735,17 +735,37 @@ export function createHttpHandler(context) {
         const selectedProfileId = session.pendingModelProfileId ?? session.modelProfileId;
         const supported = context.modelVisible(ownerId, selectedProfileId) && context.visibleModels(ownerId, models).find(row => row.id === selectedProfileId)?.deepThinking?.supported === true;
         if (request.method === 'PATCH') {
-          const body = await context.readJson(request); exactKeys(body, ['enabled'], ['enabled']);
-          if (typeof body.enabled !== 'boolean' || body.enabled && !supported) throw failure('INVALID_REQUEST');
+          const body = await context.readJson(request); exactKeys(body, ['enabled', 'effort'], []);
+          const VALID_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh'];
+          let nextEnabled, nextEffort;
+          if (body.effort !== undefined) {
+            if (typeof body.effort !== 'string' || !VALID_EFFORTS.includes(body.effort)) throw failure('INVALID_REQUEST');
+            nextEffort = body.effort;
+            nextEnabled = nextEffort !== 'off';
+            if (body.enabled !== undefined && body.enabled !== nextEnabled) throw failure('INVALID_REQUEST');
+          } else {
+            if (typeof body.enabled !== 'boolean') throw failure('INVALID_REQUEST');
+            nextEnabled = body.enabled;
+            nextEffort = nextEnabled ? 'high' : 'off';
+          }
+          if (nextEnabled && !supported) throw failure('INVALID_REQUEST');
           await context.serial(() => context.mutate(ownerId, next => {
             context.authenticate(request, 'commands:write');
             const current = next.sessions[sessionId];
             if (!current || current.archived || current.deleting) throw failure('SESSION_UNAVAILABLE', 404);
-            current.deepThinking = body.enabled;
-            const chat = chatForSession(next, sessionId); if (chat) chat.deepThinking = body.enabled;
+            current.deepThinking = nextEnabled;
+            current.thinkingEffort = nextEffort;
+            const chat = chatForSession(next, sessionId);
+            if (chat) { chat.deepThinking = nextEnabled; chat.thinkingEffort = nextEffort; }
           }));
         }
-        return context.json(response, 200, { supported, enabled: supported && (chatForSession(context.accountState(ownerId), sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[sessionId].deepThinking) === true });
+        const latestAccount = context.accountState(ownerId);
+        const latestChat = chatForSession(latestAccount, sessionId);
+        const latestSession = latestAccount.sessions[sessionId];
+        const enabled = supported && (latestChat?.deepThinking ?? latestSession.deepThinking) === true;
+        const storedEffort = latestChat?.thinkingEffort ?? latestSession.thinkingEffort;
+        const effort = !enabled ? 'off' : (['low', 'medium', 'high', 'xhigh'].includes(storedEffort) ? storedEffort : 'high');
+        return context.json(response, 200, { supported, enabled, effort });
       }
       if (pathname === '/personal/v1/execution-records' && request.method === 'GET') {
         context.authenticate(request, 'sessions:read');
@@ -1523,6 +1543,7 @@ export function createHttpHandler(context) {
                 projectRevoked: state.projects?.[state.sessions[sessionId].projectId]?.revoked === true,
                 modelProfileId: state.sessions[sessionId].modelProfileId } : {}),
               deepThinking: (chatForSession(state,sessionId)?.deepThinking ?? state.sessions[sessionId].deepThinking) === true,
+              thinkingEffort: (chatForSession(state,sessionId)?.thinkingEffort ?? state.sessions[sessionId].thinkingEffort) ?? ((chatForSession(state,sessionId)?.deepThinking ?? state.sessions[sessionId].deepThinking) === true ? 'high' : 'off'),
               approvalMode: chatForSession(state, sessionId)?.approvalMode ?? state.sessions[sessionId].approvalMode ?? state.defaultApprovalMode ?? 'auto',
               sendAvailable: state.sessions[sessionId].deleting !== true && state.sessions[sessionId].archived !== true && ((state.sessions[sessionId].origin === 'personal-remote' &&
                 isRemoteSession(described) &&

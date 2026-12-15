@@ -412,9 +412,12 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
             if (!efforts.length) return
             const currentEffort = currentSelection?.reasoningEffort
             if (payload.deepThinking) {
-              const target = efforts.includes('high') ? 'high'
-                : efforts.includes('medium') ? 'medium'
-                : efforts.includes('low') ? 'low' : undefined
+              const requested = ['low', 'medium', 'high', 'xhigh'].includes(payload.thinkingEffort) ? payload.thinkingEffort : 'high'
+              const fallbackOrder = requested === 'xhigh' ? ['xhigh', 'high', 'medium', 'low']
+                : requested === 'low' ? ['low', 'medium', 'high']
+                : requested === 'medium' ? ['medium', 'high', 'low']
+                : ['high', 'medium', 'low']
+              const target = fallbackOrder.find(level => efforts.includes(level))
               if (target && currentEffort !== target) {
                 await models.selectSessionModel(sessionId, { provider, model, reasoningEffort: target })
               }
@@ -430,7 +433,7 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
             }
           }).catch(() => {})
           if (!syncedViaRpc && typeof applyReasoning === 'function') {
-            await applyReasoning(sessionId, payload.deepThinking).catch(() => {})
+            await applyReasoning(sessionId, payload.deepThinking, payload.thinkingEffort).catch(() => {})
           }
         }
         let result

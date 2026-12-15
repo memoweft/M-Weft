@@ -25,6 +25,7 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
         ui.byId('approval-mode-label').textContent = core.approvalModes.find(row => row[0] === currentMode)?.[1].replace('（推荐）', '') ?? '审批模式';
         trigger.title = core.approvalModes.find(row => row[0] === currentMode)?.[2] ?? '选择新对话的审批模式';
         trigger.classList.toggle('is-warning', currentMode === 'allow-all');
+        trigger.classList.toggle('is-plan', currentMode === 'plan');
         const plan = ui.byId('plan-mode-toggle');
         if (plan) {
             const active = currentMode === 'plan';
@@ -33,7 +34,11 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             plan.title = active ? '当前为先出计划模式，点击退出并恢复原权限模式' : '开启先出计划模式：先给方案，你确认后再执行';
         }
         const shield = trigger.querySelector('.approval-shield');
-        if (shield) shield.toggleAttribute('hidden', currentMode !== 'allow-all' && !globalThis.matchMedia?.('(max-width:640px)').matches);
+        if (shield) {
+            const use = shield.querySelector('use');
+            if (use) use.setAttribute('href', `/personal/v1/ui/icons.svg#${currentMode === 'plan' ? 'plan' : 'approval'}`);
+            shield.toggleAttribute('hidden', currentMode !== 'allow-all' && currentMode !== 'plan' && !globalThis.matchMedia?.('(max-width:640px)').matches);
+        }
         menu.replaceChildren();
         core.approvalModes.forEach(([mode, label, description], index) => {
             const button = ui.element('button', 'approval-mode-option');

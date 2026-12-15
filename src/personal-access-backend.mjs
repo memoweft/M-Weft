@@ -418,7 +418,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       if (!response.ok) fail('BACKEND_UNAVAILABLE')
     },
     /** Errors before the prompt carry `beforeSend`: nothing reached the model. */
-    async sendMessage({ sessionId, text, mode = 'queue', ownerId, attachments = [], deepThinking, modelProfileId }) {
+    async sendMessage({ sessionId, text, mode = 'queue', ownerId, attachments = [], deepThinking, thinkingEffort, modelProfileId }) {
       const beforeSend = (error) => { throw Object.assign(error, { beforeSend: true }) }
       try {
         requireRuntime()
@@ -447,7 +447,9 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
             data: item.data, name: item.name })),
         ] : text
         const result = await gateway(`/sessions/${encodeURIComponent(sessionId)}/messages`, { method: 'POST',
-          body: JSON.stringify({ content, mode, ...(typeof deepThinking === 'boolean' ? { deepThinking } : {}) }) })
+          body: JSON.stringify({ content, mode,
+            ...(typeof deepThinking === 'boolean' ? { deepThinking } : {}),
+            ...(typeof thinkingEffort === 'string' ? { thinkingEffort } : {}) }) })
         return { accepted: result?.accepted === true,
           ...(result?.rejected === true && result?.errorCode === 'IMAGE_REJECTED'
             ? { rejected: true, errorCode: 'IMAGE_REJECTED',
