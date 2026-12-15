@@ -28,7 +28,7 @@
     if (key === lastAutoOpenKey) return;
     lastAutoOpenKey = key;
     setTimeout(() => { if (lastAutoOpenKey === key) lastAutoOpenKey = ''; }, 1500);
-    globalThis.WeftPanels?.open?.('browser');
+    globalThis.WeftPanels?.open?.('browser', null, { focus: false });
   });
 
   const definition = { title: '浏览器', icon: 'web', create(ctx) {

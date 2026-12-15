@@ -453,7 +453,7 @@ export class DesktopBrowser extends EventEmitter {
         [{ code: browserExtractScript(decodeURIComponent(new URL(input.url).hash.slice(1))) }]);
       if (before !== wc.getURL() || generation !== tab.generation) throw fault('BROWSER_PAGE_CHANGED');
       if (tab.blocked || tab.error) throw fault(tab.error ?? 'BROWSER_TARGET_BLOCKED');
-      const snap = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: buildSnapshotScript(80, 0) }]).catch(() => null);
+      const snap = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: buildSnapshotScript(60, 0) }]).catch(() => null);
       const finalUrl = this.canonicalUrl(wc.getURL());
       const needsLogin = Boolean(extracted.needsLogin || snap?.needsLogin);
       const rawText = String(extracted.text || '').trim();
@@ -511,13 +511,15 @@ export class DesktopBrowser extends EventEmitter {
       if (!tab.url || tab.url === 'about:blank') throw fault('BROWSER_URL_REQUIRED');
       const wc = tab.view.webContents;
       if (!wc || wc.isDestroyed()) throw fault('BROWSER_CLOSED');
-      const takeSnapshot = async () => {
+      const takeSnapshot = async (compact = false) => {
         if (tab.closed || wc.isDestroyed()) throw fault('BROWSER_CLOSED');
-        return wc.executeJavaScriptInIsolatedWorld(1001, [{ code: buildSnapshotScript(90, 8000) }]);
+        return wc.executeJavaScriptInIsolatedWorld(1001, [{
+          code: buildSnapshotScript(compact ? 60 : 75, compact ? 2200 : 4000),
+        }]);
       };
 
       if (action === 'snapshot') {
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(false);
         return { ...snap, actionSummary: `已查看当前页面（${snap.elements.length} 个可交互元素）` };
       }
 
@@ -532,7 +534,7 @@ export class DesktopBrowser extends EventEmitter {
           wc.sendInputEvent({ type: 'mouseUp', x: target.x, y: target.y, button: 'left', clickCount: 1 });
         }
         await this.waitForPageSettle(tab, wc, signal, 450);
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(true);
         return {
           ...snap,
           actionSummary: `已点击「${shortLabel(target.label || input.text || input.ref || input.selector || '元素', 60)}」`,
@@ -558,7 +560,7 @@ export class DesktopBrowser extends EventEmitter {
         } else {
           await delay(250, null, { signal });
         }
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(true);
         return {
           ...snap,
           actionSummary: `已在「${shortLabel(typed.label || '输入框', 50)}」输入 ${typed.length} 字${input.pressEnter ? '并按回车' : ''}`,
@@ -569,7 +571,7 @@ export class DesktopBrowser extends EventEmitter {
         if (typeof wc.sendInputEvent !== 'function') throw fault('BROWSER_UNAVAILABLE');
         sendKeyPress(wc, input.key);
         await this.waitForPageSettle(tab, wc, signal, 300);
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(true);
         return { ...snap, actionSummary: `已按下 ${input.key}` };
       }
 
@@ -585,7 +587,7 @@ export class DesktopBrowser extends EventEmitter {
         }]);
         if (res?.found === false) throw fault('BROWSER_ELEMENT_NOT_FOUND');
         await delay(220, null, { signal });
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(true);
         return { ...snap, actionSummary: `已滚动页面（scrollY=${snap.scrollY}）` };
       }
 
@@ -608,7 +610,7 @@ export class DesktopBrowser extends EventEmitter {
         } else {
           await delay(maxWait, null, { signal });
         }
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(true);
         return {
           ...snap,
           matched,
@@ -663,7 +665,7 @@ export class DesktopBrowser extends EventEmitter {
           code: buildDispatchFileChangeScript(marker),
         }]).catch(() => {});
         await delay(500, null, { signal });
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(true);
         return {
           ...snap,
           uploadedFiles: resolvedFiles,
@@ -675,7 +677,7 @@ export class DesktopBrowser extends EventEmitter {
         const image = await wc.capturePage();
         const size = image.getSize();
         const pngBuffer = image.toPNG();
-        const snap = await takeSnapshot();
+        const snap = await takeSnapshot(true);
         return {
           ...snap,
           pngBuffer,

@@ -14,11 +14,10 @@ delete (providerSchema.dict ? providerSchema : providerSchema.inner).dict.stream
 export const name = 'llm-pi-ai';
 export const inject = ['llm', 'tokenMeter'];
 
-// Native DSH cancels and retries a stalled stream. Ninety seconds accommodates
-// cloud model startup while avoiding five-minute waits without any increments;
-// local/LAN deployments with large contexts (100K+ tokens) can need much longer
-// prompt prefill before the first token arrives.
-export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
+// Native DSH cancels and retries a stalled stream (its built-in default is 300s).
+// Five minutes accommodates large-context compaction and reverse-proxied home
+// models; direct local/LAN deployments with huge contexts get 10 minutes.
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
 export const DEFAULT_LOCAL_STREAM_IDLE_TIMEOUT_MS = 600_000;
 
 export function isLocalModelBaseUrl(baseURL) {

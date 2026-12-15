@@ -171,7 +171,7 @@ for (const modern of [false, true]) it(`budget adapter supports ${modern ? 'Vola
     },
   };
   plugin.apply(ctx, config); await Promise.all(effects);
-  assert.equal(readProjected().local.streamIdleTimeoutMs, 90000);
+  assert.equal(readProjected().local.streamIdleTimeoutMs, 300000);
   assert.equal(readProjected().local127.streamIdleTimeoutMs, 600000);
   assert.equal(plugin.isLocalModelBaseUrl('http://localhost:11434/v1'), true);
   assert.equal(plugin.isLocalModelBaseUrl('http://192.168.1.50:8080/v1'), true);

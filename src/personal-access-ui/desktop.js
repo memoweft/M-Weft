@@ -95,10 +95,11 @@
   function openPanel(kind, trigger = document.activeElement, options = {}) {
     const entry = registry.get(kind), key = options.key || kind
     if (!entry) return
-    if (!preview?.panel.contains(trigger)) returnFocus = trigger
-    if (tabs.has(key)) { selectTab(key, true); return tabs.get(key).instance }
+    const shouldFocus = options.focus !== false
+    if (trigger && !preview?.panel.contains(trigger)) returnFocus = trigger
+    if (tabs.has(key)) { selectTab(key, shouldFocus); return tabs.get(key).instance }
     const instance = entry.create({ ...context, tabId: key })
-    addTab(options.title || entry.title, key, entry.icon, instance)
+    addTab(options.title || entry.title, key, entry.icon, instance, false, shouldFocus)
     return instance
   }
   const media = window.matchMedia?.('(prefers-color-scheme: dark)')
@@ -235,9 +236,10 @@
       }
     }
     renderLauncher()
+    if (preview?.overflow) preview.overflow.hidden = tabs.size <= 1
     if (!tabs.size && visible && focus) preview.launcher.querySelector('button')?.focus()
   }
-  function addTab(title, key, kind, instance, resource = false) {
+  function addTab(title, key, kind, instance, resource = false, focus = true) {
     if (!preview) createPreview()
     const tab = node('div', 'preview-tab'), select = node('button', 'preview-tab-select'), close = node('button', 'preview-tab-close')
     select.type = close.type = 'button'; select.setAttribute('role', 'tab'); select.title = title
@@ -253,7 +255,9 @@
     close.onclick = () => closeTab(key)
     if (instance) content.append(instance.el)
     tab.append(select, close); preview.tablist.append(tab); preview.panel.append(content)
-    tabs.set(key, { tab, select, content, instance, resource }); selectTab(key, true)
+    tabs.set(key, { tab, select, content, instance, resource })
+    if (preview.overflow) preview.overflow.hidden = tabs.size <= 1
+    selectTab(key, focus)
     return { panel: preview.panel, content }
   }
   function openPreview(title, trigger = document.activeElement, key = title, kind = 'file') {
@@ -274,10 +278,10 @@
       expand.title = expand.getAttribute('aria-label')
     }); expand.setAttribute('aria-pressed', 'false')
     const overflow = control('更多面板标签', 'chevron', () => WeftPopover.openMenu(overflow, [...tabs].map(([key, tab]) => ({ name: tab.select.textContent, icon: 'file', action: () => selectTab(key, true) })), { label: '面板标签' }))
-    overflow.setAttribute('aria-haspopup', 'menu')
+    overflow.setAttribute('aria-haspopup', 'menu'); overflow.hidden = true
     const launcher = node('div', 'panel-launcher'); header.append(tablist, overflow, add, expand); panel.append(resize, header, launcher)
     globalThis.WeftUiLayout.mountPreview(panel)
-    preview = { panel, tablist, launcher, expand }
+    preview = { panel, tablist, launcher, expand, overflow }
     const maximum = () => Math.max(300, window.innerWidth - (compact() || document.body.classList.contains('rail-collapsed') ? 0 : byId('session-rail').getBoundingClientRect().width) - 420)
     let max = maximum(), frame = null, pendingWidth = preferredWidth
     const width = value => {
