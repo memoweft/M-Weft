@@ -3626,22 +3626,33 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
   inset: 0;
   z-index: 200;
   margin: 0 !important;
-  display: flex !important;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  background:
-    radial-gradient(560px 380px at 50% 46%, rgba(255, 255, 255, 0.92), transparent 72%),
-    var(--canvas, #f2f4f8);
+  display: grid !important;
+  place-items: center;
+  overflow: hidden;
+  background: #eef2f8;
 }
 #loading-view.startup-loading[hidden] {
   display: none !important;
 }
 :root[data-theme="dark"] #loading-view.startup-loading {
-  background:
-    radial-gradient(500px 340px at 50% 47%, rgba(96, 165, 250, 0.07), transparent 70%),
-    var(--canvas, #0c0e13);
+  background: #05070d;
+}
+#loading-view .wm-wormhole-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 0;
+}
+#loading-view .wm-boot-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
 }
 #loading-view .wm-weave-loader {
   display: grid;
@@ -3711,4 +3722,55 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
   #loading-view .wm-boot-nexus,
   #loading-view .wm-loader-wordmark { animation: none; }
   #loading-view .wm-boot-thread { stroke-dasharray: none; }
+}
+
+/* Wormhole Hyperspace Arrival Exit -> Whole WeftMate Workspace Emerges */
+.wm-wormhole-arrival {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  will-change: opacity, transform;
+  animation: wm-wormhole-exit 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.wm-wormhole-arrival .wm-wormhole-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.wm-wormhole-arrival .wm-boot-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  animation: wm-emblem-burst 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+#assistant-view.wm-wormhole-emerge {
+  transform-origin: center center;
+  will-change: transform, opacity, filter;
+  animation: wm-workspace-emerge 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes wm-wormhole-exit {
+  0% { opacity: 1; transform: scale(1); }
+  45% { opacity: 0.92; transform: scale(1.06); }
+  100% { opacity: 0; transform: scale(1.18); }
+}
+@keyframes wm-emblem-burst {
+  0% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.32); filter: blur(4px); }
+}
+@keyframes wm-workspace-emerge {
+  0% { opacity: 0; transform: scale(0.945); filter: blur(6px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wm-wormhole-arrival,
+  #assistant-view.wm-wormhole-emerge { animation: none !important; }
 }

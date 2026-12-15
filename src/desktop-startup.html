@@ -12,29 +12,30 @@
 <body>
   <header class="startup-dragbar" aria-hidden="true"></header>
   <main class="startup-stage">
+    <canvas id="wormhole-canvas" class="wm-wormhole-canvas" aria-hidden="true"></canvas>
     <section id="preparing" class="startup-loader" role="status" aria-live="polite" aria-label="WeftMate">
       <div class="wm-weave-loader" aria-hidden="true">
         <svg class="wm-weave-svg" viewBox="0 0 64 64" width="68" height="68" fill="none">
           <defs>
             <linearGradient id="wm-silk-a-light" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#1e293b" stop-opacity="0.15"/>
-              <stop offset="55%" stop-color="#0f172a" stop-opacity="0.92"/>
-              <stop offset="100%" stop-color="#334155" stop-opacity="0.3"/>
+              <stop offset="0%" stop-color="#1e293b" stop-opacity="0.18"/>
+              <stop offset="55%" stop-color="#0f172a" stop-opacity="0.94"/>
+              <stop offset="100%" stop-color="#334155" stop-opacity="0.32"/>
             </linearGradient>
             <linearGradient id="wm-silk-b-light" x1="52" y1="18" x2="12" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#2563eb" stop-opacity="0.18"/>
+              <stop offset="0%" stop-color="#2563eb" stop-opacity="0.2"/>
               <stop offset="55%" stop-color="#2563eb" stop-opacity="1"/>
-              <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.35"/>
+              <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.38"/>
             </linearGradient>
             <linearGradient id="wm-silk-a-dark" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.12"/>
-              <stop offset="55%" stop-color="#f8fafc" stop-opacity="0.96"/>
-              <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.25"/>
+              <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.16"/>
+              <stop offset="55%" stop-color="#ffffff" stop-opacity="0.98"/>
+              <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.28"/>
             </linearGradient>
             <linearGradient id="wm-silk-b-dark" x1="52" y1="18" x2="12" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.14"/>
+              <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.18"/>
               <stop offset="55%" stop-color="#93c5fd" stop-opacity="1"/>
-              <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.28"/>
+              <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.32"/>
             </linearGradient>
             <mask id="wm-start-a" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
               <rect width="64" height="64" fill="#fff"/>

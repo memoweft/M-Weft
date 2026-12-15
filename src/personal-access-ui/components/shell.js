@@ -655,7 +655,187 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             mode: core.currentConversationMode?.() || 'chat', computerId: core.currentExecutionComputer?.() || core.state.hostId,
             projectId: project?.projectId || null, workDir: workspaceFolderPath };
     }
+    function mountBootWormhole() {
+        const view = document.getElementById('loading-view');
+        const canvas = document.getElementById('boot-wormhole-canvas');
+        if (!view || !canvas || canvas.dataset.wormholeBound) return;
+        canvas.dataset.wormholeBound = '1';
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+        const RINGS = 26, MERIDIANS = 18, RING_SEGS = 48, STREAKS = 220, Z_MAX = 14, Z_MIN = 0.25, SPEED = 4.4;
+        const streaks = Array.from({ length: STREAKS }, (_, i) => ({
+            angle: (i / STREAKS) * Math.PI * 2 + (Math.random() - 0.5) * 0.4,
+            z: Z_MIN + Math.random() * (Z_MAX - Z_MIN),
+            radial: 0.72 + Math.random() * 0.48,
+            speedMul: 0.8 + Math.random() * 0.85,
+            tone: i % 6 === 0 ? 2 : i % 2 === 0 ? 1 : 0,
+            size: 0.75 + Math.random() * 1.15,
+        }));
+        let width = 0, height = 0, dpr = 1, raf = 0, last = performance.now(), elapsed = 0;
+        let arriving = false, arriveAt = 0, arrivalOverlay = null, arrivalTimer = 0;
+        const ARRIVE_MS = 540;
+        const resize = () => {
+            dpr = Math.min(window.devicePixelRatio || 1, 2);
+            width = canvas.clientWidth || window.innerWidth;
+            height = canvas.clientHeight || window.innerHeight;
+            canvas.width = Math.max(1, Math.round(width * dpr));
+            canvas.height = Math.max(1, Math.round(height * dpr));
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        };
+        const project = (angle, z, radialScale, cx, cy, focal, bendX, bendY, twistBase) => {
+            const invZ = 1 / Math.max(0.12, z);
+            const depthRatio = z / Z_MAX;
+            const theta = angle + twistBase + z * 0.16;
+            const worldR = 2.15 * radialScale;
+            return {
+                x: cx + (Math.cos(theta) * worldR + bendX * depthRatio * depthRatio) * focal * invZ,
+                y: cy + (Math.sin(theta) * worldR + bendY * depthRatio * depthRatio) * focal * invZ,
+            };
+        };
+        const finishArrival = () => {
+            arriving = false;
+            if (arrivalTimer) { clearTimeout(arrivalTimer); arrivalTimer = 0; }
+            if (raf) { cancelAnimationFrame(raf); raf = 0; }
+            if (arrivalOverlay) {
+                view.prepend(canvas);
+                arrivalOverlay.remove();
+                arrivalOverlay = null;
+            }
+            const appView = document.getElementById('assistant-view');
+            if (appView) appView.classList.remove('wm-wormhole-emerge');
+        };
+        const render = (now) => {
+            if (view.hidden && !arriving) { raf = 0; return; }
+            const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+            last = now;
+            const arriveP = arriving ? Math.min(1, Math.max(0, (now - arriveAt) / ARRIVE_MS)) : 0;
+            // Smooth warp-exit surge: accelerates out of the wormhole mouth as the workspace emerges
+            const warpBoost = arriving ? (1 + arriveP * arriveP * 4.8) : 1;
+            const stepSpeed = SPEED * warpBoost;
+            if (!reduced.matches) elapsed += dt * (arriving ? (1 + arriveP * 2.4) : 1);
+            if (!width || !height) resize();
+            const dark = document.documentElement.dataset.theme === 'dark';
+            const cx = width * 0.5, cy = height * 0.5, maxDim = Math.hypot(cx, cy);
+            const focal = Math.min(width, height) * (0.56 + arriveP * 0.42);
+            const bendDecay = 1 - arriveP;
+            const bendX = Math.sin(elapsed * 0.42) * 1.45 * bendDecay, bendY = Math.cos(elapsed * 0.31) * 0.95 * bendDecay, twistBase = elapsed * 0.18;
+            const farCenter = project(0, Z_MAX, 0, cx, cy, focal, bendX, bendY, twistBase);
+
+            const bg = ctx.createRadialGradient(farCenter.x, farCenter.y, 12, cx, cy, maxDim * 1.1);
+            if (dark) { bg.addColorStop(0, '#0e1b38'); bg.addColorStop(0.22, '#080e20'); bg.addColorStop(0.55, '#050710'); bg.addColorStop(1, '#020307'); }
+            else { bg.addColorStop(0, '#ffffff'); bg.addColorStop(0.28, '#f3f7fe'); bg.addColorStop(0.68, '#e8eef8'); bg.addColorStop(1, '#dde6f4'); }
+            ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
+
+            const throat = ctx.createRadialGradient(farCenter.x, farCenter.y, 8, farCenter.x, farCenter.y, focal * 0.85);
+            if (dark) { throat.addColorStop(0, 'rgba(96, 165, 250, 0.22)'); throat.addColorStop(0.32, 'rgba(99, 102, 241, 0.11)'); throat.addColorStop(0.65, 'rgba(56, 189, 248, 0.04)'); throat.addColorStop(1, 'rgba(0, 0, 0, 0)'); }
+            else { throat.addColorStop(0, 'rgba(37, 99, 235, 0.10)'); throat.addColorStop(0.4, 'rgba(96, 165, 250, 0.045)'); throat.addColorStop(1, 'rgba(255, 255, 255, 0)'); }
+            ctx.fillStyle = throat; ctx.fillRect(0, 0, width, height);
+
+            for (let m = 0; m < MERIDIANS; m++) {
+                const baseAngle = (m / MERIDIANS) * Math.PI * 2, highlight = m % 3 === 0;
+                const pFar = project(baseAngle, Z_MAX, 1, cx, cy, focal, bendX, bendY, twistBase);
+                const pNear = project(baseAngle, Z_MIN + 0.25, 1, cx, cy, focal, bendX, bendY, twistBase);
+                const grad = ctx.createLinearGradient(pFar.x, pFar.y, pNear.x, pNear.y);
+                const peakA = dark ? (highlight ? 0.26 : 0.11) : (highlight ? 0.17 : 0.075);
+                const rgb = dark ? (highlight ? '125, 211, 252' : '148, 163, 184') : (highlight ? '37, 99, 235' : '100, 116, 139');
+                grad.addColorStop(0, `rgba(${rgb}, 0)`); grad.addColorStop(0.28, `rgba(${rgb}, ${(peakA * 0.7).toFixed(3)})`);
+                grad.addColorStop(0.82, `rgba(${rgb}, ${peakA.toFixed(3)})`); grad.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.beginPath();
+                for (let step = 0; step <= 18; step++) {
+                    const p = project(baseAngle, Z_MAX - (step / 18) * (Z_MAX - (Z_MIN + 0.15)), 1, cx, cy, focal, bendX, bendY, twistBase);
+                    if (step === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+                }
+                ctx.strokeStyle = grad; ctx.lineWidth = highlight ? 1.05 : 0.65; ctx.stroke();
+            }
+
+            const zOffset = (elapsed * SPEED) % (Z_MAX / RINGS);
+            for (let i = RINGS - 1; i >= 0; i--) {
+                const z = ((i + 1) * (Z_MAX / RINGS)) - zOffset;
+                if (z <= Z_MIN) continue;
+                const norm = (z - Z_MIN) / (Z_MAX - Z_MIN);
+                const alpha = Math.min(1, (1 - norm) * 4.5) * Math.min(1, norm * 7.5) * (dark ? 0.34 : 0.2);
+                if (alpha <= 0.005) continue;
+                ctx.beginPath();
+                for (let s = 0; s <= RING_SEGS; s++) {
+                    const p = project((s / RING_SEGS) * Math.PI * 2, z, 1, cx, cy, focal, bendX, bendY, twistBase);
+                    if (s === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+                }
+                ctx.closePath();
+                const rgb = dark ? (i % 2 === 0 ? '96, 165, 250' : '165, 180, 252') : (i % 2 === 0 ? '37, 99, 235' : '71, 85, 105');
+                ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`; ctx.lineWidth = 0.55 + (1 - norm) * 1.45; ctx.stroke();
+            }
+
+            const palette = dark ? ['255, 255, 255', '125, 211, 252', '196, 181, 253'] : ['37, 99, 235', '59, 130, 246', '71, 85, 105'];
+            for (let i = 0; i < streaks.length; i++) {
+                const s = streaks[i];
+                if (!reduced.matches) {
+                    s.z -= stepSpeed * s.speedMul * dt;
+                    if (s.z <= Z_MIN) { s.z = Z_MAX - Math.random() * 1.2; s.angle = Math.random() * Math.PI * 2; s.radial = 0.72 + Math.random() * 0.48; }
+                }
+                const zHead = s.z, zTail = Math.min(Z_MAX, zHead + (0.55 + (1 - zHead / Z_MAX) * 1.35) * (arriving ? (1 + arriveP * 1.8) : 1));
+                const pTail = project(s.angle, zTail, s.radial, cx, cy, focal, bendX, bendY, twistBase);
+                const pHead = project(s.angle, zHead, s.radial, cx, cy, focal, bendX, bendY, twistBase);
+                const dist = Math.hypot(pHead.x - cx, pHead.y - cy);
+                if (dist < 36 || dist > maxDim * 1.3) continue;
+                const norm = (zHead - Z_MIN) / (Z_MAX - Z_MIN);
+                const alpha = Math.min(1, (1 - norm) * 1.5) * Math.min(1, (dist - 36) / 60) * (dark ? 0.92 : 0.54);
+                if (alpha <= 0.015) continue;
+                const rgb = palette[s.tone];
+                const grad = ctx.createLinearGradient(pTail.x, pTail.y, pHead.x, pHead.y);
+                grad.addColorStop(0, `rgba(${rgb}, 0)`); grad.addColorStop(0.7, `rgba(${rgb}, ${(alpha * 0.55).toFixed(3)})`); grad.addColorStop(1, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+                ctx.beginPath(); ctx.moveTo(pTail.x, pTail.y); ctx.lineTo(pHead.x, pHead.y);
+                ctx.lineWidth = s.size * (0.45 + (1 - norm) * 1.45); ctx.lineCap = 'round'; ctx.strokeStyle = grad; ctx.stroke();
+            }
+
+            const shield = ctx.createRadialGradient(cx, cy, 10, cx, cy, 102);
+            if (dark) { shield.addColorStop(0, 'rgba(5, 8, 18, 0.90)'); shield.addColorStop(0.55, 'rgba(6, 10, 22, 0.52)'); shield.addColorStop(0.82, 'rgba(96, 165, 250, 0.08)'); shield.addColorStop(1, 'rgba(5, 8, 18, 0)'); }
+            else { shield.addColorStop(0, 'rgba(255, 255, 255, 0.90)'); shield.addColorStop(0.58, 'rgba(245, 249, 255, 0.50)'); shield.addColorStop(0.84, 'rgba(37, 99, 235, 0.05)'); shield.addColorStop(1, 'rgba(244, 248, 255, 0)'); }
+            ctx.fillStyle = shield; ctx.beginPath(); ctx.arc(cx, cy, 102, 0, Math.PI * 2); ctx.fill();
+
+            if (arriving && arriveP >= 1) { finishArrival(); return; }
+            if (!reduced.matches && !document.hidden && (!view.hidden || arriving)) raf = requestAnimationFrame(render);
+            else raf = 0;
+        };
+        const start = () => { if (!raf && !view.hidden) { finishArrival(); resize(); last = performance.now(); raf = requestAnimationFrame(render); } };
+        const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+        let wasVisible = !view.hidden;
+        const triggerArrival = () => {
+            if (reduced.matches || document.hidden) { stop(); return; }
+            finishArrival();
+            arriving = true;
+            arriveAt = performance.now();
+            const overlay = document.createElement('div');
+            overlay.className = 'wm-wormhole-arrival';
+            overlay.setAttribute('aria-hidden', 'true');
+            const centerClone = view.querySelector('.wm-boot-center')?.cloneNode(true);
+            overlay.append(canvas);
+            if (centerClone) overlay.append(centerClone);
+            document.body.append(overlay);
+            arrivalOverlay = overlay;
+            const appView = document.getElementById('assistant-view');
+            if (appView && !appView.hidden) {
+                appView.classList.remove('wm-wormhole-emerge');
+                void appView.offsetWidth;
+                appView.classList.add('wm-wormhole-emerge');
+            }
+            resize();
+            last = performance.now();
+            raf = requestAnimationFrame(render);
+            arrivalTimer = setTimeout(finishArrival, ARRIVE_MS + 60);
+        };
+        new MutationObserver(() => {
+            const nowVisible = !view.hidden;
+            if (wasVisible && !nowVisible) triggerArrival();
+            else if (nowVisible) start();
+            wasVisible = nowVisible;
+        }).observe(view, { attributes: true, attributeFilter: ['hidden'] });
+        window.addEventListener('resize', () => { if (!view.hidden || arriving) resize(); });
+        document.addEventListener('visibilitychange', () => document.hidden ? stop() : start());
+        start();
+    }
     function mountShell() {
+        mountBootWormhole();
         ui.byId('account-menu-trigger').setAttribute('aria-label', '账户菜单');
         const menu = ui.byId('account-menu');
         menu.setAttribute('aria-label', '账户选项'); menu.setAttribute('role', 'region');
