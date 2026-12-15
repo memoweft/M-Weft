@@ -81,7 +81,7 @@
     if(element.matches(':popover-open')){copy.style.font=getComputedStyle(element).font;copy.setAttribute('popover','manual');copy.showPopover();}
     return copy;
   }
-  function dismiss(copy, crop = false) { if(!copy)return;return play(copy,[{opacity:1,transform:'translateY(0)',clipPath:'inset(0)'},{opacity:0,transform:'translateY(-4px)',clipPath:crop?'inset(0 0 100% 0)':'inset(0)'}],'dur-4',0,()=>copy.remove()); }
+  function dismiss(copy, crop = false) { if(!copy)return;return play(copy,[{opacity:1,transform:'translateY(0)',clipPath:'inset(0)'},{opacity:0,transform:'translateY(-3px)',clipPath:crop?'inset(0 0 100% 0)':'inset(0)'}],'dur-1',0,()=>copy.remove()); }
   function remove(element) {const copy=snapshot(element);element?.remove();return dismiss(copy);}
   function hide(element) {const copy=snapshot(element);if(element)element.hidden=true;return dismiss(copy);}
   function transition(target, update, {key} = {}) {

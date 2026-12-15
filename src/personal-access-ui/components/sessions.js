@@ -36,7 +36,7 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         button.append(sidebarTitle(title));
         button.onclick = () => {
             const select = () => phone ? core.selectPhoneConversation(phone.id) : core.selectSession(session.sessionId);
-            void Promise.resolve(!current() && globalThis.WeftMotion ? WeftMotion.handoff(ui.byId('chat-scroll'), select) : select()).catch(error => ui.toast(core.failureMessage(error)));
+            void Promise.resolve(select()).then(() => { if (!current()) globalThis.WeftMotion?.content(ui.byId('chat-scroll'), Symbol()); }).catch(error => ui.toast(core.failureMessage(error)));
         };
         const more = ui.element('button', 'session-more'); more.type = 'button'; more.setAttribute('aria-haspopup', 'menu');
         more.setAttribute('aria-label', `更多操作 ${title}`); more.append(WeftIcons.create('more', 16));

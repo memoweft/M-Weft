@@ -12,35 +12,51 @@
 <body>
   <header class="startup-dragbar" aria-hidden="true"></header>
   <main class="startup-stage">
-    <div class="startup-aura" aria-hidden="true"></div>
-    <section id="preparing" class="startup-card" role="status" aria-live="polite">
-      <div class="startup-emblem" aria-hidden="true">
-        <span class="startup-ring-glow"></span>
-        <svg class="startup-logo" viewBox="0 0 64 64" width="56" height="56">
+    <section id="preparing" class="startup-loader" role="status" aria-live="polite" aria-label="WeftMate">
+      <div class="wm-weave-loader" aria-hidden="true">
+        <svg class="wm-weave-svg" viewBox="0 0 64 64" width="68" height="68" fill="none">
           <defs>
+            <linearGradient id="wm-silk-a-light" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#1e293b" stop-opacity="0.15"/>
+              <stop offset="55%" stop-color="#0f172a" stop-opacity="0.92"/>
+              <stop offset="100%" stop-color="#334155" stop-opacity="0.3"/>
+            </linearGradient>
+            <linearGradient id="wm-silk-b-light" x1="52" y1="18" x2="12" y2="46" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2563eb" stop-opacity="0.18"/>
+              <stop offset="55%" stop-color="#2563eb" stop-opacity="1"/>
+              <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.35"/>
+            </linearGradient>
+            <linearGradient id="wm-silk-a-dark" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.12"/>
+              <stop offset="55%" stop-color="#f8fafc" stop-opacity="0.96"/>
+              <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.25"/>
+            </linearGradient>
+            <linearGradient id="wm-silk-b-dark" x1="52" y1="18" x2="12" y2="46" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.14"/>
+              <stop offset="55%" stop-color="#93c5fd" stop-opacity="1"/>
+              <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.28"/>
+            </linearGradient>
             <mask id="wm-start-a" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
               <rect width="64" height="64" fill="#fff"/>
-              <circle cx="32" cy="21.05" r="5.35" fill="#000"/>
+              <circle cx="32" cy="21.05" r="5.1" fill="#000"/>
             </mask>
             <mask id="wm-start-k" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
               <rect width="64" height="64" fill="#fff"/>
-              <circle cx="32" cy="42.95" r="5.35" fill="#000"/>
+              <circle cx="32" cy="42.95" r="5.1" fill="#000"/>
             </mask>
           </defs>
-          <circle class="logo-ring-accent" cx="39" cy="32" r="13" fill="none" stroke-width="5.2" mask="url(#wm-start-a)"/>
-          <circle class="logo-ring-ink" cx="25" cy="32" r="13" fill="none" stroke-width="5.2" mask="url(#wm-start-k)"/>
-          <circle class="logo-dot" cx="32" cy="32" r="2.7"/>
+          <circle class="wm-track wm-track-b" cx="39" cy="32" r="13" stroke-width="3.6" mask="url(#wm-start-a)"/>
+          <circle class="wm-track wm-track-a" cx="25" cy="32" r="13" stroke-width="3.6" mask="url(#wm-start-k)"/>
+          <circle class="wm-thread wm-thread-b" cx="39" cy="32" r="13" stroke-width="3.8" stroke-linecap="round" mask="url(#wm-start-a)"/>
+          <circle class="wm-thread wm-thread-a" cx="25" cy="32" r="13" stroke-width="3.8" stroke-linecap="round" mask="url(#wm-start-k)"/>
+          <circle class="wm-nexus" cx="32" cy="32" r="2.3"/>
         </svg>
       </div>
-      <h1 class="startup-title">WeftMate</h1>
-      <p id="startup-hint" class="startup-subtitle">正在安全读取本机设置，准备好后会自动打开</p>
-      <div class="startup-progress" aria-hidden="true">
-        <span class="startup-progress-bar"></span>
-      </div>
+      <span class="wm-loader-wordmark">WeftMate</span>
     </section>
     <section id="failed" class="startup-card startup-failed" role="alert" hidden>
       <div class="startup-failed-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="9"/>
           <path d="M12 8v5"/>
           <circle cx="12" cy="16.5" r=".8" fill="currentColor" stroke="none"/>

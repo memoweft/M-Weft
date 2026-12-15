@@ -58,7 +58,7 @@
             const modelLead = node('span', 'wm-effort-model-lead');
             const modelText = node('span', 'wm-effort-model-name', modelName);
             globalThis.WeftModelLabel?.(modelText, modelName);
-            modelLead.append(icon('spark', 14), modelText);
+            modelLead.append(icon('model', 14), modelText);
             const switchHint = node('span', 'wm-effort-switch');
             switchHint.append(node('span', '', '切换'), icon('right', 13));
             head.append(modelLead, switchHint);
