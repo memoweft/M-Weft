@@ -704,6 +704,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             const footer = ui.element('div', 'dialog-footer'); footer.append(cancel, confirm); dialog.append(body, footer);
             dialog.onclose = () => { dialog.remove(); ui.byId('account-menu-trigger').focus(); }; document.body.append(dialog); dialog.showModal(); cancel.focus();
         });
+        logout.classList.add('account-logout');
         const login = add('登录以使用远程访问', 'account', () => core.startCloudJourney());
         ui.byId('account-menu-trigger').addEventListener('click', async () => {
             accountHelp?.close(false); accountHelp = null;

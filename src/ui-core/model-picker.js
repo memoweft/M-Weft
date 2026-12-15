@@ -4,11 +4,11 @@
     const icon = (name, size = 18) => globalThis.WeftIcons?.create(name, size) || node('span');
     const key = (service, model) => `${service.serviceId}/${model.modelId}`;
     const EFFORT_STEPS = [
-        { id: 'off', label: '关闭' },
-        { id: 'low', label: '低' },
-        { id: 'medium', label: '中' },
-        { id: 'high', label: '高' },
-        { id: 'xhigh', label: '极高' },
+        { id: 'off', label: '关闭', hint: '直接回答' },
+        { id: 'low', label: '低', hint: '轻度思考' },
+        { id: 'medium', label: '中', hint: '均衡推理' },
+        { id: 'high', label: '高', hint: '深度推理' },
+        { id: 'xhigh', label: '极高', hint: '全力推演' },
     ];
     const effortMeta = (effort, enabled) => {
         const id = enabled === false ? 'off' : (EFFORT_STEPS.some(s => s.id === effort) ? effort : (enabled ? 'high' : 'off'));
@@ -55,11 +55,13 @@
             const head = node('button', 'wm-effort-head');
             head.type = 'button';
             head.setAttribute('aria-label', `切换模型，当前：${modelName}`);
-            const levelEl = node('span', `wm-effort-level${meta.id === 'off' ? ' is-off' : ''}`, meta.label);
-            const modelRow = node('span', 'wm-effort-model');
+            const modelLead = node('span', 'wm-effort-model-lead');
             const modelText = node('span', 'wm-effort-model-name', modelName);
-            modelRow.append(modelText, icon('right', 13));
-            head.append(levelEl, modelRow);
+            globalThis.WeftModelLabel?.(modelText, modelName);
+            modelLead.append(icon('spark', 14), modelText);
+            const switchHint = node('span', 'wm-effort-switch');
+            switchHint.append(node('span', '', '切换'), icon('right', 13));
+            head.append(modelLead, switchHint);
             head.addEventListener('click', (event) => {
                 event.stopPropagation();
                 mode = 'models';
@@ -67,7 +69,14 @@
                 popup.querySelector('[aria-checked="true"], button:not(:disabled)')?.focus();
             });
 
-            const slider = node('div', 'wm-effort-slider');
+            const divider = node('div', 'wm-effort-divider');
+
+            const metaRow = node('div', 'wm-effort-meta');
+            const metaTitle = node('span', 'wm-effort-meta-title', '思考强度');
+            const levelEl = node('span', `wm-effort-level${meta.id === 'off' ? ' is-off' : ''}`, `${meta.label} · ${meta.hint}`);
+            metaRow.append(metaTitle, levelEl);
+
+            const slider = node('div', 'wm-effort-segmented');
             slider.setAttribute('role', 'slider');
             slider.setAttribute('tabindex', '0');
             slider.setAttribute('aria-label', '思考等级');
@@ -77,31 +86,36 @@
             slider.setAttribute('aria-valuetext', meta.label);
             if (deep.busy) slider.setAttribute('aria-disabled', 'true');
 
-            const track = node('div', 'wm-effort-track');
-            const fill = node('div', 'wm-effort-fill');
-            const thumb = node('div', 'wm-effort-thumb');
-            const dots = node('div', 'wm-effort-dots');
-            EFFORT_STEPS.forEach((step, idx) => {
-                const dot = node('span', `wm-effort-dot${idx <= meta.index && meta.index > 0 ? ' is-filled' : ''}`);
-                dot.dataset.step = String(idx);
-                dots.append(dot);
+            const indicator = node('div', 'wm-effort-indicator');
+            slider.append(indicator);
+
+            const segEls = EFFORT_STEPS.map((step, idx) => {
+                const seg = node('span', `wm-effort-seg${idx === meta.index ? ' is-active' : ''}`, step.label);
+                seg.dataset.step = String(idx);
+                slider.append(seg);
+                return seg;
             });
-            track.append(fill, dots, thumb);
-            slider.append(track);
+
+            const gauge = node('div', 'wm-effort-gauge');
+            const gaugeFill = node('div', 'wm-effort-gauge-fill');
+            gauge.append(gaugeFill);
 
             const paintSlider = (idx) => {
                 const clamped = Math.max(0, Math.min(EFFORT_STEPS.length - 1, idx));
                 const step = EFFORT_STEPS[clamped];
                 const ratio = clamped / (EFFORT_STEPS.length - 1);
-                slider.style.setProperty('--effort-ratio', String(ratio));
+                slider.style.setProperty('--effort-idx', String(clamped));
+                gauge.style.setProperty('--effort-ratio', String(ratio));
                 slider.dataset.index = String(clamped);
                 slider.classList.toggle('is-off', clamped === 0);
-                levelEl.textContent = step.label;
+                gauge.classList.toggle('is-off', clamped === 0);
+                head.classList.toggle('is-thinking-on', clamped > 0);
+                levelEl.textContent = `${step.label} · ${step.hint}`;
                 levelEl.classList.toggle('is-off', clamped === 0);
                 slider.setAttribute('aria-valuenow', String(clamped));
                 slider.setAttribute('aria-valuetext', step.label);
-                dots.querySelectorAll('.wm-effort-dot').forEach((d, i) => {
-                    d.classList.toggle('is-filled', clamped > 0 && i < clamped);
+                segEls.forEach((seg, i) => {
+                    seg.classList.toggle('is-active', i === clamped);
                 });
             };
             paintSlider(meta.index);
@@ -125,11 +139,12 @@
                 if (!popup.hidden && mode === 'slider') render();
             };
             const indexFromClientX = (clientX) => {
-                const rect = track.getBoundingClientRect();
+                const rect = slider.getBoundingClientRect();
                 if (!rect.width) return activeIdx;
-                const pad = 14;
-                const ratio = Math.max(0, Math.min(1, (clientX - (rect.left + pad)) / Math.max(1, rect.width - pad * 2)));
-                return Math.round(ratio * (EFFORT_STEPS.length - 1));
+                const pad = 3;
+                const inner = Math.max(1, rect.width - pad * 2);
+                const pos = Math.max(0, Math.min(inner - 0.001, clientX - (rect.left + pad)));
+                return Math.floor((pos / inner) * EFFORT_STEPS.length);
             };
             slider.addEventListener('pointerdown', (event) => {
                 if (deep.busy) return;
@@ -173,7 +188,7 @@
                 }
             });
 
-            card.append(head, slider);
+            card.append(head, divider, metaRow, slider, gauge);
             popup.append(card);
             globalThis.WeftPopover?.position(popup, trigger);
         }
@@ -196,12 +211,15 @@
             if (compactSlider && deep?.supported === true) {
                 const back = node('button', 'wm-model-back');
                 back.type = 'button';
-                back.append(icon('back', 14), node('span', '', `思考等级 · ${meta.label}`));
+                const backLead = node('span', 'wm-model-back-lead');
+                backLead.append(icon('back', 14), node('span', '', '返回'));
+                const backBadge = node('span', `wm-model-back-badge${meta.id !== 'off' ? ' is-on' : ''}`, `思考 · ${meta.label}`);
+                back.append(backLead, backBadge);
                 back.addEventListener('click', (event) => {
                     event.stopPropagation();
                     mode = 'slider';
                     render();
-                    popup.querySelector('.wm-effort-slider')?.focus();
+                    popup.querySelector('.wm-effort-segmented')?.focus();
                 });
                 popup.append(back);
             }
@@ -264,7 +282,7 @@
             mode = compactSlider && thinking?.()?.supported === true ? 'slider' : 'models';
             popup.hidden = false; trigger.setAttribute('aria-expanded', 'true'); render();
             if (mode === 'slider') {
-                popup.querySelector('.wm-effort-slider')?.focus();
+                popup.querySelector('.wm-effort-segmented')?.focus();
             } else {
                 popup.querySelector('[aria-checked="true"]')?.focus();
                 if (!popup.contains(document.activeElement)) popup.querySelector('button:not(:disabled)')?.focus();

@@ -48,31 +48,36 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             button.setAttribute('aria-checked', String(mode === currentMode));
             const copy = ui.element('span', 'approval-mode-copy');
             copy.append(ui.element('strong', '', label), ui.element('span', 'muted', description));
+            const tail = ui.element('span', 'approval-mode-tail');
             const check = ui.element('span', 'approval-mode-check');
             if (mode === currentMode)
-                check.append(window.WeftIcons.create('allow', 16));
-            button.append(check, copy, ui.element('kbd', '', String(index + 1)));
+                check.append(window.WeftIcons.create('allow', 15));
+            tail.append(ui.element('kbd', '', String(index + 1)), check);
+            button.append(copy, tail);
             button.addEventListener('click', () => { void core.saveApprovalMode(mode); });
             menu.append(button);
         });
         if (core.supportsWorkModes?.() && typeof core.saveWorkSwitchMode === 'function') {
             const switchMode = core.state.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
             menu.append(ui.element('div', 'approval-mode-divider'));
-            menu.append(ui.element('div', 'approval-mode-section', '对话转工作方式'));
-            for (const [mode, label, description] of [
-                ['seamless', '无感切换', '聊天中需要操作电脑或读完整附件时，直接在当前对话执行'],
-                ['ask', '选择切换', '需要操作电脑时先弹窗确认，让你选文件夹并交接到工作'],
-            ]) {
-                const button = ui.element('button', 'approval-mode-option');
+            const block = ui.element('div', 'approval-work-switch-block');
+            block.append(ui.element('div', 'approval-mode-section', '对话转工作方式'));
+            const segRow = ui.element('div', 'approval-work-switch-seg');
+            const options = [
+                ['seamless', '无感切换', '需要操作电脑或读完整附件时，直接在当前对话执行'],
+                ['ask', '选择切换', '需要操作电脑时先弹窗确认，选文件夹并交接到工作'],
+            ];
+            const desc = ui.element('p', 'approval-work-switch-desc muted', options.find(row => row[0] === switchMode)?.[2] || '');
+            for (const [mode, label, description] of options) {
+                const button = ui.element('button', 'approval-work-switch-btn');
                 button.type = 'button';
                 button.dataset.workSwitchMode = mode;
                 button.setAttribute('role', 'menuitemradio');
                 button.setAttribute('aria-checked', String(mode === switchMode));
-                const copy = ui.element('span', 'approval-mode-copy');
-                copy.append(ui.element('strong', '', label), ui.element('span', 'muted', description));
-                const check = ui.element('span', 'approval-mode-check');
-                if (mode === switchMode) check.append(window.WeftIcons.create('allow', 16));
-                button.append(check, copy);
+                button.textContent = label;
+                button.title = description;
+                button.addEventListener('mouseenter', () => { desc.textContent = description; });
+                button.addEventListener('focus', () => { desc.textContent = description; });
                 button.addEventListener('click', async () => {
                     if (core.state.workSwitchMode === mode) { ui.closeApprovalMenu(); return; }
                     button.disabled = true;
@@ -86,8 +91,13 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
                         if (button.isConnected) button.disabled = false;
                     }
                 });
-                menu.append(button);
+                segRow.append(button);
             }
+            segRow.addEventListener('mouseleave', () => {
+                desc.textContent = options.find(row => row[0] === switchMode)?.[2] || '';
+            });
+            block.append(segRow, desc);
+            menu.append(block);
         }
     }
     function acceptApprovalRisk(mode) {
