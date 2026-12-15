@@ -149,6 +149,7 @@
     const systemTheme = (nativeSystemDark ?? media?.matches) ? 'dark' : 'light'
     root.dataset.theme = appearance.theme === 'system' ? systemTheme : appearance.theme
     root.style.colorScheme = root.dataset.theme
+    root.style.removeProperty('background')
     globalThis.WeftDesktopAppearanceControls.apply(appearance, root.dataset.theme)
     globalThis.WeftSystemBars?.sync()
     root.style.setProperty('--text-size', `var(--wm-font-size-${appearance.fontSize}, ${appearance.fontSize}px)`)

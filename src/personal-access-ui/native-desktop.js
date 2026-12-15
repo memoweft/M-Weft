@@ -23,7 +23,7 @@ function blendDesktopColor(base, scrim) {
 }
 function toHexColor(value, fallback = '#1f2328') {
   const rgba = parseCssRgba(value);
-  if (!rgba) return fallback;
+  if (!rgba || rgba[3] === 0) return fallback;
   return '#' + rgba.slice(0, 3).map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 }
 (() => {

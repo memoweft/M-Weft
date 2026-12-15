@@ -3613,16 +3613,22 @@ body.preview-open .welcome-cards {
 }
 
 /* ==========================================================================
-   11. Seamless Stage-2 Opening — 「织语 · 纬光穿梭 / The Luminous Weft」
-       Exact visual continuation of Stage-1 splash + 640ms arrival parting
+   11. Seamless Stage-2 Opening — 「织语 · 纬光虫洞 / WeftWarp Portal」
+       Zero-flash Frame-0 sync + 920ms expanding Portal-Iris breach into WeftMate
    ========================================================================== */
-body.weftmate-desktop:has(#loading-view:not([hidden])) .site-header,
-body.weftmate-desktop:has(#loading-view:not([hidden])) .site-footer,
-body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-brand {
+.weftmate-desktop:has(#loading-view:not([hidden])) .site-header,
+.weftmate-desktop:has(#loading-view:not([hidden])) .site-footer {
   display: none !important;
 }
+.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar {
+  background: transparent !important;
+  font-size: 0 !important;
+}
+.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > * {
+  visibility: hidden !important;
+}
 #loading-view.startup-loading {
-  --weft-bg: #f6f8fc;
+  --weft-bg: #f2f6fc;
   --weft-ink: #121826;
   --weft-cn: rgba(18, 24, 38, 0.52);
   --weft-sep: rgba(18, 24, 38, 0.18);
@@ -3630,7 +3636,7 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
   --weft-thread-beam: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.92), rgba(56, 189, 248, 0.8), transparent);
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index: 950;
   margin: 0 !important;
   display: block !important;
   overflow: hidden;
@@ -3639,9 +3645,22 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
 #loading-view.startup-loading[hidden] {
   display: none !important;
 }
+.wm-wormhole-arrival {
+  --weft-ink: #121826;
+  --weft-cn: rgba(18, 24, 38, 0.52);
+  --weft-sep: rgba(18, 24, 38, 0.18);
+  --weft-thread-track: rgba(18, 24, 38, 0.1);
+  --weft-thread-beam: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.92), rgba(56, 189, 248, 0.8), transparent);
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+}
 :root[data-theme="dark"] #loading-view.startup-loading,
 :root[data-theme="dark"] .wm-wormhole-arrival {
-  --weft-bg: #04060c;
+  --weft-bg: #040711;
   --weft-ink: #f4f7ff;
   --weft-cn: rgba(214, 226, 255, 0.52);
   --weft-sep: rgba(214, 226, 255, 0.2);
@@ -3651,7 +3670,7 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) #loading-view.startup-loading,
   :root:not([data-theme="light"]) .wm-wormhole-arrival {
-    --weft-bg: #04060c;
+    --weft-bg: #040711;
     --weft-ink: #f4f7ff;
     --weft-cn: rgba(214, 226, 255, 0.52);
     --weft-sep: rgba(214, 226, 255, 0.2);
@@ -3733,47 +3752,27 @@ body.weftmate-desktop:has(#loading-view:not([hidden])) .desktop-titlebar > .wm-b
   100% { transform: translateX(220%); }
 }
 
-/* Luminous Weft Arrival Parting -> Whole WeftMate Workspace Emerges */
-.wm-wormhole-arrival {
-  --weft-bg: #f6f8fc;
-  --weft-ink: #121826;
-  --weft-cn: rgba(18, 24, 38, 0.52);
-  --weft-sep: rgba(18, 24, 38, 0.18);
-  --weft-thread-track: rgba(18, 24, 38, 0.1);
-  --weft-thread-beam: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.92), rgba(56, 189, 248, 0.8), transparent);
-  position: fixed;
-  inset: 0;
-  z-index: 260;
-  overflow: hidden;
-  pointer-events: none;
-  will-change: opacity, transform;
-  animation: wm-weft-parting 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
+/* Portal-Iris Arrival -> Whole WeftMate Workspace Glides Forward Out of the Wormhole */
 .wm-wormhole-arrival .wm-editorial-sig {
-  animation: wm-sig-exit 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: wm-sig-exit 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
-#assistant-view.wm-wormhole-emerge {
+#assistant-view.wm-portal-emerge {
   transform-origin: center center;
   will-change: transform, opacity, filter;
-  animation: wm-workspace-emerge 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-@keyframes wm-weft-parting {
-  0% { opacity: 1; transform: scale(1); }
-  45% { opacity: 0.92; transform: scale(1.045); }
-  100% { opacity: 0; transform: scale(1.13); }
+  animation: wm-portal-workspace-emerge 1020ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 @keyframes wm-sig-exit {
-  0% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; transform: translateY(-10px); }
+  0% { opacity: 1; transform: translate(0, 0); }
+  100% { opacity: 0; transform: translate(-14px, 10px); }
 }
-@keyframes wm-workspace-emerge {
-  0% { opacity: 0; transform: scale(0.96); filter: blur(5px); }
+@keyframes wm-portal-workspace-emerge {
+  0% { opacity: 0.25; transform: scale(0.86); filter: blur(9px); }
+  38% { opacity: 0.78; transform: scale(0.955); filter: blur(3px); }
   100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
 @media (prefers-reduced-motion: reduce) {
   #loading-view .wm-editorial-thread-beam,
-  .wm-wormhole-arrival,
   .wm-wormhole-arrival .wm-editorial-sig,
-  #assistant-view.wm-wormhole-emerge { animation: none !important; }
+  #assistant-view.wm-portal-emerge { animation: none !important; }
   #loading-view .wm-editorial-thread-beam { width: 62%; left: 19%; }
 }

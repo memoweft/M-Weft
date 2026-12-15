@@ -1,6 +1,6 @@
 :root {
   color-scheme: light dark;
-  --start-bg: #f6f8fc;
+  --start-bg: #f2f6fc;
   --start-ink: #121826;
   --start-cn: rgba(18, 24, 38, 0.52);
   --start-sep: rgba(18, 24, 38, 0.18);
@@ -10,7 +10,7 @@
   --start-card-border: rgba(15, 23, 42, 0.08);
 }
 :root[data-theme="dark"] {
-  --start-bg: #04060c;
+  --start-bg: #040711;
   --start-ink: #f4f7ff;
   --start-cn: rgba(214, 226, 255, 0.52);
   --start-sep: rgba(214, 226, 255, 0.2);
@@ -18,6 +18,18 @@
   --start-thread-beam: linear-gradient(90deg, transparent, rgba(147, 197, 253, 0.96), rgba(167, 139, 250, 0.85), transparent);
   --start-card-bg: #1a1e29;
   --start-card-border: rgba(255, 255, 255, 0.09);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --start-bg: #040711;
+    --start-ink: #f4f7ff;
+    --start-cn: rgba(214, 226, 255, 0.52);
+    --start-sep: rgba(214, 226, 255, 0.2);
+    --start-thread-track: rgba(255, 255, 255, 0.1);
+    --start-thread-beam: linear-gradient(90deg, transparent, rgba(147, 197, 253, 0.96), rgba(167, 139, 250, 0.85), transparent);
+    --start-card-bg: #1a1e29;
+    --start-card-border: rgba(255, 255, 255, 0.09);
+  }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }

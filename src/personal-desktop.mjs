@@ -42,20 +42,27 @@ export function desktopNotificationOptions(event, taskTitle) {
 }
 
 export function preparePersonalDesktopWindow() {
-  const stateFile = join(app.getPath('userData'), 'desktop-window.json');
+  const userDataDir = app.getPath('userData');
+  const stateFile = join(userDataDir, 'desktop-window.json');
+  const themeFile = join(userDataDir, 'desktop-theme.json');
   let saved = {};
   try { saved = JSON.parse(readFileSync(stateFile, 'utf8')); } catch { /* first launch */ }
+  let savedTheme = {};
+  try { savedTheme = JSON.parse(readFileSync(themeFile, 'utf8')); } catch { /* first launch */ }
+  const initialThemeSource = ['system', 'light', 'dark'].includes(savedTheme.themeSource)
+    ? savedTheme.themeSource
+    : (['system', 'light', 'dark'].includes(saved.themeSource) ? saved.themeSource : null);
   // Apply saved theme source before BrowserWindow creation so Frame-0 native background,
   // titlebar symbols, and startup prefers-color-scheme match Light/Dark seamlessly.
-  if (['system', 'light', 'dark'].includes(saved.themeSource)) {
-    nativeTheme.themeSource = saved.themeSource;
+  if (initialThemeSource) {
+    nativeTheme.themeSource = initialThemeSource;
   }
   const desktopSession = session.fromPartition('persist:weftmate-desktop');
   const palette = () => {
     const dark = nativeTheme.shouldUseDarkColors;
     return {
       color: '#00000000',
-      background: dark ? '#04060c' : '#f6f8fc',
+      background: dark ? '#040711' : '#f2f6fc',
       symbolColor: dark ? '#e8edf5' : '#171a21',
       height: 44,
     };
@@ -85,11 +92,12 @@ export function preparePersonalDesktopWindow() {
   });
   const close = () => { lifecycle.stopped = true; return restoreJob.cancel(); };
   win.once('closed', () => { void close().catch(() => {}); });
-  return { window: win, stateFile, saved, desktopSession, palette, restoreBounds, lifecycle, close };
+  return { window: win, stateFile, themeFile, saved, savedTheme, desktopSession, palette, restoreBounds, lifecycle, close };
 }
 
 export function createPersonalDesktop({ browserReader = null, computerUsageService, systemManager = null, dataManager = null, libraryDesktopToken = null, origin, setupGrant = null, isQuitting, startInTray = false, onStatus = () => {}, preparedWindow = preparePersonalDesktopWindow() }) {
-  const { window: win, stateFile, saved, desktopSession, palette, restoreBounds, lifecycle } = preparedWindow;
+  const { window: win, stateFile, themeFile = join(app.getPath('userData'), 'desktop-theme.json'), saved, savedTheme = {}, desktopSession, palette, restoreBounds, lifecycle } = preparedWindow;
+  const writeTheme = createLatestFileWriter(themeFile);
   let resolvedPalette = null;
 
   const uiUrl = new URL('/personal/v1/ui', origin).href;
@@ -416,10 +424,13 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   handle('wm:desktop:theme', ({ color, symbolColor, themeSource } = {}) => {
     if (['system', 'light', 'dark'].includes(themeSource)) {
       if (nativeTheme.themeSource !== themeSource) nativeTheme.themeSource = themeSource;
-      if (saved.themeSource !== themeSource) {
-        saved.themeSource = themeSource;
-        scheduleSave();
+      if (savedTheme.themeSource !== themeSource) {
+        savedTheme.themeSource = themeSource;
+        void writeTheme(JSON.stringify({ themeSource })).catch(() => {});
       }
+    }
+    if (!win.isDestroyed()) {
+      win.setBackgroundColor(palette().background);
     }
     if (process.platform === 'win32') {
       // Keep the Windows caption overlay fully transparent (#00000000) so — □ × float cleanly
@@ -539,8 +550,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   let boundsTimer;
   const save = () => {
     clearTimeout(boundsTimer);
-    const themeSource = ['system', 'light', 'dark'].includes(saved.themeSource) ? saved.themeSource : nativeTheme.themeSource;
-    if (boundsRestored && !win.isDestroyed()) return writeBounds(JSON.stringify({ bounds: win.getNormalBounds(), maximized: lifecycle.maximizeOnShow || win.isMaximized(), themeSource })).catch(() => {});
+    if (boundsRestored && !win.isDestroyed()) return writeBounds(JSON.stringify({ bounds: win.getNormalBounds(), maximized: lifecycle.maximizeOnShow || win.isMaximized() })).catch(() => {});
   };
   const scheduleSave = () => { if (!boundsRestored) return; clearTimeout(boundsTimer); boundsTimer = setTimeout(save, 200); };
   win.on('close', event => { void save(); if (!isQuitting()) { event.preventDefault(); win.hide(); } });

@@ -91,6 +91,8 @@ const files = new Map([
   ['/personal/v1/ui/components/phone.js', ['components/phone.js', 'text/javascript; charset=utf-8']],
   ['/personal/v1/ui/components/markup.js', ['components/markup.js', 'text/javascript; charset=utf-8']],
   ['/personal/v1/ui/layout.js', ['layout.js', 'text/javascript; charset=utf-8']],
+  ['/personal/v1/ui/boot-theme.js', ['boot-theme.js', 'text/javascript; charset=utf-8']],
+  ['/personal/v1/ui/boot-portal.js', ['boot-portal.js', 'text/javascript; charset=utf-8']],
 
   ['/personal/v1/ui/icons.js', ['icons.js', 'text/javascript; charset=utf-8']],
   ['/personal/v1/ui/icons.svg', ['icons.svg', 'image/svg+xml']],
