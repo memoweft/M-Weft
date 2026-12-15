@@ -65,7 +65,10 @@ export class DesktopBrowser extends EventEmitter {
   }
 
   canonicalUrl(url) { return canonicalPublicUrl(url, this.syntheticFixture); }
-  scope(ownerId, id) { return { ownerId, conversationId: this.resolveScope(ownerId, id) }; }
+  scope(ownerId, id) {
+    if (id === '__desktop_draft__') return { ownerId, conversationId: '__desktop_draft__' };
+    return { ownerId, conversationId: this.resolveScope(ownerId, id) };
+  }
   state(tab) {
     const wc = tab.view?.webContents, live = wc && !wc.isDestroyed();
     const history = live && wc.navigationHistory;

@@ -5,8 +5,8 @@
 }
 .browser-toolbar {
   display: flex; gap: 6px; align-items: center;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
+  padding: 8px 10px 6px;
+  border-bottom: none;
   background: var(--surface);
 }
 .browser-nav-group, .browser-action-group {
@@ -118,7 +118,9 @@
 
 .browser-viewport {
   flex: 1; min-height: var(--wm-space-160, 160px); position: relative;
-  background: var(--canvas); overflow: hidden;
+  background: color-mix(in srgb, var(--canvas) 55%, var(--surface));
+  border-top: 1px solid color-mix(in srgb, var(--ink) 4.5%, transparent);
+  overflow: hidden;
   transition: box-shadow var(--dur-3) var(--ease-out);
 }
 .browser-panel[data-agent-busy="true"] .browser-viewport {

@@ -204,6 +204,12 @@ test('DesktopBrowser shares one persistent owner session across tabs and never b
     await browser.request('owner-1', 'clearSession', { conversationId: 'conv-b', tabId: tabB.tabId });
     assert.equal(ownerSession.cleared, 1);
 
+    // Draft new-chat scope works even before a persisted conversation exists.
+    const draftTab = await browser.request('owner-1', 'create', { conversationId: '__desktop_draft__' });
+    assert.equal(draftTab.registered, true);
+    assert.equal(draftTab.conversationId, '__desktop_draft__');
+    await browser.request('owner-1', 'close', { conversationId: '__desktop_draft__', tabId: draftTab.tabId });
+
     // Screenshot from UI toolbar works.
     const shot = await browser.request('owner-1', 'screenshot', { conversationId: 'conv-b', tabId: tabB.tabId });
     assert.match(shot.dataUrl, /^data:image\/png;base64,/);

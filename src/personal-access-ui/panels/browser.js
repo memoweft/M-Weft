@@ -149,15 +149,15 @@
         agentBar.hidden = true;
       }
 
-      const statusText = error ? '加载失败' : !desktop ? '电脑浏览器' : !ctx.conversationId ? '尚未选择对话'
+      const statusText = error ? '加载失败' : !desktop ? '电脑浏览器'
         : !ready ? '正在准备浏览器…' : state.loading ? '正在加载…' : state.url ? '已打开' : '等待打开网页';
       if (status.textContent !== statusText) status.textContent = statusText;
-      el.setAttribute('aria-busy', String(desktop && !!ctx.conversationId && (!ready || !!state?.loading) && !error));
+      el.setAttribute('aria-busy', String(desktop && (!ready || !!state?.loading) && !error));
 
       heading.textContent = error ? '网页暂时打不开' : !desktop ? '电脑端协同浏览器' : '协同浏览器';
       explanation.textContent = !desktop ? '请在电脑上的 WeftMate 中打开网页；手机暂不嵌入浏览器。'
-        : !ctx.conversationId ? '先选择一个对话，再打开网页。' : error ? errorText(error)
-          : !ready ? '正在准备这个对话的浏览器…' : '登录态自动保留，助手可直接帮你点击、填写与传图，你随时可手动接管。';
+        : error ? errorText(error)
+          : !ready ? '正在准备浏览器…' : '登录态自动保留，助手可直接帮你点击、填写与传图，你随时可手动接管。';
       shortcuts.hidden = !(ready && !url && !error);
       message.hidden = !!(ready && state.url && !error);
       retry.hidden = !desktop || !error || state?.closed === true;
@@ -188,11 +188,12 @@
       await bridge.browser('close', { conversationId: binding.conversationId, tabId: binding.state.tabId }).catch(() => {});
     }
     async function connect() {
-      if (!bridge?.browser || !ctx.conversationId || disposed) { render(); return; }
-      const key = JSON.stringify([ctx.ownerId, ctx.identityGeneration, ctx.computerId, ctx.conversationId]);
+      if (!bridge?.browser || disposed) { render(); return; }
+      const effectiveConversationId = ctx.conversationId || '__desktop_draft__';
+      const key = JSON.stringify([ctx.ownerId, ctx.identityGeneration, ctx.computerId, effectiveConversationId]);
       let binding = bindings.get(key);
       if (!binding) {
-        binding = { conversationId: ctx.conversationId, state: null, error: null };
+        binding = { conversationId: effectiveConversationId, state: null, error: null };
         bindings.set(key, binding);
         binding.ready = bridge.browser('create', { conversationId: binding.conversationId }).then(async state => {
           binding.state = state;

@@ -7,22 +7,43 @@
   const defaults = globalThis.WeftUiCore.appearanceDefaults
   let appearance = { ...defaults }, preview = null, returnFocus = null, actions = null, picker = null
   const tabs = new Map(), registry = new Map()
-  let preferredWidth = 380
+  let preferredWidth = Math.max(380, Math.min(480, Math.round((window.innerWidth || 1280) * 0.38)))
   try { const saved = Number(localStorage.getItem('weftmate-panel-width')); if (Number.isFinite(saved) && saved >= 300) preferredWidth = saved } catch { /* Optional device preference. */ }
   let context = { conversationId: null, mode: 'chat', computerId: null, workDir: null }, contextKey = '', lastSide = 'left'
+  let previewHideTimer = null, previewShowTimer = null
   const compact = () => window.innerWidth <= 1100
+  const isReducedMotion = () => document.documentElement.hasAttribute('data-reduced-motion') || Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
   function lifecycle(tab, method, value) { tab?.instance?.[method](value) }
+  function cancelPreviewTimers() {
+    if (previewHideTimer) { clearTimeout(previewHideTimer); previewHideTimer = null }
+    if (previewShowTimer) { clearTimeout(previewShowTimer); previewShowTimer = null }
+  }
   function hidePreview(restore = true) {
     hidePicker()
-    if (!preview || preview.panel.hidden) return
+    if (!preview || (preview.panel.hidden && !preview.panel.classList.contains('is-closing'))) return
+    cancelPreviewTimers()
     lifecycle(tabs.get(preview.active), 'hide')
-    if(globalThis.WeftMotion)WeftMotion.hide(preview.panel);else preview.panel.hidden = true
     byId('conversation-pane').inert = false
     document.body.classList.remove('preview-open', 'preview-expanded')
     preview.expand.setAttribute('aria-pressed','false');preview.expand.setAttribute('aria-label','放大右侧面板');preview.expand.title='放大右侧面板';preview.expand.replaceChildren(icon('expand'))
-    byId('workspace-panels')?.setAttribute('aria-expanded', 'false')
-    byId('workspace-panels')?.setAttribute('aria-label','打开工作面板')
-    if (restore) (returnFocus?.isConnected && returnFocus.getClientRects().length ? returnFocus : byId('workspace-panels'))?.focus({ preventScroll: true })
+    const toggleBtn = byId('workspace-panels')
+    toggleBtn?.setAttribute('aria-expanded', 'false')
+    toggleBtn?.setAttribute('aria-label', '打开工作面板')
+    if (toggleBtn) toggleBtn.title = '打开工作面板'
+    const finishHide = () => {
+      previewHideTimer = null
+      if (!preview) return
+      preview.panel.classList.remove('is-closing', 'is-entering')
+      preview.panel.hidden = true
+    }
+    if (isReducedMotion() || !preview.panel.isConnected) {
+      finishHide()
+    } else {
+      preview.panel.classList.remove('is-entering')
+      preview.panel.classList.add('is-closing')
+      previewHideTimer = setTimeout(finishHide, 230)
+    }
+    if (restore) (returnFocus?.isConnected && returnFocus.getClientRects().length ? returnFocus : toggleBtn)?.focus({ preventScroll: true })
   }
   function updateContext(next) {
     const key = JSON.stringify([next.ownerId, next.identityGeneration, next.conversationId, next.sessionId, next.mode, next.computerId, next.projectId, next.workDir])
@@ -79,16 +100,31 @@
     preview.launcher.replaceChildren(header, grid)
   }
   function showPanels(trigger = document.activeElement, notify = true) {
-    if (!preview?.panel.contains(trigger)) returnFocus = trigger; lastSide = 'right'
+    if (trigger && !preview?.panel.contains(trigger)) returnFocus = trigger; lastSide = 'right'
     if (!preview) createPreview()
     if (compact()) toggleRail(true)
-    const opening = preview.panel.hidden
-    preview.panel.hidden = false; document.body.classList.add('preview-open')
+    cancelPreviewTimers()
+    const wasHidden = preview.panel.hidden || preview.panel.classList.contains('is-closing')
+    preview.panel.classList.remove('is-closing')
+    if (wasHidden && !isReducedMotion()) {
+      preview.panel.classList.add('is-entering')
+      preview.panel.hidden = false
+      void preview.panel.offsetWidth
+      preview.panel.classList.remove('is-entering')
+    } else {
+      preview.panel.classList.remove('is-entering')
+      preview.panel.hidden = false
+    }
+    document.body.classList.add('preview-open')
     byId('conversation-pane').inert = window.innerWidth <= 720 || document.body.classList.contains('preview-expanded')
-    byId('workspace-panels')?.setAttribute('aria-expanded', 'true')
-    byId('workspace-panels')?.setAttribute('aria-label','收起右侧面板')
-    if (opening) globalThis.WeftMotion?.content(preview.panel, Symbol())
-    if (opening && notify) lifecycle(tabs.get(preview.active), 'show')
+    const toggleBtn = byId('workspace-panels')
+    toggleBtn?.setAttribute('aria-expanded', 'true')
+    toggleBtn?.setAttribute('aria-label', '收起右侧面板')
+    if (toggleBtn) toggleBtn.title = '收起右侧面板'
+    if (wasHidden && notify) {
+      if (isReducedMotion()) lifecycle(tabs.get(preview.active), 'show')
+      else previewShowTimer = setTimeout(() => { previewShowTimer = null; if (preview && !preview.panel.hidden) lifecycle(tabs.get(preview.active), 'show') }, 210)
+    }
     renderLauncher()
     if (!tabs.size) preview.launcher.querySelector('button')?.focus({ preventScroll: true })
   }
@@ -132,6 +168,7 @@
     return `${type}${size ? ` · ${size}` : ''}`
   }
   function closePreview(restore = true) {
+    cancelPreviewTimers()
     hidePreview(restore)
     for (const tab of tabs.values()) lifecycle(tab, 'dispose')
     tabs.clear(); preview?.panel.remove(); preview = null; returnFocus = null
@@ -282,7 +319,7 @@
     const launcher = node('div', 'panel-launcher'); header.append(tablist, overflow, add, expand); panel.append(resize, header, launcher)
     globalThis.WeftUiLayout.mountPreview(panel)
     preview = { panel, tablist, launcher, expand, overflow }
-    const maximum = () => Math.max(300, window.innerWidth - (compact() || document.body.classList.contains('rail-collapsed') ? 0 : byId('session-rail').getBoundingClientRect().width) - 420)
+    const maximum = () => Math.max(300, window.innerWidth - (compact() || document.body.classList.contains('rail-collapsed') ? 0 : byId('session-rail').getBoundingClientRect().width) - 360)
     let max = maximum(), frame = null, pendingWidth = preferredWidth
     const width = value => {
       const next = Math.max(300, Math.min(value, max))
@@ -303,6 +340,12 @@
         resize.removeEventListener('pointermove', move); resize.removeEventListener('pointerup', end); resize.removeEventListener('pointercancel', end); resize.removeEventListener('lostpointercapture', end)
       }
       resize.addEventListener('pointermove', move); resize.addEventListener('pointerup', end); resize.addEventListener('pointercancel', end); resize.addEventListener('lostpointercapture', end)
+    })
+    resize.addEventListener('dblclick', () => {
+      max = maximum()
+      const railW = compact() || document.body.classList.contains('rail-collapsed') ? 0 : byId('session-rail').getBoundingClientRect().width
+      width(Math.round((window.innerWidth - railW) * 0.5))
+      persist()
     })
     resize.addEventListener('keydown', e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); max = maximum(); width(e.key === 'Home' ? 300 : e.key === 'End' ? max : parseFloat(panel.style.width) + (e.key === 'ArrowLeft' ? 32 : -32)); persist() } })
     renderLauncher()
@@ -334,7 +377,7 @@
     actions = callbacks
     Object.assign(globalThis.WeftPanels.services, { resources: callbacks.resources, openResource: callbacks.openResource, addFiles: callbacks.addFiles })
     const panelButton = byId('workspace-panels')
-    panelButton.onclick = () => preview && !preview.panel.hidden ? hidePreview() : showPanels(panelButton)
+    panelButton.onclick = () => preview && !preview.panel.hidden && !preview.panel.classList.contains('is-closing') ? hidePreview() : showPanels(panelButton)
     window.addEventListener('resize', () => {
       if (compact() && preview && !preview.panel.hidden) { if (lastSide === 'right') toggleRail(true); else hidePreview(false) }
       if (preview) { preview.setWidth(); byId('conversation-pane').inert = !preview.panel.hidden && (window.innerWidth <= 720 || document.body.classList.contains('preview-expanded')) }

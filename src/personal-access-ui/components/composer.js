@@ -58,7 +58,7 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
             } catch { ui.toast('无法读取剪贴板，请直接粘贴图片'); }
         });
         const thinking = core.thinkingView();
-        if (thinking.supported) {
+        if (phone && thinking.supported) {
             const divider=ui.element('hr','wm-menu-separator');menu.append(divider);
             const toggle = item('深入思考', 'model', async () => { closeComposerMenu(true); await core.setDeepThinking(!thinking.enabled); }, thinking.enabled);
             toggle.disabled = thinking.busy;
