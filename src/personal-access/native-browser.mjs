@@ -6,6 +6,8 @@ import { join, dirname } from 'node:path';
 import { sessionWorkspace } from './session-workspace.mjs';
 import { searchPublicWeb } from '../personal-browser/public-search.mjs';
 
+const INTERACTIVE_ACTIONS = new Set(['snapshot', 'click', 'type', 'press', 'scroll', 'wait', 'upload', 'screenshot']);
+
 /** A verbatim lead, cut at a paragraph boundary; never a fabricated summary. */
 export function pagePreview(text, limit = 4096) {
   if (text.length <= limit) return text;
@@ -39,7 +41,9 @@ export function createNativeBrowserOperations(context) {
       const ownerId = context.sessionOperations.executionOwnerForSession(sessionId);
       const session = context.accountState(ownerId).sessions[sessionId];
       if (session?.origin !== 'personal-remote') throw failure('SESSION_READ_ONLY', 409);
-      if (!['open', 'read', 'follow', 'search'].includes(browserAction)) throw failure('INVALID_COMMAND');
+      if (!['open', 'read', 'follow', 'search', ...INTERACTIVE_ACTIONS].includes(browserAction)) {
+        throw failure('INVALID_COMMAND');
+      }
       const { root } = context.personalExecutionSource(context.accountState(ownerId), input, true);
       if (browserAction === 'search') {
         const result = await searchPublicWeb(input.query);
@@ -47,6 +51,40 @@ export function createNativeBrowserOperations(context) {
         return result;
       }
       const rootTaskId = root.commandId;
+      if (INTERACTIVE_ACTIONS.has(browserAction)) {
+        if (typeof context.browserReader?.interact !== 'function') throw failure('BROWSER_UNAVAILABLE', 503);
+        const res = await context.browserReader.interact({
+          ownerId,
+          taskId: rootTaskId,
+          sessionId,
+          receiptId: input.receiptId,
+          callId: input.callId,
+          browserAction,
+          url: input.url,
+          ref: input.ref,
+          selector: input.selector,
+          text: input.text,
+          index: input.index,
+          value: input.value,
+          clear: input.clear,
+          pressEnter: input.pressEnter,
+          key: input.key,
+          direction: input.direction,
+          amount: input.amount,
+          ms: input.ms,
+          filePaths: input.filePaths,
+        });
+        context.personalExecutionSource(context.accountState(ownerId), input, true);
+        const { pngBuffer, ...rest } = res;
+        if (browserAction === 'screenshot' && Buffer.isBuffer(pngBuffer)) {
+          const directory = join(sessionWorkspace(join(dirname(context.root), 'conversations'), ownerId, sessionId), '.weftmate-web-sources');
+          await mkdir(directory, { recursive: true });
+          const imagePath = join(directory, `screenshot-${randomUUID()}.png`);
+          await writeFile(imagePath, pngBuffer, { flag: 'wx' });
+          return { ...rest, imagePath };
+        }
+        return rest;
+      }
       const prior = captures.get(snapshotId);
       if (browserAction !== 'open' && (!prior || prior.sessionId !== sessionId))
         throw failure('BROWSER_SOURCE_UNVERIFIED', 409);
@@ -90,7 +128,9 @@ export function createNativeBrowserOperations(context) {
         text: pagePreview(segments[0].text), sourcePath, previewTruncated: pagePreview(segments[0].text).length < segments[0].text.length,
         links: read.links.map(link => ({ ...link, linkId: `link-${randomUUID()}` })), outline: read.outline,
         segmentIndex: 0, segmentCount: segments.length, truncated: read.truncated,
-        captureTruncated: read.captureTruncated === true, httpStatus: read.httpStatus ?? 200 };
+        captureTruncated: read.captureTruncated === true, httpStatus: read.httpStatus ?? 200,
+        ...(read.needsLogin !== undefined ? { needsLogin: Boolean(read.needsLogin) } : {}),
+        ...(Array.isArray(read.elements) ? { elements: read.elements } : {}) };
       captures.set(captureId, { sessionId, segments, result });
       return result;
     },

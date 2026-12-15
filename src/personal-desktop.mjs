@@ -119,6 +119,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     return response.json();
   };
   let browserOwner = null;
+  let browserOwnerProbe = null;
   handle('wm:desktop:browser', async (action, input) => {
     if (contentOrigin !== origin || !browserReader?.request) throw new Error('BROWSER_LOCAL_DESKTOP_REQUIRED');
     const { account } = await jsonLocal('/auth/me');
@@ -126,10 +127,18 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     browserOwner = account.ownerId;
     return browserReader.request(account.ownerId, action, input);
   });
-  const browserChanged = state => {
+  const sendBrowserState = state => {
     if (state.ownerId !== browserOwner || contentOrigin !== origin || win.isDestroyed()) return;
     const { ownerId, ...publicState } = state;
     win.webContents.send('wm:desktop:browser-state', publicState);
+  };
+  const browserChanged = state => {
+    if (contentOrigin !== origin || win.isDestroyed()) return;
+    if (browserOwner) { sendBrowserState(state); return; }
+    browserOwnerProbe ||= jsonLocal('/auth/me').then(({ account }) => {
+      if (account?.ownerId) browserOwner = account.ownerId;
+    }).catch(() => {}).finally(() => { browserOwnerProbe = null; });
+    void browserOwnerProbe.then(() => sendBrowserState(state));
   };
   browserReader?.on?.('change', browserChanged);
   const hideBrowsers = () => browserReader?.hideAll?.();

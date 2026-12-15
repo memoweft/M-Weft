@@ -1,12 +1,54 @@
 import { EventEmitter } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { isAbsolute, resolve as resolvePath } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPinnedProxy, canonicalPublicUrl } from './network.mjs';
 import { browserExtractScript, browserCaptureSegments, browserCaptureVersion,
   captureText, boundedOutline, boundedLinks } from './index.mjs';
+import { buildSnapshotScript, buildPrepareClickScript, buildTypeScript,
+  buildScrollScript, buildWaitCheckScript, buildMarkFileInputScript,
+  buildDispatchFileChangeScript } from './interact-scripts.mjs';
 
 const fault = code => Object.assign(new Error(code), { code });
 const sameScope = (tab, scope) => tab.ownerId === scope.ownerId && tab.conversationId === scope.conversationId;
+const INTERACTIVE_MAX_BYTES = 128 * 1024 * 1024;
+
+function parseKeySpec(rawKey) {
+  const parts = String(rawKey ?? '').split('+').map(s => s.trim()).filter(Boolean);
+  if (!parts.length) throw fault('INVALID_COMMAND');
+  const modifiers = [];
+  const main = parts.pop();
+  for (const mod of parts) {
+    const lower = mod.toLowerCase();
+    if (lower === 'ctrl' || lower === 'control') modifiers.push('control');
+    else if (lower === 'shift') modifiers.push('shift');
+    else if (lower === 'alt' || lower === 'option') modifiers.push('alt');
+    else if (lower === 'meta' || lower === 'cmd' || lower === 'command') modifiers.push('meta');
+  }
+  const aliases = {
+    enter: 'Return', return: 'Return', esc: 'Escape', escape: 'Escape',
+    tab: 'Tab', backspace: 'Backspace', delete: 'Delete', space: 'Space',
+    arrowup: 'Up', up: 'Up', arrowdown: 'Down', down: 'Down',
+    arrowleft: 'Left', left: 'Left', arrowright: 'Right', right: 'Right',
+    home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown',
+  };
+  const keyCode = aliases[main.toLowerCase()] ?? (main.length === 1 ? main : main);
+  const char = keyCode === 'Space' ? ' ' : (main.length === 1 && modifiers.length === 0 ? main : null);
+  return { keyCode, modifiers, char };
+}
+
+function sendKeyPress(wc, rawKey) {
+  const { keyCode, modifiers, char } = parseKeySpec(rawKey);
+  wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+  if (char) wc.sendInputEvent({ type: 'char', keyCode: char, modifiers });
+  wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+}
+
+function shortLabel(text, max = 36) {
+  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
 
 /** The account browser reader and desktop panel share these actual WebContents. */
 export class DesktopBrowser extends EventEmitter {
@@ -15,7 +57,11 @@ export class DesktopBrowser extends EventEmitter {
     super();
     Object.assign(this, { WebContentsView, session, getParent, resolveScope, fallbackReader,
       resolver, connect, syntheticFixture });
-    this.tabs = new Map(); this.jobs = new Set(); this.closed = false; this.order = 0;
+    this.tabs = new Map();
+    this.ownerSessions = new Map();
+    this.jobs = new Set();
+    this.closed = false;
+    this.order = 0;
   }
 
   canonicalUrl(url) { return canonicalPublicUrl(url, this.syntheticFixture); }
@@ -24,10 +70,22 @@ export class DesktopBrowser extends EventEmitter {
     const wc = tab.view?.webContents, live = wc && !wc.isDestroyed();
     const history = live && wc.navigationHistory;
     const previous = history && history.getEntryAtIndex(history.getActiveIndex() - 1);
-    return { tabId: tab.id, conversationId: tab.conversationId, registered: tab.registered,
-      url: tab.url, title: live ? wc.getTitle() : '', loading: live && wc.isLoading(),
-      error: tab.error, canGoBack: !!(previous && previous.url !== 'about:blank'),
-      canGoForward: live && wc.navigationHistory.canGoForward(), closed: tab.closed };
+    return {
+      tabId: tab.id,
+      conversationId: tab.conversationId,
+      registered: tab.registered,
+      url: tab.url,
+      title: live ? wc.getTitle() : '',
+      loading: live && wc.isLoading(),
+      error: tab.error,
+      canGoBack: !!(previous && previous.url !== 'about:blank'),
+      canGoForward: live && wc.navigationHistory.canGoForward(),
+      closed: tab.closed,
+      agentBusy: Boolean(tab.agentActivity),
+      agentAction: tab.agentActivity?.action ?? null,
+      agentLabel: tab.agentActivity?.label ?? '',
+      agentAutoOpen: Boolean(tab.agentAutoOpen),
+    };
   }
   changed(tab) {
     if (!tab.closed) this.paint(tab);
@@ -48,12 +106,91 @@ export class DesktopBrowser extends EventEmitter {
   hideAll() {
     for (const tab of this.tabs.values()) { tab.visible = false; this.paint(tab); }
   }
+  async acquireOwnerSession(ownerId) {
+    let entry = this.ownerSessions.get(ownerId);
+    if (!entry) {
+      const partition = 'persist:weftmate-browser-owner-' + createHash('sha256')
+        .update(JSON.stringify([ownerId])).digest('hex');
+      const ses = this.session.fromPartition(partition, { cache: true });
+      const proxy = createPinnedProxy({
+        resolver: this.resolver,
+        connect: this.connect,
+        syntheticFixture: this.syntheticFixture,
+        allowInteractive: true,
+        maxBytes: INTERACTIVE_MAX_BYTES,
+      });
+      entry = { ownerId, partition, session: ses, proxy, refs: 0, configured: false, ready: null };
+      entry.ready = (async () => {
+        const { port } = await proxy.start();
+        await ses.setProxy({
+          mode: 'fixed_servers',
+          proxyRules: `http=127.0.0.1:${port};https=127.0.0.1:${port}`,
+          proxyBypassRules: '<-loopback>',
+        });
+        if (!entry.configured) {
+          entry.configured = true;
+          ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+          ses.setPermissionCheckHandler(() => false);
+          ses.on('will-download', (event, item) => { event.preventDefault(); item.cancel(); });
+          ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
+            try {
+              if (!/^(about:blank|data:|blob:)/.test(details.url)) this.canonicalUrl(details.url);
+              callback({ cancel: false });
+            } catch {
+              callback({ cancel: true });
+            }
+          });
+        }
+        return entry;
+      })().catch(async (error) => {
+        if (this.ownerSessions.get(ownerId) === entry) this.ownerSessions.delete(ownerId);
+        await proxy.close().catch(() => {});
+        throw error;
+      });
+      this.ownerSessions.set(ownerId, entry);
+    }
+    entry.refs++;
+    try {
+      await entry.ready;
+      return entry;
+    } catch (error) {
+      entry.refs = Math.max(0, entry.refs - 1);
+      throw error;
+    }
+  }
+  async releaseOwnerSession(ownerId) {
+    const entry = this.ownerSessions.get(ownerId);
+    if (!entry) return;
+    entry.refs = Math.max(0, entry.refs - 1);
+    entry.session?.flushStorageData?.();
+    if (entry.refs > 0) return;
+    this.ownerSessions.delete(ownerId);
+    await entry.session?.closeAllConnections?.().catch(() => {});
+    entry.session?.flushStorageData?.();
+    await entry.proxy?.close?.().catch(() => {});
+  }
   reserve(scope, claimed) {
     const parent = this.getParent();
     if (this.closed || !parent || parent.isDestroyed()) throw fault('BROWSER_UNAVAILABLE');
-    const tab = { ...scope, id: `browser-${randomUUID()}`, claimed, parent, view: null,
-      registered: false, closed: false, url: '', error: null, generation: 0,
-      selected: ++this.order, visible: false, bounds: null, queue: Promise.resolve() };
+    const tab = {
+      ...scope,
+      id: `browser-${randomUUID()}`,
+      claimed,
+      parent,
+      view: null,
+      ownerSession: null,
+      registered: false,
+      closed: false,
+      url: '',
+      error: null,
+      generation: 0,
+      selected: ++this.order,
+      visible: false,
+      bounds: null,
+      queue: Promise.resolve(),
+      agentActivity: null,
+      agentAutoOpen: false,
+    };
     // Reserve before any asynchronous registration so immediate Agent requests
     // join the same ready promise rather than creating a second hidden browser.
     this.tabs.set(tab.id, tab);
@@ -64,38 +201,31 @@ export class DesktopBrowser extends EventEmitter {
     return tab;
   }
   async initialize(tab) {
-    const proxy = createPinnedProxy({ resolver: this.resolver, connect: this.connect,
-      syntheticFixture: this.syntheticFixture });
-    tab.proxy = proxy;
-    const { port } = await proxy.start();
+    const ownerSession = await this.acquireOwnerSession(tab.ownerId);
+    tab.ownerSession = ownerSession;
+    tab.session = ownerSession.session;
+    tab.proxy = ownerSession.proxy;
     if (tab.closed) throw fault('BROWSER_CLOSED');
-    const partition = 'persist:weftmate-browser-' + createHash('sha256')
-      .update(JSON.stringify([tab.ownerId, tab.conversationId, tab.id])).digest('hex');
-    const ses = this.session.fromPartition(partition, { cache: false });
-    tab.session = ses;
-    await ses.setProxy({ mode: 'fixed_servers', proxyRules: `http=127.0.0.1:${port};https=127.0.0.1:${port}`,
-      proxyBypassRules: '<-loopback>' });
-    if (tab.closed) throw fault('BROWSER_CLOSED');
-    ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-    ses.setPermissionCheckHandler(() => false);
-    ses.on('will-download', (event, item) => { event.preventDefault(); item.cancel(); });
-    ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
-      try {
-        if (!/^(about:blank|data:|blob:)/.test(details.url)) this.canonicalUrl(details.url);
-        callback({ cancel: false });
-      } catch { tab.blocked = true; callback({ cancel: true }); }
+    const view = new this.WebContentsView({
+      webPreferences: {
+        session: ownerSession.session,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        webviewTag: false,
+        allowRunningInsecureContent: false,
+        spellcheck: false,
+      },
     });
-    const view = new this.WebContentsView({ webPreferences: { session: ses, nodeIntegration: false,
-      contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
-      allowRunningInsecureContent: false, spellcheck: false } });
     tab.view = view;
     view.setVisible(false);
     tab.parent.contentView.addChildView(view);
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     wc.setWindowOpenHandler(({ url }) => {
-      // Keep link targets in this owned instance; pages never open app windows.
-      void this.navigate(tab, url).catch(() => {});
+      // Keep link targets (like WeChat MP "new article" tabs) in this owned tab.
+      if (url && !/^about:blank/i.test(url)) void this.navigate(tab, url).catch(() => {});
       return { action: 'deny' };
     });
     const checkNavigation = (event, url) => {
@@ -125,7 +255,8 @@ export class DesktopBrowser extends EventEmitter {
     wc.on('did-navigate', (_event, url, code) => {
       if (url !== 'about:blank') tab.url = url;
       tab.httpStatus = code;
-      if (code >= 400) tab.error = code === 401 || code === 403 ? 'BROWSER_LOGIN_REQUIRED' : 'BROWSER_HTTP_ERROR';
+      // Keep 401/403 pages visible so users can log in; treat 5xx/404 as errors.
+      if (code >= 400 && code !== 401 && code !== 403) tab.error = 'BROWSER_HTTP_ERROR';
       this.changed(tab);
     });
     wc.on('did-navigate-in-page', (_event, url, mainFrame) => {
@@ -188,8 +319,33 @@ export class DesktopBrowser extends EventEmitter {
       // those entries; explicit indices preserve the panel's visible history.
       if (action === 'back' && this.state(tab).canGoBack) history.goToIndex(history.getActiveIndex() - 1);
       if (action === 'forward' && history.canGoForward()) history.goToIndex(history.getActiveIndex() + 1);
-    } else if (action === 'reload') { await this.navigate(tab, tab.url, true); }
-    else if (action !== 'state') throw fault('BROWSER_ACTION_INVALID');
+    } else if (action === 'reload') {
+      await this.navigate(tab, tab.url, true);
+    } else if (action === 'abortAgent') {
+      for (const job of this.jobs) {
+        if (job.tabId === tab.id && job.ownerId === ownerId) job.abort();
+      }
+      tab.agentActivity = null;
+      tab.agentAutoOpen = false;
+      this.changed(tab);
+    } else if (action === 'clearSession') {
+      await tab.session?.clearStorageData?.();
+      await tab.session?.clearAuthCache?.();
+      tab.session?.flushStorageData?.();
+      if (tab.url) await this.navigate(tab, tab.url, true).catch(() => {});
+    } else if (action === 'screenshot') {
+      const wc = tab.view?.webContents;
+      if (!wc || wc.isDestroyed() || !tab.url) throw fault('BROWSER_URL_REQUIRED');
+      const image = await wc.capturePage();
+      const size = image.getSize();
+      return {
+        dataUrl: image.toDataURL(),
+        width: size.width,
+        height: size.height,
+        url: wc.getURL() || tab.url,
+        title: wc.getTitle() || '',
+      };
+    } else if (action !== 'state') throw fault('BROWSER_ACTION_INVALID');
     return this.state(tab);
   }
   navigate(tab, value, reload = false, signal) {
@@ -242,44 +398,295 @@ export class DesktopBrowser extends EventEmitter {
     tab.queue = result.catch(() => {});
     return result;
   }
-  async read(input) {
-    if (!this.getParent()) return this.fallbackReader.read(input);
+  async waitForPageSettle(tab, wc, signal, baseWaitMs = 450) {
+    await delay(baseWaitMs, null, { signal });
+    const deadline = Date.now() + 6_000;
+    while (!tab.closed && !wc.isDestroyed() && wc.isLoading() && Date.now() < deadline) {
+      if (signal?.aborted) throw fault('BROWSER_CANCELLED');
+      await delay(150, null, { signal });
+    }
+    if (!tab.closed && !wc.isDestroyed()) await delay(200, null, { signal });
+  }
+  async runAgentJob(tab, input, action, label, work, timeoutMs = 26_000) {
     if (this.jobs.size >= 2) throw fault('BROWSER_BUSY');
-    const scope = this.scope(input.ownerId, input.sessionId);
-    const tab = this.selected(scope) ?? this.reserve(scope, false);
     const controller = new AbortController();
-    const abort = () => { controller.abort(); if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.webContents.stop(); };
+    const abort = () => {
+      controller.abort();
+      if (tab.view && !tab.view.webContents.isDestroyed() && action === 'open') tab.view.webContents.stop();
+    };
     input.signal?.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(abort, 22_000);
-    const job = { ownerId: input.ownerId, taskId: input.taskId, abort }; this.jobs.add(job);
+    const timer = setTimeout(abort, timeoutMs);
+    const job = { ownerId: input.ownerId, taskId: input.taskId, tabId: tab.id, abort };
+    this.jobs.add(job);
+    tab.agentActivity = { action, label, startedAt: Date.now() };
+    tab.agentAutoOpen = true;
+    this.changed(tab);
     try {
       if (input.signal?.aborted) throw fault('BROWSER_CANCELLED');
+      return await work(controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) throw fault('BROWSER_CANCELLED');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      input.signal?.removeEventListener('abort', abort);
+      this.jobs.delete(job);
+      tab.agentActivity = null;
+      tab.agentAutoOpen = false;
+      if (!tab.closed) this.changed(tab);
+    }
+  }
+  async read(input) {
+    if (!this.getParent()) return this.fallbackReader.read(input);
+    const scope = this.scope(input.ownerId, input.sessionId);
+    const tab = this.selected(scope) ?? this.reserve(scope, false);
+    let host = '';
+    try { host = new URL(input.url).host; } catch {}
+    return this.runAgentJob(tab, input, 'open', host ? `正在打开 ${host}` : '正在打开网页', async (signal) => {
       const requestedUrl = this.canonicalUrl(input.url);
-      await this.navigate(tab, input.url, false, controller.signal);
-      await delay(700, null, { signal: controller.signal });
+      await this.navigate(tab, input.url, false, signal);
+      await delay(700, null, { signal });
       if (tab.closed) throw fault('BROWSER_CLOSED');
       const wc = tab.view.webContents;
       const generation = tab.generation, before = wc.getURL();
       const extracted = await wc.executeJavaScriptInIsolatedWorld(1001,
         [{ code: browserExtractScript(decodeURIComponent(new URL(input.url).hash.slice(1))) }]);
       if (before !== wc.getURL() || generation !== tab.generation) throw fault('BROWSER_PAGE_CHANGED');
-      if (tab.proxy.violation || tab.blocked || tab.error) throw fault(tab.proxy.violation ?? tab.error ?? 'BROWSER_TARGET_BLOCKED');
-      if (extracted.needsLogin) throw fault('BROWSER_LOGIN_REQUIRED');
+      if (tab.blocked || tab.error) throw fault(tab.error ?? 'BROWSER_TARGET_BLOCKED');
+      const snap = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: buildSnapshotScript(80, 0) }]).catch(() => null);
       const finalUrl = this.canonicalUrl(wc.getURL());
-      const capture = captureText(extracted.text), capturedText = capture.bytes.toString('utf8');
+      const needsLogin = Boolean(extracted.needsLogin || snap?.needsLogin);
+      const rawText = String(extracted.text || '').trim();
+      const effectiveText = rawText
+        || (needsLogin ? '当前页面需要登录或扫码验证，请让用户在右侧浏览器完成登录后继续。'
+          : snap?.elements?.length ? `当前页面已打开（${extracted.title || finalUrl}），包含 ${snap.elements.length} 个可交互元素。` : '');
+      const capture = captureText(effectiveText), capturedText = capture.bytes.toString('utf8');
       if (!capturedText.trim()) throw fault('BROWSER_EMPTY_PAGE');
       const segments = browserCaptureSegments(capture.bytes);
-      return { title: Array.from(String(extracted.title)).slice(0, 256).join(''), requestedUrl,
-        url: finalUrl, text: segments[0].text, capturedText,
+      return {
+        title: Array.from(String(extracted.title)).slice(0, 256).join(''),
+        requestedUrl,
+        url: finalUrl,
+        text: segments[0].text,
+        capturedText,
         ...(extracted.capturedFragment ? { capturedFragment: extracted.capturedFragment,
           requestedSectionComplete: !capture.truncated && !extracted.rawTruncated } : {}),
-        outline: boundedOutline(extracted.headings), segmentCount: segments.length,
-        totalCapturedBytes: capture.bytes.length, versionHash: browserCaptureVersion(finalUrl, capture.bytes),
+        outline: boundedOutline(extracted.headings),
+        segmentCount: segments.length,
+        totalCapturedBytes: capture.bytes.length,
+        versionHash: browserCaptureVersion(finalUrl, capture.bytes),
         captureTruncated: capture.truncated || extracted.rawTruncated || !!extracted.capturedFragment,
         truncated: capture.truncated || extracted.rawTruncated || segments.length > 1,
-        links: boundedLinks(extracted.links, this.syntheticFixture), httpStatus: tab.httpStatus ?? 200 };
-    } catch (error) { if (controller.signal.aborted) throw fault('BROWSER_CANCELLED'); throw error; }
-    finally { clearTimeout(timer); input.signal?.removeEventListener('abort', abort); this.jobs.delete(job); }
+        links: boundedLinks(extracted.links, this.syntheticFixture),
+        httpStatus: tab.httpStatus ?? 200,
+        needsLogin,
+        elements: Array.isArray(snap?.elements) ? snap.elements : [],
+      };
+    });
+  }
+  async interact(input) {
+    if (!this.getParent()) throw fault('BROWSER_UNAVAILABLE');
+    const action = input.browserAction;
+    const scope = this.scope(input.ownerId, input.sessionId);
+    let tab = this.selected(scope);
+    if (!tab && input.url) tab = this.reserve(scope, false);
+    if (!tab) throw fault('BROWSER_URL_REQUIRED');
+    const labels = {
+      snapshot: '正在查看当前页面结构',
+      click: input.text ? `正在点击「${shortLabel(input.text)}」` : `正在点击页面元素${input.ref ? ` (${input.ref})` : ''}`,
+      type: input.text ? `正在填写「${shortLabel(input.text)}」` : '正在网页中输入内容',
+      press: `正在按下 ${shortLabel(input.key || '按键', 20)}`,
+      scroll: '正在滚动页面',
+      wait: input.text ? `正在等待「${shortLabel(input.text)}」出现` : '正在等待页面加载',
+      upload: `正在上传 ${Array.isArray(input.filePaths) ? input.filePaths.length : 1} 个文件`,
+      screenshot: '正在截取网页画面',
+    };
+    return this.runAgentJob(tab, input, action, labels[action] || '正在操作浏览器', async (signal) => {
+      await tab.ready;
+      if (tab.closed) throw fault('BROWSER_CLOSED');
+      if (input.url && (!tab.url || tab.url === 'about:blank')) {
+        await this.navigate(tab, input.url, false, signal);
+        await delay(500, null, { signal });
+      }
+      if (!tab.url || tab.url === 'about:blank') throw fault('BROWSER_URL_REQUIRED');
+      const wc = tab.view.webContents;
+      if (!wc || wc.isDestroyed()) throw fault('BROWSER_CLOSED');
+      const takeSnapshot = async () => {
+        if (tab.closed || wc.isDestroyed()) throw fault('BROWSER_CLOSED');
+        return wc.executeJavaScriptInIsolatedWorld(1001, [{ code: buildSnapshotScript(90, 8000) }]);
+      };
+
+      if (action === 'snapshot') {
+        const snap = await takeSnapshot();
+        return { ...snap, actionSummary: `已查看当前页面（${snap.elements.length} 个可交互元素）` };
+      }
+
+      if (action === 'click') {
+        const target = await wc.executeJavaScriptInIsolatedWorld(1001, [{
+          code: buildPrepareClickScript({ ref: input.ref, selector: input.selector, text: input.text, index: input.index }),
+        }]);
+        if (!target?.found) throw fault('BROWSER_ELEMENT_NOT_FOUND');
+        if (target.inBounds && typeof wc.sendInputEvent === 'function') {
+          wc.sendInputEvent({ type: 'mouseMove', x: target.x, y: target.y });
+          wc.sendInputEvent({ type: 'mouseDown', x: target.x, y: target.y, button: 'left', clickCount: 1 });
+          wc.sendInputEvent({ type: 'mouseUp', x: target.x, y: target.y, button: 'left', clickCount: 1 });
+        }
+        await this.waitForPageSettle(tab, wc, signal, 450);
+        const snap = await takeSnapshot();
+        return {
+          ...snap,
+          actionSummary: `已点击「${shortLabel(target.label || input.text || input.ref || input.selector || '元素', 60)}」`,
+        };
+      }
+
+      if (action === 'type') {
+        const typed = await wc.executeJavaScriptInIsolatedWorld(1001, [{
+          code: buildTypeScript({
+            ref: input.ref,
+            selector: input.selector,
+            text: input.text,
+            index: input.index,
+            value: input.value,
+            clear: input.clear !== false,
+          }),
+        }]);
+        if (!typed?.found) throw fault('BROWSER_ELEMENT_NOT_FOUND');
+        if (input.pressEnter === true && typeof wc.sendInputEvent === 'function') {
+          await delay(80, null, { signal });
+          sendKeyPress(wc, 'Enter');
+          await this.waitForPageSettle(tab, wc, signal, 450);
+        } else {
+          await delay(250, null, { signal });
+        }
+        const snap = await takeSnapshot();
+        return {
+          ...snap,
+          actionSummary: `已在「${shortLabel(typed.label || '输入框', 50)}」输入 ${typed.length} 字${input.pressEnter ? '并按回车' : ''}`,
+        };
+      }
+
+      if (action === 'press') {
+        if (typeof wc.sendInputEvent !== 'function') throw fault('BROWSER_UNAVAILABLE');
+        sendKeyPress(wc, input.key);
+        await this.waitForPageSettle(tab, wc, signal, 300);
+        const snap = await takeSnapshot();
+        return { ...snap, actionSummary: `已按下 ${input.key}` };
+      }
+
+      if (action === 'scroll') {
+        const res = await wc.executeJavaScriptInIsolatedWorld(1001, [{
+          code: buildScrollScript({
+            ref: input.ref,
+            selector: input.selector,
+            text: input.text,
+            direction: input.direction,
+            amount: input.amount,
+          }),
+        }]);
+        if (res?.found === false) throw fault('BROWSER_ELEMENT_NOT_FOUND');
+        await delay(220, null, { signal });
+        const snap = await takeSnapshot();
+        return { ...snap, actionSummary: `已滚动页面（scrollY=${snap.scrollY}）` };
+      }
+
+      if (action === 'wait') {
+        const maxWait = Number.isFinite(input.ms)
+          ? Math.max(100, Math.min(10_000, Math.round(input.ms)))
+          : (input.text || input.selector ? 6_000 : 1_500);
+        let matched = true;
+        if (input.text || input.selector) {
+          matched = false;
+          const deadline = Date.now() + maxWait;
+          while (Date.now() <= deadline) {
+            if (signal.aborted) throw fault('BROWSER_CANCELLED');
+            const probe = await wc.executeJavaScriptInIsolatedWorld(1001, [{
+              code: buildWaitCheckScript({ text: input.text, selector: input.selector }),
+            }]).catch(() => ({ matched: false }));
+            if (probe?.matched) { matched = true; break; }
+            await delay(250, null, { signal });
+          }
+        } else {
+          await delay(maxWait, null, { signal });
+        }
+        const snap = await takeSnapshot();
+        return {
+          ...snap,
+          matched,
+          actionSummary: input.text || input.selector
+            ? (matched ? `已等到目标出现` : `等待超时，目标尚未出现`)
+            : `已等待 ${maxWait}ms`,
+        };
+      }
+
+      if (action === 'upload') {
+        const rawFiles = Array.isArray(input.filePaths) ? input.filePaths : [];
+        if (!rawFiles.length || rawFiles.length > 10) throw fault('INVALID_COMMAND');
+        const resolvedFiles = [];
+        for (const item of rawFiles) {
+          if (typeof item !== 'string' || !item.trim() || !isAbsolute(item)) throw fault('INVALID_COMMAND');
+          const full = resolvePath(item);
+          const info = await stat(full).catch(() => null);
+          if (!info?.isFile()) throw fault('BROWSER_UPLOAD_FILE_NOT_FOUND');
+          resolvedFiles.push(full);
+        }
+        const marker = `weft-upload-${randomUUID()}`;
+        const marked = await wc.executeJavaScriptInIsolatedWorld(1001, [{
+          code: buildMarkFileInputScript({
+            ref: input.ref,
+            selector: input.selector,
+            text: input.text,
+            index: input.index,
+            marker,
+          }),
+        }]);
+        if (!marked?.found) throw fault('BROWSER_ELEMENT_NOT_FOUND');
+        if (!wc.debugger) throw fault('BROWSER_UNAVAILABLE');
+        const wasAttached = wc.debugger.isAttached();
+        try {
+          if (!wasAttached) wc.debugger.attach('1.3');
+          const doc = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
+          const queried = await wc.debugger.sendCommand('DOM.querySelector', {
+            nodeId: doc.root.nodeId,
+            selector: `[data-weft-upload-target="${marker}"]`,
+          });
+          if (!queried?.nodeId) throw fault('BROWSER_ELEMENT_NOT_FOUND');
+          await wc.debugger.sendCommand('DOM.setFileInputFiles', {
+            nodeId: queried.nodeId,
+            files: resolvedFiles,
+          });
+        } finally {
+          if (!wasAttached && wc.debugger.isAttached()) {
+            try { wc.debugger.detach(); } catch {}
+          }
+        }
+        await wc.executeJavaScriptInIsolatedWorld(1001, [{
+          code: buildDispatchFileChangeScript(marker),
+        }]).catch(() => {});
+        await delay(500, null, { signal });
+        const snap = await takeSnapshot();
+        return {
+          ...snap,
+          uploadedFiles: resolvedFiles,
+          actionSummary: `已向「${shortLabel(marked.label || '文件上传框', 40)}」上传 ${resolvedFiles.length} 个文件`,
+        };
+      }
+
+      if (action === 'screenshot') {
+        const image = await wc.capturePage();
+        const size = image.getSize();
+        const pngBuffer = image.toPNG();
+        const snap = await takeSnapshot();
+        return {
+          ...snap,
+          pngBuffer,
+          imageWidth: size.width,
+          imageHeight: size.height,
+          actionSummary: `已截取当前网页画面（${size.width}×${size.height}）`,
+        };
+      }
+
+      throw fault('INVALID_COMMAND');
+    });
   }
   cancelTask(ownerId, taskId) {
     this.fallbackReader.cancelTask(ownerId, taskId);
@@ -299,9 +706,10 @@ export class DesktopBrowser extends EventEmitter {
       tab.parent.removeListener('resize', tab.onResize);
       tab.parent.webContents.removeListener('zoom-changed', tab.onResize);
     }
-    await tab.session?.closeAllConnections();
-    tab.session?.flushStorageData();
-    await tab.proxy?.close();
+    if (tab.ownerSession) {
+      tab.ownerSession = null;
+      await this.releaseOwnerSession(tab.ownerId);
+    }
     this.changed(tab);
   }
   async releaseSession(ownerId, sessionId) {
@@ -313,6 +721,13 @@ export class DesktopBrowser extends EventEmitter {
   async close() {
     this.closed = true;
     for (const job of this.jobs) job.abort();
-    await this.releaseAll(); await this.fallbackReader.close();
+    await this.releaseAll();
+    for (const [ownerId, entry] of [...this.ownerSessions.entries()]) {
+      this.ownerSessions.delete(ownerId);
+      await entry.session?.closeAllConnections?.().catch(() => {});
+      entry.session?.flushStorageData?.();
+      await entry.proxy?.close?.().catch(() => {});
+    }
+    await this.fallbackReader.close();
   }
 }

@@ -433,6 +433,17 @@ export function describeTool(name, value) {
   if (/^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(name)) return `运行命令 ${short(args.command ?? args.cmd ?? args.script)}`.trim()
   if (/browser|web_fetch|web_search/.test(name)) {
     let host = ''; try { host = new URL(args.url).host } catch { /* Search has no URL. */ }
+    if (name === 'browser') {
+      const target = short(args.text || args.ref || args.selector || '').slice(0, 32);
+      if (args.action === 'snapshot') return '查看网页元素';
+      if (args.action === 'click') return target ? `点击网页「${target}」` : '点击网页元素';
+      if (args.action === 'type') return target ? `在网页填写「${target}」` : '填写网页内容';
+      if (args.action === 'press') return args.key ? `网页按键 ${short(args.key).slice(0, 20)}` : '网页按键操作';
+      if (args.action === 'scroll') return '滚动网页';
+      if (args.action === 'wait') return target ? `等待网页出现「${target}」` : '等待网页加载';
+      if (args.action === 'upload') return `上传 ${Array.isArray(args.filePaths) ? args.filePaths.length : 1} 个文件到网页`;
+      if (args.action === 'screenshot') return '截取网页画面';
+    }
     return host ? `打开网页 ${host}` : /search/.test(name) ? '搜索网页' : '读取网页'
   }
   return ({ write: '写入文件', write_file: '写入文件', create_file: '写入文件', edit: '修改文件', apply_patch: '修改文件',

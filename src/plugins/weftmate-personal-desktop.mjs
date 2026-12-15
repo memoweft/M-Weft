@@ -65,7 +65,8 @@ const SAFE_TOOL_ERRORS = new Set(['PERSONAL_TOOL_UNAVAILABLE', 'PERSONAL_TOOL_TI
   'BROWSER_LOGIN_REQUIRED', 'BROWSER_NETWORK_ERROR', 'BROWSER_NETWORK_LIMIT',
   'BROWSER_RENDERER_FAILED', 'BROWSER_TARGET_BLOCKED', 'BROWSER_URL_INVALID',
   'BROWSER_LINK_UNAVAILABLE', 'BROWSER_SOURCE_UNVERIFIED', 'BROWSER_DNS_TIMEOUT',
-  'BROWSER_DOWNGRADE_BLOCKED', 'BROWSER_PAGE_CHANGED', 'BROWSER_CLEANUP_FAILED']);
+  'BROWSER_DOWNGRADE_BLOCKED', 'BROWSER_PAGE_CHANGED', 'BROWSER_CLEANUP_FAILED',
+  'BROWSER_URL_REQUIRED', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_UPLOAD_FILE_NOT_FOUND']);
 const READ_TOOLS = new Set([LEGACY_PROJECT_READ_TOOL, LEGACY_BROWSER_OPEN_TOOL,
   LEGACY_BROWSER_FOLLOW_TOOL, LEGACY_BROWSER_SEGMENT_TOOL]);
 
@@ -742,8 +743,9 @@ export class PersonalDesktopBridge {
         signal?.removeEventListener?.('abort', entry.abort);
         reject(error);
       };
-      const timeout = ['connector_call', 'browse', 'register_file', 'list_project', 'read_project', 'open_page', 'follow_link', 'read_segment'].includes(payload.action) ||
-        payload.action === 'write_document' && payload.sourceSnapshotIds?.length > 0 ? 20_000 : 12_000;
+      const timeout = payload.action === 'browse' ? 30_000
+        : ['connector_call', 'register_file', 'list_project', 'read_project', 'open_page', 'follow_link', 'read_segment'].includes(payload.action) ||
+          payload.action === 'write_document' && payload.sourceSnapshotIds?.length > 0 ? 20_000 : 12_000;
       const timer = setTimeout(() => finish(refused('PERSONAL_TOOL_TIMEOUT')), timeout);
       const abort = () => finish(refused('PERSONAL_TOOL_CANCELLED'));
       this.pending.set(id, { resolve: (value) => { signal?.removeEventListener?.('abort', abort); resolve(value); },
@@ -773,19 +775,39 @@ export class PersonalDesktopBridge {
 export function registerPersonalBrowserTool(ctx, bridge) {
   return ctx.tools.register(defineTool({
     name: 'browser',
-    description: 'Open a human-readable web page in the visible browser pane shown to the user, read a captured segment, or follow a captured link. Use web_search/web_fetch instead for raw JSON or terminal ASCII endpoints.',
+    description: 'Control WeftMate\'s built-in persistent desktop browser shown directly to the user. Supports opening pages, inspecting live interactive elements (snapshot), clicking, typing into inputs or rich-text editors, pressing keys, scrolling, waiting, uploading local files, taking screenshots, reading captured segments, and following links. Login cookies persist across conversations—when needsLogin is true, ask the user to sign in or scan QR in the visible browser panel and continue.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['open', 'read', 'follow'] },
-      url: { type: 'string', description: 'URL to open.' },
-      snapshotId: { type: 'string', description: 'Capture returned by browser.' },
-      segmentIndex: { type: 'integer', description: 'Zero-based segment to read.' },
-      query: { type: 'string', description: 'For read: space-separated terms selecting relevant verbatim paragraphs across the frozen capture instead of a whole segment.' },
-      linkId: { type: 'string', description: 'Link from the capture to follow.' },
+      action: { type: 'string', required: true, enum: ['open', 'snapshot', 'click', 'type', 'press', 'scroll', 'wait', 'upload', 'screenshot', 'read', 'follow'] },
+      url: { type: 'string', description: 'URL to open (required for open; optional fallback for interactive actions if no page is open).' },
+      ref: { type: 'string', description: 'Element ref from snapshot/open elements list (e.g. "e1", "e12") for click, type, scroll, or upload.' },
+      selector: { type: 'string', description: 'Optional CSS selector for click, type, scroll, wait, or upload.' },
+      text: { type: 'string', description: 'Visible label/button/placeholder text to target for click/type/scroll, or text to wait for.' },
+      index: { type: 'integer', description: 'Zero-based match index when multiple elements match selector/text.' },
+      value: { type: 'string', description: 'Text to enter for action="type" (works on inputs, textareas, and contenteditable rich-text editors).' },
+      clear: { type: 'boolean', description: 'For action="type": clear existing content before typing (default true).' },
+      pressEnter: { type: 'boolean', description: 'For action="type": press Enter after typing (default false).' },
+      key: { type: 'string', description: 'Key to press for action="press" (e.g. "Enter", "Escape", "Tab", "Backspace", "ArrowDown", "Control+A").' },
+      direction: { type: 'string', enum: ['up', 'down', 'top', 'bottom'], description: 'Scroll direction for action="scroll" (default "down").' },
+      amount: { type: 'integer', description: 'Scroll distance in pixels for action="scroll" (default 600).' },
+      ms: { type: 'integer', description: 'Wait duration or max timeout in milliseconds for action="wait" (100-10000).' },
+      filePaths: { type: 'array', items: { type: 'string' }, description: 'Absolute local file paths (1-10) to attach to a file input for action="upload".' },
+      snapshotId: { type: 'string', description: 'Capture ID returned by browser open/follow for read/follow.' },
+      segmentIndex: { type: 'integer', description: 'Zero-based segment to read for action="read".' },
+      query: { type: 'string', description: 'For read: space-separated terms selecting relevant verbatim paragraphs across the frozen capture.' },
+      linkId: { type: 'string', description: 'Link ID from the capture to follow for action="follow".' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: (args, exec) => bridge.request({ ...args, ...personalExecutionIdentity(exec),
       browserAction: args.action, action: 'browse' }, exec.signal),
-    presentCall: () => ({ card: 'generic', title: '浏览网页', kind: 'execute' }),
+    presentCall: (args) => {
+      const titles = {
+        open: '打开网页', snapshot: '查看网页结构', click: '点击网页元素',
+        type: '填写网页内容', press: '网页按键操作', scroll: '滚动网页',
+        wait: '等待网页就绪', upload: '上传文件到网页', screenshot: '截取网页画面',
+        read: '读取网页内容', follow: '打开网页链接',
+      };
+      return { card: 'generic', title: titles[args?.action] || '操作浏览器', kind: 'execute' };
+    },
   }));
 }
 

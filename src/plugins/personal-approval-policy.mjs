@@ -164,6 +164,7 @@ export function isPlanReadOnlyShell(exec, cwd = process.cwd()) {
 export function isPlanReadOnlyTool(exec, risks, connector, cwd = process.cwd()) {
   if (risks.length > 0) return false;
   if (connector) return connector.category === 'read';
+  if (exec.name === 'browser' && ['click', 'type', 'press', 'upload'].includes(exec.arguments?.action)) return false;
   if (PLAN_READ_ONLY_TOOLS.has(exec.name)) return true;
   if (exec.name === 'str_replace_editor' && exec.arguments?.command === 'view') return true;
   if (isPlanReadOnlyShell(exec, cwd)) return true;

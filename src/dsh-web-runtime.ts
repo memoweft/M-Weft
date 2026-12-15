@@ -710,8 +710,12 @@ export interface DshWebRuntimeOptions {
     { id: string, action: 'register_file', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId: string, filePath: string, sha256: string } |
     { id: string, action: 'browse', sessionId: string, turn: number, callId: string,
-      messageHash: string, receiptId: string, browserAction: 'open' | 'read' | 'follow' | 'search',
-      url?: string, snapshotId?: string, segmentIndex?: number, linkId?: string, query?: string } |
+      messageHash: string, receiptId: string,
+      browserAction: 'open' | 'read' | 'follow' | 'search' | 'snapshot' | 'click' | 'type' | 'press' | 'scroll' | 'wait' | 'upload' | 'screenshot',
+      url?: string, snapshotId?: string, segmentIndex?: number, linkId?: string, query?: string,
+      ref?: string, selector?: string, text?: string, index?: number, value?: string,
+      clear?: boolean, pressEnter?: boolean, key?: string, direction?: 'up' | 'down' | 'top' | 'bottom',
+      amount?: number, ms?: number, filePaths?: string[] } |
     { id: string, action: 'write_document', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId?: string, fileName: string, content: string,
       sourceSnapshotIds?: string[] } |
@@ -1933,13 +1937,31 @@ export class DshWebRuntime {
       if (typeof row.receiptId !== 'string' || typeof row.filePath !== 'string' || !isAbsolute(row.filePath) ||
           typeof row.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.sha256)) return
     } else if (nativeBrowser) {
-      if (typeof row.receiptId !== 'string' || !['open', 'read', 'follow', 'search'].includes(row.browserAction as string) ||
-          (row.browserAction === 'open' && typeof row.url !== 'string') ||
-          (row.browserAction === 'search' && (typeof row.query !== 'string' || !row.query.trim() || row.query.length > 2048)) ||
-          (['read', 'follow'].includes(row.browserAction as string) && typeof row.snapshotId !== 'string') ||
-          (row.browserAction === 'follow' && typeof row.linkId !== 'string') ||
+      const actionName = row.browserAction as string
+      if (typeof row.receiptId !== 'string' || !['open', 'read', 'follow', 'search', 'snapshot', 'click', 'type', 'press', 'scroll', 'wait', 'upload', 'screenshot'].includes(actionName) ||
+          (actionName === 'open' && typeof row.url !== 'string') ||
+          (row.url !== undefined && (typeof row.url !== 'string' || row.url.length > 4096)) ||
+          (actionName === 'search' && (typeof row.query !== 'string' || !row.query.trim() || row.query.length > 2048)) ||
+          (['read', 'follow'].includes(actionName) && typeof row.snapshotId !== 'string') ||
+          (actionName === 'follow' && typeof row.linkId !== 'string') ||
           (row.query !== undefined && (typeof row.query !== 'string' || !row.query.trim())) ||
-          (row.segmentIndex !== undefined && (!Number.isSafeInteger(row.segmentIndex) || (row.segmentIndex as number) < 0))) return
+          (row.segmentIndex !== undefined && (!Number.isSafeInteger(row.segmentIndex) || (row.segmentIndex as number) < 0)) ||
+          (row.ref !== undefined && (typeof row.ref !== 'string' || row.ref.length > 64)) ||
+          (row.selector !== undefined && (typeof row.selector !== 'string' || row.selector.length > 512)) ||
+          (row.text !== undefined && (typeof row.text !== 'string' || row.text.length > 512)) ||
+          (row.index !== undefined && (!Number.isSafeInteger(row.index) || (row.index as number) < 0 || (row.index as number) > 200)) ||
+          (actionName === 'type' && typeof row.value !== 'string') ||
+          (row.value !== undefined && (typeof row.value !== 'string' || row.value.length > 100_000)) ||
+          (row.clear !== undefined && typeof row.clear !== 'boolean') ||
+          (row.pressEnter !== undefined && typeof row.pressEnter !== 'boolean') ||
+          (actionName === 'press' && (typeof row.key !== 'string' || !row.key.trim() || row.key.length > 64)) ||
+          (row.key !== undefined && (typeof row.key !== 'string' || row.key.length > 64)) ||
+          (row.direction !== undefined && !['up', 'down', 'top', 'bottom'].includes(row.direction as string)) ||
+          (row.amount !== undefined && (!Number.isFinite(row.amount) || (row.amount as number) < 0 || (row.amount as number) > 10_000)) ||
+          (row.ms !== undefined && (!Number.isFinite(row.ms) || (row.ms as number) < 0 || (row.ms as number) > 15_000)) ||
+          (actionName === 'upload' && (!Array.isArray(row.filePaths) || row.filePaths.length < 1 || row.filePaths.length > 10 ||
+            row.filePaths.some((p) => typeof p !== 'string' || !isAbsolute(p) || p.length > 1024))) ||
+          (row.filePaths !== undefined && actionName !== 'upload')) return
     } else if (writeDocument) {
       const fileName = row.fileName
       if (!validArtifactFileName(fileName) ||
@@ -2008,9 +2030,10 @@ export class DshWebRuntime {
       if (!this.closed && !this.closedChildren.has(child) && !this.invalidatedPersonalChildren.has(child) && this.child === child) respond(value)
     }
     entry.timer = setTimeout(() => settle({ ok: false, error: 'PERSONAL_TOOL_TIMEOUT' }),
-      connectorCall || nativeBrowser || listProject || readProject || browserOpen || browserFollow || browserSegment ||
-        writeDocument && Array.isArray(row.sourceSnapshotIds) &&
-        row.sourceSnapshotIds.length > 0 ? 20_000 : 12_000)
+      nativeBrowser ? 30_000
+        : connectorCall || listProject || readProject || browserOpen || browserFollow || browserSegment ||
+          writeDocument && Array.isArray(row.sourceSnapshotIds) &&
+          row.sourceSnapshotIds.length > 0 ? 20_000 : 12_000)
     entry.timer.unref?.()
     const identity = { id: row.id, sessionId: row.sessionId, turn: row.turn as number,
       callId: row.callId as string, messageHash: row.messageHash as string,
@@ -2025,12 +2048,24 @@ export class DshWebRuntime {
         filePath: row.filePath as string, sha256: row.sha256 as string }
       : nativeBrowser
       ? { ...identity, action: 'browse' as const, receiptId: row.receiptId as string,
-        browserAction: row.browserAction as 'open' | 'read' | 'follow' | 'search',
+        browserAction: row.browserAction as 'open' | 'read' | 'follow' | 'search' | 'snapshot' | 'click' | 'type' | 'press' | 'scroll' | 'wait' | 'upload' | 'screenshot',
         ...(row.url === undefined ? {} : { url: row.url as string }),
         ...(row.snapshotId === undefined ? {} : { snapshotId: row.snapshotId as string }),
         ...(row.linkId === undefined ? {} : { linkId: row.linkId as string }),
         ...(row.query === undefined ? {} : { query: row.query as string }),
-        ...(row.segmentIndex === undefined ? {} : { segmentIndex: row.segmentIndex as number }) }
+        ...(row.segmentIndex === undefined ? {} : { segmentIndex: row.segmentIndex as number }),
+        ...(row.ref === undefined ? {} : { ref: row.ref as string }),
+        ...(row.selector === undefined ? {} : { selector: row.selector as string }),
+        ...(row.text === undefined ? {} : { text: row.text as string }),
+        ...(row.index === undefined ? {} : { index: row.index as number }),
+        ...(row.value === undefined ? {} : { value: row.value as string }),
+        ...(row.clear === undefined ? {} : { clear: row.clear as boolean }),
+        ...(row.pressEnter === undefined ? {} : { pressEnter: row.pressEnter as boolean }),
+        ...(row.key === undefined ? {} : { key: row.key as string }),
+        ...(row.direction === undefined ? {} : { direction: row.direction as 'up' | 'down' | 'top' | 'bottom' }),
+        ...(row.amount === undefined ? {} : { amount: row.amount as number }),
+        ...(row.ms === undefined ? {} : { ms: row.ms as number }),
+        ...(Array.isArray(row.filePaths) ? { filePaths: [...row.filePaths] as string[] } : {}) }
       : toolApproval
       ? { ...identity, action: row.action as 'register_approval' | 'read_approval' | 'resolve_approval', runtimeId: runtimeId!,
         rootCallId: row.rootCallId as string, receiptId: row.receiptId as string, toolName: row.toolName as string,
@@ -2095,7 +2130,7 @@ export class DshWebRuntime {
           // their recovery path and original metadata for native evidence reads.
           const fields = nativeFile ? ['taskId', 'artifactId', 'fileName', 'contentType', 'size', 'sha256', 'state', 'reasonCode']
             : row.browserAction === 'search' ? ['sources']
-            : ['snapshotId', 'url', 'title', 'capturedAt', 'capturedFragment', 'requestedSectionComplete', 'text', 'links', 'outline', 'segmentIndex', 'segmentCount', 'truncated', 'captureTruncated', 'httpStatus', 'query', 'excerpts', 'sourcePath', 'previewTruncated']
+            : ['snapshotId', 'url', 'title', 'capturedAt', 'capturedFragment', 'requestedSectionComplete', 'text', 'links', 'outline', 'segmentIndex', 'segmentCount', 'truncated', 'captureTruncated', 'httpStatus', 'query', 'excerpts', 'sourcePath', 'previewTruncated', 'needsLogin', 'elements', 'actionSummary', 'scrollY', 'scrollHeight', 'viewportHeight', 'textTruncated', 'matched', 'uploadedFiles', 'imagePath', 'imageWidth', 'imageHeight']
           settle({ ok: true, command: Object.fromEntries(fields.filter(key => value[key] !== undefined).map(key => [key, value[key]])) })
           return
         }
