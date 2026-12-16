@@ -10,6 +10,7 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
     let historyRetryAt = 0;
     let operationNotice = null;
     let historyAuthorizationIdentity = null;
+    let refreshSuspendedByView = false;
     const historyBackoff = globalThis.WeftUiCore.Presence.create({ random: environment.random || Math.random });
     const retryScope = () => [core.state.identityGeneration, core.state.historyGeneration, core.state.selectedChatId, core.state.selectedSessionId].join(':');
     function historyReadAllowed() {
@@ -364,7 +365,9 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
         if (core.state.currentView === 'account' && core.state.browserAvailable)
             effects.renderBrowserModels();
     }
-    function stopAssistantRefresh() {
+    function stopAssistantRefresh({ suspendForView = false } = {}) {
+        const wasRunning = Boolean(core.state.refreshTimer || core.state.liveRefreshTimer);
+        refreshSuspendedByView = suspendForView && (wasRunning || refreshSuspendedByView);
         core.historyWaitAbort?.abort();
         core.stopConnection?.();
         if (core.state.refreshTimer)
@@ -439,7 +442,8 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
         effects.closeRail();
         await core.loadMessageModePreference();
         await core.refreshAssistant(true);
-        effects.startAssistantRefresh();
+        if (core.state.currentView === 'assistant' && core.state.csrfToken && !core.state.liveRefreshTimer && !core.state.refreshTimer)
+            effects.startAssistantRefresh();
         await effects.resumeOnboarding?.();
     }
     async function load() {
@@ -586,21 +590,22 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
         core.operation('');
     }
     function show(view) {
-        if (view !== core.state.currentView)
+        const previousView = core.state.currentView;
+        if (view !== previousView)
             effects.closeResourcePreview();
         effects.closeAccountMenu();
         effects.closeModelMenu();
         if (view !== 'assistant')
             effects.stopVoiceInput();
-        if (view !== 'assistant' && core.state.currentView === 'assistant')
+        if (view !== 'assistant' && previousView === 'assistant')
             core.cancelAttachmentUpload();
-        if (core.state.currentView === 'memory' && view !== 'memory') {
+        if (previousView === 'memory' && view !== 'memory') {
             core.memory.viewGeneration++;
             core.closeMemoryDetail();
         }
-        if (view === 'memory' && core.state.currentView !== 'memory')
+        if (view === 'memory' && previousView !== 'memory')
             core.memory.viewGeneration++;
-        if (core.state.currentView === 'account' && view !== 'account') {
+        if (previousView === 'account' && view !== 'account') {
             effects.stopCloudPairing();
             effects.resetOtherDeviceInstall();
             core.state.profileOperationGeneration++;
@@ -609,12 +614,18 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
             core.state.avatarChecking = false;
             effects.releaseAvatarUrl();
         }
-        if (core.state.currentView !== view) {
+        if (previousView !== view) {
             core.state.currentView = view;
             core.state.accountViewGeneration++;
             core.state.avatarGeneration++;
         }
         effects.paintScreen(view);
+        if (view === 'assistant' && previousView !== 'assistant' && refreshSuspendedByView && core.state.csrfToken) {
+            refreshSuspendedByView = false;
+            effects.startAssistantRefresh?.();
+            void core.refreshAssistantOverview?.();
+            void core.refreshLiveConversation?.();
+        }
     }
     return { polling, historyReadAllowed, historyReadResult, historyPollDelay, refreshConfiguration, acceptAccountChanges, canWaitForReply, replyWaitMilliseconds, foreground, refreshAssistantOverview, refreshConversationFacts, failureMessage, requestJson, accessApi, acceptSession, adoptNativeSession, accountToken, accountCurrent, setOnline, trackRequestState, operation, refreshStatus, refreshModels, stopAssistantRefresh, refreshLiveConversation, refreshAssistant, enterAssistant, load, clearSession, show };
 };

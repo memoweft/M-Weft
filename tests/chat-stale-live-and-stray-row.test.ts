@@ -235,3 +235,124 @@ test('main-chat virtualizer sweeps stray orphan children after bottom and invali
   assert.match(source, /liveThinkingSteps=new Set\(/, 'paintLiveChatMessages checks disappeared live thinking steps');
   assert.match(source, /clearHistoryView:[\s\S]*?if \(!top\?\.isConnected\) \{ top = bottom = null; rows = \[\]; offsets = \[\]; \}/, 'clearHistoryView resets stale virtualizer state');
 });
+
+function loadShellCore() {
+  const ctx: any = {
+    console, Date, Math, JSON, Map, Set, WeakMap, Array, Object, Number, String, Boolean, RegExp, Error, Promise, URLSearchParams, Intl,
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    AbortController,
+    WeftUiCore: {
+      factories: {},
+      Presence: {
+        authState: () => null,
+        create: () => ({ delay: () => 1500, reset() {} }),
+      },
+    },
+  };
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  for (const file of ['src/ui-core/shell.js', 'src/ui-core/memory.js', 'src/ui-core/settings.js']) {
+    vm.runInContext(readFileSync(resolve(repo, file), 'utf8'), ctx, { filename: file });
+  }
+  return ctx;
+}
+
+test('returning to assistant from memory or settings via core.show restarts live refresh timers', async () => {
+  const ctx = loadShellCore();
+  let startCount = 0;
+  let liveReads = 0;
+  let overviewReads = 0;
+  const core: any = {
+    state: {
+      currentView: 'assistant',
+      csrfToken: 'csrf-1',
+      ownerId: 'owner-1',
+      online: true,
+      background: false,
+      identityGeneration: 1,
+      historyGeneration: 1,
+      accountViewGeneration: 0,
+      avatarGeneration: 0,
+      profileOperationGeneration: 0,
+      avatarSelectionGeneration: 0,
+      personalCapabilities: { replyStreaming: 1 },
+      refreshTimer: 101 as any,
+      liveRefreshTimer: 102 as any,
+      sessions: [],
+      models: [],
+    },
+    memory: { entryGeneration: 0, queryGeneration: 0, viewGeneration: 0 },
+    closeMemoryDetail() {},
+    cancelAttachmentUpload() {},
+    stopConnection() {},
+    readMarkers: () => [],
+    refreshSessions: async () => { overviewReads++; },
+    refreshHistory: async () => { liveReads++; return { kind: 'unchanged' }; },
+    refreshModels: async () => {},
+    loadPersonalization: async () => {},
+  };
+  const effects: any = {
+    closeResourcePreview() {},
+    closeAccountMenu() {},
+    closeModelMenu() {},
+    stopVoiceInput() {},
+    stopCloudPairing() {},
+    resetOtherDeviceInstall() {},
+    releaseAvatarUrl() {},
+    closeRail() {},
+    resetProfileDraft() {},
+    clearMemoryDetailView() {},
+    settingsCategory: () => 'general',
+    paintScreen() {},
+    openSyncedMemory: async () => true,
+    startAssistantRefresh() {
+      startCount++;
+      core.stopAssistantRefresh();
+      core.state.refreshTimer = 200 + startCount;
+      core.state.liveRefreshTimer = 300 + startCount;
+    },
+  };
+  Object.assign(core, ctx.WeftUiCore.factories.shell(core, effects, {}));
+  Object.assign(core, ctx.WeftUiCore.factories.memory(core, effects, {}));
+  Object.assign(core, ctx.WeftUiCore.factories.settings(core, effects, {}));
+
+  // 1. Open Memory -> stops timers and marks suspension
+  await core.openMemory();
+  assert.equal(core.state.currentView, 'memory');
+  assert.equal(core.state.liveRefreshTimer, null);
+  assert.equal(core.state.refreshTimer, null);
+
+  // Return via sidebar click (which calls showConversation -> core.show('assistant'), not enterAssistant)
+  core.show('assistant');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(startCount, 1, 'must restart assistant refresh when returning from memory via show()');
+  assert.notEqual(core.state.liveRefreshTimer, null);
+  assert.notEqual(core.state.refreshTimer, null);
+  assert.ok(liveReads >= 1, 'must immediately trigger a live history read on return');
+  assert.ok(overviewReads >= 1, 'must immediately refresh assistant overview on return');
+
+  // 2. Chained Settings -> Memory -> return via core.show('assistant') must still resume
+  core.openAccount();
+  assert.equal(core.state.currentView, 'account');
+  assert.equal(core.state.liveRefreshTimer, null);
+  await core.openMemory();
+  assert.equal(core.state.currentView, 'memory');
+  assert.equal(core.state.liveRefreshTimer, null);
+  core.show('assistant');
+  assert.equal(startCount, 2, 'chained account -> memory -> assistant must still restart refresh');
+  assert.notEqual(core.state.liveRefreshTimer, null);
+
+  // 3. Explicit stopAssistantRefresh() without suspendForView must NOT auto-restart
+  core.stopAssistantRefresh();
+  core.show('memory');
+  core.show('assistant');
+  assert.equal(startCount, 2, 'explicit stopAssistantRefresh must remain stopped');
+  assert.equal(core.state.liveRefreshTimer, null);
+});
+
+test('personal-desktop publishes visibility on focus and maximize/unmaximize to prevent stuck background state on Windows', () => {
+  const source = readFileSync(resolve(repo, 'src/personal-desktop.mjs'), 'utf8');
+  assert.match(source, /'minimize',\s*'hide',\s*'focus',\s*'maximize',\s*'unmaximize'/, 'listens to focus/maximize/unmaximize');
+  assert.match(source, /'restore',\s*'show'/, 're-publishes after restore/show');
+});

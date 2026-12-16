@@ -164,7 +164,7 @@ globalThis.WeftUiComponents.factories.onboarding = (core, ui) => {
     skip = button(copy.skip, () => steps.indexOf(journey.step) === 6 ? void finish() : void move(steps.indexOf(journey.step) + 1), 'quiet');
     next = button(copy.next, () => journey.step === 'model' && proceedModel ? void proceedModel() : steps.indexOf(journey.step) === 6 ? void finish(true) : void move(steps.indexOf(journey.step) + 1), 'primary');
     footer.append(back, skip, next); inner.append(progress, title, description, content, status, footer); panel.append(inner); document.body.append(panel);
-    const replay = button(copy.replay, async () => { ui.hideSettingsDialog(); try { await persist('welcome'); render(); } catch { ui.toast(copy.error); } });
+    const replay = button(copy.replay, async () => { ui.hideSettingsDialog(); if (core.state.currentView === 'account') core.show('assistant'); try { await persist('welcome'); render(); } catch { ui.toast(copy.error); } });
     document.querySelector('section.settings-category[data-category="general"]').append(replay);
     const originalAvailability=ui.updateAvailability;
     ui.updateAvailability=(...args)=>{originalAvailability(...args);if(active&&journey?.step==='first')next.disabled=!core.state.models.some(model=>model.configured)||core.folderMutationPending?.()===true;};

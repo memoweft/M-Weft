@@ -140,7 +140,7 @@ globalThis.WeftUiCore.factories.settings = (core, effects, environment) => {
     }
     core.refreshModelSettings=refreshModelSettings;
     function openAccount() {
-        core.stopAssistantRefresh();
+        core.stopAssistantRefresh({ suspendForView: true });
         effects.closeRail();
         if (!effects.settingsCategory) core.show('account');
         core.state.deviceEditing = null;

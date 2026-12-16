@@ -916,7 +916,7 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         }
         core.memory.queryGeneration++;
         const entryGeneration = ++core.memory.entryGeneration;
-        core.stopAssistantRefresh();
+        core.stopAssistantRefresh({ suspendForView: true });
         effects.closeRail();
         core.show('memory');
         const token = core.memoryIdentity();

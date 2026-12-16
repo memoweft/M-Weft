@@ -528,8 +528,16 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   };
   win.webContents.on('did-start-loading', () => { clientReady = false; });
   win.webContents.on('did-finish-load', () => { clientReady = true; if (pendingConversation) show(); });
+  let visibilityTimer = null;
   const publishVisibility = () => { if (!win.isDestroyed()) win.webContents.send('wm:desktop:visibility', win.isMinimized() || !win.isVisible()); };
-  for (const event of ['minimize', 'restore', 'hide', 'show']) win.on(event, publishVisibility);
+  const publishVisibilitySoon = () => {
+    publishVisibility();
+    clearTimeout(visibilityTimer);
+    visibilityTimer = setTimeout(publishVisibility, 60);
+    visibilityTimer.unref?.();
+  };
+  for (const event of ['minimize', 'hide', 'focus', 'maximize', 'unmaximize']) win.on(event, publishVisibility);
+  for (const event of ['restore', 'show']) win.on(event, publishVisibilitySoon);
   win.webContents.on('did-finish-load', publishVisibility);
   win.webContents.on('page-title-updated', event => { event.preventDefault(); win.setTitle('WeftMate'); });
   win.webContents.on('will-navigate', (event, url) => { if (url !== uiUrl) event.preventDefault(); });
@@ -719,7 +727,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
       if (!lifecycle.stopped && !win.isDestroyed()) return win.webContents.executeJavaScript("globalThis.WeftSettingsNavigation?.open('general')");
     }).catch(() => {});
   }, sendTo, ready, async close() {
-    lifecycle.stopped = true; clearTimeout(timer);
+    lifecycle.stopped = true; clearTimeout(timer); clearTimeout(visibilityTimer);
     await preparedWindow.close();
     browserReader?.removeListener?.('change', browserChanged);
     browserReader?.removeListener?.('screenshot', browserScreenshot);
