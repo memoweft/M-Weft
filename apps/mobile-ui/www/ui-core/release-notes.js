@@ -98,6 +98,18 @@ globalThis.WeftUiCore.releaseNotes = [
     "version": "0.8.38"
   },
   {
+    "date": "2026-12-16",
+    "added": [],
+    "improved": [
+      "侧边栏「最近」「项目」「置顶」、项目文件夹与分组的折叠切换改为原位复用标题并加上 220ms 顺滑收起/展开与箭头旋转动画，点击不再出现文字和图标闪烁。"
+    ],
+    "fixed": [
+      "修复 Windows 安装程序在接近完成进入结束页时因跨线程切换页面导致窗口变白灰的问题，改为在 NSIS 主 UI 线程的完成页顺畅衔接。"
+    ],
+    "audience": "desktop",
+    "version": "0.2.0-preview.136"
+  },
+  {
     "date": "2026-12-15",
     "added": [
       "Windows 安装界面新增「创建桌面快捷方式」与「开机自动启动 WeftMate」勾选项，安装结束后新增完成确认页并可选择是否「立即启动 WeftMate」。"

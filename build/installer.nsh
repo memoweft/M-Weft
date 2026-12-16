@@ -27,6 +27,7 @@
 !macro MUI_PAGE_FINISH
 !macroend
 !macro customFinishPage
+  Page custom WeftFinish WeftFinishLeave
 !macroend
 !macroundef MUI_UNPAGE_FINISH
 !macro MUI_UNPAGE_FINISH
@@ -309,6 +310,46 @@ Var weftOldMachine
       StrCpy $0 1
       System::Call '$PLUGINSDIR\WeftInstaller.dll::Attach(p $HWNDPARENT, i r0)'
     FunctionEnd
+    Function WeftFinish
+      ${If} ${Silent}
+        Abort
+      ${EndIf}
+      ${If} ${isUpdated}
+        Abort
+      ${EndIf}
+      nsDialogs::Create 1018
+      Pop $0
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::Finish(p $HWNDPARENT, w "$INSTDIR")'
+      nsDialogs::Show
+    FunctionEnd
+    Function WeftFinishLeave
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::OptionLaunchNow() i.r2'
+      HideWindow
+      ${If} $2 == 1
+        StrCpy $1 ""
+        ${If} $weftOldUser != ""
+        ${OrIf} $weftOldMachine != ""
+          StrCpy $1 "--updated"
+        ${EndIf}
+        !ifdef WEFT_TEST_IDENTITY
+          StrCpy $1 "$1 --disable-gpu"
+          ReadEnvStr $3 WEFTMATE_INSTALLER_TEST_DEBUG_PORT
+          ${If} $3 != ""
+            StrCpy $1 "$1 --remote-debugging-port=$3"
+          ${EndIf}
+          ReadEnvStr $4 WEFTMATE_INSTALLER_TEST_THEME
+          ${If} $4 == "dark"
+            StrCpy $1 "$1 --force-dark-mode"
+          ${EndIf}
+        !endif
+        System::Call '$PLUGINSDIR\WeftInstaller.dll::Launch(w "$INSTDIR\${APP_EXECUTABLE_FILENAME}", w "$1") i.r0'
+        ${If} $0 != 1
+          SetErrorLevel 2
+          Quit
+        ${EndIf}
+      ${EndIf}
+      !insertmacro quitSuccess
+    FunctionEnd
     Function .onGUIEnd
       ${IfNot} ${Silent}
         HideWindow
@@ -351,36 +392,27 @@ Var weftOldMachine
     !insertmacro quitSuccess
   ${EndIf}
   ${IfNot} ${Silent}
-    StrCpy $1 ""
     ${If} ${isUpdated}
-    ${OrIf} $weftOldUser != ""
-    ${OrIf} $weftOldMachine != ""
       StrCpy $1 "--updated"
-    ${EndIf}
-    !ifdef WEFT_TEST_IDENTITY
-      StrCpy $1 "$1 --disable-gpu"
-      ReadEnvStr $3 WEFTMATE_INSTALLER_TEST_DEBUG_PORT
-      ${If} $3 != ""
-        StrCpy $1 "$1 --remote-debugging-port=$3"
-      ${EndIf}
-      ReadEnvStr $2 WEFTMATE_INSTALLER_TEST_THEME
-      ${If} $2 == "dark"
-        StrCpy $1 "$1 --force-dark-mode"
-      ${EndIf}
-    !endif
-    StrCpy $2 1
-    ${IfNot} ${isUpdated}
-      System::Call '$PLUGINSDIR\WeftInstaller.dll::Finish(p $HWNDPARENT, w "$INSTDIR") i.r2'
-    ${EndIf}
-    HideWindow
-    ${If} $2 == 1
+      !ifdef WEFT_TEST_IDENTITY
+        StrCpy $1 "$1 --disable-gpu"
+        ReadEnvStr $3 WEFTMATE_INSTALLER_TEST_DEBUG_PORT
+        ${If} $3 != ""
+          StrCpy $1 "$1 --remote-debugging-port=$3"
+        ${EndIf}
+        ReadEnvStr $2 WEFTMATE_INSTALLER_TEST_THEME
+        ${If} $2 == "dark"
+          StrCpy $1 "$1 --force-dark-mode"
+        ${EndIf}
+      !endif
+      HideWindow
       System::Call '$PLUGINSDIR\WeftInstaller.dll::Launch(w "$appExe", w "$1") i.r0'
       ${If} $0 != 1
         SetErrorLevel 2
         Quit
       ${EndIf}
+      !insertmacro quitSuccess
     ${EndIf}
-    !insertmacro quitSuccess
   ${EndIf}
 !macroend
 !macro customUnInstallSection

@@ -11,6 +11,7 @@ EXPORTS
   Directory=_Directory@0
   OptionDesktopShortcut=_OptionDesktopShortcut@0
   OptionAutoStart=_OptionAutoStart@0
+  OptionLaunchNow=_OptionLaunchNow@0
   Finish=_Finish@8
   Work=_Work@0
   Failed=_Failed@0

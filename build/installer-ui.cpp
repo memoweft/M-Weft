@@ -720,7 +720,8 @@ static LRESULT CALLBACK surfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       int id = LOWORD(wp);
       if (id == 90) {
         if (s->finishMode) {
-          s->finishDone = true; s->result = 0; PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
+          optLaunchNow = false;
+          PostMessage(GetParent(hwnd), WM_COMMAND, IDOK, 0);
           return 0;
         }
         SendMessage(s->prompt ? hwnd : GetParent(hwnd), WM_CLOSE, 0, 0);
@@ -761,8 +762,7 @@ static LRESULT CALLBACK surfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           InvalidateRect(s->chkLaunch, nullptr, FALSE);
           InvalidateRect(s->primary, nullptr, FALSE);
         } else if (id == 85) {
-          s->finishDone = true; s->result = optLaunchNow ? 1 : 0;
-          PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
+          PostMessage(GetParent(hwnd), WM_COMMAND, IDOK, 0);
         }
         return 0;
       }
@@ -770,7 +770,8 @@ static LRESULT CALLBACK surfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     } return 0;
     case WM_CLOSE:
       if (s->finishMode) {
-        s->finishDone = true; s->result = 0; PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
+        optLaunchNow = false;
+        PostMessage(GetParent(hwnd), WM_COMMAND, IDOK, 0);
         return 0;
       }
       s->result = IDCANCEL; DestroyWindow(hwnd); PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0); return 0;
@@ -871,7 +872,7 @@ static LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UIN
   }
   if (msg == WM_SYSCOMMAND && (wp & 0xfff0) == SC_MAXIMIZE) return 0;
   if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL)) {
-    if (s->finishMode) { SendMessage(s->window, WM_CLOSE, 0, 0); return 0; }
+    if (s->finishMode) { optLaunchNow = false; PostMessage(hwnd, WM_COMMAND, IDOK, 0); return 0; }
     if (!s->prompt && !s->ready && !IsWindowEnabled(GetDlgItem(hwnd, IDCANCEL))) return 0;
   }
   if (msg == WM_SIZE && !s->prompt && IsWindow(s->window)) {
@@ -1106,7 +1107,8 @@ extern "C" void __stdcall Ready(HWND parent, const wchar_t* directory, unsigned 
 }
 extern "C" int __stdcall OptionDesktopShortcut() { return optDesktopShortcut ? 1 : 0; }
 extern "C" int __stdcall OptionAutoStart() { return optAutoStart ? 1 : 0; }
-extern "C" int __stdcall Finish(HWND parent, const wchar_t* directory) {
+extern "C" int __stdcall OptionLaunchNow() { return optLaunchNow ? 1 : 0; }
+extern "C" void __stdcall Finish(HWND parent, const wchar_t* directory) {
   auto s = attachSurface(parent, 0, false, true);
   optLaunchNow = true;
   selectedDirectory = directory ? directory : L"";
@@ -1123,28 +1125,8 @@ extern "C" int __stdcall Finish(HWND parent, const wchar_t* directory) {
   SetWindowSubclass(s->primary, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
   layout(s);
   SendMessage(parent, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
-  ShowWindow(parent, SW_SHOW);
   InvalidateRect(s->window, nullptr, FALSE);
   SetFocus(s->primary);
-  MSG msg;
-  while (IsWindow(parent) && IsWindow(s->window) && !s->finishDone && GetMessage(&msg, nullptr, 0, 0) > 0) {
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
-      SendMessage(s->window, WM_CLOSE, 0, 0);
-      continue;
-    }
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
-      HWND focused = GetFocus();
-      int cid = focused ? GetDlgCtrlID(focused) : 85;
-      if (cid != 84 && cid != 85 && cid != 90) cid = 85;
-      SendMessage(s->window, WM_COMMAND, MAKEWPARAM(cid, BN_CLICKED), reinterpret_cast<LPARAM>(focused));
-      continue;
-    }
-    if (!IsDialogMessage(parent, &msg)) {
-      TranslateMessage(&msg);
-      DispatchMessage(&msg);
-    }
-  }
-  return s->result;
 }
 extern "C" int __stdcall Validate() {
   auto error = validateInstallFolder(selectedDirectory, locationExecutable, locationData, locationKilobytes, english);
