@@ -11,13 +11,36 @@
   "light": "浅色",
   "dark": "深色",
   "skip": "跳到内容",
-  "preview": "预览阶段",
+  "preview": "Windows 1.0.0 正式发布",
   "heroA": "它记得你，",
   "heroB": "也替你把事做完。",
   "heroBody": "WeftMate 是住在你自己电脑里的 AI 助手。说一句目标，它在电脑上把事做完；你说过的事，下次还记得。手机和手表上，也是同一个它。",
-  "heroPrimary": "看它怎么做事",
-  "heroSecondary": "什么时候能用",
+  "heroPrimary": "下载 Windows 1.0.0",
+  "heroSecondary": "先玩一段演示",
   "heroNote": "数据主要在你的电脑上 · 模型由你选择",
+  "showcaseTitle": "一眼看见，\nWindows 1.0.0 真实界面。",
+  "showcaseBody": "浅色温润纸感，深色曜石静谧。思考与工具链路清晰可展开，记忆可查可遮罩，原生安装一步到位。",
+  "showcaseCaption": "点击右上角外观图标，随时切换浅色与深色实机预览。",
+  "showcaseItems": [
+    [
+      "workspace",
+      "工作室主界面 · 思考与执行链路",
+      "思考过程与工具步骤可随时展开，表格、成果清单与输入框缩略图一目了然，底部轻量呈现耗时与上下文状态。",
+      "WeftMate Windows 1.0.0 工作室主界面预览"
+    ],
+    [
+      "memory",
+      "长期记忆 · AI 眼中的你",
+      "核心偏好可置顶、可更正、可彻底忘掉；密码与凭据默认星号遮罩，由你决定是否临时显示。",
+      "WeftMate Windows 1.0.0 长期记忆界面预览"
+    ],
+    [
+      "installer",
+      "原生无边框安装器 · 一步直达",
+      "圆角无边框设计，支持自定义路径、桌面快捷方式与开机自启，安装完成即可一键进入工作室。",
+      "WeftMate Windows 1.0.0 原生安装器界面预览"
+    ]
+  ],
   "demoTitle": "别光听我们说。\n亲手试一次。",
   "demoBody": "点一次允许，打开一份报告，再把一条记忆更正。看看下一步会怎样。",
   "demoNote": "互动演示，内容为虚构示例。不操作你的文件，也不调用模型。",
@@ -197,13 +220,13 @@
       "history"
     ]
   ],
-  "getTitle": "下一位助手，\n想住进你的电脑。",
-  "getBody": "WeftMate 即将开放。现在仍处于预览阶段，尚未正式对外发布。我们正在把每个入口打磨好。",
+  "getTitle": "下一位助手，\n现在住进你的电脑。",
+  "getBody": "WeftMate Windows 1.0.0 正式版现已开放下载。安装一步到位，接上你选择的模型就能直接干活；其余平台正按计划依次打磨。",
   "getNote": "自带模型 · 无需会员",
   "platforms": [
     [
       "Windows",
-      "安装版程序",
+      "1.0.0 正式版已开放",
       "desktop"
     ],
     [
@@ -227,8 +250,9 @@
       "watch"
     ]
   ],
-  "getAction": "先玩一段演示",
-  "getFoot": "公开下载即将开放，具体开放方式以之后的公告为准。",
+  "getAction": "下载 Windows 1.0.0",
+  "getSecondary": "先玩一段演示",
+  "getFoot": "Windows 1.0.0 安装包已开放下载；其余平台开放节奏将随更新记录同步公布。",
   "feedback": "在 App 内「反馈」里告诉我们。",
   "terms": "服务条款",
   "privacy": "隐私政策",
@@ -240,7 +264,7 @@
   "notFoundTitle": "这根线，暂时没接上。",
   "notFoundBody": "你找的页面可能搬走了，或地址少了一点。回到首页，我们接着聊。",
   "changelogTitle": "一直在，变得更好。",
-  "changelogBody": "WeftMate 的开发更新记录。这里列的是开发中的版本，不代表已经公开发布。",
+  "changelogBody": "WeftMate 的版本更新记录，涵盖 Windows 1.0.0 正式版与持续演进历程。",
   "added": "新增",
   "improved": "改进",
   "fixed": "修复",
@@ -455,7 +479,7 @@
     "更正了骑行距离",
     "忘掉了不再适合的安排"
   ],
-  "availability": "即将开放",
+  "availability": "Windows 1.0.0 现已开放下载",
   "notificationApprovedTitle": "WeftMate · 已批准",
   "notificationDoneTitle": "WeftMate · 已完成",
   "watchWorking": "进行中",

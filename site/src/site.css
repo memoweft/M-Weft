@@ -71,3 +71,15 @@ html:not(.has-js) .header-tools .menu-wrap{display:none}
 @media(max-width:600px){.three-screens{grid-template-columns:minmax(0,1fr) 118px}.three-screens .watch-device,.remote-watch .watch-device{width:118px}.three-screens .watch-device .watch-display,.remote-watch .watch-device .watch-display{min-height:172px;border-width:6px;border-radius:34px;padding:var(--wm-space-10) var(--wm-space-7) var(--wm-space-8)}.watch-actions{flex-direction:column}.watch-device .watch-approval,.watch-deny{min-height:28px;font-size:10px}.watch-card>p{font-size:11px}.watch-top{font-size:10px}.three-screens .product[data-demo-view="phone"] .messages{min-height:90px}}
 /* 细节卡片共 10 张：宽屏排成两行五列 */
 @media(min-width:1200px){.detail-grid{grid-template-columns:repeat(5,1fr);gap:var(--wm-space-16)}.detail-grid article{padding:var(--wm-space-20)}}
+/* Windows 1.0.0 实机宣传画廊与下载入口 */
+.showcase-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--wm-space-24)}
+.showcase-card{margin:0;background:var(--surface-soft);border-radius:var(--wm-radius-28,28px);padding:var(--wm-space-20);display:flex;flex-direction:column;gap:var(--wm-space-16);border:1px solid var(--line)}
+.showcase-card.showcase-featured{grid-column:1/-1;padding:var(--wm-space-24)}
+.showcase-frame{border-radius:var(--wm-radius-18,18px);overflow:hidden;box-shadow:var(--site-shadow);border:1px solid var(--line);background:var(--surface)}
+.showcase-frame img{width:100%;height:auto;display:block}
+.showcase-card figcaption h3{font-size:18px;margin:0 0 var(--wm-space-6);color:var(--ink)}
+.showcase-card figcaption p{font-size:14px;line-height:1.7;margin:0;color:var(--ink-secondary)}
+.get-actions{display:flex;gap:var(--wm-space-12);justify-content:center;flex-wrap:wrap}
+.get-actions .secondary{background:var(--surface)}
+.platforms>div.platform-ready{box-shadow:inset 0 0 0 1.5px var(--brand)}
+@media(max-width:860px){.showcase-grid{grid-template-columns:1fr}.showcase-card,.showcase-card.showcase-featured{padding:var(--wm-space-16);border-radius:var(--wm-radius-20)}}

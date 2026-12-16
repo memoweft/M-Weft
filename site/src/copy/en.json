@@ -11,13 +11,36 @@
   "light": "Light",
   "dark": "Dark",
   "skip": "Skip to content",
-  "preview": "In preview",
+  "preview": "Windows 1.0.0 Released",
   "heroA": "It remembers you.",
   "heroB": "It gets things done.",
   "heroBody": "Meet the AI assistant that lives on your computer. Give it a goal. Watch it do the work. Pick up on your phone or watch, with the same assistant that remembers what matters to you.",
-  "heroPrimary": "See it in action",
-  "heroSecondary": "When can I get it?",
+  "heroPrimary": "Download Windows 1.0.0",
+  "heroSecondary": "Try interactive demo",
   "heroNote": "Your computer holds your data · Your choice of model",
+  "showcaseTitle": "See Windows 1.0.0\nin Light and Dark.",
+  "showcaseBody": "Warm Studio Light and Obsidian Dark. Expandable thinking and tool timelines, transparent memory with secret masking, and a native borderless installer.",
+  "showcaseCaption": "Switch appearance in the top right to preview both Light and Dark modes.",
+  "showcaseItems": [
+    [
+      "workspace",
+      "Studio Workspace · Thinking & Tool Timeline",
+      "Expand thinking notes and tool steps anytime, read clean tables and file results, attach image thumbnails, and check live telemetry below.",
+      "WeftMate Windows 1.0.0 Studio workspace preview"
+    ],
+    [
+      "memory",
+      "Long-Term Memory · Transparent & Masked",
+      "Browse, pin, correct, or forget what your assistant remembers. Passwords and tokens stay masked with bullets until you choose to reveal them.",
+      "WeftMate Windows 1.0.0 long-term memory preview"
+    ],
+    [
+      "installer",
+      "Native Borderless Windows Installer",
+      "Crisp rounded framing, custom install directory, desktop shortcut and launch-at-startup options, taking you straight into the workspace.",
+      "WeftMate Windows 1.0.0 native installer preview"
+    ]
+  ],
   "demoTitle": "Don’t take our word for it.\nTry it yourself.",
   "demoBody": "Approve a step. Open the report. Correct a memory. See where it goes next.",
   "demoNote": "An interactive story with fictional content. No files are changed and no AI model is called.",
@@ -197,13 +220,13 @@
       "history"
     ]
   ],
-  "getTitle": "Your next assistant.\nAt home on your computer.",
-  "getBody": "WeftMate is coming soon. It’s still in preview, with no public release yet. We’re working on making every entrance feel right.",
+  "getTitle": "Your next assistant.\nReady for your computer.",
+  "getBody": "WeftMate Windows 1.0.0 is now available to download. Install in seconds, connect your preferred model, and get to work right away. Other platforms are on the way.",
   "getNote": "Bring your own model · No membership required",
   "platforms": [
     [
       "Windows",
-      "Desktop installer",
+      "1.0.0 installer available",
       "desktop"
     ],
     [
@@ -227,8 +250,9 @@
       "watch"
     ]
   ],
-  "getAction": "Try the demo first",
-  "getFoot": "Public downloads are coming soon. Availability details will be announced here.",
+  "getAction": "Download Windows 1.0.0",
+  "getSecondary": "Try the demo first",
+  "getFoot": "Windows 1.0.0 installer is publicly available; updates for other platforms will be announced in What's new.",
   "feedback": "Tell us through Feedback in the app.",
   "terms": "Terms",
   "privacy": "Privacy",
@@ -240,7 +264,7 @@
   "notFoundTitle": "This thread doesn't connect yet.",
   "notFoundBody": "The page may have moved, or the address may be missing a piece. Head home and pick up from there.",
   "changelogTitle": "Always getting better.",
-  "changelogBody": "Development updates for WeftMate. These versions are in development and aren't public releases.",
+  "changelogBody": "Release notes and development updates for WeftMate, including Windows 1.0.0.",
   "added": "Added",
   "improved": "Improved",
   "fixed": "Fixed",
@@ -455,7 +479,7 @@
     "Updated the cycling distance",
     "Forgot an outdated plan"
   ],
-  "availability": "Coming soon",
+  "availability": "Windows 1.0.0 Available Now",
   "notificationApprovedTitle": "WeftMate · Approved",
   "notificationDoneTitle": "WeftMate · Finished",
   "watchWorking": "Working",

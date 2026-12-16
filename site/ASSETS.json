@@ -35,6 +35,36 @@
       "sha256": "fbcf25c6e35eac8c744ca3126c1e089dbb4f5058f8032a041339982e9e73bb5f",
       "text": "预览阶段\n它记得你，\n也替你把事做完。\n\nWeftMate 是住在你自己电脑里的 AI 助手。说一句目标，它在电脑上把事做完；你说过的事，下次还记得。手机和手表上，也是同一个它。\n\nWeftMate\n今天\n把这个月的资料整理好，给我一份能看懂的报告。\n\n我先看看文件，再按类型和日期整理。重复文件会单独列出来，交给你决定。\n\n读取了 213 个文件\n\n按类型和日期归好了类\n\n找到 6 个重复文件，已单独标记\n\n移动了 38 个文件 · 新建 5 个文件夹\n\n写好了整理报告和文件清单\n\n这次整理出 2 个文件\n\n整理报告.md\n报告 · 12 KB\n文件清单.csv\n表格 · 8 KB\n向 WeftMate 说说你的目标\n自动",
       "source": "1200 × 630 screenshot composition of this website."
+    },
+    "assets/showcase-workspace-light.png": {
+      "sha256": "78351d5a31fee48ac964cf89c32d392443aa0876bde8936cad85cd02f004b5f5",
+      "text": "WeftMate 工作室浅色界面：左侧边栏包含搜索、新对话、记忆、项目分组与近期对话；主对话区展示可展开思考过程、工具执行链路、月度整理对比表格与整理报告成果卡片；底部输入框上方展示圆角缩略图附件、模式权限选择、模型与推理等级胶囊及状态统计。",
+      "source": "Clean promotional showcase screenshot of WeftMate Windows 1.0.0 light workspace; visually reviewed."
+    },
+    "assets/showcase-workspace-dark.png": {
+      "sha256": "6c3ff1bdb00ba65f703d23135ca5189d107ea65fa732b92e31093967430ce1cb",
+      "text": "WeftMate 工作室曜石深色界面：左侧边栏包含搜索、新对话、记忆、项目分组与近期对话；主对话区展示可展开思考过程、工具执行链路、月度整理对比表格与整理报告成果卡片；底部输入框上方展示圆角缩略图附件、模式权限选择、模型与推理等级胶囊及状态统计。",
+      "source": "Clean promotional showcase screenshot of WeftMate Windows 1.0.0 dark workspace; visually reviewed."
+    },
+    "assets/showcase-memory-light.png": {
+      "sha256": "aba4b2ba842f11439b6d5469bbe233f3255f1c11cc93275f8bdba3eb7215d2ef",
+      "text": "WeftMate 长期记忆浅色界面：AI 眼中的你记忆视图，包含全部、核心置顶、偏好习惯、工作项目、敏感信息筛选标签，展示置顶核心记忆卡片与默认星号遮罩的敏感凭据卡片及按需查看按钮。",
+      "source": "Clean promotional showcase screenshot of WeftMate Windows 1.0.0 light memory view; visually reviewed."
+    },
+    "assets/showcase-memory-dark.png": {
+      "sha256": "98ae9e988df0fab06860963a4a4b190f25992903f819140c1e44d979b39bb87e",
+      "text": "WeftMate 长期记忆深色界面：AI 眼中的你记忆视图，包含全部、核心置顶、偏好习惯、工作项目、敏感信息筛选标签，展示置顶核心记忆卡片与默认星号遮罩的敏感凭据卡片及按需查看按钮。",
+      "source": "Clean promotional showcase screenshot of WeftMate Windows 1.0.0 dark memory view; visually reviewed."
+    },
+    "assets/showcase-installer-light.png": {
+      "sha256": "31c7835d63233667904a3f568ead09f5957229e349cccb68032412ace1693573",
+      "text": "WeftMate 织语 v1.0.0 浅色原生安装器：同一个助手，陪你把事情做完。欢迎安装 WeftMate，确认安装位置与偏好选项，点击立即安装即可开始。支持更改路径、创建桌面快捷方式与开机自动启动 WeftMate。",
+      "source": "Clean promotional showcase screenshot of WeftMate Windows 1.0.0 light native installer; visually reviewed."
+    },
+    "assets/showcase-installer-dark.png": {
+      "sha256": "7abbe31ecf50e18fd24398c19afc2658f60e6568df1fb1ca1d6dc8a0a824a869",
+      "text": "WeftMate 织语 v1.0.0 深色原生安装器：同一个助手，陪你把事情做完。欢迎安装 WeftMate，确认安装位置与偏好选项，点击立即安装即可开始。支持更改路径、创建桌面快捷方式与开机自动启动 WeftMate。",
+      "source": "Clean promotional showcase screenshot of WeftMate Windows 1.0.0 dark native installer; visually reviewed."
     }
   }
 }
