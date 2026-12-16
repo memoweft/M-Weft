@@ -246,29 +246,39 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             const sessions = core.projectConversations(project.projectId);
             if (query && !project.name.toLocaleLowerCase().includes(query) && !sessions.some(session => conversationTitle(session, phonesBySession.get(session.sessionId)).toLocaleLowerCase().includes(query))) continue;
             projectMatches++;
-            const row = ui.element('li', 'sidebar-project'); row.dataset.projectId = project.projectId;
+            const projectId = project.projectId;
+            const latestProject = () => (core.state.projects || []).find(item => item.projectId === projectId) || project;
+            const latestSessions = () => core.projectConversations(projectId);
+            const isCollapsed = collapsedProjects.has(projectId) && !query;
+            const row = ui.element('li', 'sidebar-project'); row.dataset.projectId = projectId;
             const title = ui.element('div', 'sidebar-project-heading');
-            const toggle = ui.element('button', 'sidebar-project-toggle'); toggle.type = 'button'; toggle.title = project.name; toggle.setAttribute('aria-label', project.name); toggle.setAttribute('aria-expanded', String(!collapsedProjects.has(project.projectId)));
-            const icon = ui.element('span', 'sidebar-project-icon'); icon.append(WeftIcons.create(collapsedProjects.has(project.projectId) ? 'folder' : 'folder-open', 16), WeftIcons.create('chevron', 16));
+            const toggle = ui.element('button', 'sidebar-project-toggle'); toggle.type = 'button'; toggle.title = project.name; toggle.setAttribute('aria-label', project.name); toggle.setAttribute('aria-expanded', String(!isCollapsed));
+            const icon = ui.element('span', 'sidebar-project-icon'); icon.append(WeftIcons.create(isCollapsed ? 'folder' : 'folder-open', 16), WeftIcons.create('chevron', 16));
             toggle.append(icon, sidebarTitle(project.name));
 
-            toggle.onclick = () => toggleSidebarFold(toggle, collapsedProjects, project.projectId, '.sidebar-project', 'projectId', '.sidebar-project-toggle');
-            const add = ui.element('button', 'project-action'); add.type = 'button'; add.setAttribute('aria-label', `在项目 ${project.name} 新建对话`); add.append(WeftIcons.create('plus', 16)); add.disabled = !core.state.models.length; add.onclick = () => newProjectConversation(project, add); title.append(toggle); if (collapsedProjects.has(project.projectId)) { title.dataset.statusKey = `project:${project.projectId}`; appendStatus(title, core.sidebarStatus('projects',project.projectId,sessions)); } title.append(add);
-            bindWorkspaceInfo(toggle, () => ({ title:project.name, project, details:core.computerName?.(project.hostId || core.state.hostId) }));
+            toggle.onclick = () => toggleSidebarFold(toggle, collapsedProjects, projectId);
+            const add = ui.element('button', 'project-action'); add.type = 'button'; add.setAttribute('aria-label', `在项目 ${project.name} 新建对话`); add.append(WeftIcons.create('plus', 16)); add.disabled = !core.state.models.length; add.onclick = () => newProjectConversation(latestProject(), add); title.append(toggle);
+            const statusSlot = ui.element('span', 'sidebar-fold-status');
+            if (isCollapsed) { statusSlot.dataset.statusKey = `project:${projectId}`; appendStatus(statusSlot, core.sidebarStatus('projects', projectId, sessions)); }
+            title.append(statusSlot, add);
+            bindWorkspaceInfo(toggle, () => { const cur = latestProject(); return { title: cur.name, project: cur, details: core.computerName?.(cur.hostId || core.state.hostId) }; });
             const safe = action => async () => { try { await action(); } catch (error) { ui.toast(projectError(error)); } };
-            const projectMenu = trigger => WeftPopover.openMenu(trigger, [
-                {name:'重命名',icon:'edit',disabled:!canManageProjectFolders(),action:()=>editName('重命名项目',project.name,name=>core.saveProject(project,{name}))},
-                {name:core.projectPinned(project.projectId)?'取消置顶':'置顶',icon:'pin',action:safe(()=>core.pinProject(project.projectId,!core.projectPinned(project.projectId)))},
-                {name:'归档项目里的对话',icon:'archive',disabled:!sessions.length,action:()=>manageProjectConversations(project,true)},
-                {name:'批量管理',icon:'list',disabled:!sessions.length,action:()=>manageProjectConversations(project)},
-                {separator:true},
-                {name:'在文件资源管理器中显示',icon:'folder-open',disabled:!canManageProjectFolders(),action:safe(()=>globalThis.weftmateDesktop.showProjectFolder(project.projectId))},
-                {name:'复制工作目录',icon:'copy',disabled:!canManageProjectFolders(),action:safe(async()=>{const info=await globalThis.weftmateDesktop.projectFolderInfo(project.projectId);await navigator.clipboard.writeText(info.rootPath);ui.toast('已复制工作目录。');})},
-                {name:'更改文件夹位置',icon:'folder',disabled:!canManageProjectFolders(),action:()=>changeProjectFolder(project)},
-                {name:'项目设置',icon:'settings',disabled:!canManageProjectFolders(),action:()=>editProject(project)},
-                {separator:true},
-                {name:'移除',icon:'trash',danger:true,disabled:!canManageProjectFolders(),action:()=>confirmRemoveProject(project)}
-            ], {label:'项目操作'});
+            const projectMenu = trigger => {
+                const cur = latestProject(), curSessions = latestSessions();
+                return WeftPopover.openMenu(trigger, [
+                    {name:'重命名',icon:'edit',disabled:!canManageProjectFolders(),action:()=>editName('重命名项目',cur.name,name=>core.saveProject(cur,{name}))},
+                    {name:core.projectPinned(projectId)?'取消置顶':'置顶',icon:'pin',action:safe(()=>core.pinProject(projectId,!core.projectPinned(projectId)))},
+                    {name:'归档项目里的对话',icon:'archive',disabled:!curSessions.length,action:()=>manageProjectConversations(cur,true)},
+                    {name:'批量管理',icon:'list',disabled:!curSessions.length,action:()=>manageProjectConversations(cur)},
+                    {separator:true},
+                    {name:'在文件资源管理器中显示',icon:'folder-open',disabled:!canManageProjectFolders(),action:safe(()=>globalThis.weftmateDesktop.showProjectFolder(projectId))},
+                    {name:'复制工作目录',icon:'copy',disabled:!canManageProjectFolders(),action:safe(async()=>{const info=await globalThis.weftmateDesktop.projectFolderInfo(projectId);await navigator.clipboard.writeText(info.rootPath);ui.toast('已复制工作目录。');})},
+                    {name:'更改文件夹位置',icon:'folder',disabled:!canManageProjectFolders(),action:()=>changeProjectFolder(cur)},
+                    {name:'项目设置',icon:'settings',disabled:!canManageProjectFolders(),action:()=>editProject(cur)},
+                    {separator:true},
+                    {name:'移除',icon:'trash',danger:true,disabled:!canManageProjectFolders(),action:()=>confirmRemoveProject(cur)}
+                ], {label:'项目操作'});
+            };
             let projectPress, projectPressed = false;
             toggle.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') { projectPressed = false; projectPress = setTimeout(() => { projectPressed = true; projectMenu(toggle); }, 500); } });
             for (const event of ['pointerup','pointercancel','pointermove']) toggle.addEventListener(event, () => clearTimeout(projectPress));
@@ -277,24 +287,25 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             toggle.addEventListener('keydown', event => { if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); projectMenu(toggle); } });
             const settings = ui.element('button', 'project-action'); settings.type = 'button'; settings.setAttribute('aria-label', `项目菜单 ${project.name}`); settings.setAttribute('aria-haspopup', 'menu'); settings.append(WeftIcons.create('more', 16)); settings.onclick = () => projectMenu(settings); title.insertBefore(settings, add);
             row.append(title);
-            if (!collapsedProjects.has(project.projectId) || query) {
-                const children = ui.element('ul', 'project-conversations');
-                for (const session of query || core.projectExpanded(project.projectId) ? sessions : sessions.slice(0, 5)) {
-                    if (query && !project.name.toLocaleLowerCase().includes(query) && !conversationTitle(session, phonesBySession.get(session.sessionId)).toLocaleLowerCase().includes(query)) continue;
-                    children.append(conversationRow(session, true, phonesBySession.get(session.sessionId)));
-                }
-                if (!query && sessions.length > 5) {
-                    const expanded = core.projectExpanded(project.projectId), item = ui.element('li');
-                    const more = ui.element('button', 'project-expand', expanded ? '收起对话' : `展开显示（${sessions.length - 5}）`);
-                    more.dataset.projectExpand = project.projectId;
-                    more.type = 'button'; more.setAttribute('aria-label', `${more.textContent} ${project.name}`); more.setAttribute('aria-expanded', String(expanded));
-                    more.onclick = () => { core.setProjectExpanded(project.projectId, !expanded); renderSessions(true);
-                        [...ui.byId('session-list').querySelectorAll('.project-expand')].find(button => button.dataset.projectExpand === project.projectId)?.focus({preventScroll:true}); };
-                    item.append(more); children.append(item);
-                }
-                if (!sessions.length) children.append(ui.element('li', 'project-empty', '暂无对话'));
-                row.append(children);
+            const wrap = ui.element('div', 'project-conversations-wrap' + (isCollapsed ? ' is-collapsed' : ''));
+            const children = ui.element('ul', 'project-conversations');
+            children.inert = isCollapsed;
+            for (const session of query || core.projectExpanded(projectId) ? sessions : sessions.slice(0, 5)) {
+                if (query && !project.name.toLocaleLowerCase().includes(query) && !conversationTitle(session, phonesBySession.get(session.sessionId)).toLocaleLowerCase().includes(query)) continue;
+                children.append(conversationRow(session, true, phonesBySession.get(session.sessionId)));
             }
+            if (!query && sessions.length > 5) {
+                const expanded = core.projectExpanded(projectId), item = ui.element('li');
+                const more = ui.element('button', 'project-expand', expanded ? '收起对话' : `展开显示（${sessions.length - 5}）`);
+                more.dataset.projectExpand = projectId;
+                more.type = 'button'; more.setAttribute('aria-label', `${more.textContent} ${project.name}`); more.setAttribute('aria-expanded', String(expanded));
+                more.onclick = () => { core.setProjectExpanded(projectId, !expanded); renderSessions(true);
+                    [...ui.byId('session-list').querySelectorAll('.project-expand')].find(button => button.dataset.projectExpand === projectId)?.focus({preventScroll:true}); };
+                item.append(more); children.append(item);
+            }
+            if (!sessions.length) children.append(ui.element('li', 'project-empty', '暂无对话'));
+            wrap.append(children);
+            row.append(wrap);
             list.append(row);
         }
         return projectMatches;
@@ -504,27 +515,113 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
     }
     document.addEventListener('visibilitychange',acknowledgeVisibleConversation);
     window.addEventListener('focus',acknowledgeVisibleConversation);
-    function toggleSidebarFold(trigger, collapsed, id, rowSelector, key, buttonSelector) {
-        const restoreFocus = document.activeElement === trigger;
+    function toggleSidebarFold(trigger, collapsed, id) {
         if (collapsed.has(id)) collapsed.delete(id);
         else collapsed.add(id);
         renderSessions(true);
-        if (restoreFocus) {
-            const row = [...ui.byId('session-list').querySelectorAll(rowSelector)].find(item => item.dataset[key] === id);
-            row?.querySelector(buttonSelector)?.focus({preventScroll:true});
+    }
+    function rowKeyOf(row, index) {
+        if (row.dataset.sectionId) return `section:${row.dataset.sectionId}`;
+        if (row.dataset.sectionBody) return `section-body:${row.dataset.sectionBody}`;
+        if (row.dataset.groupId) return `group:${row.dataset.groupId}`;
+        if (row.dataset.groupBody) return `group-body:${row.dataset.groupBody}`;
+        if (row.dataset.phoneId) return `phone:${row.dataset.phoneId}`;
+        if (row.dataset.sessionId) return `session:${row.dataset.sessionId}`;
+        if (row.dataset.projectId) return `project:${row.dataset.projectId}`;
+        return `other:${index}`;
+    }
+    function rowSignatureOf(row) {
+        const session = row.dataset.sessionId ? core.state.sessions.find(item => item.sessionId === row.dataset.sessionId) : null;
+        const project = row.dataset.projectId ? core.state.projects?.find(item => item.projectId === row.dataset.projectId) : null;
+        const phone = row.dataset.phoneId ? core.phoneConversations().find(item => item.id === row.dataset.phoneId) : null;
+        return JSON.stringify([core.state.ownerId, core.state.identityGeneration, row.innerHTML, session, phone, project, project ? core.projectConversations(project.projectId) : null]);
+    }
+    function patchStatusSlot(oldRow, newRow) {
+        const oldSlot = oldRow.querySelector(':scope > .sidebar-fold-status, :scope > .sidebar-project-heading > .sidebar-fold-status');
+        const newSlot = newRow.querySelector(':scope > .sidebar-fold-status, :scope > .sidebar-project-heading > .sidebar-fold-status');
+        if (oldSlot && newSlot && oldSlot.innerHTML !== newSlot.innerHTML) {
+            oldSlot.replaceChildren(...newSlot.childNodes);
         }
     }
-    function sidebarLayoutRows(rows) {
-        const result = new Map();
-        for (const row of rows) {
-            const key = sidebarRows.get(row)?.key;
-            if (!key) continue;
-            result.set(key, row.querySelector(':scope > .sidebar-project-heading') || row);
-            for (const child of row.querySelectorAll(':scope > .project-conversations > li')) {
-                result.set(`${key}/${child.dataset.sessionId || (child.querySelector('.project-expand') ? 'more' : 'empty')}`, child);
+    function reconcileList(container, nextItems) {
+        const previousRows = new Map([...container.children].map(row => [sidebarRows.get(row)?.key, row]));
+        const resolved = nextItems.map((row, index) => {
+            const key = rowKeyOf(row, index);
+            const old = previousRows.get(key);
+            // Reuse collapsible section/group/project headings and fold wrappers IN PLACE so
+            // hover, focus, text rendering, chevron rotation, and CSS Grid fold transitions never flicker!
+            if (old && row.dataset.sectionId && old.querySelectorAll('.project-action').length === row.querySelectorAll('.project-action').length) {
+                const oldToggle = old.querySelector('.sidebar-section-toggle');
+                const newToggle = row.querySelector('.sidebar-section-toggle');
+                if (oldToggle && newToggle) oldToggle.setAttribute('aria-expanded', newToggle.getAttribute('aria-expanded'));
+                patchStatusSlot(old, row);
+                sidebarRows.set(old, { key, signature: 'section-live' });
+                return old;
             }
-        }
-        return result;
+            if (old && (row.dataset.sectionBody || row.dataset.groupBody)) {
+                const collapsed = row.classList.contains('is-collapsed');
+                old.classList.toggle('is-collapsed', collapsed);
+                const oldInner = old.firstElementChild, newInner = row.firstElementChild;
+                if (oldInner && newInner) {
+                    oldInner.inert = collapsed;
+                    reconcileList(oldInner, [...newInner.children]);
+                }
+                sidebarRows.set(old, { key, signature: 'body-live' });
+                return old;
+            }
+            if (old && row.dataset.groupId) {
+                const oldToggle = old.querySelector('.session-group-toggle');
+                const newToggle = row.querySelector('.session-group-toggle');
+                if (oldToggle && newToggle && oldToggle.textContent === newToggle.textContent) {
+                    oldToggle.setAttribute('aria-expanded', newToggle.getAttribute('aria-expanded'));
+                    patchStatusSlot(old, row);
+                    sidebarRows.set(old, { key, signature: 'group-live' });
+                    return old;
+                }
+            }
+            if (old && row.dataset.projectId) {
+                const oldToggle = old.querySelector('.sidebar-project-toggle');
+                const newToggle = row.querySelector('.sidebar-project-toggle');
+                if (oldToggle && newToggle) {
+                    const expanded = newToggle.getAttribute('aria-expanded');
+                    oldToggle.setAttribute('aria-expanded', expanded);
+                    oldToggle.title = newToggle.title;
+                    oldToggle.setAttribute('aria-label', newToggle.getAttribute('aria-label'));
+                    const oldText = oldToggle.querySelector('.sidebar-title-text');
+                    const newText = newToggle.querySelector('.sidebar-title-text');
+                    if (oldText && newText && oldText.textContent !== newText.textContent) oldText.textContent = newText.textContent;
+                    const oldUse = oldToggle.querySelector('.sidebar-project-icon > svg:first-child use');
+                    const newUse = newToggle.querySelector('.sidebar-project-icon > svg:first-child use');
+                    if (oldUse && newUse && oldUse.getAttribute('href') !== newUse.getAttribute('href')) oldUse.setAttribute('href', newUse.getAttribute('href'));
+                    const oldAdd = old.querySelector(':scope > .sidebar-project-heading > .project-action:last-child');
+                    const newAdd = row.querySelector(':scope > .sidebar-project-heading > .project-action:last-child');
+                    if (oldAdd && newAdd) oldAdd.disabled = newAdd.disabled;
+                    patchStatusSlot(old, row);
+                    const oldWrap = old.querySelector(':scope > .project-conversations-wrap');
+                    const newWrap = row.querySelector(':scope > .project-conversations-wrap');
+                    if (oldWrap && newWrap) {
+                        const collapsed = newWrap.classList.contains('is-collapsed');
+                        oldWrap.classList.toggle('is-collapsed', collapsed);
+                        const oldInner = oldWrap.firstElementChild, newInner = newWrap.firstElementChild;
+                        if (oldInner && newInner) {
+                            oldInner.inert = collapsed;
+                            reconcileList(oldInner, [...newInner.children]);
+                        }
+                    }
+                    sidebarRows.set(old, { key, signature: 'project-live' });
+                    return old;
+                }
+            }
+            const signature = rowSignatureOf(row);
+            if (old && sidebarRows.get(old)?.signature === signature) return old;
+            sidebarRows.set(row, { key, signature });
+            return row;
+        });
+        const retained = new Set(resolved);
+        for (const row of [...container.children]) if (!retained.has(row)) row.remove();
+        resolved.forEach((row, index) => {
+            if (container.children[index] !== row) container.insertBefore(row, container.children[index] || null);
+        });
     }
     function renderSessions(animateFold = false) {
         acknowledgeVisibleConversation();
@@ -545,27 +642,30 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         const focused = document.activeElement, focusRow = focused?.closest?.('.session-row');
         const focusId = focusRow?.dataset.sessionId;
         const focusMore = focused?.className?.split(' ').includes('session-more');
-        const liveList = ui.byId('session-list'), previousRows = new Map([...liveList.children].map(row => [sidebarRows.get(row)?.key, row]));
+        const liveList = ui.byId('session-list');
         const list = ui.element('ul');
         const allSessions = core.sessionList(), sessionIds = new Set(allSessions.map(session => session.sessionId));
         // A known execution session owns the section; its phone record owns the
         // title and reading action. Only records without a listed session stand alone.
-        const phone = (collapsedSections.has('recent') || recentFilter === 'work' ? [] : phoneRecords)
+        const phone = (recentFilter === 'work' ? [] : phoneRecords)
             .filter(record => !sessionIds.has(core.phoneBinding(record.id)?.sessionId));
 
         ui.byId('sessions-status').textContent = '';
         const query = (core.state.sessionListQuery || '').normalize('NFKC').trim().toLocaleLowerCase();
-        let currentGroup = null, matches = 0;
+        let matches = 0;
         const heading = (id, label, rows) => {
-            const row=ui.element('li','sidebar-section-heading');row.dataset.sectionId=id;
-            const toggle=ui.element('button','sidebar-section-toggle',label);toggle.type='button';toggle.setAttribute('aria-expanded',String(!collapsedSections.has(id)));
-            toggle.append(WeftIcons.create('chevron',14));
-            toggle.onclick=()=>toggleSidebarFold(toggle, collapsedSections, id, '.sidebar-section-heading', 'sectionId', '.sidebar-section-toggle');
+            const isCollapsed = collapsedSections.has(id) && !query;
+            const row = ui.element('li', 'sidebar-section-heading'); row.dataset.sectionId = id;
+            const toggle = ui.element('button', 'sidebar-section-toggle', label); toggle.type = 'button'; toggle.setAttribute('aria-expanded', String(!isCollapsed));
+            toggle.append(WeftIcons.create('chevron', 14));
+            toggle.onclick = () => toggleSidebarFold(toggle, collapsedSections, id);
             row.append(toggle);
-            if(collapsedSections.has(id)){row.dataset.statusKey=`section:${id}`;appendStatus(row,WeftUiCore.aggregateSessionStatus(rows));}
-            if(id==='recent'){
-                const filter=ui.element('button','project-action');filter.type='button';filter.setAttribute('aria-label','筛选最近对话');filter.setAttribute('aria-haspopup','menu');filter.append(WeftIcons.create('more',16));
-                filter.onclick=()=>WeftPopover.openMenu(filter,[['all','全部'],['chat','对话'],['work','工作']].map(([value,name])=>({name,checked:recentFilter===value,action:()=>{if(recentFilter!==value){recentFilter=value;renderSessions();}}})),{label:'最近对话类型'});row.append(filter);
+            const statusSlot = ui.element('span', 'sidebar-fold-status');
+            if (isCollapsed) { statusSlot.dataset.statusKey = `section:${id}`; appendStatus(statusSlot, WeftUiCore.aggregateSessionStatus(rows)); }
+            row.append(statusSlot);
+            if (id === 'recent') {
+                const filter = ui.element('button', 'project-action'); filter.type = 'button'; filter.setAttribute('aria-label', '筛选最近对话'); filter.setAttribute('aria-haspopup', 'menu'); filter.append(WeftIcons.create('more', 16));
+                filter.onclick = () => WeftPopover.openMenu(filter, [['all', '全部'], ['chat', '对话'], ['work', '工作']].map(([value, name]) => ({ name, checked: recentFilter === value, action: () => { if (recentFilter !== value) { recentFilter = value; renderSessions(); } } })), { label: '最近对话类型' }); row.append(filter);
             }
             if ((id === 'projects' && canManageProjectFolders()) || id === 'recent') {
                 const add = ui.element('button', 'project-action'); add.type = 'button';
@@ -575,6 +675,16 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             }
             list.append(row);
         };
+        const sectionBody = (id) => {
+            const isCollapsed = collapsedSections.has(id) && !query;
+            const wrap = ui.element('li', 'sidebar-section-body' + (isCollapsed ? ' is-collapsed' : ''));
+            wrap.dataset.sectionBody = id;
+            const inner = ui.element('ul', 'sidebar-section-items');
+            inner.inert = isCollapsed;
+            wrap.append(inner);
+            list.append(wrap);
+            return inner;
+        };
         const projects = (core.state.projects || []).filter(project => !project.revoked);
         const pinnedProjects = projects.filter(project => core.projectPinned(project.projectId));
         const otherProjects = projects.filter(project => !core.projectPinned(project.projectId));
@@ -582,27 +692,27 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         let projectMatches = 0;
         if (pinnedProjects.length || pinnedSessions.length) {
             heading('pinned', '置顶', [...pinnedSessions, ...pinnedProjects.map(project => core.sidebarStatus('projects', project.projectId, core.projectConversations(project.projectId)))]);
-            if (!collapsedSections.has('pinned') || query) {
-                projectMatches += renderSidebarProjects(list, query, pinnedProjects, phonesBySession);
-                for (const session of WeftUiCore.sortSessions(pinnedSessions)) {
-                    if (!core.sessionIdPattern.test(session.sessionId) || query && !conversationTitle(session, phonesBySession.get(session.sessionId)).normalize('NFKC').toLocaleLowerCase().includes(query)) continue;
-                    list.append(conversationRow(session, false, phonesBySession.get(session.sessionId))); matches++;
-                }
+            const pinnedInner = sectionBody('pinned');
+            projectMatches += renderSidebarProjects(pinnedInner, query, pinnedProjects, phonesBySession);
+            for (const session of WeftUiCore.sortSessions(pinnedSessions)) {
+                if (!core.sessionIdPattern.test(session.sessionId) || query && !conversationTitle(session, phonesBySession.get(session.sessionId)).normalize('NFKC').toLocaleLowerCase().includes(query)) continue;
+                pinnedInner.append(conversationRow(session, false, phonesBySession.get(session.sessionId))); matches++;
             }
         }
         heading('projects', '项目', otherProjects.map(project => core.sidebarStatus('projects', project.projectId, core.projectConversations(project.projectId))));
-        if (!collapsedSections.has('projects') || query) {
-            projectMatches += renderSidebarProjects(list, query, query || expandedProjectList ? otherProjects : otherProjects.slice(0, 5), phonesBySession);
-            if (!projects.length) list.append(ui.element('li', 'project-empty', core.state.projectsError || (core.state.projectCanManage ? '添加一个文件夹，开始工作。' : '在电脑上添加项目后，可在这里开始工作。')));
-            if (!query && otherProjects.length > 5) {
-                const row = ui.element('li'), more = ui.element('button', 'project-expand', expandedProjectList ? '收起项目' : `展开显示（${otherProjects.length - 5}）`);
-                more.type = 'button'; more.dataset.expandProjects = ''; more.setAttribute('aria-expanded', String(expandedProjectList));
-                more.onclick = () => { expandedProjectList = !expandedProjectList; renderSessions(true); ui.byId('session-list').querySelector('[data-expand-projects]')?.focus({preventScroll:true}); };
-                row.append(more); list.append(row);
-            }
+        const projectsInner = sectionBody('projects');
+        projectMatches += renderSidebarProjects(projectsInner, query, query || expandedProjectList ? otherProjects : otherProjects.slice(0, 5), phonesBySession);
+        if (!projects.length) projectsInner.append(ui.element('li', 'project-empty', core.state.projectsError || (core.state.projectCanManage ? '添加一个文件夹，开始工作。' : '在电脑上添加项目后，可在这里开始工作。')));
+        if (!query && otherProjects.length > 5) {
+            const row = ui.element('li'), more = ui.element('button', 'project-expand', expandedProjectList ? '收起项目' : `展开显示（${otherProjects.length - 5}）`);
+            more.type = 'button'; more.dataset.expandProjects = ''; more.setAttribute('aria-expanded', String(expandedProjectList));
+            more.onclick = () => { expandedProjectList = !expandedProjectList; renderSessions(true); ui.byId('session-list').querySelector('[data-expand-projects]')?.focus({preventScroll:true}); };
+            row.append(more); projectsInner.append(row);
         }
-        heading('recent','最近',allSessions.filter(row=>!row.projectId && !row.pinned));
-        const sessions = collapsedSections.has('recent')&&!query ? [] : allSessions.filter(session => !session.projectId && !session.pinned && (recentFilter==='all'||core.conversationMode?.(session)===recentFilter));
+        heading('recent', '最近', allSessions.filter(row => !row.projectId && !row.pinned));
+        const recentInner = sectionBody('recent');
+        const sessions = allSessions.filter(session => !session.projectId && !session.pinned && (recentFilter === 'all' || core.conversationMode?.(session) === recentFilter));
+        let currentGroup = null, currentGroupTarget = recentInner;
         for (const session of globalThis.WeftUiCore.sortSessions(sessions).sort(globalThis.WeftUiCore.compareSessionGroups)) {
             if (!core.sessionIdPattern.test(session.sessionId))
                 continue;
@@ -612,51 +722,48 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             const group = (core.state.sessionGroups || []).find(item => item.id === session.groupId)?.name || '未分组';
             const groupId = session.groupId || 'ungrouped';
             if (groupId !== currentGroup) {
-                const heading = ui.element('li','session-group');heading.dataset.groupId=groupId;const toggle=ui.element('button','session-group-toggle',group);toggle.type='button';toggle.setAttribute('aria-expanded',String(!collapsedGroups.has(groupId)));
-                toggle.onclick=()=>toggleSidebarFold(toggle, collapsedGroups, groupId, '.session-group', 'groupId', '.session-group-toggle');
-                heading.append(toggle);
-                if (collapsedGroups.has(groupId)) { heading.dataset.statusKey = `group:${groupId}`; appendStatus(heading, core.sidebarStatus('groups',groupId,sessions.filter(row => (row.pinned ? 'pinned' : row.groupId || 'ungrouped') === groupId))); }
-                if(!['pinned','ungrouped'].includes(groupId)) {
-                    const manage=ui.element('button','session-group-manage');manage.type='button';manage.setAttribute('aria-label',`管理分组 ${group}`);manage.append(globalThis.WeftIcons.create('more',16));
-                    manage.onclick=()=>{editName('重命名分组',group,name=>core.sessionGroupAction('PATCH',groupId,name));};
-                    const remove=ui.element('button','session-group-manage');remove.type='button';remove.setAttribute('aria-label',`删除分组 ${group}`);remove.append(globalThis.WeftIcons.create('trash',16));remove.onclick=()=>{void core.sessionGroupAction('DELETE',groupId).then(()=>core.refreshSessions()).catch(error=>{ui.byId('sessions-status').textContent=core.failureMessage(error);});};heading.append(manage,remove);
+                currentGroup = groupId;
+                if (groupId !== 'ungrouped') {
+                    const isGroupCollapsed = collapsedGroups.has(groupId) && !query;
+                    const gHead = ui.element('li', 'session-group'); gHead.dataset.groupId = groupId;
+                    const gToggle = ui.element('button', 'session-group-toggle', group); gToggle.type = 'button'; gToggle.setAttribute('aria-expanded', String(!isGroupCollapsed));
+                    gToggle.onclick = () => toggleSidebarFold(gToggle, collapsedGroups, groupId);
+                    gHead.append(gToggle);
+                    const gStatus = ui.element('span', 'sidebar-fold-status');
+                    if (isGroupCollapsed) { gStatus.dataset.statusKey = `group:${groupId}`; appendStatus(gStatus, core.sidebarStatus('groups', groupId, sessions.filter(row => (row.pinned ? 'pinned' : row.groupId || 'ungrouped') === groupId))); }
+                    gHead.append(gStatus);
+                    if (!['pinned', 'ungrouped'].includes(groupId)) {
+                        const manage = ui.element('button', 'session-group-manage'); manage.type = 'button'; manage.setAttribute('aria-label', `管理分组 ${group}`); manage.append(globalThis.WeftIcons.create('more', 16));
+                        manage.onclick = () => { editName('重命名分组', group, name => core.sessionGroupAction('PATCH', groupId, name)); };
+                        const remove = ui.element('button', 'session-group-manage'); remove.type = 'button'; remove.setAttribute('aria-label', `删除分组 ${group}`); remove.append(globalThis.WeftIcons.create('trash', 16)); remove.onclick = () => { void core.sessionGroupAction('DELETE', groupId).then(() => core.refreshSessions()).catch(error => { ui.byId('sessions-status').textContent = core.failureMessage(error); }); }; gHead.append(manage, remove);
+                    }
+                    recentInner.append(gHead);
+                    const gBody = ui.element('li', 'session-group-body' + (isGroupCollapsed ? ' is-collapsed' : ''));
+                    gBody.dataset.groupBody = groupId;
+                    const gList = ui.element('ul', 'sidebar-section-items');
+                    gList.inert = isGroupCollapsed;
+                    gBody.append(gList);
+                    recentInner.append(gBody);
+                    currentGroupTarget = gList;
+                } else {
+                    currentGroupTarget = recentInner;
                 }
-                if(groupId!=='ungrouped')list.append(heading);currentGroup=groupId;
             }
             matches++;
-            if(collapsedGroups.has(groupId) && !query) continue;
-            list.append(conversationRow(session, false, phonesBySession.get(session.sessionId)));
+            currentGroupTarget.append(conversationRow(session, false, phonesBySession.get(session.sessionId)));
         }
         for (const record of phone) {
             if (query && !core.phoneDisplayTitle(record).normalize('NFKC').toLocaleLowerCase().includes(query))
                 continue;
             matches++;
-            list.append(unlistedPhoneRow(record));
+            recentInner.append(unlistedPhoneRow(record));
         }
-        if ((!collapsedSections.has('recent') || query) && (core.state.sessionListNextCursor || core.state.sessionListCursor)) {
-            const row = ui.element('li'), more = ui.element('button','',core.state.sessionListNextCursor ? '更早的对话' : '最近对话');
-            more.type='button';more.onclick=()=>core.pageSessions(!!core.state.sessionListNextCursor).catch(error=>ui.byId('sessions-status').textContent=core.failureMessage(error));row.append(more);list.append(row);
+        if (core.state.sessionListNextCursor || core.state.sessionListCursor) {
+            const row = ui.element('li'), more = ui.element('button', '', core.state.sessionListNextCursor ? '更早的对话' : '最近对话');
+            more.type = 'button'; more.onclick = () => core.pageSessions(!!core.state.sessionListNextCursor).catch(error => ui.byId('sessions-status').textContent = core.failureMessage(error)); row.append(more); recentInner.append(row);
         }
-        // Retain unchanged rows (and their focus/hover state) across polling.
-        const nextRows = [...list.children].map((row,index) => {
-            const session = core.state.sessions.find(item=>item.sessionId===row.dataset.sessionId);
-            const project = core.state.projects?.find(item=>item.projectId===row.dataset.projectId);
-            const phone = row.dataset.phoneId ? core.phoneConversations().find(item=>item.id===row.dataset.phoneId) : null;
-            const key = row.dataset.sectionId ? `section:${row.dataset.sectionId}` : row.dataset.phoneId ? `phone:${row.dataset.phoneId}` : row.dataset.sessionId ? `session:${row.dataset.sessionId}` : row.dataset.projectId ? `project:${row.dataset.projectId}` : row.dataset.groupId ? `group:${row.dataset.groupId}` : `other:${index}`;
-            const signature = JSON.stringify([core.state.ownerId,core.state.identityGeneration,row.innerHTML,session,phone,project,project?core.projectConversations(project.projectId):null]);
-            const old = previousRows.get(key);
-            if (old && sidebarRows.get(old)?.signature === signature) return old;
-            sidebarRows.set(row,{key,signature}); return row;
-        });
-        const animateRows = animateFold === true && globalThis.WeftMotion?.listChange(liveList,
-            sidebarLayoutRows(liveList.children), sidebarLayoutRows(nextRows));
-        const retained = new Set(nextRows);
-        for (const row of [...liveList.children]) if (!retained.has(row)) row.remove();
-        nextRows.forEach((row,index)=>{if(liveList.children[index]!==row)liveList.insertBefore(row,liveList.children[index]||null);});
-        if (animateRows) {
-            WeftMotion.cancel(liveList);
-            animateRows();
-        }
+        // Reconcile mounted tree in place so headings, hover, focus, and fold transitions stay rock-solid.
+        reconcileList(liveList, [...list.children]);
         requestAnimationFrame(measureTitles);
         if (hoverTrigger && !hoverTrigger.isConnected) closeHoverCard();
         if (focusId) {
