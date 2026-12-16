@@ -2,11 +2,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const icon = id => `<svg class="icon" aria-hidden="true"><use href="#i-${esc(id)}"/></svg>`;
 export { esc, icon };
 
-export function brand(base) {
-  return `<span class="brand-mark"><img class="theme-light" src="${base}assets/brand-light.svg" width="32" height="32" alt=""><img class="theme-dark" src="${base}assets/brand-dark.svg" width="32" height="32" alt=""></span>`;
+export function brand(base, v = '') {
+  const q = v ? `?v=${v}` : '';
+  return `<span class="brand-mark"><img class="theme-light" src="${base}assets/brand-light.svg${q}" width="32" height="32" alt=""><img class="theme-dark" src="${base}assets/brand-dark.svg${q}" width="32" height="32" alt=""></span>`;
 }
 
-export function home(c, base) {
+export function home(c, base, v = '') {
   const memItems = c.mockMemoryItems.map(item => `
     <div class="mw-mem-item">
       <div class="mw-mem-top">
@@ -34,7 +35,7 @@ export function home(c, base) {
     <div class="workbench" data-workbench>
       <div class="wb-bar">
         <div class="wb-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-        <div class="wb-title">${brand(base)}<span>${esc(c.mockWindowTitle)}</span></div>
+        <div class="wb-title">${brand(base, v)}<span>${esc(c.mockWindowTitle)}</span></div>
         <div class="wb-tabs" role="tablist" aria-label="${esc(c.navOverview)}">
           <button type="button" role="tab" id="wb-tab-0" aria-controls="wb-panel-0" aria-selected="true" data-wb-tab="0">${icon('terminal')}<span>${esc(c.tabTask)}</span></button>
           <button type="button" role="tab" id="wb-tab-1" aria-controls="wb-panel-1" aria-selected="false" tabindex="-1" data-wb-tab="1">${icon('memory')}<span>${esc(c.tabMemory)}</span></button>
@@ -185,7 +186,7 @@ export function home(c, base) {
 
   <section class="section wrap">
     <div class="cta-banner">
-      <div class="cta-brand">${brand(base)}</div>
+      <div class="cta-brand">${brand(base, v)}</div>
       <h2>${esc(c.ctaTitle)}</h2>
       <p>${esc(c.ctaDesc)}</p>
       <div class="hero-actions cta-actions">
@@ -197,8 +198,9 @@ export function home(c, base) {
 </main>`;
 }
 
-export function layout({ c, body, base = './', route = '', preview = false, symbols = '', homePage = false, title = c.title, description = c.description }) {
+export function layout({ c, body, base = './', route = '', preview = false, symbols = '', homePage = false, title = c.title, description = c.description, v = '' }) {
   const en = c.lang === 'en';
+  const q = v ? `?v=${v}` : '';
   const homeHref = homePage ? './' : base;
   const zhHref = en ? '../' : base;
   const enHref = en ? './' : `${base}en/`;
@@ -230,11 +232,11 @@ export function layout({ c, body, base = './', route = '', preview = false, symb
   <meta property="og:image" content="https://weftmate.com/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://weftmate.com/og-image.png">
-  <link rel="icon" href="${base}assets/brand-light.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="${base}assets/tokens.css">
-  <link rel="stylesheet" href="${base}assets/site.css">
-  <script src="${base}assets/theme.js"></script>
-  <script type="module" src="${base}assets/${en ? 'en' : 'zh'}/app.js"></script>
+  <link rel="icon" href="${base}assets/brand-light.svg${q}" type="image/svg+xml">
+  <link rel="stylesheet" href="${base}assets/tokens.css${q}">
+  <link rel="stylesheet" href="${base}assets/site.css${q}">
+  <script src="${base}assets/theme.js${q}"></script>
+  <script type="module" src="${base}assets/${en ? 'en' : 'zh'}/app.js${q}"></script>
   ${homePage ? '<link rel="alternate" hreflang="zh-CN" href="https://weftmate.com/"><link rel="alternate" hreflang="en" href="https://weftmate.com/en/">' : ''}
 </head>
 <body>
@@ -242,7 +244,7 @@ export function layout({ c, body, base = './', route = '', preview = false, symb
   <a class="skip-link" href="#main">${esc(c.skip)}</a>
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="wordmark" href="${homeHref}" aria-label="M-Weft ${esc(c.backHome)}">${brand(base)}<strong>M-Weft</strong><span class="wordmark-sub">${esc(c.brandSub)}</span></a>
+      <a class="wordmark" href="${homeHref}" aria-label="M-Weft ${esc(c.backHome)}">${brand(base, v)}<strong>M-Weft</strong><span class="wordmark-sub">${esc(c.brandSub)}</span></a>
       <nav class="desktop-nav" aria-label="${esc(c.navigation)}">
         ${navItems.map(([href, label]) => `<a href="${href}">${esc(label)}</a>`).join('')}
       </nav>
@@ -273,7 +275,7 @@ export function layout({ c, body, base = './', route = '', preview = false, symb
   <footer class="site-footer">
     <div class="wrap footer-grid">
       <div class="footer-brand">
-        <a class="wordmark" href="${homeHref}">${brand(base)}<strong>M-Weft</strong><span class="wordmark-sub">${esc(c.brandSub)}</span></a>
+        <a class="wordmark" href="${homeHref}">${brand(base, v)}<strong>M-Weft</strong><span class="wordmark-sub">${esc(c.brandSub)}</span></a>
         <p>${esc(c.footerDesc)}</p>
       </div>
       <div class="footer-links">
