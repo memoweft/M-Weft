@@ -15,10 +15,10 @@
   "system": "跟随系统",
   "light": "浅色",
   "dark": "深色",
-  "badge": "Windows 1.0.0 正式版已发布",
+  "badge": "Windows 1.0.2 正式版已发布",
   "heroTitle": "本地优先的个人桌面助手",
   "heroSub": "M-Weft（织忆 · 全称 MemoWeft）运行在你自己的电脑上：直接读写文件、执行命令与整理资料，沉淀可核对的长期记忆，并在离开电脑时通过手机与手表同步审批。",
-  "ctaDownload": "下载 Windows 1.0.0",
+  "ctaDownload": "下载 Windows 1.0.2",
   "ctaChangelog": "更新记录",
   "ctaMemoWeft": "MemoWeft 记忆层",
   "heroMeta": [
@@ -132,7 +132,7 @@
     {
       "icon": "desktop",
       "name": "Windows",
-      "status": "1.0.0 正式版",
+      "status": "1.0.2 正式版",
       "desc": "完整桌面工作区、原生安装程序与本地宿主。",
       "tier": "ready"
     },
@@ -189,7 +189,7 @@
     }
   ],
   "ctaTitle": "开始使用 M-Weft",
-  "ctaDesc": "Windows 1.0.0 正式版安装包现已开放下载，无需管理员权限即可安装。",
+  "ctaDesc": "Windows 1.0.2 正式版安装包现已开放下载，无需管理员权限即可安装。",
   "ctaAllPlatforms": "查看各平台下载状态",
   "footerDesc": "M-Weft（织忆 / MemoWeft）· 本地优先的个人桌面助手",
   "terms": "服务条款",
