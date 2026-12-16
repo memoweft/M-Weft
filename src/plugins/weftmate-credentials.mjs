@@ -1,5 +1,5 @@
 /**
- * WeftMate 的官方 DSH CredentialProvider 实现。
+ * M-Weft 的官方 DSH CredentialProvider 实现。
  *
  * 这是一个很窄的 host-side bridge：DSH 保持 `ctx.credentials` 的标准 API，主进程
  * 通过 Node child IPC 执行实际 safeStorage 读写。这个子进程插件不写文件、不读环境变量、

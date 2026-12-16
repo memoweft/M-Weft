@@ -23,7 +23,7 @@ let h,installed=false,installation=join(temp,'installed'),build,executable;
 const started=Date.now();
 const runnerEvidence=createProcessEvidence({outputDir:join(out,'runner-processes'),commandRoots:[temp],executables:[process.execPath],startedAt:started});
 const hostLogRows=profile=>readdirSync(join(profile,'logs')).filter(name=>/^host-\d{4}-\d\d-\d\d(?:-\d+)?\.jsonl$/.test(name)).flatMap(name=>readFileSync(join(profile,'logs',name),'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)));
-const installedExecutable=()=>{const files=readdirSync(installation).filter(name=>/^WeftMate(?:-[a-z0-9]+)?\.exe$/.test(name));assert.equal(files.length,1);return join(installation,files[0]);};
+const installedExecutable=()=>{const files=readdirSync(installation).filter(name=>/^M-Weft(?:-[a-z0-9]+)?\.exe$/.test(name));assert.equal(files.length,1);return join(installation,files[0]);};
 report.testIdentity=testIdentity;
 const testGuid=UUID.v5(`com.memoweft.weftmate.${testIdentity}`,UUID.parse('50e065bc-3134-11e6-9bab-38c9862bdaf3'));
 const hasTestInstallation=()=>{
@@ -128,7 +128,7 @@ try {
   assert.ok(report.readProof,'real native read result must reach the synthetic provider');report.checks.push('native-project-read-and-approved-write');
   // Export through the installed native bridge; only the system dialog result is replaced.
   const history=(await h.api(`/sessions/${report.first.sessionId}/events?limit=200`)).body.events;
-  const markdown=history.filter(e=>['user.message','assistant.message'].includes(e.type)).map(e=>`## ${e.type==='user.message'?'本人':'WeftMate'}\n\n${e.data.text}`).join('\n\n');
+  const markdown=history.filter(e=>['user.message','assistant.message'].includes(e.type)).map(e=>`## ${e.type==='user.message'?'本人':'M-Weft'}\n\n${e.data.text}`).join('\n\n');
   const exportedResult=await h.page.evaluate(async ({ownerId,markdown})=>window.weftmateDesktop.exportConversation({contentType:'text/markdown',bytes:new Uint8Array(new TextEncoder().encode(markdown)),ownerId}),{ownerId:me.account.ownerId,markdown});
   assert.ok(exportedResult.exported,JSON.stringify(exportedResult));assert.ok(readFileSync(exported,'utf8').includes('首条消息成功'));report.checks.push('native-conversation-export-written');
   for(const theme of ['light','dark']){await h.page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await h.page.screenshot({path:join(out,`installed-project-${theme}.png`)});}
@@ -174,7 +174,7 @@ finally{
     report.diagnostics.hostExitRecordedAfterClose=true;report.diagnostics.normalExit=true;report.checks.push('packaged-normal-close-recorded');
   }});
   report.electronProcessCleanup=h?.processCleanup||report.electronProcessCleanup;
-  if(installed){const files=readdirSync(installation).filter(name=>/^Uninstall WeftMate(?:-[a-z0-9]+)?\.exe$/.test(name));assert.equal(files.length,1);await run(join(installation,files[0]),['/S',`_?=${installation}`]);report.uninstalled=!existsSync(executable);report.installationRegistrationRemoved=!hasTestInstallation();assert.equal(report.uninstalled,true);assert.equal(report.installationRegistrationRemoved,true);}
+  if(installed){const files=readdirSync(installation).filter(name=>/^Uninstall M-Weft(?:-[a-z0-9]+)?\.exe$/.test(name));assert.equal(files.length,1);await run(join(installation,files[0]),['/S',`_?=${installation}`]);report.uninstalled=!existsSync(executable);report.installationRegistrationRemoved=!hasTestInstallation();assert.equal(report.uninstalled,true);assert.equal(report.installationRegistrationRemoved,true);}
   }catch(error){report.cleanupError=error.stack;report.electronProcessCleanup=h?.processCleanup||report.electronProcessCleanup;report.passed=false;process.exitCode=1;}
   report.runnerProcessCleanup=await runnerEvidence.finalize({failed:!report.passed});
   if(!report.runnerProcessCleanup.stillRunning&&!report.runnerProcessCleanup.preservationError&&!report.electronProcessCleanup?.stillRunning&&!report.electronProcessCleanup?.preservationError)rmSync(temp,{recursive:true,force:true});

@@ -1,15 +1,15 @@
-WeftMate Proprietary License / All Rights Reserved
+M-Weft (MemoWeft) Proprietary License / All Rights Reserved
 
-Copyright (c) 2026 WeftMate contributors. All rights reserved.
+Copyright (c) 2026 M-Weft (MemoWeft) contributors. All rights reserved.
 
-This license covers only WeftMate's own source code, binaries, visual assets,
-and documentation in this repository (the "WeftMate Materials"). It does not
-cover MemoWeft or any third-party component; those remain subject to their own
+This license covers only M-Weft's own source code, binaries, visual assets,
+and documentation in this repository (the "M-Weft Materials"). It does not
+cover the open-source MemoWeft memory library or any third-party component; those remain subject to their own
 licenses and notices.
 
 No permission is granted to use, copy, modify, publish, distribute,
 redistribute, sublicense, sell, offer, or create derivative works from the
-WeftMate Materials, whether in source or binary form, without prior written
+M-Weft Materials, whether in source or binary form, without prior written
 permission from the copyright holder.
 
 Any permission granted must be in writing and may include additional terms.
@@ -17,7 +17,7 @@ This license and any later notice do not retroactively change the authorization
 that accompanied an earlier version; each version remains governed by the
 license supplied with that version.
 
-THE WEFTMATE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTIES OF ANY KIND,
+THE M-WEFT MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTIES OF ANY KIND,
 EXPRESS OR IMPLIED, TO THE MAXIMUM EXTENT PERMITTED BY LAW. IN NO EVENT SHALL
 THE COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY
 ARISING FROM THE MATERIALS OR THEIR USE.

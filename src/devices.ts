@@ -1,5 +1,5 @@
 /**
- * WeftMate 设备接缝（R8-01，main 侧）——手机自研 App 的配对与上报面。
+ * M-Weft 设备接缝（R8-01，main 侧）——手机自研 App 的配对与上报面。
  *
  * 方向（owner 拍板 2026-08-17）：官方 webserver 保持 127.0.0.1 loopback + trust fence 不变；
  * 手机端经 ADB/局域网反向隧道把请求转发到本机 127.0.0.1（协议见 docs/R8-DEVICE-PROTOCOL.md）。

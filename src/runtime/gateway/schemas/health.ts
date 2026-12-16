@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · health 面（P1-01）。
+ * M-Weft API v1 · health 面（P1-01）。
  *
  * Gateway 健康快照（请求为空对象，响应 = HealthPayload）。
  * 探针/UI 轮询它判断：运行时状态、DSH pin 是否钉住、会话数、

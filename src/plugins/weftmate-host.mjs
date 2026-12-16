@@ -1,5 +1,5 @@
 /**
- * WeftMate 宿主插件（P1-02 起 = Gateway composition 入口；R3-02 起为品牌壳/托盘/更新接缝）。
+ * M-Weft 宿主插件（P1-02 起 = Gateway composition 入口；R3-02 起为品牌壳/托盘/更新接缝）。
  *
  * 加载：cordis.patch.yml 的相对路径行 `name: './plugins/weftmate-host.mjs'`，由 host loader 的
  * tree.import 以 `new URL(name, baseUrl)` 解析（baseUrl = profile 目录 cordis.yml）。

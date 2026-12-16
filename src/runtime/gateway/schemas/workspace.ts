@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · workspace 面（P1-01）。
+ * M-Weft API v1 · workspace 面（P1-01）。
  *
  * workspace = 一次会话/任务挂载的工作目录引用。事件：`workspace.activated`
  * （会话激活了某工作区，UI 据此显示工作区上下文）。

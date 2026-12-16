@@ -9,8 +9,8 @@ globalThis.WeftMobileCloudSettings = (core, ui) => {
         panel.innerHTML = '<nav class="actions" aria-label="设置分类"><button class="button secondary" type="button" id="cloud-account-tab">账户</button><button class="button secondary" type="button" id="cloud-devices-tab">设备</button></nav><p id="cloud-settings-status" class="form-error" role="status"></p><section id="cloud-account-panel" aria-label="账户"><h2>账户</h2><p class="account-row"><span>邮箱</span><strong id="cloud-email"></strong></p><div class="actions" id="cloud-account-actions"></div><div id="cloud-account-flow"></div></section><section id="cloud-devices-panel" aria-label="设备" hidden><div class="group-heading"><h2>设备</h2><button class="button secondary" type="button" id="cloud-directory-refresh">刷新设备</button></div><p id="cloud-directory-status" class="muted" role="status"></p><ul id="cloud-directory" class="device-list" aria-live="polite"></ul></section>';
 
         panel.querySelector('nav').hidden = true;
-        const help=ui.element('p','muted','在电脑上安装 WeftMate 并用同一个账号登录，就会出现在这里。');
-        const website=ui.element('a','button secondary','WeftMate 官网');website.href='https://weftmate.com';website.target='_blank';website.rel='noopener';
+        const help=ui.element('p','muted','在电脑上安装 M-Weft 并用同一个账号登录，就会出现在这里。');
+        const website=ui.element('a','button secondary','M-Weft 官网');website.href='https://weftmate.com';website.target='_blank';website.rel='noopener';
         ui.byId('cloud-devices-panel').append(help,website);
         const pairing = ui.element('form', 'cloud-account-form'); pairing.id = 'cloud-pairing-form';
         pairing.innerHTML = '<h3>连接电脑</h3><p class="muted">扫描电脑上的二维码，或粘贴 wm1. 配对码，然后核对两边的六位数字。</p><label for="cloud-pairing-input">输入电脑的配对码</label><textarea id="cloud-pairing-input" rows="3" spellcheck="false" autocapitalize="off" required></textarea><div class="actions"><button type="button" class="button secondary" id="cloud-pairing-scan">扫描二维码</button><button type="submit" class="button primary" id="cloud-pairing-connect">配对连接</button></div><p class="form-error" role="alert" id="cloud-pairing-error"></p>';

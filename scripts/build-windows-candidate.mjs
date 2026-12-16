@@ -81,7 +81,7 @@ const builderCli = join(repoRoot, 'node_modules', 'electron-builder', 'out', 'cl
 if (!existsSync(builderCli)) throw new Error('electron-builder is not installed')
 run(process.execPath, [builderCli, '--win', '--publish', 'never', '--config', configPath], 'electron-builder')
 
-const installer = join(outputDir, `WeftMate-Setup-${version}.exe`)
+const installer = join(outputDir, `M-Weft-Setup-${version}.exe`)
 const unpacked = join(outputDir, 'win-unpacked')
 if (!existsSync(installer) || !existsSync(unpacked)) throw new Error('electron-builder did not produce the expected installer and unpacked tree')
 

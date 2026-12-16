@@ -400,7 +400,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout WeftMate
+      - name: Checkout M-Weft
         uses: actions/checkout@v4
       - name: Checkout pinned MemoWeft Core (MW-2)
         uses: actions/checkout@v4
@@ -418,7 +418,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install WeftMate and real Core dependencies
+      - name: Install M-Weft and real Core dependencies
         run: |
           npm ci
           python -m pip install ./memoweft-core/py

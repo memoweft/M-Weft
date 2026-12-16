@@ -299,9 +299,9 @@ private struct SettingsCategoryView: View {
     }
     private var systemDescription: String {
         #if os(iOS)
-        "电脑上的 WeftMate 报告的状态。"
+        "电脑上的 M-Weft 报告的状态。"
         #else
-        "电脑上的 WeftMate 报告的状态；重启可能中断当前任务。"
+        "电脑上的 M-Weft 报告的状态；重启可能中断当前任务。"
         #endif
     }
     @ViewBuilder private var backgroundFallbackRow: some View {
@@ -461,12 +461,12 @@ private struct SettingsCategoryView: View {
             }
             Button("刷新备份") { Task { await settings.refresh("backups") } }.disabled(settings.busy)
         case "about":
-            SettingsRow("App 版本", "当前安装的 WeftMate 版本与 build。") {
+            SettingsRow("App 版本", "当前安装的 M-Weft 版本与 build。") {
                 Text("\(settings.installedVersion) / \(settings.installedBuild)").accessibilityIdentifier("aboutNativeVersion")
             }
             ForEach(["ui", "app", "mobile-ui"], id: \.self) { layer in
                 let value = settings.hostUpdates?.updates?.layers.first { $0.layer == layer }
-                SettingsRow(layer == "ui" ? "电脑上的 WeftMate" : layer == "app" ? "电脑程序" : "手机访问", "电脑上的版本与更新状态。") {
+                SettingsRow(layer == "ui" ? "电脑上的 M-Weft" : layer == "app" ? "电脑程序" : "手机访问", "电脑上的版本与更新状态。") {
                     VStack(alignment: .trailing, spacing: AppleTokens.Space.p4) {
                         Text(value?.currentVersion ?? "还没连上电脑")
                         Text(value?.statusText ?? "等待连接").font(AppleTokens.Fonts.caption).foregroundStyle(Weave.muted)
@@ -497,7 +497,7 @@ private struct SettingsCategoryView: View {
             Button("重新检查") { Task { await settings.refresh("about") } }.disabled(settings.busy)
             Button("服务条款") { legal = .terms }
             Button("隐私政策") { legal = .privacy }
-            Link("反馈", destination: URL(string: "https://github.com/memoweft/weftmate/issues")!)
+            Link("反馈", destination: URL(string: "https://github.com/memoweft/m-weft/issues")!)
         default: EmptyView()
         }
     }

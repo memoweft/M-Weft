@@ -26,7 +26,7 @@ export function formatHarnessStartupError(error: unknown): HarnessStartupErrorVi
   }
 
   return {
-    title: 'WeftMate 无法启动 Harness',
-    message: `${reason}\n\n请先退出并重新打开 WeftMate。若安装版持续失败，请重新安装当前候选；既有用户数据会按预览版策略保留。详细诊断已写入本机 WeftMate 崩溃日志。`,
+    title: 'M-Weft 无法启动 Harness',
+    message: `${reason}\n\n请先退出并重新打开 M-Weft。若安装版持续失败，请重新安装当前候选；既有用户数据会按预览版策略保留。详细诊断已写入本机 M-Weft 崩溃日志。`,
   };
 }

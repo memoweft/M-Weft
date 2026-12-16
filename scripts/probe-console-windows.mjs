@@ -146,7 +146,7 @@ try {
   report.cleanedProcesses=cleanupCount;await mkdir(resolve(output,'..'),{recursive:true});await writeFile(output,JSON.stringify(report,null,2)+'\n');
   await unlinkRuntimeLinks(root);
   await rm(root,{recursive:true,force:true,maxRetries:20,retryDelay:200});
-  if(releaseSource&&process.env.APPDATA){const controlData=join(process.env.APPDATA,`WeftMate ${releaseIdentity}`);await rm(controlData,{recursive:true,force:true,maxRetries:20,retryDelay:200});}
+  if(releaseSource&&process.env.APPDATA){const controlData=join(process.env.APPDATA,`M-Weft ${releaseIdentity}`);await rm(controlData,{recursive:true,force:true,maxRetries:20,retryDelay:200});}
 }
 assert.equal(report.parentConsole?.consoleWindow,false);console.log(JSON.stringify({completed:report.completed,modelRequests:report.modelRequests,commandCalls:report.commandCalls,additionalPaths:report.additionalPaths,parentConsole:report.parentConsole,sampling:report.sampling,applicationWindows:report.applicationWindows,controlWindows:report.controlWindows,cleanedProcesses:report.cleanedProcesses}));
 if(process.argv.includes('--positive-control'))assert.ok(report.windows.some(window=>window.phase==='native-positive-control'),'The positive control was not detected; console visibility probe is not validated.');

@@ -1,6 +1,6 @@
 /* Mobile decisions presentation. Shared data and actions are supplied by ui-core. */
 const approvalModes=[
-  {mode:'auto',label:'自动（推荐）',short:'自动',description:'由 WeftMate 判断，有风险才问你'},
+  {mode:'auto',label:'自动（推荐）',short:'自动',description:'由 M-Weft 判断，有风险才问你'},
   {mode:'ask',label:'每次询问',short:'每次询问',description:'执行和修改前都先问'},
   {mode:'accept-edits',label:'自动接受文件修改',short:'接受修改',description:'改文件直接做，其他照常询问'},
   {mode:'plan',label:'先出计划',short:'先出计划',description:'先给计划，你确认后再做'},

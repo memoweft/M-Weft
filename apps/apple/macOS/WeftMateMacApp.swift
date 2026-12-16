@@ -18,7 +18,7 @@ struct WeftMateMacApp: App {
                 guard let menu = NSApplication.shared.mainMenu else { return }
                 for parent in menu.items {
                     if let child = parent.submenu,
-                       let index = child.items.firstIndex(where: { $0.title == "WeftMate" && $0.submenu == nil && $0.action != nil }) {
+                       let index = child.items.firstIndex(where: { $0.title == "M-Weft" && $0.submenu == nil && $0.action != nil }) {
                         child.performActionForItem(at: index)
                         break
                     }
@@ -29,7 +29,7 @@ struct WeftMateMacApp: App {
     }
     @Environment(\.scenePhase) private var logScenePhase
     var body: some Scene {
-        Window("WeftMate", id: "main") {
+        Window("M-Weft", id: "main") {
             Group {
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("--ui-testing"), ProcessInfo.processInfo.arguments.contains("--diag3-fixture") { DIAG3TestHost(model: model) }

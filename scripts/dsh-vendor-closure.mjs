@@ -264,7 +264,7 @@ export async function assertPackageEntrypoints(nodeModules, entries, target = { 
 /**
  * vendor:dsh 消费已经由 Harness 所有者构建并验证过的 checkout；这里仅验证其将要被
  * 打包的工作区入口，不在外部 checkout 中触发 build/install。这样缺产物会在 pack 前
- * 明确失败，而 WeftMate 不会越界修复或重建 Harness。
+ * 明确失败，而 M-Weft 不会越界修复或重建 Harness。
  */
 export async function assertWorkspaceClosureEntrypoints(closure, target = { platform: process.platform, arch: process.arch }) {
   for (const [name, entry] of closure) {

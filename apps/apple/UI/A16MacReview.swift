@@ -220,7 +220,7 @@ import WeftMateCore
             try await Task.sleep(for: .milliseconds(500))
             guard panel.directoryURL?.lastPathComponent == "A16-export-review" else { panel.cancel(nil); throw Failure(step: "Export dialog did not stay in synthetic directory") }
             do {
-                try await until("Native save field rendered") { A13MacReview.texts(in: panel).contains { $0.contains("WeftMate-reply") } }
+                try await until("Native save field rendered") { A13MacReview.texts(in: panel).contains { $0.contains("M-Weft-reply") } }
                 try await Task.sleep(for: .milliseconds(500))
                 captureVisible("export-save-panel"); systemSaveContentCaptured = true
             } catch {

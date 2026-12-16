@@ -334,7 +334,7 @@ async function assemble(checkout, pin, identity, scratch) {
     version: '0.0.0',
     private: true,
     packageManager,
-    description: `WeftMate 内嵌 DSH 运行时闭包（pin ${pin.packageVersion} @ ${pin.commit.slice(0, 7)}；生成物，勿手改）`,
+    description: `M-Weft 内嵌 DSH 运行时闭包（pin ${pin.packageVersion} @ ${pin.commit.slice(0, 7)}；生成物，勿手改）`,
     engines,
     dependencies: runtimeSections.dependencies,
     // Linux-only Landlock launcher tarballs remain optional.  They are present for Linux

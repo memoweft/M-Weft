@@ -4,7 +4,7 @@ const mobileMarkup = String.raw`
     <header class="topbar">
       <button id="menu-button" class="icon-button" aria-label="打开导航"><span class="icon icon-menu"></span></button>
       <button id="page-back" class="icon-button" aria-label="返回" hidden><span class="icon icon-back"></span></button>
-      <div class="brand"><strong id="header-title">WeftMate</strong><small id="header-subtitle">同一个助手，接着聊。</small></div>
+      <div class="brand"><strong id="header-title">M-Weft</strong><small id="header-subtitle">同一个助手，接着聊。</small></div>
       <button id="conversation-usage" class="header-action" hidden>本对话用量</button>
       <button id="outputs-button" class="header-action" hidden>输出与来源</button>
       <button id="conversation-more" class="icon-button" aria-label="对话操作" aria-haspopup="menu" hidden></button>
@@ -14,7 +14,7 @@ const mobileMarkup = String.raw`
     </header>
     <div id="drawer-scrim" class="scrim" hidden></div>
     <nav id="drawer" class="drawer" aria-label="主导航" inert>
-      <div class="drawer-brand"><span class="logo" aria-label="WeftMate"></span><strong>WeftMate</strong><button id="drawer-close" class="icon-button" aria-label="关闭导航"><span class="icon icon-close"></span></button></div>
+      <div class="drawer-brand"><span class="logo" aria-label="M-Weft"></span><strong>M-Weft</strong><button id="drawer-close" class="icon-button" aria-label="关闭导航"><span class="icon icon-close"></span></button></div>
       <div class="drawer-new-group">
         <button class="nav-primary" data-action="new-chat"><span class="icon icon-compose"></span>新对话</button>
         <button id="drawer-new-menu" class="icon-button" aria-label="选择新对话类型" aria-haspopup="menu"><span class="icon icon-chevron"></span></button>
@@ -64,7 +64,7 @@ const mobileMarkup = String.raw`
           <div id="composer-subtasks" class="composer-subtasks" hidden></div><div id="chat-status" class="chat-status" role="status"></div>
           <div class="composer-card">
             <div id="attachment-drafts" class="attachment-drafts" aria-label="待发送附件" hidden></div>
-            <textarea id="draft" rows="1" placeholder="和 WeftMate 聊聊…" aria-label="输入消息"></textarea>
+            <textarea id="draft" rows="1" placeholder="和 M-Weft 聊聊…" aria-label="输入消息"></textarea>
             <div class="composer-actions">
               <button id="plus-button" class="icon-button" aria-label="添加图片或文件" aria-expanded="false" aria-controls="attachment-popover"><span class="icon icon-plus"></span></button>
               <button id="approval-mode-button" class="approval-mode-button" type="button" aria-label="审批模式" aria-haspopup="menu" aria-expanded="false" aria-controls="approval-mode-popover"><span class="icon icon-shield approval-shield" aria-hidden="true" hidden></span><span id="approval-mode-label">审批</span><span class="icon icon-down" aria-hidden="true"></span></button>

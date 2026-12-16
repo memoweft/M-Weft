@@ -213,7 +213,7 @@ export function createHostDiagnostics(root, { version = 'unknown', appRoot, now 
     const lastReason = previous?.normal && previous.reason === 'unknown' ? '退出原因未记录' : reasonText[previous?.reason];
     const summary = JSON.stringify({ platform: diagnosticPlatform, appVersion: diagnosticAppVersion(version), osVersion: diagnosticOsVersion,
       generatedAt, recentAbnormalRecords: safe, abnormalCountsLast7Days, retentionPolicy: log.retentionPolicy }, null, 2);
-    const summaryPreview = `WeftMate ${diagnosticAppVersion(version)}\n系统：${diagnosticPlatform} ${diagnosticOsVersion}\n本次启动（电脑时间）：${humanDate(startedAt)}\n上次退出：${previous ? (previous.normal ? '正常 · ' : '异常 · ') + lastReason : '暂无记录'}\n最近 7 天异常退出：${uncleanCount7Days}\n运行记录：保留 7 天，总大小上限 32 MiB\n${safe.map(row => `${humanDate(row.at)} · ${row.event}${row.fields.reason ? ` · ${reasonText[row.fields.reason] ?? row.fields.reason}` : ''}${row.fields.code ? ` · ${row.fields.code}` : ''}`).join('\n')}`;
+    const summaryPreview = `M-Weft ${diagnosticAppVersion(version)}\n系统：${diagnosticPlatform} ${diagnosticOsVersion}\n本次启动（电脑时间）：${humanDate(startedAt)}\n上次退出：${previous ? (previous.normal ? '正常 · ' : '异常 · ') + lastReason : '暂无记录'}\n最近 7 天异常退出：${uncleanCount7Days}\n运行记录：保留 7 天，总大小上限 32 MiB\n${safe.map(row => `${humanDate(row.at)} · ${row.event}${row.fields.reason ? ` · ${reasonText[row.fields.reason] ?? row.fields.reason}` : ''}${row.fields.code ? ` · ${row.fields.code}` : ''}`).join('\n')}`;
     return { state: failed ? 'error' : 'ready', runId, startedAt, previous, uncleanCount7Days, summary, summaryPreview };
   }
   return { runId, directory: log.directory, crashDirectory, begin, write, failure, step, exit, status,

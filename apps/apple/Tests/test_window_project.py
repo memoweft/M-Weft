@@ -41,7 +41,7 @@ class WindowProjectTests(unittest.TestCase):
         self.assertEqual(capabilities["com.apple.BackgroundModes"]["enabled"], 1)
         for settings in self.settings("WeftMatePhoneWindowTest"):
             self.assertEqual(settings["PRODUCT_BUNDLE_IDENTIFIER"], "com.weftmate.apple.windowtest")
-            self.assertEqual(settings["INFOPLIST_KEY_CFBundleDisplayName"], "WeftMate 苹果测试")
+            self.assertEqual(settings["INFOPLIST_KEY_CFBundleDisplayName"], "M-Weft 苹果测试")
             self.assertEqual(settings["INFOPLIST_FILE"], "Config/PhoneWindowInfo.plist")
             self.assertEqual(settings["CODE_SIGN_ENTITLEMENTS"], "Config/WeftMatePhoneHealth.entitlements")
             self.assertIn("INFOPLIST_KEY_NSHealthShareUsageDescription", settings)

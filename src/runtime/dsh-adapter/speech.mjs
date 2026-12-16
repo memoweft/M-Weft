@@ -1,4 +1,4 @@
-/** Native DSH SenseVoice offline speech-to-text adapter for WeftMate desktop. */
+/** Native DSH SenseVoice offline speech-to-text adapter for M-Weft desktop. */
 import { resolve } from 'node:path';
 
 export const SPEECH_MAX_AUDIO_BYTES = 4 * 1024 * 1024;

@@ -3,7 +3,7 @@
 对应 PLAN 当前清单第 3 项、D106 和 #332 G8。只制备和分发 Windows x64
 组件；MEM-AUTO 已接入 Windows 无显式配置时的自动记忆。按本人 2026-10-16 确认的 D110，Windows
 构建默认 `full`；仍可显式选择 `base` 单独构建基础候选。出处见
-[#332 的总经理转达](https://github.com/memoweft/weftmate/issues/332#issuecomment-6209119265)。
+[#332 的总经理转达](https://github.com/memoweft/m-weft/issues/332#issuecomment-6209119265)。
 
 `lock.json` 固定官方 Python 3.13.16 嵌入 ZIP、Core 已合入的
 `99f622db19a80ca147d1e1b7294d1dd6d9dadbfa` 提交及官方源归档 URL、大小与
@@ -20,11 +20,11 @@
 
 同时包含 [MemoWeft #147](https://github.com/memoweft/memoweft/pull/147)：任务列表可按状态、边界、原话或会话筛选，并可只取去重后的原话、原话所在会话或边界；宿主只读每处要用的任务。整份任务历史每轮都在长，几千个任务后会超过 8 MiB 的 RPC 帧。
 
-此版本包含 [MemoWeft #140](https://github.com/memoweft/memoweft/pull/140)：形成记忆时区分管理记忆的请求与事实否定，避免把遗忘指令仅处理成旧事实失效；保留同条原话里独立支持的事实。该修复只处理形成子因，不代替真实删除回执；M7 的宿主授权分类修复另见 [WeftMate #602](https://github.com/memoweft/weftmate/pull/602)，最终组合安装场景仍须复验。
+此版本包含 [MemoWeft #140](https://github.com/memoweft/memoweft/pull/140)：形成记忆时区分管理记忆的请求与事实否定，避免把遗忘指令仅处理成旧事实失效；保留同条原话里独立支持的事实。该修复只处理形成子因，不代替真实删除回执；M7 的宿主授权分类修复另见 [WeftMate #602](https://github.com/memoweft/m-weft/pull/602)，最终组合安装场景仍须复验。
 
-此版本包含 [MemoWeft #135](https://github.com/memoweft/memoweft/pull/135)：同账户原话仍在形成记忆时，先阻止可能与其竞争的遗忘；整理结束后须重新预览确认。已经明确覆盖全部在途来源的批量授权仍可原子删除，迟到结果不能恢复已删内容。宿主配套修复已在 [WeftMate #580](https://github.com/memoweft/weftmate/pull/580) 合入；M3/M7 安装版场景留待整体重跑验收。
+此版本包含 [MemoWeft #135](https://github.com/memoweft/memoweft/pull/135)：同账户原话仍在形成记忆时，先阻止可能与其竞争的遗忘；整理结束后须重新预览确认。已经明确覆盖全部在途来源的批量授权仍可原子删除，迟到结果不能恢复已删内容。宿主配套修复已在 [WeftMate #580](https://github.com/memoweft/m-weft/pull/580) 合入；M3/M7 安装版场景留待整体重跑验收。
 
-此版本包含 [MemoWeft #134](https://github.com/memoweft/memoweft/pull/134)：本人偏好纠正尚未形成时，召回可提供完整用户原话；不推断替换关系、不改正式形成规则。宿主投递顺序及遗忘修复另见 WeftMate #563，安装场景仍需两者合入后复验。
+此版本包含 [MemoWeft #134](https://github.com/memoweft/memoweft/pull/134)：本人偏好纠正尚未形成时，召回可提供完整用户原话；不推断替换关系、不改正式形成规则。宿主投递顺序及遗忘修复另见 M-Weft #563，安装场景仍需两者合入后复验。
 
 此版本还包含 MemoWeft #130 的偏好修订合同和 #131 的派生上下文清理及遗忘范围凭据；宿主须保留预览返回的凭据，不能在删除时静默刷新。
 
@@ -33,7 +33,7 @@
 同时接入 MemoWeft #123 的有界响应缓存（最多 128 条、8 MiB Python 对象估算）与
 #124 的英文候选打分。8 MiB 仅是历史响应留存预算，不是整个进程的内存上限；
 单次查询、模型和向量索引仍有各自工作集。请求 ID 只在缓存窗口内重放；
-WeftMate 两个传输入口每次分配新 ID，业务恢复使用边界、命令或形成请求的持久身份。
+M-Weft 两个传输入口每次分配新 ID，业务恢复使用边界、命令或形成请求的持久身份。
 英文仍有小写功能词歧义的已知漏召回，完整不变量与限制见
 [MemoWeft #124](https://github.com/memoweft/memoweft/pull/124)，不代表通用英文质量或安装版验收。
 此版本还包含 [MemoWeft #125](https://github.com/memoweft/memoweft/pull/125)：
@@ -111,7 +111,7 @@ node scripts/build-windows-candidate.mjs --version 0.1.0-memfull.1 --output-dir 
 文件清单。遗漏目录、层不匹配、版本/散列错误、缺模型或必需 DLL 都失败。
 Linux/macOS 的原有打包行为不变。组件沿用本体安装、签名和更新机制。
 保留官方 Python 可执行文件的原签名与散列，签名配置只排除
-`python.exe` 和 `pythonw.exe`，WeftMate 本体和安装器仍按原流程签名。
+`python.exe` 和 `pythonw.exe`，M-Weft 本体和安装器仍按原流程签名。
 
 ## 核验与限制
 

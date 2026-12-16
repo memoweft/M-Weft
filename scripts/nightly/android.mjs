@@ -59,7 +59,7 @@ export async function startAndroid(out, deviceInfo) {
     } finally { execFileSync(adb,['disconnect',serial],{windowsHide:true,timeout:5000}); }
   };
   try {
-    if (command('shell', 'pm', 'list', 'packages', pkg).toString().split(/\r?\n/).some(line=>line.trim() === 'package:'+pkg || line.trim() === 'package:'+pkg+'.test')) throw Error('被占用，未拍（已有 WeftMate 测试应用）');
+    if (command('shell', 'pm', 'list', 'packages', pkg).toString().split(/\r?\n/).some(line=>line.trim() === 'package:'+pkg || line.trim() === 'package:'+pkg+'.test')) throw Error('被占用，未拍（已有 M-Weft 测试应用）');
     await persist();
     for (const [file, name] of [['debug/app-debug.apk', pkg], ['androidTest/debug/app-debug-androidTest.apk', pkg + '.test']]) {
       state.installed.push(name); await persist(); command('install', join(repository, 'apps/android/app/build/outputs/apk', file));

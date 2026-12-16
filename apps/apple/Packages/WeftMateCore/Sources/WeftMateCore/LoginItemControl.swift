@@ -7,7 +7,7 @@ public enum LoginItemState: String, Sendable {
         switch self {
         case .notRegistered: "已关闭。"
         case .enabled: "已开启，下次登录这台 Mac 时启动。"
-        case .requiresApproval: "等待系统批准。请在系统设置 → 通用 → 登录项中允许 WeftMate。"
+        case .requiresApproval: "等待系统批准。请在系统设置 → 通用 → 登录项中允许 M-Weft。"
         case .notFound: "系统未找到此 App，请将完整 App 放入应用程序文件夹后重试。"
         }
     }

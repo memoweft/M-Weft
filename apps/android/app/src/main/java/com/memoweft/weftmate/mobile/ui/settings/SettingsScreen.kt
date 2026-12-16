@@ -104,7 +104,7 @@ fun SettingsScreen(
                                         "$accountLabel · 已连接电脑"
                                     }
                                     state.cloudSession != null -> "已登录 ${state.cloudSession!!.email}，点击选择在线电脑"
-                                    else -> "登录 WeftMate 账号，免扫码自动连接电脑"
+                                    else -> "登录 M-Weft 账号，免扫码自动连接电脑"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,

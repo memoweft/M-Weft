@@ -68,7 +68,7 @@ export function createChatOperations(context) {
       selectedModelProfileId: session?.pendingModelProfileId ?? session?.modelProfileId ?? account.defaultModelProfileId ?? null,
       timeZone: identity.timeZone, ...memorySettings(session),
       parent: session?.projectId ? { kind: 'project', id: session.projectId } : null };
-    if (!session) return { ...base, title: 'WeftMate', pinned: true, archived: false,
+    if (!session) return { ...base, title: 'M-Weft', pinned: true, archived: false,
       unread: chat.unread, groupId: null, projectId: null, running: false, sendAvailable: true,
       taskAvailable: false, attention: null, lastOutcome: null };
     let described, summary;
@@ -92,7 +92,7 @@ export function createChatOperations(context) {
         (!session.workspaceKind || context.browserReader?.status()?.available === true && described.modelProfileId === session.modelProfileId) ||
        session.origin === 'shared-chat' && isSharedSession(described));
     return { ...base, ...summary, unread: chat.kind === 'main' ? chat.unread === true || summary.unread : summary.unread,
-      title: chat.kind === 'main' ? 'WeftMate' : summary.title ?? bounded(described.title, 256) ?? '',
+      title: chat.kind === 'main' ? 'M-Weft' : summary.title ?? bounded(described.title, 256) ?? '',
       pinned: chat.kind === 'main' || summary.pinned, archived: session.archived === true,
       projectId: session.projectId ?? null, ...(project ? { projectName: project.name, projectRevoked: project.revoked } : {}),
       ...(session.projectNotice ? { projectNotice: session.projectNotice } : {}),

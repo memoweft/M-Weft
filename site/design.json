@@ -1,7 +1,7 @@
 {
   "surface": "official-site",
   "mode": "persuade",
-  "authority": "User-pinned WeftMate product identity",
+  "authority": "User-pinned M-Weft product identity",
   "tokens": "design/tokens/tokens.json",
   "themes": {
     "light": {

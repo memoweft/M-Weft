@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file: data: blob:">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>星瑶 · WeftMate</title>
+  <title>星瑶 · M-Weft</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -670,7 +670,7 @@
 </head>
 <body data-appearance="procedural" data-shape="orbit" data-feature="thread" data-presence="light" data-activity="idle" data-sensing="off" data-behavior="idle" data-ui-state="idle">
   <div id="stage" title="拖动星瑶换位置">
-    <div id="petWrap" role="button" tabindex="0" aria-label="星瑶桌面伙伴。拖动可以移动，按 Enter 打开 WeftMate。">
+    <div id="petWrap" role="button" tabindex="0" aria-label="星瑶桌面伙伴。拖动可以移动，按 Enter 打开 M-Weft。">
       <div id="activity" role="status" aria-live="polite" aria-hidden="true" data-visible="false" data-tone="idle">
         <span id="statusDot" aria-hidden="true"></span><span id="activityText"></span>
       </div>
@@ -958,7 +958,7 @@
       activity.setAttribute('aria-hidden', message ? 'false' : 'true');
       noticeCue.setAttribute('aria-hidden', uiState === 'notice' ? 'false' : 'true');
       const stateLabel = message ? `当前状态：${message}。` : uiState === 'notice' ? '正在回应你。' : '';
-      petWrap.setAttribute('aria-label', `${currentPetName}桌面伙伴。${stateLabel}拖动可以移动，按 Enter 打开 WeftMate。`);
+      petWrap.setAttribute('aria-label', `${currentPetName}桌面伙伴。${stateLabel}拖动可以移动，按 Enter 打开 M-Weft。`);
     }
 
     function validColor(value, fallback) {
@@ -988,7 +988,7 @@
       body.dataset.sensing = typeof state?.presence?.state === 'string' ? state.presence.state : 'off';
       document.documentElement.style.setProperty('--primary', validColor(appearance.primary, '#c46f8b'));
       document.documentElement.style.setProperty('--accent', validColor(appearance.accent, '#f1b3c5'));
-      document.title = `${currentPetName} · WeftMate`;
+      document.title = `${currentPetName} · M-Weft`;
       petWrap.title = `拖动${currentPetName}换位置 · 双击打开宠物设置`;
       syncUiState();
     });

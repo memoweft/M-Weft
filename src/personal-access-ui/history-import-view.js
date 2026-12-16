@@ -2,7 +2,7 @@
 globalThis.WeftImportSourceText = source => {
     let text = source.rawContent ?? '';
     if (!source.importSource) return text;
-    text = text.replace(/^\[WeftMate 历史导入[^\n]*\]\n[^\n]*\n/, '');
+    text = text.replace(/^\[M-Weft 历史导入[^\n]*\]\n[^\n]*\n/, '');
     return text.replace(/\[(\d{4}-\d{2}-\d{2}T[^\s]+) · (用户|助手)\]/g, (all, stamp, speaker) => {
         if (!Number.isFinite(Date.parse(stamp))) return all;
         return `[${new Intl.DateTimeFormat('zh-CN', {year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(stamp))} · ${speaker}]`;
@@ -56,7 +56,7 @@ globalThis.WeftHistoryImportView = ({ target, request, owner, desktop = null, re
     catch (e) {
         status.textContent = error(e);
     } }
-    function paint(jobs) { list.replaceChildren(); status.textContent = jobs.length ? '' : desktop ? '还没有导入过聊天记录。选择一份导出，先看看要读哪些内容。' : '还没有导入记录。在电脑的 WeftMate 设置 → 记忆里导入。'; for (const job of jobs) {
+    function paint(jobs) { list.replaceChildren(); status.textContent = jobs.length ? '' : desktop ? '还没有导入过聊天记录。选择一份导出，先看看要读哪些内容。' : '还没有导入记录。在电脑的 M-Weft 设置 → 记忆里导入。'; for (const job of jobs) {
         const description = `${states[job.state]} · ${job.processed} / ${job.total} ${job.app==='phone'?'轮':'段'} · 已记住 ${job.memoryCount} 件事`, usage = `${job.usage.requests} 次请求 · ${WeftHumanFormat.formatTextUsage(job.usage.inputTokens + job.usage.outputTokens)} · ${job.usage.cost === null ? '费用未知' : WeftHumanFormat.formatMoney(job.usage.cost)}${job.usage.unknownRequests ? '（部分用量未知）' : ''}${job.waitingForChat ? ' · 等你聊完再继续' : ''}`, row = node('div', 'history-import-row'), main = button(`${job.appName} · ${date(job.createdAt)}`, () => modal('导入记录', (body, footer, d) => { body.append(node('p', '', `${job.appName} · ${description}`), node('p', 'muted', usage)); if (job.error)
             body.append(node('p', 'error', job.error)); footer.append(button('关闭', () => d.close())); }), 'history-import-main');
         main.append(node('span', 'muted', description), node('span', 'muted', usage));
@@ -92,7 +92,7 @@ globalThis.WeftHistoryImportView = ({ target, request, owner, desktop = null, re
             status.append(button('重试', refresh));
         }
     } }
-    function preview(p) { modal('导入聊天记录 · 开始前看看', (body, footer, d) => { body.append(node('p', '', `${p.appName} · ${p.conversationCount} 段对话 · ${date(p.from)} 至 ${date(p.to)}`), node('p', 'muted', `其中 ${p.duplicateCount} 段已经导过，${p.emptyCount} 段没有可导入的内容。原文件只读，不会复制到 WeftMate。`)); const selected = new Set(p.items.filter(i => !i.duplicate && i.chunks).map(i => i.key)), checks = new Map(), estimate = node('p', 'history-import-estimate'), filters = node('div', 'history-import-filters'), choices = node('div', 'history-import-choices'), message = node('p', 'error'); message.setAttribute('role', 'status'); const from = node('input'), to = node('input'); from.type = to.type = 'text'; from.placeholder = '2025-01-01'; to.placeholder = '2026-12-31'; from.setAttribute('aria-label', '开始日期，年月日'); to.setAttribute('aria-label', '结束日期，年月日'); const select = fn => { for (const i of p.items)
+    function preview(p) { modal('导入聊天记录 · 开始前看看', (body, footer, d) => { body.append(node('p', '', `${p.appName} · ${p.conversationCount} 段对话 · ${date(p.from)} 至 ${date(p.to)}`), node('p', 'muted', `其中 ${p.duplicateCount} 段已经导过，${p.emptyCount} 段没有可导入的内容。原文件只读，不会复制到 M-Weft。`)); const selected = new Set(p.items.filter(i => !i.duplicate && i.chunks).map(i => i.key)), checks = new Map(), estimate = node('p', 'history-import-estimate'), filters = node('div', 'history-import-filters'), choices = node('div', 'history-import-choices'), message = node('p', 'error'); message.setAttribute('role', 'status'); const from = node('input'), to = node('input'); from.type = to.type = 'text'; from.placeholder = '2025-01-01'; to.placeholder = '2026-12-31'; from.setAttribute('aria-label', '开始日期，年月日'); to.setAttribute('aria-label', '结束日期，年月日'); const select = fn => { for (const i of p.items)
         if (!i.duplicate && i.chunks) {
             if (fn(i))
                 selected.add(i.key);

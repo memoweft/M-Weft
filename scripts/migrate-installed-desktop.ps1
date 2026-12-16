@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
   [ValidateSet('Prepare','Apply','Verify','Finalize','Rollback')][string]$Action = 'Prepare',
-  [string]$TaskName = 'WeftMate Personal Host',
+  [string]$TaskName = 'M-Weft Personal Host',
   [string]$SourceTaskScript,
   [string]$RuntimeDirectory,
   [string]$DataDirectory,

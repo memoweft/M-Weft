@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · 宿主状态面（P1-02 自 weftmate-host.mjs 原样拆分）。
+ * M-Weft Gateway · legacy seam · 宿主状态面（P1-02 自 weftmate-host.mjs 原样拆分）。
  *
  * 状态面：main 每 5s 写 `$DSH_HOME/weftmate-host-state.json`（app 名/版本、托盘常驻、
  * 数据目录、更新态）；插件按请求实时读文件。文件缺失（main 未起，如 vendor 冒烟）时
@@ -12,7 +12,7 @@ import { DSH_HOME, STATE_FILE } from './files.mjs'
 export function fallbackState() {
   return {
     schemaVersion: 1,
-    app: { name: 'WeftMate', version: process.env.WEFTMATE_APP_VERSION ?? 'dev' },
+    app: { name: 'M-Weft', version: process.env.WEFTMATE_APP_VERSION ?? 'dev' },
     tray: { resident: process.env.WEFTMATE_USER_DATA !== undefined },
     dataDirs: {
       userData: process.env.WEFTMATE_USER_DATA ?? null,

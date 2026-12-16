@@ -1,5 +1,5 @@
 /**
- * WeftMate 桌面感知（R6-01）——采集面全部在 Electron main。
+ * M-Weft 桌面感知（R6-01）——采集面全部在 Electron main。
  *
  * 为什么放 main：get-windows（N-API 原生模块）、powerMonitor（空闲/锁屏）、clipboard 都是 main
  * 侧原生能力；运行时子进程只拿到「读双工文件 → UI 展示 / 模型注入」的干净面，不碰原生与敏感源。

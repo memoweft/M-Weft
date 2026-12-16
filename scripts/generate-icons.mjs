@@ -48,17 +48,35 @@ function vector(svg, { size = 24, viewport = 24, transform = '' } = {}) {
     const cut = attrs(m[2].match(/<circle[^>]*>/)[0]);
     return [m[1], `M0,0h64v64H0z${circle(+cut.cx, +cut.cy, +cut.r)}`];
   }));
+  const gradients = Object.fromEntries([...svg.matchAll(/<linearGradient\b([^>]*)>([\s\S]*?)<\/linearGradient>/g)].map(m => {
+    const g = attrs(m[1]);
+    const stops = [...m[2].matchAll(/<stop\b([^>]*)\/?\s*>/g)].map(s => {
+      const sa = attrs(s[1]);
+      const offset = String(sa.offset || '0').endsWith('%') ? +(parseFloat(sa.offset) / 100).toFixed(4) : +(sa.offset || 0);
+      return `<item android:offset="${offset}" android:color="${sa['stop-color']}"/>`;
+    }).join('');
+    return [g.id, `<aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="${g.x1 || 0}" android:startY="${g.y1 || 0}" android:endX="${g.x2 || viewport}" android:endY="${g.y2 || 0}">${stops}</gradient></aapt:attr>`];
+  }));
+  let usesAapt = false;
   const shapes = body(svg).replace(/<defs>[\s\S]*?<\/defs>/g, '');
   const paths = [...shapes.matchAll(/<(path|circle|rect)\b[^>]*\/?\s*>/g)].map(m => {
     const a = { ...defaults, ...attrs(m[0]) }, color = v => v === 'currentColor' ? '#FFFFFFFF' : v;
-    const fill = a.fill && a.fill !== 'none' ? color(a.fill) : '#00000000';
+    const gradId = a.fill?.match(/^url\(#([^)]+)\)$/)?.[1];
+    const fillAttr = gradId && gradients[gradId] ? '' : ` android:fillColor="${a.fill && a.fill !== 'none' ? color(a.fill) : '#00000000'}"`;
     const stroke = a.stroke && a.stroke !== 'none' ? ` android:strokeColor="${color(a.stroke)}" android:strokeWidth="${a['stroke-width'] || 1.75}" android:strokeLineCap="round" android:strokeLineJoin="round"` : '';
     const opacity = a.opacity ? ` android:fillAlpha="${a.opacity}" android:strokeAlpha="${a.opacity}"` : '';
-    const path = `<path android:pathData="${pathData(m[1], a)}" android:fillColor="${fill}"${stroke}${opacity}/>`;
+    let path;
+    if (gradId && gradients[gradId]) {
+      usesAapt = true;
+      path = `<path android:pathData="${pathData(m[1], a)}"${stroke}${opacity}>${gradients[gradId]}</path>`;
+    } else {
+      path = `<path android:pathData="${pathData(m[1], a)}"${fillAttr}${stroke}${opacity}/>`;
+    }
     const mask = a.mask?.match(/url\(#(.+)\)/)?.[1];
     return mask ? `<group><clip-path android:pathData="${masks[mask]}" android:fillType="evenOdd"/>${path}</group>` : path;
   }).join('');
-  return `<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="${size}dp" android:height="${size}dp" android:viewportWidth="${viewport}" android:viewportHeight="${viewport}">${transform ? `<group ${transform}>${paths}</group>` : paths}</vector>\n`;
+  const aaptNs = usesAapt ? ' xmlns:aapt="http://schemas.android.com/aapt"' : '';
+  return `<vector xmlns:android="http://schemas.android.com/apk/res/android"${aaptNs} android:width="${size}dp" android:height="${size}dp" android:viewportWidth="${viewport}" android:viewportHeight="${viewport}">${transform ? `<group ${transform}>${paths}</group>` : paths}</vector>\n`;
 }
 const res = 'apps/android/app/src/main/res';
 // A selected canonical icon can be introduced without hand-writing a native asset.

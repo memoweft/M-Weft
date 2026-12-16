@@ -13,7 +13,7 @@ struct PairingScannerView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: AppleTokens.Space.p18) {
-                Text("扫描电脑上刚生成的 WeftMate 二维码").padding()
+                Text("扫描电脑上刚生成的 M-Weft 二维码").padding()
                 if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
                     CameraScanner(receive: receive)
                 } else {

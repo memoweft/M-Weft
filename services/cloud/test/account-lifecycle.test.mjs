@@ -34,7 +34,7 @@ test('email change requires DPoP, verifies once within ten minutes, rejects occu
   const again = await appDevice(f, 'again', 'new@example.com');
   await control(again, '/auth/email/change/confirm', next, 400);
   const mails = await Promise.all((await readdir(f.config.mailDir)).map(n => readFile(join(f.config.mailDir,n),'utf8').then(JSON.parse)));
-  assert.equal(mails.filter(m => m.to === EMAIL && m.subject === 'WeftMate 邮箱已更改').length, 1);
+  assert.equal(mails.filter(m => m.to === EMAIL && m.subject === 'M-Weft 邮箱已更改').length, 1);
 });
 
 test('email availability is checked again on confirmation and mail failure preserves committed change', async t => {

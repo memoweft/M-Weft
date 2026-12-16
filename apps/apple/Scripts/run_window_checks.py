@@ -76,7 +76,7 @@ def main():
     after = diagnostics()
     new = sorted(after-before) if after is not None and before is not None else None
     gpu = [name for name in new or [] if "gpurestart" in name.lower()]
-    crashes = [name for name in new or [] if name.startswith("WeftMate")]
+    crashes = [name for name in new or [] if name.startswith("M-Weft")]
     (run / "diagnostics.json").write_text(json.dumps(dict(newReports=new, newGPUReports=gpu if new is not None else None, newAppReports=crashes if new is not None else None), indent=2)+"\n")
     if gpu:
         print("New gpuRestart report; cooling down for 10 minutes.", flush=True)

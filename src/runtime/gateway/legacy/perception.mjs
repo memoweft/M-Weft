@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · 桌面感知面（P1-02 自 weftmate-host.mjs 原样拆分）。
+ * M-Weft Gateway · legacy seam · 桌面感知面（P1-02 自 weftmate-host.mjs 原样拆分）。
  *
  * 感知双工：main 每 1s 轮询写采样文件、消费插件动作请求（白名单 set-*）；
  * 注入面见 inject.mjs（剪贴板内容永不注入，仅 UI 可见）。

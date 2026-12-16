@@ -99,7 +99,7 @@
     const hasDraft=!!text.trim()||attachments>0;
     try{const key=sharedDraftKey(uiCore.state.selectedChatId);if(text)localStorage.setItem(key,text);else localStorage.removeItem(key);}catch{}
     return {host:true,processingHint:uiCore.executionAccountHint(),ready:available&&!uiCore.sendBlocker(text),sendHidden:running&&!hasDraft,
-      draftDisabled:!available,placeholder:running?WeftUiCore.runningPlaceholder(uiCore.composerInputMode(state.sharedSessionId)):'和 WeftMate 聊聊…',
+      draftDisabled:!available,placeholder:running?WeftUiCore.runningPlaceholder(uiCore.composerInputMode(state.sharedSessionId)):'和 M-Weft 聊聊…',
       modelName:uiCore.state.mainChat.modelDisplayName||uiCore.state.models.find(row=>row.id===uiCore.state.modelProfileId)?.name||'选择模型',
       modelLabel:'当前模型',modelDisabled:!state.loggedIn||state.transitionPending||state.modelSwitching||!uiCore.state.mainChat.sendAvailable,attachmentsDisabled:!available||!!state.attachmentPick||uiCore.state.submitting,
       voiceDisabled:!available,attachmentItemDisabled:uiCore.state.submitting};
@@ -115,7 +115,7 @@
   };
   selectSharedSession=function(id){return state.logicalChats?uiCore.selectLogicalSession(id):nativeSides(id);};
   updatePageHeader=function(){oldHeader();if(state.logicalChats&&state.page==='chat'){$('menu-button').hidden=false;$('page-back').hidden=main();}
-    if(main()&&state.page==='chat'){$('header-title').textContent='WeftMate';$('header-subtitle').textContent='主对话';$('page-back').hidden=!state.tabSource;}
+    if(main()&&state.page==='chat'){$('header-title').textContent='M-Weft';$('header-subtitle').textContent='主对话';$('page-back').hidden=!state.tabSource;}
     if(state.page==='chat'&&state.logicalChats){$('menu-button').hidden=false;$('page-back').hidden=main();
       $('header-subtitle').hidden=false;$('header-subtitle').textContent=uiCore.connectionView().kind==='online'?'已连接':connectionLabel();}
     syncMobileTabs();};

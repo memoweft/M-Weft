@@ -75,12 +75,12 @@ def main():
     run(["lipo", "-archs", str(executable)], "architecture.log")
     if (run_dir / "architecture.log").read_text().strip() != architecture:
         raise SystemExit("Unexpected executable architecture.")
-    readme = """WeftMate Mac 本机试用
+    readme = """M-Weft Mac 本机试用
 
 本包为这台 Mac 构建的原生 Release 应用，使用本地 ad-hoc 签名。
 它不是已公证的公开发行版本；不提供 iPhone 或 Apple Watch 安装包。
 
-手动安装：退出正在运行的 WeftMate，将 WeftMateMac.app 拖到你选择的文件夹。
+手动安装：退出正在运行的 M-Weft，将 WeftMateMac.app 拖到你选择的文件夹。
 首次试用可放在单独文件夹；替换旧版前保留旧应用。不要删除用户资料或钥匙串。
 本安装包不自动安装、不自动启动、不卸载、不清空应用数据。
 
@@ -97,7 +97,7 @@ def main():
     os.symlink("/Applications", staging / "Applications")
     version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
     dmg = run_dir / f"WeftMate-Mac-{version}-{build}-{architecture}-local.dmg"
-    run(["hdiutil", "create", "-srcfolder", str(staging), "-volname", "WeftMate Mac Trial",
+    run(["hdiutil", "create", "-srcfolder", str(staging), "-volname", "M-Weft Mac Trial",
          "-format", "UDZO", "-ov", str(dmg)], "dmg-create.log")
     run(["hdiutil", "verify", str(dmg)], "dmg-verify.log")
     run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", str(mount), str(dmg)], "dmg-attach.log")

@@ -100,7 +100,7 @@ final class Apple4UITests: XCTestCase {
             app.buttons["phone.tab.activity"].tap()
             XCTAssertTrue(app.segmentedControls["activity.filter"].waitForExistence(timeout: 15))
             // This legacy host fixture does not implement the newer activity endpoint.
-            XCTAssertTrue(app.staticTexts["更新电脑上的 WeftMate 后可使用这项功能。"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.staticTexts["更新电脑上的 M-Weft 后可使用这项功能。"].waitForExistence(timeout: 15))
             capture(app, theme, "tab-activity")
             app.buttons["phone.tab.chat"].tap(); app.buttons["phone.tab.chat"].tap(); app.buttons["phone.sidebar"].tap()
             let sidebar = app.descendants(matching: .any)["phone.sidebar.panel"]

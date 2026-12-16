@@ -48,7 +48,7 @@ import WeftMateCore
         let parts = page == "goals" ? ["tasks","schedules","goals"] : [page]
         for part in parts {
             let cap = part == "tasks" ? "taskOverview" : part == "schedules" ? "scheduleEditing" : part
-            guard PhoneFeaturePolicy.supported(capabilities,cap) else { errors[part]="更新电脑上的 WeftMate 后可使用这项功能。"; continue }
+            guard PhoneFeaturePolicy.supported(capabilities,cap) else { errors[part]="更新电脑上的 M-Weft 后可使用这项功能。"; continue }
             do {
                 switch part {
                 case "activity":

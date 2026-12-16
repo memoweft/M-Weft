@@ -760,7 +760,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
       if (typeof lifecycle?.taskStopState !== 'function') return { status: 'unconfirmed' }
       return lifecycle.taskStopState(input)
     },
-    /** Product-safe ordinary-session summaries for the WeftMate sidebar. */
+    /** Product-safe ordinary-session summaries for the M-Weft sidebar. */
     async list() {
       const value = await listNative()
       const items = Array.isArray(value?.items) ? value.items : []

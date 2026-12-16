@@ -45,7 +45,7 @@ try {
   await writeFile(evidencePath('m3-3b/package.json'), JSON.stringify({
     platform: 'darwin-x64', sizeKiB, signing: 'ad-hoc; no Developer ID; not notarized',
     audit: { ...audit, installer: { ...audit.installer, file: 'Contents/MacOS/WeftMate' } },
-    includes: ['Electron + Node', 'WeftMate desktop/host', 'pinned patched DSH closure'],
+    includes: ['Electron + Node', 'M-Weft desktop/host', 'pinned patched DSH closure'],
     external: ['existing Python 3.11 venv', 'read-only MemoWeft Core'],
     absent: ['Python distribution', 'semantic recall model', 'Mac relay binary', 'updates', 'developer certificate'],
   }, null, 2) + '\n');

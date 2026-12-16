@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · 事件目录（P1-01）。
+ * M-Weft API v1 · 事件目录（P1-01）。
  *
  * 全部 v1 事件类型的唯一汇总点：bootstrap 响应、validateEvent 的
  * 分派、测试的完备性断言都从这里取，不散落复制。

@@ -8,7 +8,7 @@ import {checkVisibleCopy} from '../../../scripts/check-ui-copy.mjs';
 // Historical screenshot OCR remains an unchanged record of its original build.
 export const brokenAppleCopy = Object.freeze([
  '电脑电脑', '远程连接续', '字元', '还没连上电脑状态',
- 'WeftMate报告', '通过iPhone',
+ 'M-Weft报告', '通过iPhone',
 ]);
 export function checkAppleCopy(copy, label = 'Apple UI') {
  checkVisibleCopy(copy, label);

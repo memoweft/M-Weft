@@ -1,5 +1,5 @@
 [Unit]
-Description=WeftMate official frps relay
+Description=M-Weft official frps relay
 After=network-online.target weftmate-cloud.service
 Requires=weftmate-cloud.service
 [Service]

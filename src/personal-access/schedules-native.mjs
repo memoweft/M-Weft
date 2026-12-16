@@ -151,7 +151,7 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
       // A recurring local time may disappear at spring DST. Skip that calendar
       // occurrence instead of letting one rejected native at end the series.
       while (true) {
-        try { native.createAtScheduleRecord(row.id, row.prompt, at, now, 'WeftMate schedule'); break; }
+        try { native.createAtScheduleRecord(row.id, row.prompt, at, now, 'M-Weft schedule'); break; }
         catch (error) {
           if (!['invalid_rule', 'not_future'].includes(error.code)) throw error;
           at = nextCalendarInput(row.repeat, row.timeZone, now, at.date);
@@ -319,7 +319,7 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
         if(prior?.signature===signature&&(!input.enabled||priorActive||(hasLegacyFold && sessionEvents(agent.session).some(event=>event.type==='schedule/change'&&event.data.operation==='dispatch'&&event.data.id===prior.nativeId&&event.seq>(prior.lastDispatchSeq??-1)))))return {ok:true};
         if(prior) await deleteNativeIfActive(agent, prior);
         if(!input.enabled){if(prior){prior.state='paused';prior.signature=signature;}return done({ok:true});}
-        const prompt='WeftMate memory digest';
+        const prompt='M-Weft memory digest';
         const row={...prior,id:prior?.id??randomUUID(),internal:'memory_digest',signature,prompt,text:prompt,kind:'reminder',repeat,timeZone:policy.timeZone,
           state:'scheduled',createdAt:prior?.createdAt??new Date(clock()).toISOString()};
         await renew(agent,row);row.record=row.nextRecord;
@@ -358,7 +358,7 @@ export async function createNativeScheduleManager({ ctx, native, file, request, 
         const content = scheduleContent(input.prompt);
         const at = content.repeat?.kind === 'interval' ? null : input.at ?? nextCalendarInput(content.repeat, policy.timeZone, clock());
         // Decode before removing the previous occurrence. DSH remains the time/DST authority.
-        if (at) native.createAtScheduleRecord('validate', input.prompt, at, clock(), 'WeftMate schedule');
+        if (at) native.createAtScheduleRecord('validate', input.prompt, at, clock(), 'M-Weft schedule');
         const created = requireSuccess(await call(agent, 'schedule_create', { prompt: input.prompt, ...(at ? { at } : { every_seconds: content.repeat.seconds }) }));
         if (prior) await deleteNativeIfActive(agent, prior);
         const row = { ...prior, id: prior?.id ?? created.id, nativeId: created.id, prompt: input.prompt, ...content,

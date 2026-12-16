@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · 接缝文件路径层（P1-02 自 weftmate-host.mjs 原样拆分）。
+ * M-Weft Gateway · legacy seam · 接缝文件路径层（P1-02 自 weftmate-host.mjs 原样拆分）。
  *
  * main ↔ DSH 插件 的落盘接缝文件统一收口在这里：宿主插件进程读不到 main 的进程内存，
  * 只认 $DSH_HOME 下的 JSON 文件（main 侧对应读写见 src/main.mjs / src/devices.ts）。

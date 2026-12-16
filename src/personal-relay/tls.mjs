@@ -37,7 +37,7 @@ export async function developmentCertificate(options) {
   try { await access(ca); } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', caKey, '-out', ca,
-      '-days', '7', '-subj', '/CN=WeftMate isolated development CA']);
+      '-days', '7', '-subj', '/CN=M-Weft isolated development CA']);
     await ensurePrivateFile(caKey);
   }
   const certFile = path.join(files.dir, 'development-host.pem');

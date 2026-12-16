@@ -24,7 +24,7 @@ struct MacStandaloneWorkspace: View {
             if sidebar {
                 VStack(alignment: .leading, spacing: AppleTokens.Space.p12) {
                     HStack {
-                        Text("WeftMate").font(AppleTokens.Fonts.headline)
+                        Text("M-Weft").font(AppleTokens.Fonts.headline)
                         Spacer()
                         Button { chat.newThread(); notes = false } label: { WeftIcon("plus", size: 18) }
                             .buttonStyle(MacStandaloneActionStyle()).disabled(chat.busy)
@@ -107,7 +107,7 @@ struct MacStandaloneWorkspace: View {
                         VStack(alignment: .leading, spacing: AppleTokens.Space.p20) {
                             ForEach(chat.messages) { message in
                                 VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: AppleTokens.Space.p8) {
-                                    Text(message.role == "user" ? "你" : "WeftMate").font(AppleTokens.Fonts.caption).foregroundStyle(colors.muted)
+                                    Text(message.role == "user" ? "你" : "M-Weft").font(AppleTokens.Fonts.caption).foregroundStyle(colors.muted)
                                     Text(message.text.isEmpty ? (message.replyStatus?.placeholder ?? "这次没回复，可以重试。") : message.text)
                                         .textSelection(.enabled).accessibilityIdentifier("macChat.message." + message.id)
                                     ForEach(message.attachments ?? []) { attachment in Text(attachment.placeholder).font(AppleTokens.Fonts.caption).foregroundStyle(colors.muted) }

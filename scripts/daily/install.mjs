@@ -29,7 +29,7 @@ async function makeRollback() {
   assert.ok(!await exists(target), 'never overwrite an earlier rollback copy');
   const old = await json(join(previousDirectory, 'daily-build.json'));
   const cfg = await json(join(installation, 'resources/runtime-components.json'));
-  const plan = [[installation, join(target, 'WeftMate')]];
+  const plan = [[installation, join(target, 'M-Weft')]];
   for (const [name, hash] of Object.entries(cfg.components)) {
     assert.ok(/^[a-f0-9]{64}$/.test(hash) && ['dsh-runtime', 'memory-runtime'].includes(name));
     const rel = join(name === 'dsh-runtime' ? 'dsh' : 'memory', hash.slice(0, 16));

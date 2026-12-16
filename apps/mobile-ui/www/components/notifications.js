@@ -80,7 +80,7 @@ globalThis.WeftNotificationsView = (core,target,device={}) => {
   const permission=node('p','','muted');form.append(permission);
   if(globalThis.weftmateDesktop?.notificationPermission){
     const check=node('button','检查系统通知权限','button secondary');check.type='button';
-    check.onclick=async()=>{try{const value=await globalThis.weftmateDesktop.notificationPermission();if(current())permission.textContent=value.enabled===false?'系统通知已关闭。打开 Windows 设置 → 系统 → 通知，开启通知与 WeftMate。':value.enabled===true?'系统通知已开启。若未出现，请在 Windows 设置 → 系统 → 通知中检查 WeftMate 和系统勿扰。':'请在 Windows 设置 → 系统 → 通知中检查 WeftMate 和系统勿扰。';}catch{if(current())permission.textContent='无法读取系统权限，请在 Windows 设置 → 系统 → 通知中检查 WeftMate。';}};
+    check.onclick=async()=>{try{const value=await globalThis.weftmateDesktop.notificationPermission();if(current())permission.textContent=value.enabled===false?'系统通知已关闭。打开 Windows 设置 → 系统 → 通知，开启通知与 M-Weft。':value.enabled===true?'系统通知已开启。若未出现，请在 Windows 设置 → 系统 → 通知中检查 M-Weft 和系统勿扰。':'请在 Windows 设置 → 系统 → 通知中检查 M-Weft 和系统勿扰。';}catch{if(current())permission.textContent='无法读取系统权限，请在 Windows 设置 → 系统 → 通知中检查 M-Weft。';}};
     const open=node('button','打开 Windows 通知设置','button secondary');open.type='button';open.onclick=()=>globalThis.weftmateDesktop.openNotificationSettings().catch(()=>{permission.textContent='请手动打开 Windows 设置 → 系统 → 通知。';});actions.append(check,open);void check.onclick();
   } else if(device.permissionState){
     form.append(node('h2','这台设备'),permission,actions);
@@ -88,16 +88,16 @@ globalThis.WeftNotificationsView = (core,target,device={}) => {
     const background=node('p','进程被系统结束后会尽力补发，可能延迟约 15 分钟以上，不保证及时。','muted');form.append(background);
     const check=node('button','检查系统通知状态','button secondary');check.type='button';
     check.onclick=async()=>{permission.textContent='正在检查系统通知…';try{const value=await device.permissionState();if(!current())return;localDelivery=value.activityDeliveryVersion===1;
-      permission.textContent=value.systemAllowed?'系统通知已开启。':'系统通知已关闭。在系统设置 → 应用 → WeftMate → 通知中开启。拒绝权限后仍可在动态查看。';
+      permission.textContent=value.systemAllowed?'系统通知已开启。':'系统通知已关闭。在系统设置 → 应用 → M-Weft → 通知中开启。拒绝权限后仍可在动态查看。';
       channels.replaceChildren();const groups=new Map();for(const channel of value.channels??[]){const [name,mode]=channel.name.split(' · ');const list=groups.get(name)??[];list.push(`${mode}：${channel.enabled?'已开启':'系统已关闭'}`);groups.set(name,list);}for(const [name,list]of groups){const spacer=node('span');spacer.hidden=true;channels.append(controls.row(name,list.join(' · '),spacer));}
       background.textContent=(value.backgroundRestricted?'系统限制了后台运行。':'')+'进程被系统结束后会尽力补发，可能延迟约 15 分钟以上，不保证及时。'+(value.batteryOptimized?'电池优化可能进一步延迟通知，可在应用系统设置中查看后台限制。':'');
-    }catch{if(current())permission.textContent='无法读取系统通知状态，请在系统设置 → 应用 → WeftMate → 通知中检查。';}};
-    const allow=node('button','开启通知权限','button secondary');allow.type='button';allow.onclick=()=>device.requestPermission().catch(()=>{if(current())permission.textContent='请在系统设置 → 应用 → WeftMate → 通知中开启。';});actions.append(check,allow);
-    if(device.openSettings){const open=node('button','打开系统通知设置','button secondary');open.type='button';open.onclick=()=>device.openSettings().catch(()=>{permission.textContent='请在系统设置 → 应用 → WeftMate → 通知中开启。';});actions.append(open);}
-    if(device.openBatterySettings){const battery=node('button','查看后台运行设置','button secondary notification-settings-link');battery.type='button';battery.append(WeftIcons.create('right',16));battery.onclick=()=>device.openBatterySettings().catch(()=>{background.textContent='请在系统设置 → 应用 → WeftMate 中查看后台运行限制。';});form.append(battery);}
+    }catch{if(current())permission.textContent='无法读取系统通知状态，请在系统设置 → 应用 → M-Weft → 通知中检查。';}};
+    const allow=node('button','开启通知权限','button secondary');allow.type='button';allow.onclick=()=>device.requestPermission().catch(()=>{if(current())permission.textContent='请在系统设置 → 应用 → M-Weft → 通知中开启。';});actions.append(check,allow);
+    if(device.openSettings){const open=node('button','打开系统通知设置','button secondary');open.type='button';open.onclick=()=>device.openSettings().catch(()=>{permission.textContent='请在系统设置 → 应用 → M-Weft → 通知中开启。';});actions.append(open);}
+    if(device.openBatterySettings){const battery=node('button','查看后台运行设置','button secondary notification-settings-link');battery.type='button';battery.append(WeftIcons.create('right',16));battery.onclick=()=>device.openBatterySettings().catch(()=>{background.textContent='请在系统设置 → 应用 → M-Weft 中查看后台运行限制。';});form.append(battery);}
     void check.onclick();
-  } else if(globalThis.weftNative){permission.textContent='安卓：在系统设置 → 应用 → WeftMate → 通知中开启。后台通知可能延迟约 15 分钟以上。';}
-  else{permission.textContent='网页中的规则会同步到同一账户。系统通知由连接的 WeftMate 程序或手机应用发送，请在相应设备的系统设置中开启通知。';}
+  } else if(globalThis.weftNative){permission.textContent='安卓：在系统设置 → 应用 → M-Weft → 通知中开启。后台通知可能延迟约 15 分钟以上。';}
+  else{permission.textContent='网页中的规则会同步到同一账户。系统通知由连接的 M-Weft 程序或手机应用发送，请在相应设备的系统设置中开启通知。';}
   }
   form.onsubmit=event=>event.preventDefault();busy(true);
   void core.loadNotificationSettings().then(value=>{if(current()){saved=value.settings;fill(saved);if(!review)zone.textContent='按账户时区安排勿扰时段。';ready=true;busy(false);notice.textContent='';}}).catch(()=>{if(!current())return;notice.textContent='无法读取通知设置，请连接电脑后重试。';const retry=node('button','重试读取','button secondary');retry.type='button';retry.onclick=()=>globalThis.WeftNotificationsView(core,target,device);form.append(retry);});

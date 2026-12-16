@@ -708,7 +708,7 @@ struct ConversationView: View {
         #endif
     }
     private var phoneDraftInput: some View {
-        TextField(conversation.running ? (model.runningMessageMode == .queue ? "排队到下一条…" : "引导当前回复…") : "向 WeftMate 说说你的目标",
+        TextField(conversation.running ? (model.runningMessageMode == .queue ? "排队到下一条…" : "引导当前回复…") : "向 M-Weft 说说你的目标",
             text: draft, axis: .vertical)
             .lineLimit(1...5).textFieldStyle(.plain).font(AppleTokens.Fonts.body)
             .focused($draftFocused).disabled(!model.canEditDraft(for: conversation)).accessibilityIdentifier("conversationDraft")
@@ -818,7 +818,7 @@ struct ConversationView: View {
                 phoneDraftInput.frame(minHeight:AppleTokens.Space.p44)
                 #else
                 HStack(alignment: .top, spacing: AppleTokens.Space.p8) {
-                TextField(conversation.running ? (model.runningMessageMode == .queue ? "排队到下一条…" : "引导当前回复…") : "向 WeftMate 说说你的目标", text: draft, axis: .vertical)
+                TextField(conversation.running ? (model.runningMessageMode == .queue ? "排队到下一条…" : "引导当前回复…") : "向 M-Weft 说说你的目标", text: draft, axis: .vertical)
                     .lineLimit(2...6).textFieldStyle(.plain).font(AppleTokens.Fonts.body)
                     .focused($draftFocused).padding(.horizontal, AppleTokens.Space.p9).padding(.top, AppleTokens.Space.p7)
                     .disabled(!model.canEditDraft(for: conversation))

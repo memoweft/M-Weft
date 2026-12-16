@@ -37,7 +37,7 @@ class WindowIdentityProjectTests(unittest.TestCase):
             self.assertEqual(watch["PRODUCT_BUNDLE_IDENTIFIER"], "com.weftmate.apple.windowtest.watch")
             self.assertEqual(watch["INFOPLIST_KEY_WKCompanionAppBundleIdentifier"], phone["PRODUCT_BUNDLE_IDENTIFIER"])
             for settings in [phone, watch]:
-                self.assertEqual(settings["INFOPLIST_KEY_CFBundleDisplayName"], "WeftMate 苹果测试")
+                self.assertEqual(settings["INFOPLIST_KEY_CFBundleDisplayName"], "M-Weft 苹果测试")
             if configuration == "WindowTestRelease":
                 self.assertEqual(phone["CODE_SIGN_ENTITLEMENTS"], "Config/WeftMatePhoneHealth.entitlements")
                 self.assertEqual(watch["CODE_SIGN_ENTITLEMENTS"], "Config/WeftMateHealth.entitlements")

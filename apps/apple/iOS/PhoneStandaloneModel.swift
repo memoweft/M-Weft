@@ -397,7 +397,7 @@ import WeftMateCore
             next.reminders?.append(.init(text:command.text,fireAt:command.date,sessionID:next.selected))
             next.threads[index].messages.append(.init(role:"user",text:text))
             #if os(macOS)
-            let confirmation = "已保存提醒：" + command.text + "，" + command.date.formatted(date: .abbreviated, time: .shortened) + "。允许 WeftMate 发送通知后，就能在到点时提醒你。"
+            let confirmation = "已保存提醒：" + command.text + "，" + command.date.formatted(date: .abbreviated, time: .shortened) + "。允许 M-Weft 发送通知后，就能在到点时提醒你。"
             #else
             let confirmation = "已记下："+command.text+"，"+command.date.formatted(date:.abbreviated,time:.shortened)+"提醒你。通知是否弹出，可在目标页查看。"
             #endif

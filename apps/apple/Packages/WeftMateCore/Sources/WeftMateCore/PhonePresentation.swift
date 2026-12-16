@@ -34,9 +34,9 @@ public enum PhoneDrawerGesture {
     }
 }
 public enum PhonePresentation {
-    public static func title(main: Bool, assistant: String = "WeftMate", conversation: String) -> String {
+    public static func title(main: Bool, assistant: String = "M-Weft", conversation: String) -> String {
         let value = (main ? assistant : conversation).trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? (main ? "WeftMate" : "对话") : value
+        return value.isEmpty ? (main ? "M-Weft" : "对话") : value
     }
     public static func controlState(selected: Bool, pressed: Bool, enabled: Bool) -> String {
         if !enabled { return "disabled" }

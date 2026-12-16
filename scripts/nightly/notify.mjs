@@ -10,7 +10,7 @@ app.whenReady().then(() => {
   app.setAppUserModelId('com.memoweft.weftmate.nightly');
   const supported = Notification.isSupported();
   if (supported) {
-    const notification = new Notification({ title: 'WeftMate 夜间回归报警', body: `${status.alerts.length} 项异常，请查看 nightly-report.md。`, silent: false });
+    const notification = new Notification({ title: 'M-Weft 夜间回归报警', body: `${status.alerts.length} 项异常，请查看 nightly-report.md。`, silent: false });
     notification.show();
   }
   writeFileSync(process.argv[4], JSON.stringify({ requestedAt: new Date().toISOString(), supported, alerts: status.alerts.length }) + '\n');

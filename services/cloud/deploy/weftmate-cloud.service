@@ -1,6 +1,6 @@
 # /opt/weftmate-cloud/current contains the independently installed cloud service.
 [Unit]
-Description=WeftMate cloud control plane
+Description=M-Weft cloud control plane
 After=network.target
 
 [Service]

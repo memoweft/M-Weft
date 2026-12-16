@@ -9,7 +9,7 @@ test('Apple copy rejects mangled substitutions in labels and model errors', () =
   '临时内容需要明确分享，当前请在临时对话远程连接续。',
   '模型单价 · 元 / 百万字元',
   '还没连上电脑状态',
-  '电脑上的 WeftMate报告的实际状态；重启可能中断当前任务。',
+  '电脑上的 M-Weft报告的实际状态；重启可能中断当前任务。',
   '通过iPhone接收，仅保存在这两台设备。',
  ];
  for (const text of badCopy) {
@@ -28,7 +28,7 @@ test('Apple copy preserves ordinary words containing old internal terms', () => 
   '临时内容需要明确分享，当前请在临时对话中继续。',
   '模型单价 · 元 / 百万字',
   '还没连上电脑',
-  '电脑上的 WeftMate 报告的状态；重启可能中断当前任务。',
+  '电脑上的 M-Weft 报告的状态；重启可能中断当前任务。',
   '通过 iPhone 接收，仅保存在这两台设备。',
  ]) assert.doesNotThrow(() => checkAppleCopy(text));
 });

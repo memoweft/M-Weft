@@ -71,7 +71,7 @@ export function preparePersonalDesktopWindow() {
   const initialPalette = palette();
   const win = new BrowserWindow({
     ...bounds, minWidth: 480, minHeight: 520,
-    title: 'WeftMate', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialPalette.background,
+    title: 'M-Weft', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialPalette.background,
     ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: initialPalette.color, symbolColor: initialPalette.symbolColor, height: initialPalette.height } } : {}),
     webPreferences: { session: desktopSession, preload: join(import.meta.dirname, 'personal-desktop-preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
@@ -198,7 +198,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   });
   handle('wm:desktop:data-export', async ({id} = {}) => {
     const initial = await jsonLocal('/auth/me'), ownerId = initial.account.ownerId;
-    const selected = await dialog.showSaveDialog(win, { title: '导出全部数据', defaultPath: `WeftMate-数据-${new Date().toISOString().slice(0,10)}` });
+    const selected = await dialog.showSaveDialog(win, { title: '导出全部数据', defaultPath: `M-Weft-数据-${new Date().toISOString().slice(0,10)}` });
     if (selected.canceled || !selected.filePath) return { cancelled: true };
     const auth = await jsonLocal('/auth/me'); if (auth.account.ownerId !== ownerId) throw new Error('ACCOUNT_CHANGED');
     const response = await fetchLocal(`/data/${id ? 'confirm' : 'export'}`, { method: 'POST', headers: { origin: contentOrigin, 'content-type':'application/json', 'x-weftmate-csrf':auth.csrfToken, 'x-weftmate-desktop':libraryDesktopToken }, body: JSON.stringify({ ...(id ? {id,confirm:true} : {}), destination:selected.filePath }) });
@@ -215,7 +215,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     `--user-data-dir=${app.getPath('userData')}`,
     ...process.argv.filter(arg => /^--(?:desktop-config|access-port|workspace-dir|public-origin|personal-memory-config|local-model-config|android-package-path|mobile-ui-dir)=/.test(arg) || arg === '--trust-loopback-proxy'),
   ];
-  const loginOptions = desktopLoginOptions({ packaged: app.isPackaged, executable: process.execPath, args: process.platform === 'win32' ? quoteWindowsLoginArgs(loginArgs) : loginArgs, name: packageInfo.desktopIdentity || 'WeftMate' });
+  const loginOptions = desktopLoginOptions({ packaged: app.isPackaged, executable: process.execPath, args: process.platform === 'win32' ? quoteWindowsLoginArgs(loginArgs) : loginArgs, name: packageInfo.desktopIdentity || 'M-Weft' });
   const sendToRegistration = createWindowsSendTo({ appId: packageInfo.desktopAppId || 'com.memoweft.weftmate', executable: process.execPath,
     args: app.isPackaged ? [] : [app.getAppPath(), ...loginArgs.slice(1).filter(arg => arg !== '--start-in-tray')] });
   const settings = () => ({ version: packageInfo.version, sendToSupported: process.platform === 'win32', sendToEnabled: sendToRegistration.enabled(), autoStart: loginItemEnabled(app.getLoginItemSettings(loginOptions), loginOptions.name, loginOptions.path),
@@ -300,7 +300,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     try { resolved = await realpath(rootPath); }
     catch (error) {
       if (process.platform === 'darwin' && ['EACCES', 'EPERM'].includes(error?.code))
-        await dialog.showMessageBox(win, { type: 'info', title: '文件夹暂时打不开', message: 'WeftMate 没有权限打开这个文件夹。', detail: macFilePermissionHelp, buttons: ['返回项目'] });
+        await dialog.showMessageBox(win, { type: 'info', title: '文件夹暂时打不开', message: 'M-Weft 没有权限打开这个文件夹。', detail: macFilePermissionHelp, buttons: ['返回项目'] });
       throw error;
     }
     if (!(await stat(resolved)).isDirectory()) throw new Error('PROJECT_UNSAFE_PATH');
@@ -316,7 +316,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
       'x-weftmate-csrf':auth.csrfToken,'x-weftmate-desktop':libraryDesktopToken},body:JSON.stringify(fields)});
     const result = await response.json(); if (!response.ok) {
       if (process.platform === 'darwin' && ['PROJECT_FILE_UNAVAILABLE', 'PROJECT_UNAVAILABLE'].includes(result.error?.code || result.code))
-        await dialog.showMessageBox(win, { type: 'info', title: '文件夹暂时打不开', message: '请检查文件夹是否还在，以及是否允许 WeftMate 访问。', detail: macFilePermissionHelp, buttons: ['返回项目'] });
+        await dialog.showMessageBox(win, { type: 'info', title: '文件夹暂时打不开', message: '请检查文件夹是否还在，以及是否允许 M-Weft 访问。', detail: macFilePermissionHelp, buttons: ['返回项目'] });
       throw new Error(result.error?.code || result.code || 'PROJECT_UNAVAILABLE');
     }
     return result;
@@ -477,7 +477,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
         !(bytes instanceof Uint8Array)) throw new Error('Invalid conversation export');
     if ((await jsonLocal('/auth/me')).account?.ownerId !== ownerId) throw new Error('Conversation export owner mismatch');
     const extension = contentType === 'image/png' ? 'png' : 'md';
-    const selected = await dialog.showSaveDialog(win, { title: '导出对话', defaultPath: join(app.getPath('downloads'), `WeftMate-对话.${extension}`),
+    const selected = await dialog.showSaveDialog(win, { title: '导出对话', defaultPath: join(app.getPath('downloads'), `M-Weft-对话.${extension}`),
       filters: [{ name: extension === 'png' ? 'PNG' : 'Markdown', extensions: [extension] }] });
     if (selected.canceled || !selected.filePath) return { canceled: true };
     if ((await jsonLocal('/auth/me')).account?.ownerId !== ownerId) throw new Error('Conversation export owner mismatch');
@@ -487,10 +487,10 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   handle('wm:desktop:recovery-export', async ({ recoveryCode, ownerId } = {}) => {
     if(typeof ownerId!=='string'||typeof recoveryCode!=='string'||! /^(?:[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{10}-){7}[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{10}$/.test(recoveryCode))throw new Error('Invalid recovery export');
     if((await jsonLocal('/auth/me')).account?.ownerId!==ownerId)throw new Error('Recovery export owner mismatch');
-    const selected=await dialog.showSaveDialog(win,{title:'保存恢复码',defaultPath:join(app.getPath('downloads'),'WeftMate-恢复码.txt'),filters:[{name:'文本',extensions:['txt']}]});
+    const selected=await dialog.showSaveDialog(win,{title:'保存恢复码',defaultPath:join(app.getPath('downloads'),'M-Weft-恢复码.txt'),filters:[{name:'文本',extensions:['txt']}]});
     if(selected.canceled||!selected.filePath)return {canceled:true};
     if((await jsonLocal('/auth/me')).account?.ownerId!==ownerId)throw new Error('Recovery export owner mismatch');
-    await writeFile(selected.filePath,`WeftMate 恢复码\n${recoveryCode}\n换电脑时要用它；我们没有它的副本，丢了就找不回备份。\n请保存在安全的地方。\n`,{encoding:'utf8',mode:0o600});
+    await writeFile(selected.filePath,`M-Weft 恢复码\n${recoveryCode}\n换电脑时要用它；我们没有它的副本，丢了就找不回备份。\n请保存在安全的地方。\n`,{encoding:'utf8',mode:0o600});
     return {exported:true};
   });
   handle('wm:desktop:memory-export', async ({ format, ownerId } = {}) => {
@@ -540,7 +540,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   for (const event of ['minimize', 'hide', 'focus', 'maximize', 'unmaximize']) win.on(event, publishVisibility);
   for (const event of ['restore', 'show']) win.on(event, publishVisibilitySoon);
   win.webContents.on('did-finish-load', publishVisibility);
-  win.webContents.on('page-title-updated', event => { event.preventDefault(); win.setTitle('WeftMate'); });
+  win.webContents.on('page-title-updated', event => { event.preventDefault(); win.setTitle('M-Weft'); });
   win.webContents.on('will-navigate', (event, url) => { if (url !== uiUrl) event.preventDefault(); });
   win.webContents.setWindowOpenHandler(({url}) => {
     try { const target = new URL(url); if (['http:', 'https:'].includes(target.protocol) && !target.username && !target.password) void shell.openExternal(target.href); } catch {}

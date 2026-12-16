@@ -26,14 +26,14 @@ describe('阶段 1 的 DSH 产品面收敛', () => {
     assert.match(main, /dshSurfaceTrusted\(event\)/);
   });
 
-  it('WeftMate 仅保留一个非交互式原生壳：冻结的 44px 拖拽区、产品字标和官方页面主题同步', () => {
+  it('M-Weft 仅保留一个非交互式原生壳：冻结的 44px 拖拽区、产品字标和官方页面主题同步', () => {
     assert.match(client, /height: 44px/);
     assert.match(client, /-webkit-app-region: drag/);
-    assert.match(client, /dragRegion\.innerHTML = '<span class="weftmate-mark">W<\/span><span class="weftmate-wordmark">WeftMate<\/span>/);
+    assert.match(client, /dragRegion\.innerHTML = '<span class="weftmate-mark">W<\/span><span class="weftmate-wordmark">M-Weft<\/span>/);
     assert.match(client, /background: var\(--dsw-alias-bg-base, Canvas\)/);
     assert.match(client, /getComputedStyle\(dragRegion\)\.backgroundColor/);
     assert.match(client, /attributeFilter: \['data-ds-dark-theme', 'style'\]/);
     assert.match(main, /page-title-updated/);
-    assert.match(main, /win\.setTitle\('WeftMate'\)/);
+    assert.match(main, /win\.setTitle\('M-Weft'\)/);
   });
 });

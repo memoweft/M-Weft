@@ -31,7 +31,7 @@ async function installerPayloadPaths(root,{includeComponents=true}={}) {
   }
   if(!files)throw Error('Installer payload is empty');
   // These are added by NSIS after the archive is extracted.
-  for(const entry of ['Uninstall WeftMate.exe','resources\\weftmate-install.json'])maxSuffix=Math.max(maxSuffix,1+entry.length);
+  for(const entry of ['Uninstall M-Weft.exe','resources\\weftmate-install.json'])maxSuffix=Math.max(maxSuffix,1+entry.length);
   return {maxSuffix,files,directories,longest};
 }
 async function writeInstallerPayloadHeader(root,out) {

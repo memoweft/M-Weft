@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · 感知注入面（P1-02 自 weftmate-host.mjs 原样拆分）。
+ * M-Weft Gateway · legacy seam · 感知注入面（P1-02 自 weftmate-host.mjs 原样拆分）。
  *
  * R6-01 感知注入面：agent/pre-step 追加桌面感知快照（官方 time-context 同款接缝）。
  * 注入开关（settings.perception.inject.enabled）与最小间隔（intervalMs）每次读
@@ -30,7 +30,7 @@ export function createPerceptionInjector() {
       const seconds = Math.max(0, Math.floor(Number(sample.idleSeconds) || 0))
       const idleText = `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
       const lines = [
-        'WeftMate 桌面感知快照（用户已开启注入；来源：本机实时采样）：',
+        'M-Weft 桌面感知快照（用户已开启注入；来源：本机实时采样）：',
         `- 当前窗口：${windowText}`,
         `- 空闲时长：${idleText}`,
         `- 锁屏状态：${sample.locked ? '已锁屏' : '未锁屏'}`,

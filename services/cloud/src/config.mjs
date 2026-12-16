@@ -22,7 +22,7 @@ export function loadConfig(env = process.env, cwd = process.cwd()) {
   ) {
     throw new Error('Resend requires CLOUD_RESEND_API_KEY and CLOUD_MAIL_FROM');
   }
-  const mailFrom = env.CLOUD_MAIL_FROM ?? 'WeftMate <no-reply@example.com>';
+  const mailFrom = env.CLOUD_MAIL_FROM ?? 'M-Weft <no-reply@example.com>';
   if (!mailFrom.trim() || /[\r\n]/.test(mailFrom))
     throw new Error('CLOUD_MAIL_FROM must be a single nonempty line');
   if (env.CLOUD_MAIL_DIR !== undefined && !env.CLOUD_MAIL_DIR.trim())

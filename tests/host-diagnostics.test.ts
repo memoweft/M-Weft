@@ -240,7 +240,7 @@ test('diagnostic summary revalidates persisted error text and frames and include
     assert.ok(summary.includes('src/main.mjs:10:2')); assert.equal(parsed.platform, diagnosticPlatform); assert.equal(parsed.appVersion, '3.1.0');
     assert.equal(parsed.osVersion, diagnosticOsVersion);
     assert.match(parsed.generatedAt, /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/);
-    assert.match(next.status().summaryPreview, /WeftMate 3.1.0/);
+    assert.match(next.status().summaryPreview, /M-Weft 3.1.0/);
     assert.doesNotMatch(next.status().summaryPreview, /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/);
   } finally { f.remove(); }
 });

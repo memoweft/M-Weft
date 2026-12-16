@@ -301,7 +301,7 @@ export async function normalizeDshEvent(raw, state = createEventState()) {
   if (event.type === 'user/message') {
     // DSH persists several injected context messages as `user/message`.
     // Their source is explicit; only an actual user's message belongs in the
-    // WeftMate transcript.  This keeps runtime policy, workspace paths and
+    // M-Weft transcript.  This keeps runtime policy, workspace paths and
     // system-prompt snapshots behind the adapter boundary.
     if (event.data?.source?.kind !== 'user') return null
     return base('user.message', sessionId, event, { text: textFromMessage(event.data) })

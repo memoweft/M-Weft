@@ -34,7 +34,7 @@ struct WeftMateRootView: View {
                 if model.restoring {
                     VStack(spacing: AppleTokens.Space.p20) {
                         BrandMark(size: 48)
-                        ProgressView("正在打开 WeftMate…").font(AppleTokens.Fonts.callout).foregroundStyle(Weave.muted).accessibilityLabel("正在打开 WeftMate…").accessibilityIdentifier("app.loading")
+                        ProgressView("正在打开 M-Weft…").font(AppleTokens.Fonts.callout).foregroundStyle(Weave.muted).accessibilityLabel("正在打开 M-Weft…").accessibilityIdentifier("app.loading")
                     }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Weave.canvas)
                 } else {
                     #if os(macOS)
@@ -347,7 +347,7 @@ struct MacWorkspace: View {
         VStack(spacing: AppleTokens.Space.p0) {
             if let main = model.conversations.first(where: \.isMainChat) {
                 Button { selected = .conversation(main.id) } label: {
-                    HStack { BrandMark(size: AppleTokens.Space.p24); Text("WeftMate").font(AppleTokens.Fonts.body.weight(.medium)); Spacer() }
+                    HStack { BrandMark(size: AppleTokens.Space.p24); Text("M-Weft").font(AppleTokens.Fonts.body.weight(.medium)); Spacer() }
                         .padding(AppleTokens.Space.p12).background(selected == .conversation(main.id) ? Weave.accentSoft : Weave.soft)
                 }.buttonStyle(.plain).accessibilityIdentifier("mainChat.navigation").accessibilityValue(selected == .conversation(main.id) ? "已选择" : "")
             }
@@ -371,7 +371,7 @@ struct MacWorkspace: View {
             if !model.conversations.contains(where: \.isMainChat) {
             HStack(spacing: AppleTokens.Space.p10) {
                 BrandMark(size: 30)
-                Text("WeftMate").font(AppleTokens.Fonts.title3.weight(.semibold)).tracking(-0.5)
+                Text("M-Weft").font(AppleTokens.Fonts.title3.weight(.semibold)).tracking(-0.5)
                 Spacer()
             }.padding(.horizontal, AppleTokens.Space.p18).padding(.top, AppleTokens.Space.p18).padding(.bottom, AppleTokens.Space.p14)
 
@@ -494,6 +494,6 @@ private struct WelcomeView: View {
         .frame(maxWidth: 440, alignment: .leading).padding(AppleTokens.Space.p40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Weave.surface)
-        .navigationTitle("WeftMate")
+        .navigationTitle("M-Weft")
     }
 }

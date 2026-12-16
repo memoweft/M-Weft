@@ -134,7 +134,7 @@
       BROWSER_LOGIN_REQUIRED: '这个网页需要登录或暂不允许访问。',
       BROWSER_HTTP_ERROR: '网站暂时无法打开，请稍后重试。',
       BROWSER_RENDERER_FAILED: '网页停止响应了，请重试。',
-      BROWSER_LOCAL_DESKTOP_REQUIRED: '请在这台电脑的 WeftMate 中打开浏览器。',
+      BROWSER_LOCAL_DESKTOP_REQUIRED: '请在这台电脑的 M-Weft 中打开浏览器。',
       BROWSER_CONVERSATION_UNAVAILABLE: '请先打开一个电脑上的对话。',
       BROWSER_CLOSED: '这个网页已关闭，请重新打开浏览器标签。',
     };
@@ -202,7 +202,7 @@
       }
       heading.textContent = error ? '网页暂时打不开' : !desktop ? '电脑端协同浏览器'
         : detached ? '已在独立窗口中打开' : '协同浏览器';
-      explanation.textContent = !desktop ? '请在电脑上的 WeftMate 中打开网页；手机暂不嵌入浏览器。'
+      explanation.textContent = !desktop ? '请在电脑上的 M-Weft 中打开网页；手机暂不嵌入浏览器。'
         : error ? errorText(error)
           : !ready ? '正在准备浏览器…'
             : detached ? `${pageTitle && pageTitle !== '新网页' ? `当前页面「${pageTitle}」· ` : ''}AI 助手仍可直接操作此窗口，你也可以放大查看完整页面。`

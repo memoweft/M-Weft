@@ -30,7 +30,7 @@ export function createWindowsSendTo({ appId, executable, args = [], platform = p
     required(['add', preference, '/v', 'SendToEnabled', '/t', 'REG_DWORD', '/d', value ? '1' : '0', '/f']);
     for (const key of keys) {
       if (!value) { if (reg(['query', key]).status === 0) required(['delete', key, '/f']); continue; }
-      required(['add', key, '/ve', '/d', '发送到 WeftMate', '/f']);
+      required(['add', key, '/ve', '/d', '发送到 M-Weft', '/f']);
       required(['add', key, '/v', 'Icon', '/d', `"${executable}",0`, '/f']);
       required(['add', key, '/v', 'MultiSelectModel', '/d', 'Player', '/f']);
       required(['add', key + '\\command', '/ve', '/d', windowsSendToCommand(executable, args), '/f']);

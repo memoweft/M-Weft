@@ -236,7 +236,7 @@ do {
     guard let info = NSDictionary(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
           info["CFBundleIdentifier"] as? String == "com.weftmate.apple.weftmatemac",
           let executableName = info["CFBundleExecutable"] as? String else {
-        throw Failure(message: "Only the WeftMate Mac app is supported.")
+        throw Failure(message: "Only the M-Weft Mac app is supported.")
     }
     let executableURL = appURL.appendingPathComponent("Contents/MacOS/" + executableName)
     // Release intentionally ignores test arguments. Refuse it to protect normal

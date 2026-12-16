@@ -595,8 +595,8 @@ function updatePageHeader(){const home=state.page==='home',chat=state.page==='ch
   $('conversation-more').hidden=!chat;
   const title=chat?(state.chatSource==='host'?selectedSharedSession()?.title:state.conversations.find(item=>item.id===state.conversationId)?.title):null;
   $('header-subtitle').hidden=true;
-  const pageTitle=mobileSettingsRegistry.get(state.page)?.name||({goals:'目标',library:'成果库',activity:'动态',memory:'记忆',settings:'设置',sync:'离线与同步',updates:'更新',connect:'连接电脑',password:'修改密码',capabilities:'能力与扩展',workspaces:'项目与成果'}[state.page])||'WeftMate';
-  document.querySelector('.brand strong').textContent=home?'WeftMate':chat?title||'新对话':pageTitle;
+  const pageTitle=mobileSettingsRegistry.get(state.page)?.name||({goals:'目标',library:'成果库',activity:'动态',memory:'记忆',settings:'设置',sync:'离线与同步',updates:'更新',connect:'连接电脑',password:'修改密码',capabilities:'能力与扩展',workspaces:'项目与成果'}[state.page])||'M-Weft';
+  document.querySelector('.brand strong').textContent=home?'M-Weft':chat?title||'新对话':pageTitle;
 }
 
 function pendingApprovalFor(sessionId){if(toolApprovals.owner!==state.owner||toolApprovals.epoch!==state.authEpoch)return false;
@@ -632,7 +632,7 @@ function renderHome(){const target=$('home-conversations'),top=target.scrollTop;
     const row=el('div','session-row'+(item.record?.unread?' is-unread':''));row.append(button);
     if(item.source==='host'){const more=el('button','session-more');const icon=el('img');icon.src='icons/more.svg';icon.alt='';more.append(icon);more.type='button';more.setAttribute('aria-label',`更多操作 ${item.title}`);more.addEventListener('click',()=>mobileSessionMenu(item.record));row.append(more)}target.append(row)}
   renderMobileProjects(target,filter);
-  if(!lastGroup && !(uiCore.state.projects||[]).length){const empty=el('div','home-empty');empty.append(el('h2','',filter?'没有匹配的会话':state.loggedIn?'开始第一段对话':'欢迎使用 WeftMate'),
+  if(!lastGroup && !(uiCore.state.projects||[]).length){const empty=el('div','home-empty');empty.append(el('h2','',filter?'没有匹配的会话':state.loggedIn?'开始第一段对话':'欢迎使用 M-Weft'),
     el('p','',filter?'换个关键词试试。':state.loggedIn?'点右上角，聊聊你想做的事。':'登录后，在这里接着聊。'));
     if(!state.loggedIn){const login=el('button','primary','登录或连接');login.addEventListener('click',()=>page('connect'));empty.append(login)}target.append(empty)}target.scrollTop=top;
 }

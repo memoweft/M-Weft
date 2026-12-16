@@ -1,6 +1,6 @@
 // Starts the product's existing isolated Electron + secure DSH runtime.  This
 // launcher deliberately does not start a raw DSH child: raw children cannot
-// use WeftMate's credential IPC and would fall back to a file/env provider.
+// use M-Weft's credential IPC and would fall back to a file/env provider.
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 

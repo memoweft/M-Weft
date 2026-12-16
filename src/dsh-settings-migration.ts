@@ -1,5 +1,5 @@
 /**
- * Narrow, main-process-only helper for moving WeftMate's pre-official model
+ * Narrow, main-process-only helper for moving M-Weft's pre-official model
  * routes from the DSH CLI base overlay into DSH's durable `llm-pi-ai` user
  * settings namespace.  It deliberately owns neither credentials nor files:
  * callers copy safeStorage refs, retire the generated patch, and restart the
@@ -391,7 +391,7 @@ export async function migrateLegacyRoutes(
 }
 
 /**
- * Reconcile an earlier WeftMate local route whose only stale fields are the
+ * Reconcile an earlier M-Weft local route whose only stale fields are the
  * formal model limits. Caller must already have proved exact profile/key
  * ownership and passed the host's session-idle and reference-scan guards.
  * An unrelated user edit is never overwritten.

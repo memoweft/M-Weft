@@ -26,7 +26,7 @@ export function buildRedactedDiagnostics(input: {
   return {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
-    app: { name: 'WeftMate', version: input.version, packaged: input.packaged === true },
+    app: { name: 'M-Weft', version: input.version, packaged: input.packaged === true },
     settings: {
       schemaVersion: input.settings.schemaVersion,
       appearance: { theme: input.settings.appearance.theme },

@@ -72,8 +72,8 @@ struct AuthView: View {
     }
     private var title: String {
         switch model.form.page {
-        case .login: "登录 WeftMate"
-        case .registration: "注册 WeftMate"
+        case .login: "登录 M-Weft"
+        case .registration: "注册 M-Weft"
         case .recovery: "找回密码"
         case .deviceConfirmation: "查看邮箱验证码"
         }

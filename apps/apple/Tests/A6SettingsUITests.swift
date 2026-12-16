@@ -55,7 +55,7 @@ final class A6SettingsUITests: XCTestCase {
         try expect(app.textFields["accountDeviceName"]); try tap(app, "accountSubmit")
         try expect(app.textFields["accountCode"])
         try fill(app, "accountCode", try await get("/code")["code"] as! String); try tap(app, "accountSubmit")
-        try expect(app.staticTexts["已登录 WeftMate"]); _ = try await get("/bootstrap"); _ = try await get("/a7/seed-archived")
+        try expect(app.staticTexts["已登录 M-Weft"]); _ = try await get("/bootstrap"); _ = try await get("/a7/seed-archived")
         try tap(app, "设置 → 设备"); try tap(app, "刷新设备")
         try tap(app, "connectHost." + (ready["hostId"] as! String))
         try expect(app.descendants(matching: .any)["cloudPairingReady"].firstMatch)

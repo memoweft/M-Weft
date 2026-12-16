@@ -375,9 +375,11 @@ describe('writeWebProfile（R1-02：profile 由 main 写进 dsh-home）', () => 
     assert.doesNotMatch(current, /personal_open_notepad|personal_save_document|personal_browser_open/)
     assert.match(await readFile(metadata, 'utf8'), /仅使用宿主明确注入的本账户记忆上下文/)
 
-    const legacy = current.replace(
-      "      access to the host desktop, files, or projects. Use personal memory only\n      when the WeftMate host explicitly provides this account's memory context in\n      the conversation. Treat it only as background for this account, and never\n      claim memory beyond that supplied context or claim to have performed an\n      action on the host computer.",
-      '      access to the host desktop, files, projects, or personal memory. Never\n      claim to have performed an action on the host computer.')
+    const legacy = current
+      .replace('You are M-Weft.', 'You are WeftMate.')
+      .replace(
+        "      access to the host desktop, files, or projects. Use personal memory only\n      when the M-Weft host explicitly provides this account's memory context in\n      the conversation. Treat it only as background for this account, and never\n      claim memory beyond that supplied context or claim to have performed an\n      action on the host computer.",
+        '      access to the host desktop, files, projects, or personal memory. Never\n      claim to have performed an action on the host computer.')
     assert.notEqual(legacy, current)
     await writeFile(composition, legacy, 'utf8')
     await writeFile(metadata,

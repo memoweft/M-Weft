@@ -76,7 +76,7 @@ export function validateScenario(s) {
 }
 
 function forbiddenDailyPath(path) {
-  return /(?:^|[\\/])AIProjects[\\/]WeftMate[\\/]Runtime(?:[\\/]|$)/i.test(path);
+  return /(?:^|[\\/])AIProjects[\\/]M-Weft[\\/]Runtime(?:[\\/]|$)/i.test(path);
 }
 export function safePath(root, path) {
   if (typeof path !== 'string' || !path || isAbsolute(path) || /^[A-Za-z]:/.test(path) || path.includes('\\') || path.split('/').includes('..')) {
@@ -140,7 +140,7 @@ async function login(client, out, setupFile) {
   if (credentials) {
     if (!credentials.username?.startsWith('eval-') || credentials.host !== client.origin || typeof credentials.password !== 'string') throw new Error('Credentials must belong to an eval- account on this host');
   } else {
-    credentials = { host: client.origin, username: `eval-${randomUUID()}`, password: randomBytes(32).toString('base64url'), deviceName: 'WeftMate eval runner', provisioned: false };
+    credentials = { host: client.origin, username: `eval-${randomUUID()}`, password: randomBytes(32).toString('base64url'), deviceName: 'M-Weft eval runner', provisioned: false };
     await writeFile(path, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   }
   if (credentials.provisioned === false) {
@@ -422,7 +422,7 @@ async function runScenario(scenario, context) {
 const labels = { passed: '通过', failed: '失败', manual: '需人工', unsupported: '不支持', skipped: '跳过' };
 const md = value => String(value ?? '').replaceAll('|', '\\|').replace(/[\r\n]/g, ' ').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 export function buildReport(report) {
-  const lines = ['# WeftMate 场景评测', '', `时间：${report.startedAt} · 模型：${md(report.model)} · 宿主：${md(report.host)}`, '',
+  const lines = ['# M-Weft 场景评测', '', `时间：${report.startedAt} · 模型：${md(report.model)} · 宿主：${md(report.host)}`, '',
     '| 场景 | 分类 | 结果 | 耗时 | 原因 | 最终回复摘要 |', '|---|---|---|---|---|---|'];
   for (const r of report.results) lines.push(`| ${md(r.id)} · ${md(r.title)} | ${r.category} | ${labels[r.status]} | ${(r.durationMs / 1000).toFixed(2)}s | ${md(r.reason ?? '')} | ${md(r.replySummary)} |`);
   lines.push('', '检查明细：', '');

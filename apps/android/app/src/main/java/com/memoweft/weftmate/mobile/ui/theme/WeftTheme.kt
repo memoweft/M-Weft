@@ -18,7 +18,7 @@ val LocalWeftDark = staticCompositionLocalOf { false }
 val LocalWeftFontSize = staticCompositionLocalOf { DesignTokens.font15 }
 
 /**
- * WeftMate Design Language v2 palette:
+ * M-Weft Design Language v2 palette:
  * Light: 雾白 canvas (#F6F7F9) + pure white cards (#FFFFFF) + 织蓝 brand accent (#2E5BFF)
  * Dark:  墨夜 canvas (#0F1218) + deep ink cards (#161A22) + lifted 织蓝 accent (#6B8CFF)
  */

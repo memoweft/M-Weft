@@ -165,7 +165,7 @@ try {
             && androidHostUsesDevice(row.CommandLine || ''));
           await writeFile(join(out,'logs/android-host-occupancy.json'), JSON.stringify(hostCommands.map(row=>({pid:row.ProcessId,executable:row.ExecutablePath.split(/[\\/]/).at(-1)}))));
           const reason = androidBusyReason(packages,processes,instrumentation,hostCommands.map(row=>row.CommandLine));
-          cleanup.android = { ...cleanup.android, reusedEmulator:true, androidVersion:info.androidVersion, occupancyChecked:true, occupancyReason:reason || 'MuMu 锁已持有；设备无 WeftMate / UI 测试进程和活动仪器测试；Windows 无安卓测试命令' };
+          cleanup.android = { ...cleanup.android, reusedEmulator:true, androidVersion:info.androidVersion, occupancyChecked:true, occupancyReason:reason || 'MuMu 锁已持有；设备无 M-Weft / UI 测试进程和活动仪器测试；Windows 无安卓测试命令' };
           return reason;
         };
         const busy = await assess(); if (busy) return skip('被占用，未拍（'+busy+'）');
@@ -262,7 +262,7 @@ finally {
     process.exitCode = result.alerts.length ? 1 : 0;
     console.log(`Report: ${join(out, 'nightly-report.md')} (${result.alerts.length} alerts)`);
   } catch (error) {
-    await writeFile(join(out, 'nightly-report.md'), `# WeftMate 夜间回归失败\n\n报告生成失败：${error.message}\n提交：${sourceCommit}\n`);
+    await writeFile(join(out, 'nightly-report.md'), `# M-Weft 夜间回归失败\n\n报告生成失败：${error.message}\n提交：${sourceCommit}\n`);
     process.exitCode = 1; console.error(error.message);
   }
   for (const path of locks.reverse()) await rm(path, { force: true });

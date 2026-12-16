@@ -6,7 +6,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>WeftMate cloud login</string>
+			<string>M-Weft cloud login</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>com.weftmate.apple</string>

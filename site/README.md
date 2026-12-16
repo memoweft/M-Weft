@@ -1,4 +1,4 @@
-# WeftMate 官网
+# M-Weft 官网
 
 官网保持纯静态，没有后端、统计、访客信息收集或运行时外部资源请求。系统字体、品牌与产品令牌来自仓库。中文和英文共用 `src/templates.mjs`；文案在 `src/copy/`。法律内容从 `docs/legal/` 原样转换，更新内容从 `docs/changelog/*.json` 生成。构建不新增依赖。
 

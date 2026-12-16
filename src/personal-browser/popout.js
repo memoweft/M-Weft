@@ -114,8 +114,8 @@
       retryBtn.hidden = Boolean(currentState.closed);
       message.hidden = false;
     } else if (!url) {
-      emptyTitle.textContent = 'WeftMate 独立协同浏览器';
-      explanation.textContent = '当前窗口由 WeftMate 托管，AI 助手可直接点击、填写与传图；你可自由缩放或最大化浏览。';
+      emptyTitle.textContent = 'M-Weft 独立协同浏览器';
+      explanation.textContent = '当前窗口由 M-Weft 托管，AI 助手可直接点击、填写与传图；你可自由缩放或最大化浏览。';
       shortcuts.hidden = false;
       retryBtn.hidden = true;
       message.hidden = false;

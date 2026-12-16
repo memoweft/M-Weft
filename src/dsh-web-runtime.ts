@@ -1,5 +1,5 @@
 /**
- * DSH web 运行时管理器（R1-02）——WeftMate 与官方 DSH web profile 之间的接缝。
+ * DSH web 运行时管理器（R1-02）——M-Weft 与官方 DSH web profile 之间的接缝。
  *
  * 职责（docs/ARCHITECTURE.md v3 §2）：
  *  - boot 时把 profile `weftmate` 写进 `$DSH_HOME/profiles/weftmate/`
@@ -58,7 +58,7 @@ export async function writeContextAwareMinimalPreset(shippedRoot: string, target
       ? source.replace(/^(- id: compaction\r?\n[\s\S]*?)(?=^# ──|^- id:|(?![\s\S]))/m, compaction)
       : `${source}\n${compaction}`)
     : source.includes("name: '@deepseek-ai/dsh-compaction-basic'")
-    ? source : `${source.replace('Context compaction is absent.', 'WeftMate adds scoped context compaction below.')}\n${compaction}`
+    ? source : `${source.replace('Context compaction is absent.', 'M-Weft adds scoped context compaction below.')}\n${compaction}`
   const destination = join(targetRoot, 'minimal')
   await mkdir(destination, { recursive: true })
   for (const [name, content] of [
@@ -72,7 +72,7 @@ export async function writeContextAwareMinimalPreset(shippedRoot: string, target
 
 /** 现行补丁层模板。R1–R19 旧模板只留内容指纹：补丁文件等于其中之一说明 owner 没手改，
  * 升级为现行模板；旧模板原文是测试夹具 tests/fixtures/profile-patch/。 */
-export const PROFILE_PATCH_TEMPLATE = `# WeftMate 补丁层：官方 DSH 功能与个人助手扩展。
+export const PROFILE_PATCH_TEMPLATE = `# M-Weft 补丁层：官方 DSH 功能与个人助手扩展。
 - insert:
     - id: weftmate-host
       name: ./plugins/weftmate-host.mjs
@@ -206,7 +206,7 @@ export function parseWebUrlLine(line: string): string | null {
 export type WriteProfileResult = 'created' | 'repaired' | 'unchanged'
 
 /**
- * A profile can either receive the current WeftMate plugin graph or remain an
+ * A profile can either receive the current M-Weft plugin graph or remain an
  * upstream-only probe.  The latter is deliberately used for an incompatible
  * DSH generation: it proves the official runtime and profile boot without
  * mounting plugins that were compiled against the older generation.
@@ -449,7 +449,7 @@ async function writePersonalRemotePreset(homeDir: string, profileName: string): 
   name: '@deepseek-ai/dsh-persona'
   config:
     text: >-
-      You are WeftMate, the account's personal assistant. Complete the user's goal
+      You are M-Weft, the account's personal assistant. Complete the user's goal
       with native tools, observe results and correct errors. The runtime context
       gives this conversation's working directory; relative paths resolve there.
       Keep reusable scripts and experience there. Write deliverables there with
@@ -527,13 +527,28 @@ async function writePersonalRemotePreset(homeDir: string, profileName: string): 
   await mkdir(presetDir, { recursive: true })
   const existingComposition = (await readFile(composition, 'utf8').catch(() => '')).replace(/\r\n/g, '\n')
   const existingMetadata = await readFile(metadata, 'utf8').catch(() => '')
-  if ((existingComposition && existingComposition !== contextAwareComposition && existingComposition !== previousSkillComposition && existingComposition !== previousSearchComposition && existingComposition !== previousWebComposition && existingComposition !== previousContextAwareComposition && existingComposition !== `${compositionText}${PRESET_COMPACTION}` && existingComposition !== compositionText &&
-      existingComposition !== previousM1Composition && existingComposition !== `${previousM1Composition}${PRESET_COMPACTION}` &&
-      existingComposition !== previousNativeComposition && existingComposition !== `${previousNativeComposition}${PRESET_COMPACTION}` &&
-      existingComposition !== boundedCompositionText &&
-      existingComposition !== browserCompositionText &&
-      existingComposition !== projectCompositionText && existingComposition !== previousCompositionText &&
-      existingComposition !== legacyCompositionText) ||
+  const knownCompositions = new Set([
+    contextAwareComposition,
+    previousSkillComposition,
+    previousSearchComposition,
+    previousWebComposition,
+    previousContextAwareComposition,
+    `${compositionText}${PRESET_COMPACTION}`,
+    compositionText,
+    previousM1Composition,
+    `${previousM1Composition}${PRESET_COMPACTION}`,
+    previousNativeComposition,
+    `${previousNativeComposition}${PRESET_COMPACTION}`,
+    boundedCompositionText,
+    browserCompositionText,
+    projectCompositionText,
+    previousCompositionText,
+    legacyCompositionText,
+  ])
+  for (const item of [...knownCompositions]) {
+    if (item.includes('You are M-Weft,')) knownCompositions.add(item.replaceAll('You are M-Weft,', 'You are WeftMate,'))
+  }
+  if ((existingComposition && !knownCompositions.has(existingComposition)) ||
       (existingMetadata && existingMetadata !== PERSONAL_REMOTE_PRESET_METADATA &&
         existingMetadata !== PERSONAL_REMOTE_PRESET_METADATA_BOUNDED &&
         existingMetadata !== PERSONAL_REMOTE_PRESET_METADATA_R10 &&
@@ -565,13 +580,17 @@ async function writePersonalSharedChatPreset(homeDir: string, profileName: strin
     includeRuntimeContext: false
 - name: ../../profiles/${profileName}/plugins/weftmate-personal-shared-chat-preset.mjs
 `
-  const compositionText = legacyCompositionText.replace(
+  const previousCompositionText = legacyCompositionText.replace(
     '      access to the host desktop, files, projects, or personal memory. Never\n      claim to have performed an action on the host computer.',
     '      access to the host desktop, files, or projects. Use personal memory only\n      when the WeftMate host explicitly provides this account\'s memory context in\n      the conversation. Treat it only as background for this account, and never\n      claim memory beyond that supplied context or claim to have performed an\n      action on the host computer.')
+  const compositionText = previousCompositionText
+    .replace('You are WeftMate.', 'You are M-Weft.')
+    .replace('when the WeftMate host explicitly provides', 'when the M-Weft host explicitly provides')
   await mkdir(presetDir, { recursive: true })
   const existingComposition = await readFile(composition, 'utf8').catch(() => '')
   const existingMetadata = await readFile(metadata, 'utf8').catch(() => '')
   if ((existingComposition && existingComposition !== compositionText &&
+      existingComposition !== previousCompositionText &&
       existingComposition !== legacyCompositionText) ||
       (existingMetadata && existingMetadata !== PERSONAL_SHARED_CHAT_PRESET_METADATA &&
         existingMetadata !== PERSONAL_SHARED_CHAT_PRESET_METADATA_LEGACY)) {
@@ -665,7 +684,7 @@ export interface DshWebRuntimeOptions {
   profileName?: string
   /**
    * `upstream` 只启动 DSH 自己的 bundle，供新 generation 的隔离候选使用。
-   * 它不复制 WeftMate 插件、不创建旧 agent-preset，也不复用日常数据。
+   * 它不复制 M-Weft 插件、不创建旧 agent-preset，也不复用日常数据。
    */
   profilePolicy?: DshProfilePolicy
   /** 监听端口（缺省 0 = OS 分配，URL 行回报实际端口）。 */
@@ -1006,7 +1025,7 @@ function assertSecureCredentialComposition(entries: unknown, safeProviderId: str
   }
   visit(entries)
   if (rejected || safeProviderActive !== 1 || modelsActive < 1) {
-    throw new Error('安全凭据配置预检拒绝：最终 DSH 配置必须仅启用一个非隔离 WeftMate safe credentials provider，并保留官方 Models。')
+    throw new Error('安全凭据配置预检拒绝：最终 DSH 配置必须仅启用一个非隔离 M-Weft safe credentials provider，并保留官方 Models。')
   }
 }
 
@@ -1077,7 +1096,7 @@ function taskkillProcessTree(pid: number): Promise<void> {
   })
 }
 
-/** Append common local Python/uv locations and bundled WeftMate Python as fallback on Windows without overriding existing PATH. */
+/** Append common local Python/uv locations and bundled M-Weft Python as fallback on Windows without overriding existing PATH. */
 export function augmentWindowsToolPath(
   env: NodeJS.ProcessEnv,
   {
@@ -1127,7 +1146,7 @@ export function augmentWindowsToolPath(
     }
   }
 
-  // 3. Fallback: WeftMate's own bundled memory-runtime Python so fresh PCs without system Python still work
+  // 3. Fallback: M-Weft's own bundled memory-runtime Python so fresh PCs without system Python still work
   if (resourcesPath) {
     try {
       let memoryRoot = join(resourcesPath, 'memory-runtime')
@@ -1298,7 +1317,7 @@ export class DshWebRuntime {
       )
     }
     // 当前官方 CLI 在启动阶段会加载此 vendor 包的编译入口；pin 命中并不能证明 checkout
-    // 已完成上游构建。WeftMate 只做集成 preflight，不在这里触发或建议修改外部 Harness。
+    // 已完成上游构建。M-Weft 只做集成 preflight，不在这里触发或建议修改外部 Harness。
     const groupEntry = join(this.opts.checkoutPath, 'vendor', 'group', 'lib', 'index.js')
     if (!existsSync(groupEntry)) {
       throw new DshCheckoutPreflightError(
@@ -1480,7 +1499,7 @@ export class DshWebRuntime {
     } catch {
       // Deliberately collapse all parser/composition details: neither the dump
       // nor owner patch contents are safe to surface through ordinary logs.
-      throw new Error('安全凭据配置预检拒绝：最终 DSH 配置不满足 WeftMate 凭据隔离要求。')
+      throw new Error('安全凭据配置预检拒绝：最终 DSH 配置不满足 M-Weft 凭据隔离要求。')
     }
   }
 

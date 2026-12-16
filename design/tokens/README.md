@@ -1,4 +1,4 @@
-# WeftMate 设计令牌
+# M-Weft 设计令牌
 
 `tokens.json` 是颜色、字体、字号、行高、间距、圆角、阴影与动效参数的唯一来源。桌面与手机网页共用 `src/ui-core/controls.js` / `controls.css` 的公共层；原生兼容令牌仍从同一母版生成。
 

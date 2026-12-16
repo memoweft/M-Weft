@@ -2,19 +2,21 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/icons/app/color-dark.svg" width="76" height="76">
-  <img src="design/icons/app/color-light.svg" width="76" height="76" alt="WeftMate">
+  <img src="design/icons/app/color-light.svg" width="76" height="76" alt="M-Weft">
 </picture>
 
-# WeftMate（织语）
+# M-Weft（织忆）
 
-**它记得你，也替你把事做完。**  
-住在你自己电脑里的个人 AI 助手——说一句目标，看它把事做完；换对话、换模型、换设备，它还是同一个它。
+> 全称 **MemoWeft**
 
-[![Windows 1.0.0](https://img.shields.io/badge/Windows-v1.0.0%20正式版-0A7AFF?style=flat-square&logo=windows)](https://github.com/memoweft/weftmate/releases/tag/v1.0.0)
+**本地优先的个人桌面助手。**  
+在你的电脑上直接处理本地文件与任务，保留可查看、可更正的跨对话长期记忆，并支持多设备协同。
+
+[![Windows 1.0.0](https://img.shields.io/badge/Windows-v1.0.0%20正式版-0A7AFF?style=flat-square&logo=windows)](https://github.com/memoweft/m-weft/releases/tag/v1.0.0)
 [![Official Site](https://img.shields.io/badge/官网-weftmate.com-1F2937?style=flat-square)](https://weftmate.com/)
 [![Downloads](https://img.shields.io/badge/下载页-Windows%20安装包-10B981?style=flat-square)](https://weftmate.com/downloads/?platform=windows)
 
-[下载 Windows 1.0.0](https://github.com/memoweft/weftmate/releases/tag/v1.0.0) · [访问官网与在线演示](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
+[下载 Windows 1.0.0](https://github.com/memoweft/m-weft/releases/tag/v1.0.0) · [访问官网与在线演示](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
 
 </div>
 
@@ -30,7 +32,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-workspace-dark.png">
-  <img src="docs/images/showcase-workspace-light.png" alt="WeftMate Windows 1.0.0 工作室主界面">
+  <img src="docs/images/showcase-workspace-light.png" alt="M-Weft Windows 1.0.0 工作室主界面">
 </picture>
 
 <br>
@@ -42,7 +44,7 @@
       <sub>记住你的偏好与称呼，随时查看、置顶、更正或彻底忘掉；密码与令牌默认星号遮罩，按需显示。</sub><br><br>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-memory-dark.png">
-        <img src="docs/images/showcase-memory-light.png" alt="WeftMate 长期记忆与密码遮罩界面">
+        <img src="docs/images/showcase-memory-light.png" alt="M-Weft 长期记忆与密码遮罩界面">
       </picture>
     </td>
     <td width="50%" valign="top">
@@ -50,7 +52,7 @@
       <sub>圆角无边框设计与零闪烁进度，支持自定义路径、桌面快捷方式与开机自启，安装完成一键直达工作室。</sub><br><br>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-installer-dark.png">
-        <img src="docs/images/showcase-installer-light.png" alt="WeftMate Windows 1.0.0 原生安装器">
+        <img src="docs/images/showcase-installer-light.png" alt="M-Weft Windows 1.0.0 原生安装器">
       </picture>
     </td>
   </tr>
@@ -64,7 +66,7 @@
 - **可展开的思考与工具时间线**：每一步思考过程、文件改动、命令输出与成果卡片都清晰可查，不隐藏、不截断。
 - **跨对话、跨模型的长期记忆**：在「AI 眼中的你」里透明查看、置顶、更正或忘掉记忆；敏感凭据自动星号遮罩，由你决定是否查看。
 - **本地优先，模型自选**：对话、附件与记忆主要留在你自己的电脑上；不绑模型、不收会员，支持自带 API 或本地模型。
-- **浅色纸感 + 曜石深色双主题**：配套星轨穿梭开屏、统一图标体系与可折叠三栏工作室布局。
+- **浅色与深色双主题**：配套统一图标体系与可折叠三栏布局。
 
 ---
 
@@ -72,7 +74,7 @@
 
 | 端 | 当前状态 | 说明 / 位置 |
 |---|---|---|
-| **Windows 桌面 + 个人宿主** | **v1.0.0 正式版已发布** | [下载 `WeftMate-Setup-1.0.0.exe`](https://github.com/memoweft/weftmate/releases/tag/v1.0.0) · 源码：`src/` |
+| **Windows 桌面 + 个人宿主** | **v1.0.0 正式版已发布** | [下载 `WeftMate-Setup-1.0.0.exe`](https://github.com/memoweft/m-weft/releases/tag/v1.0.0) · 源码：`src/` |
 | **Android** | 持续打磨中 | [apps/android](apps/android/README.md) |
 | **macOS / iOS / watchOS** | 规划推进中 | [apps/apple](apps/apple/README.md) |
 | **云服务（账号 / 连接 / 通知）** | 运行中 | [services/cloud](services/cloud/README.md) |
@@ -92,4 +94,4 @@
 
 ## 许可证
 
-WeftMate 自有代码、二进制、视觉资产和文档遵循本仓库 [LICENSE](LICENSE)；DSH、MemoWeft、WeftMod 及其他依赖分别遵循其自身许可证。
+M-Weft 自有代码、二进制、视觉资产和文档遵循本仓库 [LICENSE](LICENSE)；DSH、MemoWeft、WeftMod 及其他依赖分别遵循其自身许可证。

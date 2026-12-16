@@ -100,7 +100,7 @@ export class DesktopBrowser extends EventEmitter {
     if (!tab.closed) this.paint(tab);
     const snapshot = this.state(tab);
     if (tab.detached && tab.popout && !tab.popout.win.isDestroyed()) {
-      const nextTitle = snapshot.title ? `${snapshot.title} — WeftMate 浏览器` : 'WeftMate 浏览器';
+      const nextTitle = snapshot.title ? `${snapshot.title} — M-Weft 浏览器` : 'M-Weft 浏览器';
       try { tab.popout.win.setTitle?.(nextTitle); } catch {}
       try { tab.popout.win.webContents?.send?.('wm:browser-popout:state', snapshot); } catch {}
     }
@@ -416,7 +416,7 @@ export class DesktopBrowser extends EventEmitter {
       minWidth: 520,
       minHeight: 420,
       ...(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {}),
-      title: 'WeftMate 浏览器',
+      title: 'M-Weft 浏览器',
       ...(icon ? { icon } : {}),
       show: false,
       autoHideMenuBar: true,

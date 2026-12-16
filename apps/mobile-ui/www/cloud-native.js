@@ -34,11 +34,11 @@
       if (loggedIn) return;
       const section = document.createElement('section'); section.className = 'group';
       const body = document.createElement('div'); body.className = 'group-body';
-      const title = document.createElement('h2'); title.textContent = 'WeftMate 账号';
+      const title = document.createElement('h2'); title.textContent = 'M-Weft 账号';
       const label = document.createElement('label'); label.textContent = '输入电脑上的配对码';
       const input = document.createElement('textarea'); input.rows = 3; label.append(input);
       const info = document.createElement('p'); info.className = 'muted'; info.setAttribute('role', 'status'); status = info;
-      const login = document.createElement('button'); login.className = 'button'; login.type = 'button'; login.textContent = '用 WeftMate 账号登录';
+      const login = document.createElement('button'); login.className = 'button'; login.type = 'button'; login.textContent = '用 M-Weft 账号登录';
       login.addEventListener('click', async () => {
         login.disabled = true; const ticket = ++active;
         try {

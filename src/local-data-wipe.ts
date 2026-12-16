@@ -88,7 +88,7 @@ export function consumeLocalDataWipeMarker(input: {
     throw new Error('擦除标记格式无效');
   }
   if (!safeTokenEqual(marker.token, input.token)) throw new Error('擦除标记 token 不匹配');
-  if (!isSafeWipeTarget(marker.target, input.userData)) throw new Error('擦除目标不是当前 WeftMate userData');
+  if (!isSafeWipeTarget(marker.target, input.userData)) throw new Error('擦除目标不是当前 M-Weft userData');
   const age = (input.now ?? new Date()).getTime() - Date.parse(marker.createdAt);
   if (!Number.isFinite(age) || age < -60_000 || age > MAX_MARKER_AGE_MS) throw new Error('擦除标记已过期');
   // 先销毁一次性授权，再碰 userData；擦除失败也不能复用旧 token 重放。
@@ -105,5 +105,5 @@ export function wipeLocalDataFromMarker(input: {
 }): void {
   const target = consumeLocalDataWipeMarker(input);
   rmSync(target, { recursive: true, force: false, maxRetries: 3, retryDelay: 100 });
-  if (existsSync(target)) throw new Error('WeftMate 本机数据未能完整删除');
+  if (existsSync(target)) throw new Error('M-Weft 本机数据未能完整删除');
 }

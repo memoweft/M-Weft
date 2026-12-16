@@ -91,7 +91,7 @@ final class PhoneWindowInstallUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.textFields["accountEmail"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["accountSubmit"].exists)
-        XCTAssertTrue(app.staticTexts["登录 WeftMate"].exists)
+        XCTAssertTrue(app.staticTexts["登录 M-Weft"].exists)
         capture("window-manual-login", app: app)
     }
 }

@@ -8,7 +8,7 @@ public enum CloudLoginFailure: Error, LocalizedError, Sendable, Equatable {
         case .callback: "云登录回调校验失败，请重新登录。"
         case .token: "未能核对登录信息，请稍后重新登录。"
         case .busy: "云登录正在处理，请稍候。"
-        case .pinChanged: "电脑的连接信息发生变化，请在电脑上检查 WeftMate。"
+        case .pinChanged: "电脑的连接信息发生变化，请在电脑上检查 M-Weft。"
         case .pairing: "未能核对电脑的连接信息，请稍后重试。"
         case .hostOffline: "电脑离线 / 连接不可用。云账号仍已登录，可稍后重试。"
         case .needsPairing: "暂时无法连接电脑，请稍后重试。"

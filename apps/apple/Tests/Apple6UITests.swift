@@ -72,7 +72,7 @@ final class Apple6UITests: XCTestCase {
         app.buttons["关闭侧栏"].firstMatch.tap()
         try tap(app,"phoneAccountMenu");try await shot(app,theme+"-settings");try tap(app,"settingsCategory.models")
         try expect(app.staticTexts["手机上的模型"]);try await shot(app,theme+"-settings-models");app.buttons["完成"].firstMatch.tap()
-        try tap(app,"phoneAccountMenu");try tap(app,"settingsCategory.devices");try expect(app.staticTexts["在电脑上安装 WeftMate 并用同一个账号登录，就会出现在这里。"])
+        try tap(app,"phoneAccountMenu");try tap(app,"settingsCategory.devices");try expect(app.staticTexts["在电脑上安装 M-Weft 并用同一个账号登录，就会出现在这里。"])
         try await shot(app,theme+"-devices");XCTAssertFalse(app.staticTexts["请重新登录"].exists);app.buttons["完成"].firstMatch.tap()
         app.terminate();app.launch();try expect(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","手机自己就能聊天")).firstMatch,timeout:45)
         try await shot(app,theme+"-reopened");app.terminate()

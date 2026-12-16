@@ -241,7 +241,7 @@ export function nativeSessionLifecycle(ctx) {
       const meta = live?.header ?? (await readSessionRaw(persistence, sessionId))?.meta ?? (await inspectSessionMeta(persistence, sessionId)).meta
       const location = persistence.locate(meta)
       // The pinned JSONL backend exposes the exact owned artifact, rather than
-      // requiring WeftMate to reconstruct its project-path encoding.
+      // requiring M-Weft to reconstruct its project-path encoding.
       const root = resolve(persistence.config.root)
       const target = location?.kind === 'jsonl' ? dirname(location.path) : null
       const inside = target && relative(root, target)

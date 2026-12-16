@@ -135,7 +135,7 @@ function approvalSettingsPage(target){target.append(heading('权限'));uiCore.sy
   target.append(el('p','hint','用于新电脑对话，已有对话可在输入区单独设置。'),button);
 }
 
-function aboutSettingsPage(target){target.append(heading('关于'),group('WeftMate',[
+function aboutSettingsPage(target){target.append(heading('关于'),group('M-Weft',[
   row('界面版本',state.ui?.activeVersion||'内置页面',()=>page('updates')),
   row('更新内容','看看有什么新东西',()=>page('releases')),
   row('帮助与小技巧','找到一个技巧，马上试试',()=>page('help')),
@@ -707,8 +707,8 @@ async function updatesPage(target){target.append(heading('检查更新'));
   const install=group('本设备安装',[]),installBody=install.querySelector('.group-body'),
     downloadUrl='https://www.weftmate.com/downloads/?platform=android',
     link=el('a','native-download-link','在官网查看安卓安装包'),qr=el('img','native-download-qr');
-  link.setAttribute('href',downloadUrl);link.setAttribute('aria-label','打开 WeftMate 官网安卓下载页面');
-  qr.src='qr/android.svg';qr.alt='WeftMate 官网安卓下载页面二维码';qr.width=168;qr.height=168;
+  link.setAttribute('href',downloadUrl);link.setAttribute('aria-label','打开 M-Weft 官网安卓下载页面');
+  qr.src='qr/android.svg';qr.alt='M-Weft 官网安卓下载页面二维码';qr.width=168;qr.height=168;
   installBody.append(el('p','muted','当前是 Android 设备。原生更新需要从官网下载安装包并手动覆盖安装。'),link,qr,
     el('p','muted native-download-qr-note','也可以用另一台设备扫描二维码打开同一个安卓下载页面。'));
   target.append(install);

@@ -105,7 +105,7 @@ export function createDataControls(context) {
     for(const row of Object.values(state.chatIdentity?.segments ?? {}))if(excluded.has(row.sessionId))excluded.add(row.chatId);
     const hasMemoryFile=await lstat(path.join(accountRoot(owner),'memory-home','memoweft','memoweft.sqlite3')).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
     if(hasMemoryFile && !context.memoryManager?.enabled)throw failure('MEMORY_DELETE_UNAVAILABLE',503);
-    yield { name: 'README.md', content: '# WeftMate 全部数据\n\nconversations：可读对话与结构化消息。\nmemory：MemoWeft Portable v4 记忆包。\nfiles：成果与附件原件。\nsettings：个性化与账户设置（不含密码）。\nusage：数值用量账本。\nmanifest.json：版本、排除类别及每个文件的大小和 SHA-256。manifest.sha256 校验清单。\n\n本地包未加密，请保存在可信磁盘。临时对话、已遗忘内容、凭据、其他账户和旧备份不在包内。项目原件仍留原处；有登记的成果会复制一份。旧备份和已经导出的文件需在原位置自行删除。\n', category: 'files' };
+    yield { name: 'README.md', content: '# M-Weft 全部数据\n\nconversations：可读对话与结构化消息。\nmemory：MemoWeft Portable v4 记忆包。\nfiles：成果与附件原件。\nsettings：个性化与账户设置（不含密码）。\nusage：数值用量账本。\nmanifest.json：版本、排除类别及每个文件的大小和 SHA-256。manifest.sha256 校验清单。\n\n本地包未加密，请保存在可信磁盘。临时对话、已遗忘内容、凭据、其他账户和旧备份不在包内。项目原件仍留原处；有登记的成果会复制一份。旧备份和已经导出的文件需在原位置自行删除。\n', category: 'files' };
     for (const [sessionId, session] of Object.entries(state.sessions)) {
       if (excluded.has(sessionId)) continue;
       signal.throwIfAborted(); op.category = 'conversations';
@@ -122,7 +122,7 @@ export function createDataControls(context) {
         if (page.nextSeq <= afterSeq) throw failure('MEMORY_RESPONSE_INVALID', 503); afterSeq = page.nextSeq;
       }
       yield { name: `conversations/${sessionId}.json`, content: { sessionId, title: session.title ?? '', messages }, category: 'conversations' };
-      yield { name: `conversations/${sessionId}.md`, content: [`# ${session.title || '对话'}`, ...messages.map(row => `\n## ${row.type === 'user.message' ? '我' : 'WeftMate'}\n\n${row.text}`)].join('\n'), category: 'conversations' };
+      yield { name: `conversations/${sessionId}.md`, content: [`# ${session.title || '对话'}`, ...messages.map(row => `\n## ${row.type === 'user.message' ? '我' : 'M-Weft'}\n\n${row.text}`)].join('\n'), category: 'conversations' };
       for (const message of messages) for (const attachment of message.attachments) {
         if (!context.backend.readAttachment) continue;
         if(!(attachment.id ?? attachment.attachmentId)?.startsWith('sha256:'))continue;
@@ -145,7 +145,7 @@ export function createDataControls(context) {
     const phoneIds=[...new Set(syncEvents.map(row=>row.conversationId))];
     for(const id of phoneIds){if(excluded.has(id))continue;const events=syncEvents.filter(row=>row.conversationId===id),title=events.find(row=>row.kind==='conversation.created')?.payload.title ?? '手机对话';
       yield {name:`conversations/phone-${id}.json`,content:{conversationId:id,title,events},category:'conversations'};
-      yield {name:`conversations/phone-${id}.md`,content:[`# ${title}`,...events.filter(row=>row.kind==='message.created').map(row=>`\n## ${row.payload.role==='user'?'我':'WeftMate'}\n\n${row.payload.text}`)].join('\n'),category:'conversations'};
+      yield {name:`conversations/phone-${id}.md`,content:[`# ${title}`,...events.filter(row=>row.kind==='message.created').map(row=>`\n## ${row.payload.role==='user'?'我':'M-Weft'}\n\n${row.payload.text}`)].join('\n'),category:'conversations'};
     }
     const settings = Object.fromEntries(['personalization','appearance','defaultApprovalMode','workSwitchMode','defaultModelProfileId','backgroundModelProfileId','notificationSettings'].filter(key => state[key] !== undefined).map(key => [key, state[key]]));
     settings.models=Object.values(state.accountModels ?? {}).map(row=>({name:row.name,...Object.fromEntries(['baseUrl','modelId'].map(key=>[key,row.revisions[String(row.runtimeRevision)]?.[key]]))}));

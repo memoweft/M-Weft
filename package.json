@@ -2,7 +2,7 @@
   "name": "weftmate",
   "version": "1.0.1",
   "author": "Memoweft",
-  "description": "WeftMate — a Windows desktop integration center for the official DSH client runtime.",
+  "description": "M-Weft (MemoWeft / 织忆) — a Windows desktop integration center for the official DSH client runtime.",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
@@ -36,7 +36,7 @@
   },
   "build": {
     "appId": "com.memoweft.weftmate",
-    "productName": "WeftMate",
+    "productName": "M-Weft",
     "asar": true,
     "npmRebuild": false,
     "beforePack": "scripts/release/installer-assets.cjs",
@@ -97,11 +97,11 @@
         "en_US"
       ],
       "language": "2052",
-      "shortcutName": "WeftMate",
-      "uninstallDisplayName": "WeftMate",
+      "shortcutName": "M-Weft",
+      "uninstallDisplayName": "M-Weft",
       "createDesktopShortcut": "always",
       "runAfterFinish": true,
-      "artifactName": "WeftMate-Setup-${version}.${ext}",
+      "artifactName": "M-Weft-Setup-${version}.${ext}",
       "deleteAppDataOnUninstall": false,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"

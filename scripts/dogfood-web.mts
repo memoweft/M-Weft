@@ -1,4 +1,4 @@
-// 开发者 dogfood：以契约同款组合事实起持久真机（官方 DSH Web UI + WeftMate Gateway）。
+// 开发者 dogfood：以契约同款组合事实起持久真机（官方 DSH Web UI + M-Weft Gateway）。
 // 用法：WEFTMATE_CHECKOUT=<checkout> node --import tsx/esm scripts/dogfood-web.mts [port]
 // 无凭据 —— LLM 走 llm-replay mock（web-chat-replay.jsonl，一回合演示）。
 import { mkdtemp, mkdir, rm, writeFile, cp } from 'node:fs/promises'

@@ -1096,7 +1096,7 @@ export function apply(ctx) {
         const grant = await bridge.request({ ...payload, action: 'authorize_execution', permission: metadata }, exec.signal);
         await bridge.request({ ...payload, action: 'finish_execution', executionId: grant.executionId, state: 'cancelled', resultHash: executionHash('blocked-by-permission-rule') }, exec.signal);
       }
-      return { kind: 'deny', reason: `WeftMate permission rule forbids ${selected.blocked.join(', ')}. This operation was not executed. Choose an alternative that does not perform the forbidden operation, or tell the user to change Settings > Permissions.` };
+      return { kind: 'deny', reason: `M-Weft permission rule forbids ${selected.blocked.join(', ')}. This operation was not executed. Choose an alternative that does not perform the forbidden operation, or tell the user to change Settings > Permissions.` };
     }
     if (policy.mode === 'plan' && foldPlanMode(sessionEvents(owner.session)) && !isPlanReadOnlyTool(exec, risks, connector, cwd))
       return { kind: 'deny', reason: 'Present the plan with exit_plan_mode and wait for approval before executing mutating operations.' };

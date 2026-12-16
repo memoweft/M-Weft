@@ -53,7 +53,7 @@ final class LG2AccountUITests: XCTestCase {
             "--lg2-cloud", "--a5-theme", "light", "--server-url", ready["host"]!, "--s1c-cloud-url", ready["cloud"]!, "--s1c-qr-url", driver + "/pairing.png"]
         app.launch()
         try tap(app, "openAccountLogin")
-        try expect(app.staticTexts["登录 WeftMate"], timeout: 30)
+        try expect(app.staticTexts["登录 M-Weft"], timeout: 30)
         XCTAssertFalse(app.buttons["cloudScan"].exists)
         XCTAssertFalse(app.textFields["serverURL"].exists)
         keep(app, "ios-login")
@@ -65,7 +65,7 @@ final class LG2AccountUITests: XCTestCase {
         try tap(app, "accountRegistration")
         try tap(app, "《服务条款》")
         try expect(app.navigationBars["服务条款"], timeout: 10)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "WeftMate 服务条款")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "M-Weft 服务条款")).firstMatch.exists)
         try tap(app, "完成")
         try tap(app, "accountSubmit")
         try expect(app.textFields["accountCode"], timeout: 20)
@@ -98,7 +98,7 @@ final class LG2AccountUITests: XCTestCase {
         let logout = app.sheets.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "退出登录", "accountLogout")).firstMatch
         try expect(logout, timeout: 5); logout.tap()
         try tap(app, "openAccountLogin")
-        try expect(app.staticTexts["登录 WeftMate"], timeout: 30)
+        try expect(app.staticTexts["登录 M-Weft"], timeout: 30)
         try tap(app, "accountRecovery")
         // Successful logout retains only this form's email, never the password/code/ticket.
         if (app.textFields["accountEmail"].value as? String) != credentials["email"]! { try fill(app, "accountEmail", credentials["email"]!) }
@@ -126,7 +126,7 @@ final class LG2AccountUITests: XCTestCase {
             "--lg2-cloud", "--a5-theme", "light", "--server-url", ready["host"]!, "--s1c-cloud-url", ready["cloud"]!]
         app.launch()
         try tap(app, "openAccountLogin")
-        try expect(app.staticTexts["登录 WeftMate"], timeout: 30)
+        try expect(app.staticTexts["登录 M-Weft"], timeout: 30)
         try tap(app, "accountRegistration")
         try fill(app, "accountEmail", credentials["email"]!)
         try tap(app, "accountSubmit")

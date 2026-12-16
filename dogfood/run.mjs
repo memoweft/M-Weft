@@ -1,7 +1,7 @@
 /**
- * WeftMate 隔离开发候选启动器。
+ * M-Weft 隔离开发候选启动器。
  *
- * 始终使用 WeftMate 仓内的独立 vendor DSH 与独立 userData：
+ * 始终使用 M-Weft 仓内的独立 vendor DSH 与独立 userData：
  *   npm run dogfood -- --dsh vendor
  *   npm run dogfood -- --dsh vendor --dsh-path 'Z:\\独立的dsh-runtime'
  *
@@ -56,7 +56,7 @@ function parseArgs(args) {
   }
   if (out.help) return out
   if (out.dsh !== 'vendor') {
-    throw new Error('WeftMate 只允许使用产品自有 vendor DSH；不能选择个人/shared checkout')
+    throw new Error('M-Weft 只允许使用产品自有 vendor DSH；不能选择个人/shared checkout')
   }
   return out
 }

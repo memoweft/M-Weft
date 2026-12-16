@@ -15,7 +15,7 @@
         "linux"
       ],
       "reason": "Fixture deliberately omits the Linux x64 tarball and asserts it is foreign-platform optional. It is native on ubuntu-latest, where omission correctly fails; macOS/Windows still verify this assertion.",
-      "tracking": "https://github.com/memoweft/weftmate/pull/23"
+      "tracking": "https://github.com/memoweft/m-weft/pull/23"
     },
     {
       "file": "tests/migration-first-message.test.ts",
@@ -24,7 +24,7 @@
         "darwin"
       ],
       "reason": "Headless macOS has no unlocked OS keychain. Linux runs with an isolated D-Bus session and GNOME keyring in the pinned vendor job; Windows uses safeStorage. No plaintext fallback.",
-      "tracking": "https://github.com/memoweft/weftmate/pull/200"
+      "tracking": "https://github.com/memoweft/m-weft/pull/200"
     },
     {
       "file": "tests/migration-first-message.test.ts",
@@ -33,7 +33,7 @@
         "darwin"
       ],
       "reason": "Headless macOS has no unlocked OS keychain. Linux runs with an isolated D-Bus session and GNOME keyring in the pinned vendor job; Windows uses safeStorage. No plaintext fallback.",
-      "tracking": "https://github.com/memoweft/weftmate/pull/200"
+      "tracking": "https://github.com/memoweft/m-weft/pull/200"
     }
   ]
 }

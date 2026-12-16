@@ -34,7 +34,7 @@ final class PhoneWatchTimelineBridge: NSObject, WCSessionDelegate, @unchecked Se
             approvalID = message["approvalID"] as? String, outcome = message["outcome"] as? String
         let reply = WatchReply(replyHandler)
         Task { @MainActor [weak self] in
-            guard let model = self?.model else { reply.call(["error": "手机尚未打开 WeftMate"]); return }
+            guard let model = self?.model else { reply.call(["error": "手机尚未打开 M-Weft"]); return }
             if action == "chat.send" {
                 do {
                     guard let chatRequest else { throw WatchChatFailure.invalidInput }

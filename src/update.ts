@@ -1,5 +1,5 @@
 /**
- * WeftMate 自动更新（M5-01）——electron-updater 的 main 侧接缝。
+ * M-Weft 自动更新（M5-01）——electron-updater 的 main 侧接缝。
  *
  * 纪律（诚实发布）：
  *  - 只在「打包形态 + 配置了更新渠道」时启用；开发形态/无渠道 → enabled:false，UI 显示未配置。

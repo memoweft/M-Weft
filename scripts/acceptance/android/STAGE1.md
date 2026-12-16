@@ -31,7 +31,7 @@ $body = @{op='run';id='observation';script="return await phone({action:'state'})
 Invoke-RestMethod -Uri ("http://127.0.0.1:" + $p.controlPort + "/") -Method Post -ContentType application/json -Headers @{Authorization=("Bearer " + $token)} -Body ([Text.Encoding]::UTF8.GetBytes($body))
 ```
 
-email / code 操作只把值放进控制器内存。只读本次请求后的对应 WeftMate 验证邮件；不要把邮件地址、码或请求头写进脚本、结果、PR、issue。close 操作结束控制器；26 分钟到期也会收尾，单次动作 180 秒超时。
+email / code 操作只把值放进控制器内存。只读本次请求后的对应 M-Weft 验证邮件；不要把邮件地址、码或请求头写进脚本、结果、PR、issue。close 操作结束控制器；26 分钟到期也会收尾，单次动作 180 秒超时。
 
 ## 可重跑动作与判定
 

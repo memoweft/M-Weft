@@ -13,7 +13,7 @@
 | 命令 | 作用 |
 |---|---|
 | `npm start` | 启动 Electron 桌面应用 |
-| `node scripts/run-personal-host.mjs` | 启动个人宿主与 WeftMate 程序窗口；`--user-data-dir` 复用已标记的账户目录，`--access-port` 指定远程网页端口，`--headless` 无窗口运行 |
+| `node scripts/run-personal-host.mjs` | 启动个人宿主与 M-Weft 程序窗口；`--user-data-dir` 复用已标记的账户目录，`--access-port` 指定远程网页端口，`--headless` 无窗口运行 |
 | `npm run typecheck` | 类型检查 |
 | `npm run test:unit` | 单元测试（`tests/*.test.ts`） |
 | `npm run test:contract` | 契约测试 |
@@ -23,7 +23,7 @@
 
 ## Windows 桌面程序（W-1）
 
-`npm start` 默认在同一个 Electron（桌面程序框架）进程中启动个人宿主与 WeftMate 对话窗口。默认数据目录为 `%APPDATA%\com.memoweft.weftmate`；远程网页和程序共用 `src/personal-access-ui/`，桌面窗口使用独立的 persistent session（持久会话），通过已有的本地账号密码登录后记住登录。首次没有账号时，程序使用现有本机原账户设置链接进入密码设置表单，不绕过登录。
+`npm start` 默认在同一个 Electron（桌面程序框架）进程中启动个人宿主与 M-Weft 对话窗口。默认数据目录为 `%APPDATA%\com.memoweft.weftmate`；远程网页和程序共用 `src/personal-access-ui/`，桌面窗口使用独立的 persistent session（持久会话），通过已有的本地账号密码登录后记住登录。首次没有账号时，程序使用现有本机原账户设置链接进入密码设置表单，不绕过登录。
 
 复用已有的个人宿主启动方式（必须指定带 `.weftmate-personal-host-profile.json` 标记的目录；测试只使用隔离目录）：
 
@@ -50,7 +50,7 @@ node scripts/run-personal-host.mjs --user-data-dir C:\WeftMate-Test\profile --ac
 
 ### 日用 Windows 云账号（UP-2）
 
-计划任务 `WeftMate Personal Host` 使用主仓 `scripts/run-personal-host-task.ps1 -Mode Production -RuntimeDirectory <绝对运行目录>`；运行目录取自原部署配置，不能猜测。工作树的改动合入并更新主仓后，在下一次由本人安排的重启生效。此脚本的 Probe（隔离探测）分支也需传运行目录。不要为验证执行 Production，也不要停止日用程序或复制其数据。
+计划任务 `M-Weft Personal Host` 使用主仓 `scripts/run-personal-host-task.ps1 -Mode Production -RuntimeDirectory <绝对运行目录>`；运行目录取自原部署配置，不能猜测。工作树的改动合入并更新主仓后，在下一次由本人安排的重启生效。此脚本的 Probe（隔离探测）分支也需传运行目录。不要为验证执行 Production，也不要停止日用程序或复制其数据。
 
 Production 只配置以下公开值；账号密码、云令牌、阿里云凭据不在脚本中：
 
@@ -69,7 +69,7 @@ Production 只配置以下公开值；账号密码、云令牌、阿里云凭据
 
 桌面回调使用字面 `127.0.0.1`、HTTP（网页传输协议）和准确路径，按 [RFC 8252 第 7.3 节](https://www.rfc-editor.org/rfc/rfc8252#section-7.3) 的 loopback（回环）规则登记为 native（原生）公开客户端，无客户端密钥。测试随机宿主端口不会新增生产回调：桌面按照固定配置解析 App 返回的回调数据。这里仅应用回环回调规则，账号交互仍遵循项目 D29 / CLIENT_API 7.8 的 App 内流程，不声称完整采用 RFC 8252 的外部浏览器流程。
 
-旧本地账号应先点「离线使用这台电脑」，以本地账户名和原密码登录，再在「设置 → 账户」点「绑定 WeftMate 账号」。如果离线页已记住一个云账号，可点「使用本地账户登录」显示本地账户名。绑定按钮先认领，再显示现有云账号登录 / 注册页面，绑定成功返回原本地账号设置。不要先在首页直接云登录来迁移旧数据：`/auth/cloud-desktop` 会为新的云身份创建独立账号。远程 `https://home.weftmate.com:8443` 及随机中继地址的浏览器云登录回调未登记；需要另按 CLIENT_API 7.7 登记实际使用地址，不加通配符。保留现有 `--public-origin`，不改变日用反向代理。
+旧本地账号应先点「离线使用这台电脑」，以本地账户名和原密码登录，再在「设置 → 账户」点「绑定 M-Weft 账号」。如果离线页已记住一个云账号，可点「使用本地账户登录」显示本地账户名。绑定按钮先认领，再显示现有云账号登录 / 注册页面，绑定成功返回原本地账号设置。不要先在首页直接云登录来迁移旧数据：`/auth/cloud-desktop` 会为新的云身份创建独立账号。远程 `https://home.weftmate.com:8443` 及随机中继地址的浏览器云登录回调未登记；需要另按 CLIENT_API 7.7 登记实际使用地址，不加通配符。保留现有 `--public-origin`，不改变日用反向代理。
 
 ### 用 MuMu 模拟器验收安卓
 
@@ -84,7 +84,7 @@ $adb = 'D:\Software\MuMuPlayer\nx_main\adb.exe'
 
 只启动隔离宿主与合成账号，监听本机回环 18187。ADB reverse（安卓端口反向映射）后，安卓壳填写 `http://127.0.0.1:18187`；不要把模拟器的回环地址当成 Windows 回环地址，也不要连接日用 Runtime（运行数据）。调试壳允许这一字面回环 HTTP（网页传输协议）地址，正式来源仍要求 HTTPS（加密连接）。
 
-模拟器已有调试应用时，使用独立测试包名保护原有数据，不覆盖或卸载原应用。UI-2v 的构建、真实 `HybridActivity` 操作、`adb exec-out screencap -p` 截图及清理步骤见 [MuMu 验收证据](https://github.com/memoweft/weftmate/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/ui-2v/README.md)。软键盘必须同时有实际图像和非零 IME（输入法）区域；MuMu 预装输入法返回零高度时，可使用仅在测试 APK（安卓安装包）中的真实系统输入法服务取证，结束恢复原输入法设置。只卸载本次安装的隔离包、停止隔离宿主，并执行 `reverse --remove tcp:18187`；不运行 `adb reverse --remove-all` 或清空本人应用数据。
+模拟器已有调试应用时，使用独立测试包名保护原有数据，不覆盖或卸载原应用。UI-2v 的构建、真实 `HybridActivity` 操作、`adb exec-out screencap -p` 截图及清理步骤见 [MuMu 验收证据](https://github.com/memoweft/m-weft/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/ui-2v/README.md)。软键盘必须同时有实际图像和非零 IME（输入法）区域；MuMu 预装输入法返回零高度时，可使用仅在测试 APK（安卓安装包）中的真实系统输入法服务取证，结束恢复原输入法设置。只卸载本次安装的隔离包、停止隔离宿主，并执行 `reverse --remove tcp:18187`；不运行 `adb reverse --remove-all` 或清空本人应用数据。
 
 ## GitHub CI
 
@@ -113,7 +113,7 @@ npm run vendor:dsh
 npm run vendor:verify
 ```
 
-例外理由与追踪项见 [CI 例外清单](../.github/ci-test-exceptions.json)。`vendorTests` 已清空，原110项转为独立必过测试组；还保留一个读取仓库外 `Design/design-language/skeleton-v2.css` 的文件。完整 `test:contract` 仍为发布门，本包的 vendor 模式没有声称覆盖全部契约测试。 干净云端已实际运行这组测试，发现固定源码缺少本机预构建包里的首屏布局接缝，保持红灯交接，见 [可复现问题](https://github.com/memoweft/weftmate/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/test-1/cloud-hero-seam.md)。整文件覆盖还包含一条不在原110项内的真实MemoWeft Core（记忆核心）RPC（远程过程调用）兄弟用例；云端缺Python环境时沿用其既有条件跳过，结果会明确显示，本机该用例已通过。
+例外理由与追踪项见 [CI 例外清单](../.github/ci-test-exceptions.json)。`vendorTests` 已清空，原110项转为独立必过测试组；还保留一个读取仓库外 `Design/design-language/skeleton-v2.css` 的文件。完整 `test:contract` 仍为发布门，本包的 vendor 模式没有声称覆盖全部契约测试。 干净云端已实际运行这组测试，发现固定源码缺少本机预构建包里的首屏布局接缝，保持红灯交接，见 [可复现问题](https://github.com/memoweft/m-weft/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/test-1/cloud-hero-seam.md)。整文件覆盖还包含一条不在原110项内的真实MemoWeft Core（记忆核心）RPC（远程过程调用）兄弟用例；云端缺Python环境时沿用其既有条件跳过，结果会明确显示，本机该用例已通过。
 
 Linux/macOS 测试目录使用规范化的 `RUNNER_TEMP`；Windows 在系统盘 C: 创建隔离目录，运行后移除。普通 Linux / macOS 门仍保留 POSIX（类 Unix 系统）子进程树清理用例的真实产品缺口例外；外部平台 optional package（可选依赖包）缺失夹具在 Linux 仍不适用，macOS / Windows 验证。vendor 测试组不继承这些跳过项。
 
@@ -123,7 +123,7 @@ Linux/macOS 测试目录使用规范化的 `RUNNER_TEMP`；Windows 在系统盘 
 
 ## 本地模型
 
-本机使用 D:\AI 已有的 ModelSwitcher（模型切换代理），动态入口为 `http://127.0.0.1:8081/v1`。请求的 `model` 决定实际装载模型；代理管理 8080 后端与请求租约。运行参数的唯一来源是仓库外 `D:\AI\Config\*.json`，WeftMate 不启动 llama-server，也不维护模型参数。启动与维护按 D:\AI 的 README 和正式控制脚本执行。
+本机使用 D:\AI 已有的 ModelSwitcher（模型切换代理），动态入口为 `http://127.0.0.1:8081/v1`。请求的 `model` 决定实际装载模型；代理管理 8080 后端与请求租约。运行参数的唯一来源是仓库外 `D:\AI\Config\*.json`，M-Weft 不启动 llama-server，也不维护模型参数。启动与维护按 D:\AI 的 README 和正式控制脚本执行。
 
 将 `scripts/local-model-endpoint.example.json` 复制到仓库外 `Runtime/LocalModel/config.json`，把占位端口替换为本机入口端口。配置只包含 `baseUrl`、`apiKeyEnv` 和可选的 `restartPath`，没有模型权重、上下文或 GPU（图形处理器）参数。`apiKeyEnv` 指定凭据环境变量名；本机 `MODEL_SWITCH_UNIFIED_KEY` 从 Windows 用户环境读取，仅在进程中使用，不在配置、日志或仓库中保存其值。省略 `restartPath` 时只读状态。
 
@@ -135,7 +135,7 @@ node scripts/run-personal-host.mjs --user-data-dir <隔离宿主目录> --access
 npm start -- --local-model-config=Y:/AIProjects/WeftMate/Runtime/LocalModel/config.json
 ```
 
-系统状态读取受鉴权的 `GET /switch/status`（当前模型与最近切换）和 `GET /props`（真实 `n_ctx` 与 `total_slots`）；读取失败显示「不可用」，未指定配置或文件不存在显示「尚未配置」。重启调用 `POST /switch/restart`：代理等待现有请求租约结束，再用当前模型在 D:\AI\Config 中的配置调用现有控制脚本，不修改参数、不重启代理。此入口负责选择当前模型的 `launcher_profile`，WeftMate 无需另配脚本路径。完成后宿主重建容量缓存并重新读取 `/props`。实测模型重启约两分钟；系统重启请求使用 6 分钟维护等待窗口，普通请求仍用原有短超时。手机需使用包含此原生网络修正的 APK（安卓安装包）。
+系统状态读取受鉴权的 `GET /switch/status`（当前模型与最近切换）和 `GET /props`（真实 `n_ctx` 与 `total_slots`）；读取失败显示「不可用」，未指定配置或文件不存在显示「尚未配置」。重启调用 `POST /switch/restart`：代理等待现有请求租约结束，再用当前模型在 D:\AI\Config 中的配置调用现有控制脚本，不修改参数、不重启代理。此入口负责选择当前模型的 `launcher_profile`，M-Weft 无需另配脚本路径。完成后宿主重建容量缓存并重新读取 `/props`。实测模型重启约两分钟；系统重启请求使用 6 分钟维护等待窗口，普通请求仍用原有短超时。手机需使用包含此原生网络修正的 APK（安卓安装包）。
 
 设置 → 我的电脑模型使用 8081 动态入口及正式模型 ID（标识）；本包冒烟使用 `qwen3.8-27b-original`。后台模型默认跟随当前对话，可在桌面设置中单独选择；只有本机回环入口且 `/props.total_slots=1` 时按地址排队：主对话整轮（包括工具间隙）优先，标题与记忆推理等待空闲。云 API（应用接口）、多槽或未知槽数服务直接并行。MemoWeft 配置的 `authRef` 可以引用当前账户可见的模型配置，`baseUrl` 填动态入口、`model` 保持 `@current`；实际推理走宿主的共享队列和已授权后台路由。召回只查记忆，不调用模型。Android 0.8.2 / code15 支持手机只读状态与重启请求；发布新 Web UI（网页界面）时使用最低原生版本 15。
 
@@ -195,11 +195,11 @@ node --test services/cloud/test/relay-phone.test.mjs
 443 须空闲；其他服务全部使用随机回环端口。所有账号、目录、文件、模型响应及临时证书均为合成数据。运行器关闭自己创建的浏览器、宿主、DSH 与代理。成功与失败均生成 `report.json`、手机截图、路径级请求 / 响应记录、`proxy.log` 与 `runtime.log`；Actions 始终上传 `relay-phone-diagnostics`，保存 7 天，不上传私钥、身份数据库或配置。产品断言失败不会因重试而被隐藏。
 
 
-本包验收记录：恢复后 [完整通过运行](https://github.com/memoweft/weftmate/actions/runs/38046202682) 的场景 85.196 秒、独立 job 2 分 45 秒；[故意失败运行](https://github.com/memoweft/weftmate/actions/runs/38045983528) 临时仅在测试宿主给出的真实界面脚本里取消加载禁用，首个切换即命中 `history loading must disable first input`，随后另一个提交恢复。最终运行器没有故障开关或断言放宽。后台离线副本未配置云离线模型 / 完整浏览器云凭据，在此夹具中有 409 和授权提示；不把它或 Windows 文件夹登记当作该场景已覆盖的功能。
+本包验收记录：恢复后 [完整通过运行](https://github.com/memoweft/m-weft/actions/runs/38046202682) 的场景 85.196 秒、独立 job 2 分 45 秒；[故意失败运行](https://github.com/memoweft/m-weft/actions/runs/38045983528) 临时仅在测试宿主给出的真实界面脚本里取消加载禁用，首个切换即命中 `history loading must disable first input`，随后另一个提交恢复。最终运行器没有故障开关或断言放宽。后台离线副本未配置云离线模型 / 完整浏览器云凭据，在此夹具中有 409 和授权提示；不把它或 Windows 文件夹登记当作该场景已覆盖的功能。
 
 
-最终编译缓存恢复验收：[运行38047778825](https://github.com/memoweft/weftmate/actions/runs/38047778825)，缓存命中后重新链接锁定的 workspace（工作区）依赖8秒，跳过编译；手机场景84.401秒、job2分48秒，原中继job亦通过。缓存按已知目录层级收集node_modules与lib/dist；使用restore/save分别操作，缓存保存上限2分钟，缓存优化失败仍执行全部场景断言。
+最终编译缓存恢复验收：[运行38047778825](https://github.com/memoweft/m-weft/actions/runs/38047778825)，缓存命中后重新链接锁定的 workspace（工作区）依赖8秒，跳过编译；手机场景84.401秒、job2分48秒，原中继job亦通过。缓存按已知目录层级收集node_modules与lib/dist；使用restore/save分别操作，缓存保存上限2分钟，缓存优化失败仍执行全部场景断言。
 
-合入MOB-P1主线后的最后复验：[运行38048427596](https://github.com/memoweft/weftmate/actions/runs/38048427596)，场景83.795秒、job2分42秒；10次首次输入零丢失、3次审批、998请求全部中继443、文件与成果通过，原中继job通过。本机相关补验37/37、类型检查通过。
+合入MOB-P1主线后的最后复验：[运行38048427596](https://github.com/memoweft/m-weft/actions/runs/38048427596)，场景83.795秒、job2分42秒；10次首次输入零丢失、3次审批、998请求全部中继443、文件与成果通过，原中继job通过。本机相关补验37/37、类型检查通过。
 
-合入M3-1主线后的最终复验：[运行38048827961](https://github.com/memoweft/weftmate/actions/runs/38048827961)，场景84.182秒、job2分45秒，10次零丢失、3次审批、1322请求全部中继443；原中继job通过，相关单测37/37、类型检查通过。CI-R1没有依赖新增的断线接口。
+合入M3-1主线后的最终复验：[运行38048827961](https://github.com/memoweft/m-weft/actions/runs/38048827961)，场景84.182秒、job2分45秒，10次零丢失、3次审批、1322请求全部中继443；原中继job通过，相关单测37/37、类型检查通过。CI-R1没有依赖新增的断线接口。

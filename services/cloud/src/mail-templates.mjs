@@ -5,29 +5,29 @@ export const MAIL_MARK_URL = `https://api.weftmate.com${MAIL_MARK_PATH}`;
 
 const purposes = {
   login: {
-    subject: 'WeftMate 登录验证码', title: '登录你的账号',
+    subject: 'M-Weft 登录验证码', title: '登录你的账号',
     preview: '在你正在登录的设备上输入验证码。',
-    body: '你正在登录 WeftMate。在这台设备的登录页面输入下面的验证码，完成登录。',
+    body: '你正在登录 M-Weft。在这台设备的登录页面输入下面的验证码，完成登录。',
   },
   register: {
-    subject: '验证 WeftMate 邮箱', title: '验证你的邮箱',
-    preview: '完成邮箱验证，开始使用 WeftMate。',
-    body: '欢迎使用 WeftMate。在注册页面输入下面的验证码，完成邮箱验证。',
+    subject: '验证 M-Weft 邮箱', title: '验证你的邮箱',
+    preview: '完成邮箱验证，开始使用 M-Weft。',
+    body: '欢迎使用 M-Weft。在注册页面输入下面的验证码，完成邮箱验证。',
   },
   reset: {
-    subject: '找回 WeftMate 密码', title: '设置新的密码',
+    subject: '找回 M-Weft 密码', title: '设置新的密码',
     preview: '确认是你在找回密码，再设置新密码。',
-    body: '你正在找回 WeftMate 密码。在找回密码页面输入下面的验证码，再设置新密码。',
+    body: '你正在找回 M-Weft 密码。在找回密码页面输入下面的验证码，再设置新密码。',
   },
   device: {
-    subject: '确认 WeftMate 新设备登录', title: '确认新设备登录',
+    subject: '确认 M-Weft 新设备登录', title: '确认新设备登录',
     preview: '确认这台新设备是你在登录。',
-    body: '一台新设备正在登录你的 WeftMate 云账号。如果是你，在这台设备的登录页面输入下面的验证码。',
+    body: '一台新设备正在登录你的 M-Weft 云账号。如果是你，在这台设备的登录页面输入下面的验证码。',
   },
   email: {
-    subject: '验证 WeftMate 新邮箱', title: '验证你的新邮箱',
-    preview: '完成验证，将这个邮箱用于 WeftMate 登录。',
-    body: '你正在更换 WeftMate 账号邮箱。在更换邮箱页面输入下面的验证码，确认使用这个新邮箱。',
+    subject: '验证 M-Weft 新邮箱', title: '验证你的新邮箱',
+    preview: '完成验证，将这个邮箱用于 M-Weft 登录。',
+    body: '你正在更换 M-Weft 账号邮箱。在更换邮箱页面输入下面的验证码，确认使用这个新邮箱。',
   },
 };
 
@@ -61,7 +61,7 @@ function card({ subject, title, preview, paragraphs, code, footnotes }) {
 <!--[if mso]><table role="presentation" width="560" border="0" cellspacing="0" cellpadding="0"><tr><td><![endif]-->
 <table role="presentation" class="mail-card" width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="${t.light.surface}" style="width:100%;max-width:560px;table-layout:fixed;background-color:${t.light.surface};border:1px solid ${t.light.line};border-radius:${t.radius[16]};border-spacing:0;"><tr><td class="mail-content" style="padding:${t.space[36]};">
 <table role="presentation" border="0" cellspacing="0" cellpadding="0" style="border-spacing:0;margin:0 0 ${t.space[28]};"><tr><td width="56" height="56" bgcolor="#ffffff" style="width:56px;height:56px;border-radius:${t.radius[12]};background-color:#ffffff;">
-<img src="${MAIL_MARK_URL}" width="56" height="56" alt="WeftMate" style="display:block;width:56px;height:56px;border:0;border-radius:${t.radius[12]};color:${t.light.ink};font-size:${t.fontSize[10]};"></td></tr></table>
+<img src="${MAIL_MARK_URL}" width="56" height="56" alt="M-Weft" style="display:block;width:56px;height:56px;border:0;border-radius:${t.radius[12]};color:${t.light.ink};font-size:${t.fontSize[10]};"></td></tr></table>
 <h1 class="mail-ink" style="margin:0 0 ${t.space[16]};color:${t.light.ink};font-size:${t.fontSize[27]};font-weight:600;line-height:${t.lineHeight['1_25']};">${escapeHtml(title)}</h1>
 ${paragraphs.map(value => p(value)).join('\n')}
 ${code === undefined ? '' : `<p class="mail-ink mail-code" dir="ltr" aria-label="验证码" style="margin:${t.space[28]} 0 ${t.space[32]};color:${t.light.ink};font-size:${t.fontSize[36]};font-weight:400;font-variant-numeric:tabular-nums;line-height:${t.lineHeight['1_25']};letter-spacing:${t.space[4]};white-space:nowrap;">${escapeHtml(code)}</p>`}
@@ -91,19 +91,19 @@ export function challengeMail(purpose, code, deviceId) {
 
 export function passwordChangedMail() {
   const copy = {
-    subject: 'WeftMate 密码已更改', title: '你的密码已更改',
+    subject: 'M-Weft 密码已更改', title: '你的密码已更改',
     preview: '密码更改已完成，原有云账号登录已退出。',
-    paragraphs: ['你的 WeftMate 云账号密码已更改。原有云账号登录已退出，请用新密码重新登录。'],
-    footnotes: ['如果不是你操作，请立即在 WeftMate 登录页面找回密码，设置新密码。', '本机密码和内容密钥不受影响。'],
+    paragraphs: ['你的 M-Weft 云账号密码已更改。原有云账号登录已退出，请用新密码重新登录。'],
+    footnotes: ['如果不是你操作，请立即在 M-Weft 登录页面找回密码，设置新密码。', '本机密码和内容密钥不受影响。'],
   };
   return { subject: copy.subject, text: [...copy.paragraphs, ...copy.footnotes].join('\n'), html: card(copy) };
 }
 
 export function emailChangedMail() {
   const copy = {
-    subject: 'WeftMate 邮箱已更改', title: '你的邮箱已更改',
+    subject: 'M-Weft 邮箱已更改', title: '你的邮箱已更改',
     preview: '邮箱更改已完成，下次请用新邮箱登录。',
-    paragraphs: ['你的 WeftMate 账号邮箱已更改。原有云账号登录已退出，下次请用新邮箱登录。'],
+    paragraphs: ['你的 M-Weft 账号邮箱已更改。原有云账号登录已退出，下次请用新邮箱登录。'],
     footnotes: ['如果不是你操作，请立即更改这个邮箱的密码，并检查邮箱中是否有陌生登录。', '本机的对话、记忆与应急密码不受影响。'],
   };
   return { subject: copy.subject, text: [...copy.paragraphs, ...copy.footnotes].join('\n'), html: card(copy) };

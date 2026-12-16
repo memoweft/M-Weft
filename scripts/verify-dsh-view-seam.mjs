@@ -24,7 +24,7 @@ async function main() {
   if (typeof electron.WebContentsView !== 'function') throw new Error('Electron does not expose WebContentsView')
   const WebContentsView = electron.WebContentsView
   const win = new BrowserWindow({ width: 1440, height: 960, show: false, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } })
-  await win.loadURL('data:text/html,<title>WeftMate conversation seam probe</title>')
+  await win.loadURL('data:text/html,<title>M-Weft conversation seam probe</title>')
   const carrier = new DshViewCarrier({ WebContentsView, ipcMain, parent: win, partition: 'weftmate-seam-probe' })
   const wc = carrier.view.webContents
   const report = { kind: 'real-electron-carrier', checks: {}, limitations: ['Complete V2 geometry is not implemented by this probe.'], errors: [] }

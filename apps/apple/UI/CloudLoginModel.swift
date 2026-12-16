@@ -325,7 +325,7 @@ final class CloudLoginModel: ObservableObject {
         }
     }
     private func connectionMessage(_ error: Error) -> String {
-        if case CloudLoginFailure.hostOffline = error { return (multipleComputers ? selectedComputerName+"不在线。" : "电脑没开或没联网。")+"打开这台电脑上的 WeftMate 后再试一次。" }
+        if case CloudLoginFailure.hostOffline = error { return (multipleComputers ? selectedComputerName+"不在线。" : "电脑没开或没联网。")+"打开这台电脑上的 M-Weft 后再试一次。" }
         if case APIFailure.transport(_) = error { return "电脑没开或没联网。请检查后再试一次。" }
         return accountMessage(error)
     }
@@ -465,8 +465,8 @@ final class CloudLoginModel: ObservableObject {
     }
     private func accountMessage(_ error: Error) -> String {
         if let error = error as? AppAccountError { return error.localizedDescription }
-        if let error = error as? CloudLoginFailure { return error == .hostOffline ? "电脑没开或没联网。打开电脑上的 WeftMate 后再试一次。" : error.localizedDescription }
-        if case APIFailure.server(_, "LOGIN_UPGRADE_REQUIRED") = error { return "请更新电脑上的 WeftMate 后再连接。" }
+        if let error = error as? CloudLoginFailure { return error == .hostOffline ? "电脑没开或没联网。打开电脑上的 M-Weft 后再试一次。" : error.localizedDescription }
+        if case APIFailure.server(_, "LOGIN_UPGRADE_REQUIRED") = error { return "请更新电脑上的 M-Weft 后再连接。" }
         if let error = error as? APIFailure { return error.localizedDescription }
         return "网络不通，请检查连接后重试。"
     }

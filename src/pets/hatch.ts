@@ -5,7 +5,7 @@ import { buildProceduralPet, type PetManifest } from './schema.ts';
 
 export const LOCAL_HATCH_PROVIDER = {
   id: 'weftmate-local-hatch',
-  name: 'WeftMate 本机基础孵化器',
+  name: 'M-Weft 本机基础孵化器',
   leavesDevice: false,
   output: 'procedural-v1',
   animated: false,

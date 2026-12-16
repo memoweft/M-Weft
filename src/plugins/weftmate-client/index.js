@@ -1,5 +1,5 @@
 /**
- * WeftMate 客户端插件，node half（宿主侧占位）。
+ * M-Weft 客户端插件，node half（宿主侧占位）。
  *
  * 官方 client-modules node half 只有在宿主 loader 为该 `dsh.client` 行成功创建 fiber
  * （`entry.fiber !== undefined`）后才会把它编进 window.__DSH_BOOT__ 图（见

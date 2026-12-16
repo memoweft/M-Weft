@@ -59,7 +59,7 @@ private func page(_ rows: [ChatEvent], sync: String = "sync-1", revision: Int = 
     #expect(window.events.count == 1000); #expect(window.events.contains { $0.id == "e500" }); #expect(window.anchor?.pixelOffset == 17.5)
 }
 @Test func a16NativeIdentityDoesNotOverwriteMemoWeftSource() throws {
-    let object: [String: Any] = ["chatId":"chat-main","kind":"main","title":"WeftMate","activeSessionId":"session-native","conversationId":"conversation-original","timeZone":"UTC","revision":1,"contentRevision":1,"running":false,"sendAvailable":true,"pinned":true,"archived":false,"unread":false]
+    let object: [String: Any] = ["chatId":"chat-main","kind":"main","title":"M-Weft","activeSessionId":"session-native","conversationId":"conversation-original","timeZone":"UTC","revision":1,"contentRevision":1,"running":false,"sendAvailable":true,"pinned":true,"archived":false,"unread":false]
     let chat = try JSONDecoder().decode(LogicalChat.self, from: JSONSerialization.data(withJSONObject: object))
     let projected = chat.summary(hostID: "host-native", updatedAt: "2026-10-09T00:00:00Z")
     #expect(projected.hostId == "host-native"); #expect(projected.updatedAt == "2026-10-09T00:00:00Z"); #expect(projected.chatContentRevision == 1)

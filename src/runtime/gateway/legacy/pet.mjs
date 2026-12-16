@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · 桌宠动作面（P1-02 自 weftmate-host.mjs 原样拆分）。
+ * M-Weft Gateway · legacy seam · 桌宠动作面（P1-02 自 weftmate-host.mjs 原样拆分）。
  *
  * 桌宠动作请求（main 每 1s 轮询消费；白名单 set-visible/set-free-activity，value 布尔）。
  * 已有代码冻结保留（Core 1.0 执行期不增强），仅随 seam 面迁移。

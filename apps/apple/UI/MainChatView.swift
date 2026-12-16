@@ -110,7 +110,7 @@ struct MainChatView: View {
                 VStack(spacing: AppleTokens.Space.p16) {
                     WeftIcon("model", size: AppleTokens.Space.p32)
                     Text("添加模型，开始对话").font(AppleTokens.Fonts.title3).fixedSize(horizontal: false, vertical: true)
-                    Text("连接一个本地或云端模型，WeftMate 就能开始帮你。").foregroundStyle(Weave.muted).fixedSize(horizontal: false, vertical: true)
+                    Text("连接一个本地或云端模型，M-Weft 就能开始帮你。").foregroundStyle(Weave.muted).fixedSize(horizontal: false, vertical: true)
                     Button("设置模型") {
                         #if os(macOS)
                         app.settingsRoute = .init(categoryID: "models"); openWindow(id: "settings")
@@ -138,7 +138,7 @@ struct MainChatView: View {
         #if os(iOS)
         .toolbar(initialDate == nil ? .hidden : .visible, for: .navigationBar)
         #endif
-        .background(Weave.canvas).navigationTitle(initialDate == nil ? "WeftMate" : "")
+        .background(Weave.canvas).navigationTitle(initialDate == nil ? "M-Weft" : "")
         .task(id: "\(model.chat?.activeSessionId ?? "")|\(model.modelID)") { await model.refreshThinking() }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

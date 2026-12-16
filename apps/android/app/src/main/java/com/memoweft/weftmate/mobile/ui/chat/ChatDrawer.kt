@@ -483,7 +483,7 @@ fun ChatDrawerSheet(
                                         }
                                     }
                                     state.cloudSession != null -> "已登录 ${state.cloudSession!!.email}"
-                                    else -> "点击连接 WeftMate 电脑"
+                                    else -> "点击连接 M-Weft 电脑"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,

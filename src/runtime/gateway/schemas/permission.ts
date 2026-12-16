@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · permission 面（P1-01）。
+ * M-Weft API v1 · permission 面（P1-01）。
  *
  * 工具/动作权限流：`permission.requested`（某工具要某作用域）→
  * `permission.decided`（用户或策略裁决）。新 UI 的授权卡片消费这一组；

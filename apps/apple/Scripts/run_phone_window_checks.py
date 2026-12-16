@@ -31,7 +31,7 @@ def diagnostics(root=None):
         # scan must stay unknown rather than being reported as zero crashes.
         for directory, _, names in os.walk(root, onerror=unavailable):
             for name in names:
-                if name.startswith("WeftMate") or "gpuRestart" in name:
+                if name.startswith("M-Weft") or "gpuRestart" in name:
                     path = Path(directory) / name
                     stat = path.stat()
                     files[path.relative_to(root).as_posix()] = [stat.st_mtime_ns, stat.st_size]

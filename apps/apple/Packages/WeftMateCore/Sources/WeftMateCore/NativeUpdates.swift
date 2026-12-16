@@ -48,7 +48,7 @@ public struct HostUpdateLayer: Codable, Sendable, Identifiable {
     public let status: String
     public let channel: String?
     public var id: String { layer }
-    public var title: String { switch layer { case "ui": "电脑上的 WeftMate"; case "app": "电脑程序"; case "mobile-ui": "电脑上的 WeftMate"; default: "WeftMate" } }
+    public var title: String { switch layer { case "ui": "电脑上的 M-Weft"; case "app": "电脑程序"; case "mobile-ui": "电脑上的 M-Weft"; default: "M-Weft" } }
     public var statusText: String {
         switch status {
         case "disabled": "尚未配置"

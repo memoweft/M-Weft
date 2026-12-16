@@ -111,7 +111,7 @@ struct PhoneGoalsView: View {
                 PhonePageState(loading:model.loading,error:model.errors["tasks"],empty:model.tasks.isEmpty,title:"现在没有进行中的任务",message:"在对话里交代一件事，这里会显示真实进展。") { reload() }
                 ForEach(model.tasks) { row in task(row) }
                 Text("定时任务与提醒").font(AppleTokens.Fonts.title2)
-                PhonePageState(loading:model.loading,error:model.errors["schedules"],empty:model.schedules.isEmpty,title:"还没有定时任务",message:"在对话里告诉 WeftMate 想在什么时候做什么。") { reload() }
+                PhonePageState(loading:model.loading,error:model.errors["schedules"],empty:model.schedules.isEmpty,title:"还没有定时任务",message:"在对话里告诉 M-Weft 想在什么时候做什么。") { reload() }
                 ForEach(model.schedules) { row in
                     HStack(alignment:.top) {
                         Button { scheduleDetail=row } label: {

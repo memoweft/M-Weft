@@ -1,34 +1,296 @@
-import { esc, icon, bubble, answer, progress, files } from './demo-view.js';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const icon = id => `<svg class="icon" aria-hidden="true"><use href="#i-${esc(id)}"/></svg>`;
 export { esc, icon };
-export function brand(base) { return `<span class="brand-mark"><img class="theme-light" src="${base}assets/brand-light.svg" width="44" height="44" alt=""><img class="theme-dark" src="${base}assets/brand-dark.svg" width="44" height="44" alt=""></span>`; }
-export function frame(c,base,compact=false,{skin='desktop',content='',approval='',readonly=false,remote=false}={}) {
- return `<div class="product ${compact?'compact':''} ${remote?'remote-computer':''}" data-demo-view="${skin}"><div class="system-bar" aria-hidden="true"><span>9:41</span><span>${icon('wifi')}${icon('battery')}</span></div><div class="product-top">${brand(base)}<strong>WeftMate</strong><span class="product-status" data-product-status>${c.today}</span></div><div class="product-body"><aside class="product-side" aria-hidden="true"><div class="mock-search">${icon('search')}${c.searchPlaceholder}</div><div class="mock-nav selected">${brand(base)} WeftMate</div>${[['bell',c.phoneBottom[1]],['approval',c.phoneBottom[2]],['folder',c.phoneBottom[3]]].map(([id,t])=>`<div class="mock-nav">${icon(id)}${t}</div>`).join('')}<div class="side-rule"></div>${c.sideChats.map(t=>`<div class="side-chat">${t}</div>`).join('')}<span class="side-account">${icon('account')}${c.accountName}</span></aside><div class="conversation"><div class="messages" data-messages>${content}</div><div class="composer-area"><div data-approval>${approval}</div><div class="mock-composer"><span>${c.composerPlaceholder}</span><div class="composer-tools">${icon('plus')}<span>${c.auto}</span><span class="mock-send">${icon('send')}</span></div></div></div><div class="mobile-tabs" aria-hidden="true">${['chat','bell','approval','folder'].map((id,i)=>`<span class="${i===0?'selected':''}">${icon(id)}${c.phoneBottom[i]}</span>`).join('')}</div><div class="home-indicator" aria-hidden="true"></div></div></div></div>`;
+
+export function brand(base) {
+  return `<span class="brand-mark"><img class="theme-light" src="${base}assets/brand-light.svg" width="32" height="32" alt=""><img class="theme-dark" src="${base}assets/brand-dark.svg" width="32" height="32" alt=""></span>`;
 }
-export function watch(c,base,{done=false}={}) {
- return `<div class="watch-device ${done?'watch-complete':'watch-waiting'}"><div class="watch-display"><div class="watch-top"><strong>WeftMate</strong><span>9:41</span></div><div class="watch-card"><p>${icon('approval')}<span data-watch-message>${done?c.watchDoneLine:c.watchQuestion}</span></p><div class="watch-actions"><span class="watch-approval">${icon('allow')}${done?c.watchFinished:c.watchAction}</span><span class="watch-deny">${icon('deny')}${c.deny}</span></div></div></div></div>`;
+
+export function home(c, base) {
+  const memItems = c.mockMemoryItems.map(item => `
+    <div class="mw-mem-item">
+      <div class="mw-mem-top">
+        <span class="mw-pill">${esc(item.kind)}</span>
+        <span class="mw-mem-src">${esc(item.source)}</span>
+      </div>
+      <p>${esc(item.text)}</p>
+    </div>
+  `).join('');
+
+  return `<main id="main">
+  <section class="hero wrap" id="overview">
+    <div class="hero-head">
+      <span class="status-pill"><span class="status-dot" aria-hidden="true"></span>${esc(c.badge)}</span>
+      <h1>${esc(c.heroTitle)}</h1>
+      <p class="hero-sub">${esc(c.heroSub)}</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="${base}downloads/?platform=windows">${icon('desktop')}<span>${esc(c.ctaDownload)}</span></a>
+        <a class="btn btn-secondary" href="${base}changelog/">${icon('book')}<span>${esc(c.ctaChangelog)}</span></a>
+        <a class="btn btn-ghost" href="${base}memoweft.html"><span>${esc(c.ctaMemoWeft)}</span>${icon('right')}</a>
+      </div>
+      <ul class="hero-meta">${c.heroMeta.map(m => `<li>${icon('allow')}<span>${esc(m)}</span></li>`).join('')}</ul>
+    </div>
+
+    <div class="workbench" data-workbench>
+      <div class="wb-bar">
+        <div class="wb-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="wb-title">${brand(base)}<span>${esc(c.mockWindowTitle)}</span></div>
+        <div class="wb-tabs" role="tablist" aria-label="${esc(c.navOverview)}">
+          <button type="button" role="tab" id="wb-tab-0" aria-controls="wb-panel-0" aria-selected="true" data-wb-tab="0">${icon('terminal')}<span>${esc(c.tabTask)}</span></button>
+          <button type="button" role="tab" id="wb-tab-1" aria-controls="wb-panel-1" aria-selected="false" tabindex="-1" data-wb-tab="1">${icon('memory')}<span>${esc(c.tabMemory)}</span></button>
+          <button type="button" role="tab" id="wb-tab-2" aria-controls="wb-panel-2" aria-selected="false" tabindex="-1" data-wb-tab="2">${icon('phone')}<span>${esc(c.tabRemote)}</span></button>
+        </div>
+      </div>
+
+      <div class="wb-body">
+        <div class="wb-panel" id="wb-panel-0" role="tabpanel" aria-labelledby="wb-tab-0" data-wb-panel="0">
+          <div class="wb-prompt">
+            <span class="wb-role">${icon('account')}</span>
+            <p>${esc(c.mockPromptTask)}</p>
+          </div>
+          <ol class="wb-steps">
+            ${c.mockStepsTask.map(step => `<li>${icon('allow')}<span>${esc(step)}</span></li>`).join('')}
+          </ol>
+          <div class="wb-approval" data-task-state="waiting">
+            <div class="wb-approval-head">
+              ${icon('approval')}
+              <div>
+                <strong>${esc(c.mockApprovalTitle)}</strong>
+                <p>${esc(c.mockApprovalMeta)}</p>
+              </div>
+              <span class="wb-badge" data-task-badge>${esc(c.mockStatusRunning)}</span>
+            </div>
+            <div class="wb-approval-actions" data-task-actions>
+              <button type="button" class="btn btn-primary btn-sm" data-task-action="approve">${icon('allow')}<span>${esc(c.btnAllow)}</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" data-task-action="deny">${icon('deny')}<span>${esc(c.btnDeny)}</span></button>
+            </div>
+            <div class="wb-result" data-task-result hidden>
+              <p data-task-result-text></p>
+              <button type="button" class="btn btn-ghost btn-sm" data-task-action="reset">${icon('undo')}<span>${esc(c.btnReset)}</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="wb-panel" id="wb-panel-1" role="tabpanel" aria-labelledby="wb-tab-1" data-wb-panel="1" hidden>
+          <div class="wb-mem-head">
+            <div>
+              <strong>${esc(c.mockMemoryHeading)}</strong>
+              <p>${esc(c.mockMemoryNote)}</p>
+            </div>
+          </div>
+          <div class="wb-mem-grid">
+            ${memItems}
+            <div class="mw-mem-item mw-secret-card">
+              <div class="mw-mem-top">
+                <span class="mw-pill">${icon('approval')}<span>${esc(c.mockSecretLabel)}</span></span>
+                <button type="button" class="btn btn-secondary btn-sm" data-secret-toggle aria-pressed="false">${esc(c.btnToggleSecret)}</button>
+              </div>
+              <p class="mono-secret" data-secret-value>${esc(c.mockSecretMasked)}</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="wb-panel" id="wb-panel-2" role="tabpanel" aria-labelledby="wb-tab-2" data-wb-panel="2" hidden>
+          <div class="wb-remote-grid" data-remote-state="waiting">
+            <div class="wb-device-card">
+              <div class="wb-device-head">${icon('desktop')}<strong>${esc(c.mockRemoteDesktop)}</strong><span class="wb-badge" data-remote-badge>${esc(c.mockStatusRunning)}</span></div>
+              <p>${esc(c.mockRemoteTask)}</p>
+              <p class="wb-muted" data-remote-desktop-msg>${esc(c.mockRemoteWaiting)}</p>
+            </div>
+            <div class="wb-device-card wb-phone-card">
+              <div class="wb-device-head">${icon('phone')}<strong>${esc(c.mockRemotePhone)}</strong></div>
+              <p>${esc(c.mockRemoteAsk)}</p>
+              <div class="wb-approval-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-remote-approve>${icon('allow')}<span>${esc(c.btnApprovePhone)}</span></button>
+                <button type="button" class="btn btn-ghost btn-sm" data-remote-reset hidden>${icon('undo')}<span>${esc(c.btnReset)}</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap" id="capabilities">
+    <div class="section-head">
+      <h2>${esc(c.capTitle)}</h2>
+      <p>${esc(c.capSub)}</p>
+    </div>
+    <div class="cap-grid">
+      ${c.capabilities.map(item => `
+        <article class="card cap-card">
+          <span class="icon-chip">${icon(item.icon)}</span>
+          <h3>${esc(item.title)}</h3>
+          <p>${esc(item.desc)}</p>
+        </article>
+      `).join('')}
+    </div>
+  </section>
+
+  <section class="section wrap" id="architecture">
+    <div class="arch-layout">
+      <div class="arch-copy">
+        <h2>${esc(c.archTitle)}</h2>
+        <p class="lead">${esc(c.archSub)}</p>
+        <p class="arch-foot">${esc(c.archFoot)}</p>
+        <a class="btn btn-secondary" href="${base}privacy/"><span>${esc(c.archPolicy)}</span>${icon('right')}</a>
+      </div>
+      <div class="arch-nodes">
+        ${c.archNodes.map((n, idx) => `
+          <div class="arch-node${idx === 0 ? ' arch-primary' : ''}">
+            <span class="icon-chip">${icon(n.icon)}</span>
+            <div>
+              <h3>${esc(n.title)}</h3>
+              <p>${esc(n.meta)}</p>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap" id="platforms">
+    <div class="section-head">
+      <h2>${esc(c.platTitle)}</h2>
+      <p>${esc(c.platSub)}</p>
+    </div>
+    <div class="plat-grid">
+      ${c.platforms.map(p => `
+        <article class="card plat-card${p.tier === 'ready' ? ' plat-ready' : ''}">
+          <div class="plat-top">
+            <span class="icon-chip">${icon(p.icon)}</span>
+            <span class="plat-status">${esc(p.status)}</span>
+          </div>
+          <h3>${esc(p.name)}</h3>
+          <p>${esc(p.desc)}</p>
+        </article>
+      `).join('')}
+    </div>
+
+    <div class="roadmap-block">
+      <h3 class="roadmap-title">${esc(c.roadmapTitle)}</h3>
+      <div class="roadmap-grid">
+        ${c.roadmap.map(r => `
+          <div class="roadmap-item">
+            ${icon(r.icon)}
+            <div>
+              <strong>${esc(r.title)}</strong>
+              <p>${esc(r.desc)}</p>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap">
+    <div class="cta-banner">
+      <div class="cta-brand">${brand(base)}</div>
+      <h2>${esc(c.ctaTitle)}</h2>
+      <p>${esc(c.ctaDesc)}</p>
+      <div class="hero-actions cta-actions">
+        <a class="btn btn-primary" href="${base}downloads/?platform=windows">${icon('desktop')}<span>${esc(c.ctaDownload)}</span></a>
+        <a class="btn btn-secondary" href="${base}downloads/"><span>${esc(c.ctaAllPlatforms)}</span>${icon('right')}</a>
+      </div>
+    </div>
+  </section>
+</main>`;
 }
-export function threeScreens(c,base) {
- const story=bubble(c.quarterPrompt)+answer(c.quarterPlan)+progress(c.quarterRead)+progress(c.quarterExported);
- return `<div class="three-screens" aria-label="${esc(c.deviceCaption)}"><div class="screen-desktop">${frame(c,base,false,{content:story,readonly:true})}<span class="screen-label">${icon('desktop')}${c.computerWorking}</span></div><div class="screen-phone">${frame(c,base,false,{skin:'phone',content:progress(c.quarterRead)+progress(c.quarterExported),approval:`<div class="approval-bar illustrated-approval"><p>${icon('approval')}<strong>${c.quarterApproval}</strong></p><div class="approval-actions"><span class="button primary">${icon('allow')}${c.watchAction}</span><span class="button secondary">${c.deny}</span></div></div>`,readonly:true})}<span class="screen-label">${icon('phone')}${c.phone}</span></div><div class="screen-watch">${watch(c,base)}<span class="screen-label">${c.watchLabel}</span></div><div class="screen-thread thread-one" aria-hidden="true"></div><div class="screen-thread thread-two" aria-hidden="true"></div></div>`;
-}
-function screenshot(base,name,alt) { return `<img class="theme-light" src="${base}assets/keyframe-${name}-light.webp" width="800" height="600" loading="lazy" decoding="async" alt="${esc(alt)}"><img class="theme-dark" src="${base}assets/keyframe-${name}-dark.webp" width="800" height="600" loading="lazy" decoding="async" alt="${esc(alt)}">`; }
-function showcaseShot(base,name,alt) { return `<img class="theme-light" src="${base}assets/showcase-${name}-light.png" loading="lazy" decoding="async" alt="${esc(alt)}"><img class="theme-dark" src="${base}assets/showcase-${name}-dark.png" loading="lazy" decoding="async" alt="${esc(alt)}">`; }
-const lines=text=>esc(text).replace(/\n/g,'<br>');
-export function home(c,base) {
- return `<main id="main">
- <section class="hero section" id="home"><div class="hero-copy"><span class="preview-badge"><span></span>${c.preview}</span><h1>${c.heroA}<span>${c.heroB}</span></h1><p class="hero-body">${c.heroBody}</p><div class="hero-actions"><a class="button primary" href="${base}downloads/?platform=windows">${c.heroPrimary}${icon('desktop')}</a><a class="button secondary" href="#demo">${c.heroSecondary}${icon('play')}</a></div><p class="hero-note">${c.heroNote}</p></div><div class="hero-product"><div data-demo="hero" inert aria-hidden="true">${frame(c,base,true)}</div><div class="window-caption"><span>${icon('allow')}${c.heroCaption}</span><a class="button secondary" href="#demo">${c.heroTry}${icon('right')}</a></div></div></section>
- <section class="values-strip section" id="why">${c.values.map(([h,t,id])=>`<article>${icon(id)}<h2>${lines(h)}</h2><p>${t}</p></article>`).join('')}</section>
- <section class="showcase-section section" id="showcase"><div class="section-heading"><h2>${lines(c.showcaseTitle)}</h2><p>${c.showcaseBody}</p></div><div class="showcase-grid">${c.showcaseItems.map(([id,title,desc,alt],i)=>`<figure class="showcase-card${i===0?' showcase-featured':''}"><div class="showcase-frame">${showcaseShot(base,id,alt)}</div><figcaption><h3>${esc(title)}</h3><p>${esc(desc)}</p></figcaption></figure>`).join('')}</div><p class="gallery-caption">${c.showcaseCaption}</p></section>
- <section class="demo-section section" id="demo"><div class="section-heading"><h2>${lines(c.demoTitle)}</h2><p>${c.demoBody}</p></div><div class="demo" data-demo="interactive"><div class="demo-tabs" role="tablist" aria-label="${c.navDemo}">${[c.sceneFiles,c.sceneMemory,c.scenePhone].map((t,i)=>`<button type="button" role="tab" id="scene-${i}" aria-controls="demo-stage" aria-selected="${i===0}" tabindex="${i===0?0:-1}" data-scene="${i}">${icon(['folder','memory','phone'][i])}<span>${t}</span></button>`).join('')}</div><div class="demo-stage" id="demo-stage" role="tabpanel" aria-labelledby="scene-0"><div class="local-stage">${frame(c,base)}<aside class="file-preview" hidden role="region" aria-label="${c.closePreview}" data-preview></aside></div><div class="remote-stage" hidden><div class="remote-desktop">${frame(c,base,false,{remote:true})}</div><div class="remote-phone">${frame(c,base,false,{skin:'phone'})}</div><div class="remote-watch">${watch(c,base)}<p>${c.watchHint}</p></div><aside class="file-preview" hidden role="region" aria-label="${c.closePreview}" data-remote-preview></aside></div><p class="demo-announcement" data-hint role="status" aria-live="polite"></p></div><div class="demo-controls"><div class="playback"><button class="button secondary" type="button" data-action="play" aria-pressed="false">${icon('play')}<span>${c.play}</span></button><button class="button secondary" type="button" data-action="next">${icon('right')}<span>${c.next}</span></button><button class="icon-button" type="button" data-action="restart" aria-label="${c.restart}">${icon('undo')}</button><span data-step class="step-label"></span></div><div class="view-toggle" role="group" aria-label="${c.computer} / ${c.phone}"><button type="button" data-view="desktop" aria-pressed="true">${icon('desktop')}<span>${c.computer}</span></button><button type="button" data-view="phone" aria-pressed="false">${icon('phone')}<span>${c.phone}</span></button></div></div></div><p class="demo-disclaimer">${c.demoNote}</p><noscript><div class="static-frames"><h3>${c.staticTitle}</h3>${['files','memory','phone'].map((n,i)=>`<figure>${screenshot(base,n,[c.sceneFiles,c.sceneMemory,c.scenePhone][i])}<figcaption>${[c.sceneFiles,c.sceneMemory,c.scenePhone][i]}</figcaption></figure>`).join('')}<p>${c.staticNote}</p></div></noscript></section>
- <section class="feature-split section" id="work"><div><h2>${lines(c.workTitle)}</h2><p class="section-body">${c.workBody}</p><p class="section-small">${c.workSmall}</p></div><div class="work-proof"><div class="proof-user">${c.workPrompt}</div><p class="progress-line">${icon('allow')}${c.workMoved}</p>${files(c,{interactive:false})}<p>${c.workFinish}</p></div></section>
- <section class="feature-split memory-section section" id="memory"><div class="memory-mosaic">${c.memoryCards.map(([h,t,s],i)=>`<article class="memory-example card-${i}"><span class="memory-kind">${icon(['memory','account','allow'][i])}${h}</span><p>${t}</p><small>${s}</small></article>`).join('')}<article class="memory-example correcting"><span class="memory-kind">${icon('edit')}${c.memoryEditing}</span><s>${c.memoryEditingOld}</s><strong>${c.memoryEditingNew}</strong><small>${c.memoryCards[0][2]}</small></article><article class="memory-example forgotten-example"><span class="memory-kind">${icon('trash')}${c.memoryForgottenLabel}</span><s>${c.memoryForgottenText}</s></article><article class="weekly-example">${icon('book')}<strong>${c.weekly}</strong><ul>${c.memoryWeekPoints.map(t=>`<li>${t}</li>`).join('')}</ul></article><p class="illustration-caption">${c.memoryExampleCaption}</p></div><div><h2>${lines(c.memoryTitle)}</h2><p class="section-body">${c.memoryBody}</p><p class="section-small">${c.memorySmall}</p><a class="button secondary" href="#demo" data-jump-scene="1">${c.sceneMemory}${icon('right')}</a></div></section>
- <section class="devices-section section" id="devices"><div class="section-heading"><h2>${lines(c.devicesTitle)}</h2><p>${c.devicesBody}</p></div>${threeScreens(c,base)}<p class="gallery-caption">${c.deviceCaption}</p><div class="device-names">${['windows','mac','android','iphone','watch'].map((n,i)=>`<div>${icon(i<2?'desktop':i===4?'watch':'phone')}<strong>${c[n+'Label']}</strong><p>${c[n+'Desc']}</p></div>`).join('')}</div></section>
- <section class="data-section section" id="data"><div class="data-copy"><h2>${lines(c.dataTitle)}</h2><p class="section-body">${c.dataBody}</p><p>${c.dataModel}</p><a class="button secondary" href="${base}privacy/">${c.dataPolicy}${icon('right')}</a></div><div class="data-visual"><div class="data-home">${icon('desktop')}<h3>${c.dataComputer}</h3><p>${c.dataInside}</p><div class="data-items">${['chat','file','memory'].map(icon).join('')}</div></div><div class="data-thread"><span></span><p>${c.dataFlow}</p>${icon('right')}</div><div class="data-model">${icon('model')}<strong>${c.dataChoice}</strong></div><div class="data-service">${icon('cloud')}<div><strong>${c.dataCloud}</strong><p>${c.dataCloudNote}</p></div></div><p class="data-foot">${c.dataFoot}</p></div></section>
- <section class="details-section section" id="details"><h2>${lines(c.detailsTitle)}</h2><div class="detail-grid">${c.details.map(([h,p,id])=>`<article>${icon(id)}<h3>${h}</h3><p>${p}</p></article>`).join('')}</div></section>
- <section class="future-section section" id="future"><div class="section-heading"><h2>${lines(c.futureTitle)}</h2><p>${c.futureBody}</p></div><div class="future-list">${c.future.map(([h,p,id])=>`<article>${icon(id)}<div><h3>${h}</h3><p>${p}</p></div><span class="coming-badge">${c.coming}</span></article>`).join('')}</div></section>
- <section class="get-section section" id="get"><div class="get-brand">${brand(base)}</div><h2>${lines(c.getTitle)}</h2><p class="section-body">${c.getBody}</p><span class="availability-badge">${c.availability}</span><div class="platforms">${c.platforms.map(([h,p,id],i)=>`<div class="${i===0?'platform-ready':''}">${icon(id)}<strong>${h}</strong><span>${p}</span></div>`).join('')}</div><p class="get-note">${c.getNote}</p><p class="get-access">${c.dataLocal}</p><p class="get-access">${c.dataBusiness}</p><div class="get-actions"><a class="button primary" href="${base}downloads/?platform=windows">${c.getAction}${icon('desktop')}</a><a class="button secondary" href="#demo">${c.getSecondary}${icon('play')}</a></div><p class="get-foot">${c.getFoot}</p></section></main>`;
-}
-export function layout({c,body,base='./',route='',preview=false,symbols='',homePage=false,title=c.title,description=c.description}) {
- const en=c.lang==='en';const homeHref=homePage?'./':base;const zhHref=en?'../':base; const enHref=en?'./':`${base}en/`;
- return `<!doctype html><html lang="${c.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>${esc(title)}</title><meta name="description" content="${esc(description)}"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#faf9f7"><meta name="robots" content="${preview?'noindex,nofollow':'index,follow'}"><link rel="canonical" href="https://weftmate.com/${route}"><meta property="og:type" content="website"><meta property="og:locale" content="${en?'en_US':'zh_CN'}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="https://weftmate.com/${route}"><meta property="og:image" content="https://weftmate.com/og-image.png"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://weftmate.com/og-image.png"><link rel="icon" href="${base}assets/brand-light.svg" type="image/svg+xml"><link rel="stylesheet" href="${base}assets/tokens.css"><link rel="stylesheet" href="${base}assets/site.css"><script src="${base}assets/theme.js"></script><script type="module" src="${base}assets/${en?'en':'zh'}/app.js"></script>${homePage?`<link rel="alternate" hreflang="zh-CN" href="https://weftmate.com/"><link rel="alternate" hreflang="en" href="https://weftmate.com/en/">`:''}</head><body>${symbols}<a class="skip-link button" href="#main">${c.skip}</a><header class="site-header"><a class="wordmark" href="${homeHref}" aria-label="WeftMate ${c.backHome}">${brand(base)}<span>WeftMate</span></a><nav class="desktop-nav" aria-label="${c.navigation}">${[["demo",c.navDemo],["memory",c.navMemory],["devices",c.navDevices],["data",c.navData],["get",c.navGet]].map(([id,t])=>`<a href="${homeHref}#${id}">${t}</a>`).join("")}</nav><div class="header-tools"><div class="menu-wrap mobile-nav"><button type="button" class="icon-button menu-trigger" data-menu="nav-menu" aria-expanded="false" aria-controls="nav-menu" aria-label="${c.navigation}">${icon("list")}</button><div class="menu" id="nav-menu" hidden>${[["demo",c.navDemo],["memory",c.navMemory],["devices",c.navDevices],["data",c.navData],["get",c.navGet]].map(([id,t])=>`<a href="${homeHref}#${id}">${t}${icon("right")}</a>`).join("")}</div></div><div class="menu-wrap"><button type="button" class="button secondary menu-trigger" data-menu="language-menu" aria-expanded="false" aria-controls="language-menu" aria-label="${c.language}"><span>${en?'EN':'中'}</span>${icon('chevron')}</button><div class="menu" id="language-menu" hidden><a href="${zhHref}" lang="zh-CN" ${!en?'aria-current="page"':''}>简体中文 ${!en?icon('allow'):''}</a><a href="${enHref}" lang="en" ${en?'aria-current="page"':''}>English ${en?icon('allow'):''}</a></div></div><div class="menu-wrap"><button type="button" class="icon-button menu-trigger" data-menu="theme-menu" aria-expanded="false" aria-controls="theme-menu" aria-label="${c.theme}">${icon('sun')}</button><div class="menu" id="theme-menu" hidden>${['system','light','dark'].map((mode,i)=>`<button type="button" data-theme-choice="${mode}" aria-pressed="false">${icon(['desktop','sun','moon'][i])}${c[mode]}<span class="menu-check">${icon('allow')}</span></button>`).join('')}</div></div></div></header>${body}<footer class="site-footer"><div class="footer-brand"><a class="wordmark" href="${homeHref}">${brand(base)}<span>WeftMate</span></a><p>${c.footerLine}</p></div><div class="footer-links"><a href="${base}terms/">${c.terms}${en?`<small>${c.legalEnglish}</small>`:''}</a><a href="${base}privacy/">${c.privacy}${en?`<small>${c.legalEnglish}</small>`:''}</a><a href="${base}changelog/">${c.changelog}${en?'<small>In Chinese</small>':''}</a><a href="https://github.com/memoweft" rel="noopener noreferrer">GitHub</a><a href="${en?zhHref:enHref}" lang="${en?'zh-CN':'en'}">${en?'简体中文':'English'}</a></div><div class="footer-bottom"><p>${c.copyright}</p><p>${c.feedback}</p></div></footer></body></html>`;
+
+export function layout({ c, body, base = './', route = '', preview = false, symbols = '', homePage = false, title = c.title, description = c.description }) {
+  const en = c.lang === 'en';
+  const homeHref = homePage ? './' : base;
+  const zhHref = en ? '../' : base;
+  const enHref = en ? './' : `${base}en/`;
+  const navItems = [
+    [`${homeHref}#capabilities`, c.navCapabilities],
+    [`${homeHref}#architecture`, c.navArchitecture],
+    [`${homeHref}#platforms`, c.navPlatforms],
+    [`${base}downloads/`, c.navDownloads],
+    [`${base}changelog/`, c.changelog]
+  ];
+
+  return `<!doctype html>
+<html lang="${c.lang}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>${esc(title)}</title>
+  <meta name="description" content="${esc(description)}">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#faf9f6">
+  <meta name="robots" content="${preview ? 'noindex,nofollow' : 'index,follow'}">
+  <link rel="canonical" href="https://weftmate.com/${route}">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="${en ? 'en_US' : 'zh_CN'}">
+  <meta property="og:title" content="${esc(title)}">
+  <meta property="og:description" content="${esc(description)}">
+  <meta property="og:url" content="https://weftmate.com/${route}">
+  <meta property="og:image" content="https://weftmate.com/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://weftmate.com/og-image.png">
+  <link rel="icon" href="${base}assets/brand-light.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="${base}assets/tokens.css">
+  <link rel="stylesheet" href="${base}assets/site.css">
+  <script src="${base}assets/theme.js"></script>
+  <script type="module" src="${base}assets/${en ? 'en' : 'zh'}/app.js"></script>
+  ${homePage ? '<link rel="alternate" hreflang="zh-CN" href="https://weftmate.com/"><link rel="alternate" hreflang="en" href="https://weftmate.com/en/">' : ''}
+</head>
+<body>
+  ${symbols}
+  <a class="skip-link" href="#main">${esc(c.skip)}</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="wordmark" href="${homeHref}" aria-label="M-Weft ${esc(c.backHome)}">${brand(base)}<strong>M-Weft</strong><span class="wordmark-sub">${esc(c.brandSub)}</span></a>
+      <nav class="desktop-nav" aria-label="${esc(c.navigation)}">
+        ${navItems.map(([href, label]) => `<a href="${href}">${esc(label)}</a>`).join('')}
+      </nav>
+      <div class="header-tools">
+        <div class="menu-wrap mobile-nav">
+          <button type="button" class="icon-btn menu-trigger" data-menu="nav-menu" aria-expanded="false" aria-controls="nav-menu" aria-label="${esc(c.navigation)}">${icon('list')}</button>
+          <div class="menu" id="nav-menu" hidden>
+            ${navItems.map(([href, label]) => `<a href="${href}">${esc(label)}${icon('right')}</a>`).join('')}
+          </div>
+        </div>
+        <div class="menu-wrap">
+          <button type="button" class="btn btn-ghost btn-sm menu-trigger" data-menu="language-menu" aria-expanded="false" aria-controls="language-menu" aria-label="${esc(c.language)}"><span>${en ? 'EN' : '中'}</span>${icon('chevron')}</button>
+          <div class="menu" id="language-menu" hidden>
+            <a href="${zhHref}" lang="zh-CN" ${!en ? 'aria-current="page"' : ''}>简体中文 ${!en ? icon('allow') : ''}</a>
+            <a href="${enHref}" lang="en" ${en ? 'aria-current="page"' : ''}>English ${en ? icon('allow') : ''}</a>
+          </div>
+        </div>
+        <div class="menu-wrap">
+          <button type="button" class="icon-btn menu-trigger" data-menu="theme-menu" aria-expanded="false" aria-controls="theme-menu" aria-label="${esc(c.theme)}">${icon('sun')}</button>
+          <div class="menu" id="theme-menu" hidden>
+            ${['system', 'light', 'dark'].map((mode, i) => `<button type="button" data-theme-choice="${mode}" aria-pressed="false">${icon(['desktop', 'sun', 'moon'][i])}<span>${esc(c[mode])}</span><span class="menu-check">${icon('allow')}</span></button>`).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+  ${body}
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div class="footer-brand">
+        <a class="wordmark" href="${homeHref}">${brand(base)}<strong>M-Weft</strong><span class="wordmark-sub">${esc(c.brandSub)}</span></a>
+        <p>${esc(c.footerDesc)}</p>
+      </div>
+      <div class="footer-links">
+        <a href="${base}downloads/">${esc(c.downloads)}</a>
+        <a href="${base}changelog/">${esc(c.changelog)}${en ? '<small>In Chinese</small>' : ''}</a>
+        <a href="${base}memoweft.html">MemoWeft</a>
+        <a href="${base}terms/">${esc(c.terms)}${en ? `<small>${esc(c.legalEnglish)}</small>` : ''}</a>
+        <a href="${base}privacy/">${esc(c.privacy)}${en ? `<small>${esc(c.legalEnglish)}</small>` : ''}</a>
+        <a href="https://github.com/memoweft" rel="noopener noreferrer">GitHub</a>
+        <a href="${en ? zhHref : enHref}" lang="${en ? 'zh-CN' : 'en'}">${en ? '简体中文' : 'English'}</a>
+      </div>
+      <div class="footer-bottom">
+        <p>${esc(c.copyright)}</p>
+        <p>${esc(c.feedback)}</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>`;
 }

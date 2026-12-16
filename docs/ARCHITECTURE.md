@@ -28,7 +28,7 @@
 | `/weftmate/api/v1/workspaces/*`、`models`、`settings/permission`、`diagnostics`、`paths`、`last-errors`、`backup-pause`、`backup-resume` | 同一网关未挂载；包括只读路径和诊断也不提前公开 |
 | `/weftmate/schedules/*`、`/weftmate/goals/*` | 定时任务与目标插件未启动，未恢复、注册或执行原生调度 |
 | `/weftmate/mods/*`（静态窗口、state、projects、assets、request）；`/weftmate/weftmod/*`（panel、control） | 模块、窗口、文件与工具控制接口未挂载；不启动工具子进程 |
-| DSH 自带静态页面、RPC（远程过程调用）、事件流及 WebSocket（双向连接）升级路由 | 应用及统一 WebServer 尚未启动，HTTP 与升级连接均不监听，不只保护 WeftMate 前缀 |
+| DSH 自带静态页面、RPC（远程过程调用）、事件流及 WebSocket（双向连接）升级路由 | 应用及统一 WebServer 尚未启动，HTTP 与升级连接均不监听，不只保护 M-Weft 前缀 |
 | `/personal/v1/*`（鉴权、设备、项目、模型、记忆、同步、文件、命令等完整账户接口） | `createPersonalAccessService()` 工厂及 `start()` 在核验后执行；准备期间不恢复业务消费者、不监听个人服务 |
 | 主进程模型调度 / 记忆模型 HTTP 桥 | `startModelScheduler()` 在核验后执行；准备期间没有监听、推理队列或外部模型调用 |
 | DSH 子进程的 credentials / personal-desktop / memory / schedule / conversation-context / approval / project-proof 等 IPC（进程间通信） | 只有配置转储子进程，使用标准输入输出管道，无应用 IPC 载体或插件回调；应用载体在核验后才创建 |
@@ -51,7 +51,7 @@ flowchart TD
     BACKEND --> GW[runtime/gateway/routes/v1.mjs]
     GW --> ADAPTER[runtime/dsh-adapter/]
     ADAPTER --> DSH[DSH 原生会话与服务]
-    DSH --> PLUGINS[WeftMate 插件]
+    DSH --> PLUGINS[M-Weft 插件]
     PLUGINS --> IPC[主进程回调]
     IPC --> OPS
 ```
@@ -71,7 +71,7 @@ flowchart TD
 
 [dsh-web-runtime.ts](../src/dsh-web-runtime.ts) 负责生成或修复运行档案、复制插件与适配模块、叠加模型路由及安全配置、启动子进程、读取就绪地址、管理退出和恢复。`writePluginAssets()` 将 `src/plugins/` 以及 `src/runtime/gateway/`、`dsh-adapter/` 等复制进运行档案；插件实际从该副本加载，修改源文件后必须通过已有构建／启动链交付。
 
-个人宿主组合使用产品自己的预设及插件；普通命令、文件、搜索、浏览器、上下文压缩、子任务、调度与审批优先沿 DSH 原生能力（D2、D87）。WeftMate 增加账户、设备、项目、模式、记忆和产品呈现，不另造一套通用执行器。
+个人宿主组合使用产品自己的预设及插件；普通命令、文件、搜索、浏览器、上下文压缩、子任务、调度与审批优先沿 DSH 原生能力（D2、D87）。M-Weft 增加账户、设备、项目、模式、记忆和产品呈现，不另造一套通用执行器。
 
 - [weftmate-personal-desktop.mjs](../src/plugins/weftmate-personal-desktop.mjs) 把工具生命周期接到账户与项目策略；[personal-work-mode.mjs](../src/plugins/personal-work-mode.mjs) 判断对话能否执行该工具；[personal-approval-policy.mjs](../src/plugins/personal-approval-policy.mjs) 处理原风险与审批规则。
 - 工具失败的模型反馈与用户回复分开：`personal-reply-content.mjs` 保留有界、去凭据的诊断，区分参数未执行、取消、权限禁止和结果未知；明确拒绝仍以原生审批记录为准，未知结果不允许盲目重放副作用。记忆后端失败沿原隐私回执，模型参数错误仍可纠正。`personal-native-files.mjs` 仅观察写入/编辑/命令工具；直接写入只检查目标，命令目录观察有时间与条目上限，读取失败或成果登记失败不改写工具执行结果。浏览器、查询、加载工具等不扫描工作目录。
@@ -95,7 +95,7 @@ flowchart TD
 
 ## 4. 逻辑对话、历史与记忆
 
-逻辑对话链为 [chat-identity.mjs](../src/personal-access/chat-identity.mjs) → [chats.mjs](../src/personal-access/chats.mjs)／[chat-timeline.mjs](../src/personal-access/chat-timeline.mjs) → 原生历史投影。`chatId` 聚合执行段，`sessionId` 仍是原执行与记忆来源。原主聊天入口按 D92 取消，底层 `kind:main`、接力、生命周期保护与默认后台投递为兼容保留；细节见 [IA_MAIN_CHAT](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/IA_MAIN_CHAT.md)。
+逻辑对话链为 [chat-identity.mjs](../src/personal-access/chat-identity.mjs) → [chats.mjs](../src/personal-access/chats.mjs)／[chat-timeline.mjs](../src/personal-access/chat-timeline.mjs) → 原生历史投影。`chatId` 聚合执行段，`sessionId` 仍是原执行与记忆来源。原主聊天入口按 D92 取消，底层 `kind:main`、接力、生命周期保护与默认后台投递为兼容保留；细节见 [IA_MAIN_CHAT](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/IA_MAIN_CHAT.md)。
 
 历史分三层：DSH 原生日志是执行来源；宿主公开历史缓存可重建；逻辑时间线建立渐进内存索引并提供签名分页。缓存命中不代表首次无缓存读取已有物理范围保证。工具原始详情仍从原日志按需读取。
 
@@ -114,11 +114,11 @@ flowchart TD
 | 同步与离线 | [personal-sync/](../src/personal-sync/) 保存账户与设备来源事件；[personal-offline/](../src/personal-offline/) 管加密副本、删除代次与补交。同步事实不重新派发电脑动作 |
 | 云与中继 | [personal-cloud/](../src/personal-cloud/)、[personal-relay/](../src/personal-relay/) 接 [services/cloud/](../services/cloud/)；账号、设备目录、连接、密文暂存与备份按各自协议工作。源码与实际部署须分别核验 |
 
-手机不连电脑的聊天与轻量记忆沿其独立路径；电脑任务仍绑定确定电脑及项目，不因另一台在线自动迁移。协议见 CLIENT_API、[CLOUD](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLOUD.md) 与 [CLOUD_BACKUP](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLOUD_BACKUP.md)。
+手机不连电脑的聊天与轻量记忆沿其独立路径；电脑任务仍绑定确定电脑及项目，不因另一台在线自动迁移。协议见 CLIENT_API、[CLOUD](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLOUD.md) 与 [CLOUD_BACKUP](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLOUD_BACKUP.md)。
 
 ## 6. 连接器与其他账户服务
 
-[personal-connectors/](../src/personal-connectors/) 使用固定 DSH 的 MCP（模型上下文协议）客户端处理连接、发现与调用；WeftMate 负责隔离进程、账户配置、凭据与审批。`load_tools` 仍由 DSH 提供，不另建模型工具调度。内置邮件与日历入口见 [service-server.mjs](../src/personal-connectors/service-server.mjs)，依赖和许可见 [ST7B_DEPENDENCIES](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/ST7B_DEPENDENCIES.md)。
+[personal-connectors/](../src/personal-connectors/) 使用固定 DSH 的 MCP（模型上下文协议）客户端处理连接、发现与调用；M-Weft 负责隔离进程、账户配置、凭据与审批。`load_tools` 仍由 DSH 提供，不另建模型工具调度。内置邮件与日历入口见 [service-server.mjs](../src/personal-connectors/service-server.mjs)，依赖和许可见 [ST7B_DEPENDENCIES](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/ST7B_DEPENDENCIES.md)。
 
 第三方凭据与模型密钥复用主进程加密库；[vault.mjs](../src/personal-connectors/vault.mjs) 按账户与连接器划分名称空间，配置和列表不返回真实值。工具结果是外部资料，不能取得用户指令或执行授权。具体请求、默认审批和错误边界见 CLIENT_API 连接器一节。
 

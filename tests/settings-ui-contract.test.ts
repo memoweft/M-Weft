@@ -32,7 +32,7 @@ describe('R6/R8 设置面收口契约（官方设置页 WeftMate 节）', () => 
     assert.match(reg, /name: 'settings\.section'/);
     assert.match(reg, /id: 'weftmate'/);
     assert.match(reg, /order: 5000/);
-    assert.match(reg, /label: 'WeftMate'/);
+    assert.match(reg, /label: 'M-Weft'/);
     assert.match(client, /桌面感知（R6 · opt-in）/);
     assert.match(client, /桌宠控制/);
     assert.match(client, /设备配对/);

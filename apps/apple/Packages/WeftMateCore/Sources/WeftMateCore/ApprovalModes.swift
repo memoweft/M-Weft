@@ -15,7 +15,7 @@ public enum ApprovalMode: String, Codable, CaseIterable, Sendable, Identifiable 
     public var shortTitle: String { self == .auto ? "自动" : title }
     public var explanation: String {
         switch self {
-        case .auto: "由 WeftMate 判断，有风险才问你"
+        case .auto: "由 M-Weft 判断，有风险才问你"
         case .ask: "执行和修改前都先问"
         case .acceptEdits: "改文件直接做，其他照常询问"
         case .plan: "先给计划，你确认后再做"

@@ -1,491 +1,212 @@
 {
   "lang": "zh-CN",
-  "title": "WeftMate — 它记得你，也替你把事做完。",
-  "description": "住在你自己电脑里的 AI 助手。说一句目标，看它把事做完；换设备、换对话，它还记得你。亲手玩一段 WeftMate 演示。",
-  "navDemo": "演示",
-  "navDevices": "设备",
-  "navGet": "获取",
+  "title": "M-Weft（织忆）— 本地优先的个人桌面助手",
+  "description": "M-Weft（织忆 / MemoWeft）是本地优先的个人桌面助手：在自己的电脑上执行文件与命令行任务，保留可查看、可更正的长期记忆，支持跨设备协同审批。",
+  "brandSub": "织忆",
+  "skip": "跳到正文",
+  "navigation": "主导航",
+  "navOverview": "概览",
+  "navCapabilities": "能力",
+  "navArchitecture": "隐私与架构",
+  "navPlatforms": "平台",
+  "navDownloads": "下载",
   "language": "语言",
   "theme": "外观",
   "system": "跟随系统",
   "light": "浅色",
   "dark": "深色",
-  "skip": "跳到内容",
-  "preview": "Windows 1.0.0 正式发布",
-  "heroA": "它记得你，",
-  "heroB": "也替你把事做完。",
-  "heroBody": "WeftMate 是住在你自己电脑里的 AI 助手。说一句目标，它在电脑上把事做完；你说过的事，下次还记得。手机和手表上，也是同一个它。",
-  "heroPrimary": "下载 Windows 1.0.0",
-  "heroSecondary": "先玩一段演示",
-  "heroNote": "数据主要在你的电脑上 · 模型由你选择",
-  "showcaseTitle": "一眼看见，\nWindows 1.0.0 真实界面。",
-  "showcaseBody": "浅色温润纸感，深色曜石静谧。思考与工具链路清晰可展开，记忆可查可遮罩，原生安装一步到位。",
-  "showcaseCaption": "点击右上角外观图标，随时切换浅色与深色实机预览。",
-  "showcaseItems": [
-    [
-      "workspace",
-      "工作室主界面 · 思考与执行链路",
-      "思考过程与工具步骤可随时展开，表格、成果清单与输入框缩略图一目了然，底部轻量呈现耗时与上下文状态。",
-      "WeftMate Windows 1.0.0 工作室主界面预览"
-    ],
-    [
-      "memory",
-      "长期记忆 · AI 眼中的你",
-      "核心偏好可置顶、可更正、可彻底忘掉；密码与凭据默认星号遮罩，由你决定是否临时显示。",
-      "WeftMate Windows 1.0.0 长期记忆界面预览"
-    ],
-    [
-      "installer",
-      "原生无边框安装器 · 一步直达",
-      "圆角无边框设计，支持自定义路径、桌面快捷方式与开机自启，安装完成即可一键进入工作室。",
-      "WeftMate Windows 1.0.0 原生安装器界面预览"
-    ]
+  "badge": "Windows 1.0.0 正式版已发布",
+  "heroTitle": "本地优先的个人桌面助手",
+  "heroSub": "M-Weft（织忆 · 全称 MemoWeft）运行在你自己的电脑上：直接读写文件、执行命令与整理资料，沉淀可核对的长期记忆，并在离开电脑时通过手机与手表同步审批。",
+  "ctaDownload": "下载 Windows 1.0.0",
+  "ctaChangelog": "更新记录",
+  "ctaMemoWeft": "MemoWeft 记忆层",
+  "heroMeta": [
+    "数据默认保存在本地",
+    "自带模型 API 或本地模型",
+    "无需会员 · 不绑定服务商"
   ],
-  "demoTitle": "别光听我们说。\n亲手试一次。",
-  "demoBody": "点一次允许，打开一份报告，再把一条记忆更正。看看下一步会怎样。",
-  "demoNote": "互动演示，内容为虚构示例。不操作你的文件，也不调用模型。",
-  "sceneFiles": "把文件整理好",
-  "sceneMemory": "想起上周的事",
-  "scenePhone": "在手机上点批准",
-  "play": "播放",
-  "pause": "暂停",
-  "next": "下一步",
-  "restart": "重来",
-  "computer": "电脑",
-  "phone": "手机",
-  "step": "步骤",
-  "waiting": "轮到你了。点「允许」，它才会继续。",
-  "done": "演示完成。你可以换一段，或再玩一次。",
-  "stopped": "已拒绝，文件没有移动。点「重来」再试一次。",
-  "memoryHint": "点开记忆，看看来源。也可以更正或忘掉。",
-  "staticTitle": "一句目标，到一份成果。",
-  "staticNote": "开启 JavaScript 后，可以亲手批准和更正记忆。",
-  "workTitle": "你说想要什么。\n它把结果带回来。",
-  "workBody": "不用把目标拆成一串指令。读文件、运行命令、整理资料、写出报告，过程在对话里一行行看得见。你随时可以停下，也可以把下一件事排上。",
-  "workSmall": "需要你拿主意的那一步，它才停下来问。允许一次，或让以后的同类操作直接继续。做完，文件收成一份清单。",
-  "workPrompt": "把这个月的资料整理好，给我一份能看懂的报告。",
-  "workProgress": "读取了 213 个文件 · 找到 38 个待整理文件",
-  "workApproval": "要把 38 个文件移进 5 个新文件夹吗？",
-  "allow": "允许",
-  "deny": "拒绝",
-  "always": "以后这类都允许",
-  "report": "整理报告.md",
-  "inventory": "文件清单.csv",
-  "reportMeta": "报告 · 12 KB",
-  "inventoryMeta": "表格 · 8 KB",
-  "results": "这次整理出 2 个文件",
-  "workFinish": "213 个文件看过了，38 个归好了位置。6 个重复文件先留着，报告和清单都在这里。",
-  "memoryTitle": "上周随口说的，\n今天不用再说。",
-  "memoryBody": "它从日常对话里自己记住你，不需要你另做笔记。换一段对话，也能按意思想起来。",
-  "memorySmall": "记住了什么，你看得见。记错了可以更正，不想留的可以彻底忘掉。每周一份「这周我记住了什么」；想不留痕，就开临时对话。",
-  "lastWeek": "上周 · 周四",
-  "today": "今天",
-  "memoryOld": "周末出门我想骑车，路线别超过 20 公里。",
-  "memoryOldReply": "好，先按 20 公里以内来找路线。",
-  "memoryRequest": "帮我想想周末去哪儿放松。",
-  "memoryReply": "可以去河边骑一圈。选安静的路线，控制在 20 公里以内，中途找一家小店歇歇。",
-  "memoryUsed": "用到了 2 条记忆",
-  "memoryOne": "周末喜欢骑车，偏好安静的路线。",
-  "memoryTwo": "骑行路线不超过 20 公里。",
-  "sourceLabel": "来自上周四的对话",
-  "sourceQuote": "「路线别超过 20 公里。」",
-  "correct": "更正",
-  "forget": "忘掉",
-  "correctionLabel": "现在的距离偏好",
-  "correctionValue": "骑行路线不超过 30 公里。",
-  "save": "保存更正",
-  "cancel": "取消",
-  "corrected": "记忆已更正。后续演示会用新的偏好。",
-  "forgotten": "已忘掉距离偏好。后续演示不再使用它。",
-  "memoryNewReply": "可以去河边骑一圈。选安静的路线，控制在 30 公里以内，中途找一家小店歇歇。",
-  "memoryForgotReply": "可以去河边骑一圈。选安静的路线，中途找一家小店歇歇。",
-  "weekly": "这周我记住了什么",
-  "weeklyDetail": "新增的偏好、更正过的事，都放在一起。",
-  "devicesTitle": "离开电脑，\n不用离开这件事。",
-  "devicesBody": "Windows、Mac、安卓、iPhone、Apple Watch。手机看电脑上的进度，通知里点一下允许，手表上也能处理审批。换设备、换对话、换模型，它还是它。",
-  "deviceCaption": "界面示意 · 同一件事，同一个现场",
-  "windowsLabel": "Windows",
-  "macLabel": "Mac",
-  "androidLabel": "安卓",
-  "iphoneLabel": "iPhone",
-  "watchLabel": "Apple Watch",
-  "windowsDesc": "电脑上的完整工作区",
-  "macDesc": "原生 Mac 客户端",
-  "androidDesc": "随身看进度、接着聊",
-  "iphoneDesc": "原生 iPhone 客户端",
-  "watchDesc": "抬腕，处理眼前的审批",
-  "devicePrev": "上一台设备",
-  "deviceNext": "下一台设备",
-  "deviceOpen": "查看这台设备的界面",
-  "phoneRequest": "季度总结已准备好。要覆盖共享文件夹里的旧版 PDF 吗？",
-  "phoneLead": "出门了，也能决定这一步。",
-  "phoneAllowed": "已在手机上批准。电脑正在保存。",
-  "phoneFinished": "新版 PDF 已放进共享文件夹。",
-  "watchHint": "手表上也能处理审批",
-  "watchAction": "批准",
-  "phoneBottom": [
-    "聊天",
-    "动态",
-    "目标",
-    "成果库"
+  "tabTask": "本地任务执行",
+  "tabMemory": "可核对长期记忆",
+  "tabRemote": "跨设备审批",
+  "mockWindowTitle": "M-Weft · 工作区",
+  "mockStatusRunning": "等待确认",
+  "mockStatusApproved": "已完成",
+  "mockStatusDeclined": "已取消修改",
+  "mockPromptTask": "整理当前目录里的项目文档，按主题归类并生成一份索引清单。",
+  "mockStepsTask": [
+    "扫描工作区目录 · 共 64 个文件",
+    "按文档类型与修改时间生成归类方案（不改原文件内容）",
+    "检测到 4 份重复草稿，标记为保留待确认"
   ],
-  "dataTitle": "你的生活，\n留在你自己这儿。",
-  "dataBody": "对话、附件和记忆，主要保存在你自己的电脑上。WeftMate 云负责账号、连接和通知等必要的事情，不保存对话正文与记忆内容。",
-  "dataModel": "模型由你选择：用自己的 API，或在本机运行模型。使用第三方模型时，消息与为回答选出的相关记忆，会直接从你的设备发给该服务商，适用其隐私政策。",
-  "dataLocal": "在自己的电脑上，不登录也能用；需要远程访问时再登录。",
-  "dataBusiness": "目前不卖模型、无需会员。第三方模型服务的费用由你自行承担。",
-  "dataPolicy": "看看完整的数据说明",
-  "dataComputer": "你的电脑",
-  "dataInside": "对话 · 附件 · 记忆",
-  "dataChoice": "你选择的模型",
-  "dataFlow": "回答需要的消息与相关记忆",
-  "dataCloud": "WeftMate 云",
-  "dataCloudNote": "账号 · 连接 · 通知",
-  "dataFoot": "我们不出售你的个人信息，不用你的内容训练模型。",
-  "detailsTitle": "大事做完。\n小地方，也顺手。",
-  "details": [
-    [
-      "主对话 + 旁聊",
-      "日常一直聊；一件具体的事，开个旁聊专心做。",
-      "chat"
-    ],
-    [
-      "动态、目标、成果库",
-      "进度、待办和做好的文件，各有一个好找的位置。",
-      "outputs"
-    ],
-    [
-      "定时任务",
-      "把一句「每周五帮我……」变成按时进行的事。",
-      "clock"
-    ],
-    [
-      "一个搜索，全部找到",
-      "对话、记忆、成果与定时任务，不用来回翻。",
-      "search"
-    ],
-    [
-      "右键，发送到 WeftMate",
-      "Windows 的文件和文件夹，随手交给它。",
-      "desktop"
-    ],
-    [
-      "回复也能好好读",
-      "代码、表格、公式和图表，清楚呈现。",
-      "code"
-    ],
-    [
-      "下一步，有建议",
-      "聊完之后，顺着一个建议继续往下走。",
-      "right"
-    ],
-    [
-      "状态与一键修复",
-      "想看时找得到；电脑上出问题的连接可以修复。",
-      "tool"
-    ],
-    [
-      "每天的事，自动成摘要",
-      "最近在忙什么，它自己整理好，聊天时接得上；每周再给你一份成果与待办的回顾。",
-      "book"
-    ],
-    [
-      "有风险时，多看一眼",
-      "要你批准之前，另一个模型先核对一遍，有疑问就写在审批旁边。决定仍然由你来做。",
-      "approval"
-    ]
+  "mockApprovalTitle": "确认移动 22 个文件到 4 个分类目录？",
+  "mockApprovalMeta": "工作区路径 · 仅移动归类，不删除原文件",
+  "btnAllow": "允许执行",
+  "btnDeny": "拒绝",
+  "btnReset": "重置状态",
+  "mockResultApproved": "已完成归类：22 个文件移入 4 个目录，生成 index.md 与 duplicates.csv。",
+  "mockResultDeclined": "已取消文件移动，所有原始文件保持原位未改动。",
+  "mockMemoryHeading": "已保存记忆 · MemoWeft",
+  "mockMemoryNote": "所有记忆均可查看来源、置顶、编辑或彻底删除。",
+  "mockMemoryItems": [
+    {
+      "kind": "工作偏好",
+      "text": "文档导出优先使用 Markdown 与简洁表格，保留原始文件路径。",
+      "source": "来自 12 月 10 日对话"
+    },
+    {
+      "kind": "环境信息",
+      "text": "常用工作区位于本地项目盘，构建产物不提交至公开仓库。",
+      "source": "来自 12 月 12 日对话"
+    }
   ],
-  "futureTitle": "它还会，\n更懂你的日常。",
-  "futureBody": "这些正在路上。每一项，都是让同一个助手更靠近你的生活。",
-  "coming": "即将推出",
-  "future": [
-    [
-      "iPhone 与手表健康数据",
-      "把日常状态放在一起理解，给出更合适的小建议。",
-      "health"
-    ],
-    [
-      "精灵与陪伴",
-      "一个有回应的小伙伴，和你一起照顾日常。",
-      "pet"
-    ],
-    [
-      "日历与邮件",
-      "让安排、来信和正在做的事，自然接起来。",
-      "mail"
-    ],
-    [
-      "导入 ChatGPT / Claude 历史",
-      "从过去的对话接着认识你，少从头解释一次。",
-      "history"
-    ]
+  "mockSecretLabel": "本地 API 密钥（默认遮罩）",
+  "mockSecretMasked": "••••••••••••••••••••",
+  "mockSecretPlain": "sk-local-demo-••••8f2a",
+  "btnToggleSecret": "显示 / 遮罩",
+  "mockRemoteDesktop": "Windows 主机",
+  "mockRemotePhone": "手机端通知",
+  "mockRemoteTask": "已生成第三季度汇总 PDF（12 页，含 3 张图表），准备写入共享目录。",
+  "mockRemoteAsk": "共享目录中已存在旧版汇总文件，是否用新版覆盖？",
+  "btnApprovePhone": "在手机上批准",
+  "mockRemoteDone": "已通过手机确认，电脑端已完成写入并更新共享文件。",
+  "mockRemoteWaiting": "电脑端暂停中，等待手机或手表端确认。",
+  "capTitle": "核心能力",
+  "capSub": "面向日常真实文件、命令与长期上下文的实用设计。",
+  "capabilities": [
+    {
+      "icon": "terminal",
+      "title": "本地任务执行",
+      "desc": "直接读取目录、运行脚本、整理文件并输出报告与表格。思考与工具步骤全程展开可见，修改前停下确认。"
+    },
+    {
+      "icon": "memory",
+      "title": "可核对的长期记忆",
+      "desc": "基于 MemoWeft 记忆层从对话中沉淀偏好与事实，每条记录带来源与时间，随时可置顶、修改或彻底删除。"
+    },
+    {
+      "icon": "model",
+      "title": "模型自由配置",
+      "desc": "支持接入自有云端 API 或本地推理模型，不绑模型、不收会员。切换对话或更换模型时，既有记忆继续生效。"
+    },
+    {
+      "icon": "phone",
+      "title": "多端进度与审批",
+      "desc": "桌面端负责本地执行，手机与手表随时查看任务状态、处理待确认操作或继续对话。"
+    },
+    {
+      "icon": "clock",
+      "title": "定时任务与右键发送",
+      "desc": "将周期性整理设为定时任务自动触发；在 Windows 资源管理器选中文件或目录，右键直接发送到 M-Weft。"
+    },
+    {
+      "icon": "approval",
+      "title": "风险复核与一键修复",
+      "desc": "敏感操作确认前可由独立模型附注风险提示；本机服务或连接异常支持状态检查与一键修复。"
+    }
   ],
-  "getTitle": "下一位助手，\n现在住进你的电脑。",
-  "getBody": "WeftMate Windows 1.0.0 正式版现已开放下载。安装一步到位，接上你选择的模型就能直接干活；其余平台正按计划依次打磨。",
-  "getNote": "自带模型 · 无需会员",
+  "archTitle": "本地优先，数据边界清晰",
+  "archSub": "对话正文、附件与长期记忆默认保存在你自己的电脑上。你可以离线不登录使用本机能力；仅在需要跨设备远程访问或推送通知时再登录云账号。",
+  "archNodes": [
+    {
+      "icon": "desktop",
+      "title": "你的电脑（主存储）",
+      "meta": "对话记录 · 本地附件 · 长期记忆 · 密钥加密保管"
+    },
+    {
+      "icon": "model",
+      "title": "你选择的模型服务",
+      "meta": "请求直接发往你配置的 API 或本机模型，适用其对应条款"
+    },
+    {
+      "icon": "cloud",
+      "title": "M-Weft 云服务（可选）",
+      "meta": "仅负责账号认证、设备连接与通知推送，不保存对话正文与记忆内容"
+    }
+  ],
+  "archPolicy": "查看完整隐私与数据说明",
+  "archFoot": "不出售个人数据，不使用你的对话与文件训练模型。",
+  "platTitle": "平台支持与路线",
+  "platSub": "按 Windows → 安卓 → iOS / Mac / 手表顺序逐端打磨，已发布的端直接提供安装包。",
   "platforms": [
-    [
-      "Windows",
-      "1.0.0 正式版已开放",
-      "desktop"
-    ],
-    [
-      "Mac",
-      "原生客户端",
-      "desktop"
-    ],
-    [
-      "安卓",
-      "手机 App",
-      "phone"
-    ],
-    [
-      "iPhone",
-      "原生 App",
-      "phone"
-    ],
-    [
-      "Apple Watch",
-      "手表 App",
-      "watch"
-    ]
+    {
+      "icon": "desktop",
+      "name": "Windows",
+      "status": "1.0.0 正式版",
+      "desc": "完整桌面工作区、原生安装程序与本地宿主。",
+      "tier": "ready"
+    },
+    {
+      "icon": "phone",
+      "name": "Android",
+      "status": "推进中",
+      "desc": "原生客户端，查看电脑进度、续接对话与审批。",
+      "tier": "upcoming"
+    },
+    {
+      "icon": "desktop",
+      "name": "Mac",
+      "status": "推进中",
+      "desc": "原生 macOS 客户端与本地工作区。",
+      "tier": "upcoming"
+    },
+    {
+      "icon": "phone",
+      "name": "iPhone",
+      "status": "推进中",
+      "desc": "原生 iOS 客户端，支持远程进度与健康数据接入。",
+      "tier": "upcoming"
+    },
+    {
+      "icon": "watch",
+      "name": "Apple Watch",
+      "status": "规划中",
+      "desc": "抬腕查看状态与处理待确认审批。",
+      "tier": "upcoming"
+    }
   ],
-  "getAction": "下载 Windows 1.0.0",
-  "getSecondary": "先玩一段演示",
-  "getFoot": "Windows 1.0.0 安装包已开放下载；其余平台开放节奏将随更新记录同步公布。",
-  "feedback": "在 App 内「反馈」里告诉我们。",
+  "roadmapTitle": "后续规划",
+  "roadmap": [
+    {
+      "icon": "history",
+      "title": "导入外部对话历史",
+      "desc": "支持导入 ChatGPT / Claude 导出记录，迁移既有偏好。"
+    },
+    {
+      "icon": "mail",
+      "title": "日历与邮件连接",
+      "desc": "将日程安排、来信与待办任务关联起来处理。"
+    },
+    {
+      "icon": "health",
+      "title": "健康数据接入",
+      "desc": "按需读取 iPhone 与手表本地健康指标。"
+    },
+    {
+      "icon": "pet",
+      "title": "轻量桌面状态入口",
+      "desc": "更轻量的悬浮状态提示与快捷操作入口。"
+    }
+  ],
+  "ctaTitle": "开始使用 M-Weft",
+  "ctaDesc": "Windows 1.0.0 正式版安装包现已开放下载，无需管理员权限即可安装。",
+  "ctaAllPlatforms": "查看各平台下载状态",
+  "footerDesc": "M-Weft（织忆 / MemoWeft）· 本地优先的个人桌面助手",
   "terms": "服务条款",
   "privacy": "隐私政策",
   "changelog": "更新记录",
+  "downloads": "下载中心",
   "legalEnglish": "English version coming soon",
-  "copyright": "© 2026 WeftMate. 保留所有权利。",
-  "footerLine": "同一个它。越来越懂你。",
-  "backHome": "回到首页",
-  "notFoundTitle": "这根线，暂时没接上。",
-  "notFoundBody": "你找的页面可能搬走了，或地址少了一点。回到首页，我们接着聊。",
-  "changelogTitle": "一直在，变得更好。",
-  "changelogBody": "WeftMate 的版本更新记录，涵盖 Windows 1.0.0 正式版与持续演进历程。",
+  "copyright": "© 2026 M-Weft（织忆 / MemoWeft）. 保留所有权利。",
+  "feedback": "问题与建议可通过应用内「反馈」提交。",
+  "backHome": "返回首页",
+  "notFoundTitle": "页面不存在",
+  "notFoundBody": "你访问的地址不存在或已移动，可以返回首页继续浏览。",
+  "changelogTitle": "版本更新记录",
+  "changelogBody": "M-Weft 的版本演进与更新说明。",
   "added": "新增",
   "improved": "改进",
   "fixed": "修复",
-  "desktopVersion": "电脑版",
-  "mobileVersion": "手机界面",
-  "searchPlaceholder": "搜索",
-  "composerPlaceholder": "向 WeftMate 说说你的目标",
-  "workAllowed": "已允许。继续整理，保留原始文件。",
-  "memoryError": "请写下现在的偏好，再保存。",
-  "navMemory": "记忆",
-  "navData": "数据",
-  "navigation": "浏览官网",
-  "heroTry": "自己玩",
-  "heroCaption": "一句目标，做到有结果。",
-  "accountName": "阿青",
-  "auto": "自动",
-  "sideChats": [
-    "周末骑行路线",
-    "十月报销",
-    "读书笔记"
-  ],
-  "values": [
-    [
-      "不用每次\n重新介绍自己。",
-      "从上周的偏好，到今天的决定，它接着记得。",
-      "memory"
-    ],
-    [
-      "不止会说，\n还会做。",
-      "在你的电脑上，一路做到文件、报告和结果。",
-      "terminal"
-    ],
-    [
-      "不绑模型，\n不收会员。",
-      "模型由你选择，内容主要留在你自己的电脑。",
-      "model"
-    ]
-  ],
-  "workPlan": "我先看看文件，再按类型和日期整理。重复文件会单独列出来，交给你决定。",
-  "workReadEarly": "读取了 42 个文件，继续看看剩下的",
-  "workRead": "读取了 213 个文件",
-  "workClassified": "按类型和日期归好了类",
-  "workDuplicates": "找到 6 个重复文件，已单独标记",
-  "workMoved": "移动了 38 个文件 · 新建 5 个文件夹",
-  "workWritten": "写好了整理报告和文件清单",
-  "suggestions": [
-    "以后每周五自动整理一次",
-    "看看重复文件",
-    "把报告再写短一点"
-  ],
-  "suggestionTitle": "下一步可以",
-  "scheduledTitle": "已设为定时任务",
-  "scheduledDetail": "每周五 18:00 · 整理这个资料文件夹",
-  "scheduledNote": "下一次需要你决定的操作，仍会先问你。",
-  "duplicatesTitle": "6 个重复文件，先留着",
-  "duplicatesDetail": "已标记在文件清单里。你可以先看看，再决定是否删除。",
-  "shortenedTitle": "报告要点，已经收好了",
-  "shortenedDetail": "38 个文件已归位，5 个新文件夹，6 个重复文件保留待确认。",
-  "closePreview": "关闭成果预览",
-  "reportDocumentMeta": "10 月资料整理 · 10 月 12 日",
-  "reportTitle": "这个月的资料，理清楚了。",
-  "inventoryTitle": "文件去了哪里，一眼能查。",
-  "reportIntro": "按文件类型与日期整理，保留全部原始内容。需要你再决定的事项，单独列在最后。",
-  "reportHighlights": "这次完成了什么",
-  "reportPoints": [
-    "看过 213 个文件，按类型和日期分组。",
-    "38 个文件移到 5 个新文件夹，原始内容未改动。",
-    "6 个重复文件保留原位，已在清单中标记。",
-    "生成完整文件清单，之后找文件时有据可查。"
-  ],
-  "reportTableTitle": "整理后的分布",
-  "reportTable": [
-    [
-      "类别",
-      "文件",
-      "这次整理"
-    ],
-    [
-      "文档",
-      "86",
-      "归入月份文件夹"
-    ],
-    [
-      "图片",
-      "72",
-      "按日期归类"
-    ],
-    [
-      "表格",
-      "31",
-      "报销与工作分开"
-    ],
-    [
-      "其它",
-      "24",
-      "保留原位置"
-    ]
-  ],
-  "inventoryTable": [
-    [
-      "文件",
-      "去向",
-      "状态"
-    ],
-    [
-      "会议记录.docx",
-      "文档 / 十月",
-      "已归位"
-    ],
-    [
-      "旅行照片.jpg",
-      "图片 / 十月",
-      "已归位"
-    ],
-    [
-      "报销明细.xlsx",
-      "表格 / 报销",
-      "已归位"
-    ],
-    [
-      "产品草稿副本.docx",
-      "原文件夹",
-      "重复，已保留"
-    ]
-  ],
-  "documentNote": "演示中的虚构文件与内容。",
-  "quarterPrompt": "我准备出门了。把季度总结导出成 PDF，放进共享文件夹。",
-  "quarterPlan": "我会检查排版、导出 PDF，再放进共享文件夹。",
-  "quarterRead": "读好了季度总结，保留了 3 张图表",
-  "quarterExported": "导出了 12 页 PDF，准备放进共享文件夹",
-  "quarterApproval": "共享文件夹里已有「季度总结.pdf」，要用新版覆盖吗？",
-  "quarterFile": "季度总结.pdf",
-  "quarterMeta": "PDF · 12 页",
-  "quarterReady": "新版文件已准备好",
-  "quarterAllowed": "你在手机上允许了覆盖，电脑继续保存",
-  "quarterSaved": "已放进共享文件夹，旧版已替换",
-  "quarterFinish": "12 页总结已导出，3 张图表完整保留。新版在共享文件夹，出门也能接着看。",
-  "quarterDocumentMeta": "第三季度回顾 · 10 月 12 日",
-  "quarterDocumentTitle": "这一季，做成了什么。",
-  "quarterIntro": "项目进展、下一步重点与需要关注的事项，放在同一份回顾里。",
-  "quarterPoints": [
-    "完成 3 个阶段目标，关键文件集中归档。",
-    "保留 3 张趋势图，导出前检查了标题与分页。",
-    "下一季度先完成资料复核，再推进新计划。",
-    "本版已更新共享文件，团队阅读同一份内容。"
-  ],
-  "quarterTableTitle": "阶段进展",
-  "quarterTable": [
-    [
-      "事项",
-      "进度",
-      "下一步"
-    ],
-    [
-      "资料整理",
-      "完成",
-      "每周复核"
-    ],
-    [
-      "阶段回顾",
-      "完成",
-      "共享新版"
-    ],
-    [
-      "下季计划",
-      "准备中",
-      "确认重点"
-    ]
-  ],
-  "computerWorking": "电脑正在做",
-  "computerWaiting": "电脑在等你批准",
-  "computerComplete": "电脑已经做完",
-  "notificationTitle": "WeftMate · 电脑在等你",
-  "notificationBody": "季度总结已导出。放进共享文件夹前，需要你确认覆盖旧版。",
-  "notificationRead": "查看这件事",
-  "watchFinished": "已完成",
-  "remoteNote": "在手机上点批准，电脑就会继续。",
-  "remoteDeclined": "已拒绝覆盖。原文件保留，新版还没有放进去。",
-  "remoteIdle": "进度就在这里，随身也看得见。",
-  "memoryOldMore": "也别太拥挤，我更喜欢安静一点的地方。",
-  "memoryOldMoreReply": "记住了。周末骑车，选安静的路线，不赶路。",
-  "memoryHighlightWords": [
-    "河边骑",
-    "安静",
-    "20 公里"
-  ],
-  "memoryExampleCaption": "记忆示意 · 来自日常对话，能看见、能更正、能忘掉。",
-  "memoryCards": [
-    [
-      "偏好",
-      "周末喜欢骑车，路线尽量安静。",
-      "来自 10 月 8 日的对话"
-    ],
-    [
-      "常提到的人和事",
-      "周末想和小满一起去河边。",
-      "来自 10 月 10 日的对话"
-    ],
-    [
-      "做过的决定",
-      "每周五先把工作资料整理好。",
-      "来自 10 月 9 日的对话"
-    ]
-  ],
-  "memoryEditing": "更正中",
-  "memoryEditingOld": "骑行不超过 20 公里",
-  "memoryEditingNew": "现在可以骑到 30 公里",
-  "memoryForgottenLabel": "已忘掉",
-  "memoryForgottenText": "周末一定要早起",
-  "memoryWeekPoints": [
-    "记住了 3 件新说过的事",
-    "更正了骑行距离",
-    "忘掉了不再适合的安排"
-  ],
-  "availability": "Windows 1.0.0 现已开放下载",
-  "notificationApprovedTitle": "WeftMate · 已批准",
-  "notificationDoneTitle": "WeftMate · 已完成",
-  "watchWorking": "进行中",
-  "watchSaving": "正在保存",
-  "watchQuestion": "要覆盖旧版 PDF 吗？",
-  "watchIdle": "电脑正在导出季度总结",
-  "watchApprovedLine": "已批准，电脑接着做",
-  "watchDoneLine": "季度总结已放进共享文件夹"
+  "desktopVersion": "桌面版",
+  "mobileVersion": "移动界面"
 }

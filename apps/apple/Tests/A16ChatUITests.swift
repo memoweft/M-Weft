@@ -200,7 +200,7 @@ final class A16ChatUITests: XCTestCase {
             let card=element(app,"mainChat.result."+result)
             for _ in 0..<12 {if card.isHittable{break};app.scrollViews.firstMatch.swipeUp()}
             try tap(card);XCTAssertTrue(element(app,"conversationDetail").waitForExistence(timeout:20));keep(app,"result-opened",theme)
-            try tap(app.navigationBars.buttons["WeftMate"].firstMatch)
+            try tap(app.navigationBars.buttons["M-Weft"].firstMatch)
         }
         try tap(element(app,"mainChat.plus"));keep(app,"composer-menu",theme)
         try tap(app.buttons["mainChat.syntheticAttachment"].firstMatch)
@@ -246,7 +246,7 @@ final class A16ChatUITests: XCTestCase {
         keep(app,"temporary-expired",theme)
         try tap(app.navigationBars.buttons.firstMatch)
         // Native application scroll measurement uses the same ten-thousand-row HTTP history.
-        if app.navigationBars.buttons["WeftMate"].firstMatch.exists {try tap(app.navigationBars.buttons["WeftMate"].firstMatch)}
+        if app.navigationBars.buttons["M-Weft"].firstMatch.exists {try tap(app.navigationBars.buttons["M-Weft"].firstMatch)}
         _=try await get("/perf-start"); try await Task.sleep(for:.seconds(3))
         let began=ProcessInfo.processInfo.systemUptime
         // Use one sampler: the app reports display-link intervals and resident memory.

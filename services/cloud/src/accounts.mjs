@@ -266,7 +266,7 @@ export class Accounts {
   }
   async loginDevice(body) {
     const device = await this.device(body);
-    const name = body.deviceName ?? 'WeftMate device';
+    const name = body.deviceName ?? 'M-Weft device';
     const type = body.deviceType ?? 'unknown';
     if (typeof name !== 'string' || !name.trim() || name.length > 128 ||
         !['windows','macos','android','ios','web','unknown'].includes(type)) throw new CloudError(400, 'INVALID_DEVICE');

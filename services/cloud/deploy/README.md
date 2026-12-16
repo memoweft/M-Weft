@@ -16,7 +16,7 @@
 | `weftmate-android` | `com.memoweft.weftmate:/oauth` |
 | `weftmate-desktop` | `http://127.0.0.1:18186/personal/v1/ui/` |
 
-桌面为 native（原生）公开客户端，Apple / Android 原配置保持不变；没有临时、虚构或通配回调。`/healthz`、OIDC（开放身份连接协议）discovery（发现文档）、JWKS（签名公钥集合）和桌面 `/auth/authorization` 均为 200，cloud/frps/nginx 均 active（运行中）。隔离真实 Electron（桌面程序框架）、复制的版本 2 本地密码账号与运维合成云账号验通桌面绑定及正式内容证书、中继、公网 443；验证账号经正式注销接口清理，临时宿主与数据目录关闭删除。证据见 [UP-2 验证](https://github.com/memoweft/weftmate/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/up-2/README.md)，日用程序与数据未动。
+桌面为 native（原生）公开客户端，Apple / Android 原配置保持不变；没有临时、虚构或通配回调。`/healthz`、OIDC（开放身份连接协议）discovery（发现文档）、JWKS（签名公钥集合）和桌面 `/auth/authorization` 均为 200，cloud/frps/nginx 均 active（运行中）。隔离真实 Electron（桌面程序框架）、复制的版本 2 本地密码账号与运维合成云账号验通桌面绑定及正式内容证书、中继、公网 443；验证账号经正式注销接口清理，临时宿主与数据目录关闭删除。证据见 [UP-2 验证](https://github.com/memoweft/m-weft/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/up-2/README.md)，日用程序与数据未动。
 
 配置文件回滚命令仅用于本次客户端配置引入的故障：
 
@@ -283,7 +283,7 @@ backup=/root/weftmate-deploy/dep-1-backup-20261009T010903Z
 | DNS 故障定位边界 | `aliyun` provider（域名解析适配器）、`weftmate.com` zone（域名区）匹配，两项 AccessKey（访问密钥）配置各有一项；未输出任何值。现有适配器将 API/网络拒绝统一为 `DNS_PROVIDER_ERROR`，因此无法从此响应确认具体 RAM 策略或 API 拒绝原因；没有把推测写成已确认的权限问题 |
 | 正式宿主证书 | staging 未通过，未发起正式签发；普通浏览器宿主 HTTPS 与正式内容证书验证未完成 |
 | 临时资源清理 | 宿主已解绑/关闭、运维合成账号已通过账号删除接口清除、本机临时目录已移除；云 `relay_dns_records` 始终为空；两台权威 NS（域名服务器）均确认挑战 TXT 不存在。回滚还移除了本次 pending（待验证）的 Resend 测试账号 |
-| 既有服务 / 最终回滚 | 新版本和回滚后各比较 16 个 HTTP/HTTPS 入口，网站、证书及其他服务差异均为零；只排除本次允许重启的 WeftMate 六个内部端口的进程 ID 变化。最终旧 release/schema 4 的公开健康、中继域名/CA、数据库完整性、原有三个账号数量及备份内所有配置文件逐字节一致性均通过；三个服务 active（运行中） |
+| 既有服务 / 最终回滚 | 新版本和回滚后各比较 16 个 HTTP/HTTPS 入口，网站、证书及其他服务差异均为零；只排除本次允许重启的 M-Weft 六个内部端口的进程 ID 变化。最终旧 release/schema 4 的公开健康、中继域名/CA、数据库完整性、原有三个账号数量及备份内所有配置文件逐字节一致性均通过；三个服务 active（运行中） |
 
 OIDC 登记只改过 `CLOUD_OIDC_CLIENTS`，JSON 整体使用 systemd 要求的单引号，尝试期间没有部署测试 client：
 
@@ -323,11 +323,11 @@ backup=/root/weftmate-deploy/dep-1-backup-20261009T012948Z
 | TXT / RecordId | `_acme-challenge.<该临时域>`：staging `2108371667696581632`，正式 `2108371781479740416`。每次从空表→该域的一条持久化 RecordId（记录标识）→空表；present（写入挑战）等待所有权威 TXT 可见、CA 验证成功；完成后两台权威 NS（域名服务器）均无 TXT，数据库无残留 |
 | AliDNS 错误码 | 本轮 `dns.provider_failed` 事件 0，无阿里云拒绝码或 RequestId（请求标识）可报告；本轮无需本人修正 RAM（阿里云访问控制）策略、账号 ID 或 AccessKey。上一轮泛化错误的原因仍未被证实，没有把这次成功反推为某种已修复错误 |
 | 清理 | 两次隔离验收的合成账号均通过正式注销接口删除；首次请求的 Resend pending（待验证）注册按本轮 challenge（挑战）限定清除；临时宿主解绑、撤销、关闭，临时目录与私钥移除，无正式或测试临时 OIDC 回调残留 |
-| 其他服务 / 配置 | 最终 16 个既有 HTTP（网页传输协议）/HTTPS（加密网页连接）入口、证书及其他服务差异 0；只排除本轮重启的六个 WeftMate 内部端口进程 ID。nginx/frps 配置逐字节未变，cloud.env 只有 `CLOUD_OIDC_CLIENTS` 改动，cloud 服务单元及本服务日志命名空间按新版本安装 |
+| 其他服务 / 配置 | 最终 16 个既有 HTTP（网页传输协议）/HTTPS（加密网页连接）入口、证书及其他服务差异 0；只排除本轮重启的六个 M-Weft 内部端口进程 ID。nginx/frps 配置逐字节未变，cloud.env 只有 `CLOUD_OIDC_CLIENTS` 改动，cloud 服务单元及本服务日志命名空间按新版本安装 |
 
 首次网站比较中 `power.weftmate.com` 的单次 HEAD（只取响应头）请求出现 curl exit 6（DNS 解析失败），同轮 GET（读取请求）正常；立即完整复查和最终比较均零差异。首次验收脚本过早读取尚未分配的中继地址而中止，临时资源清理后修正读取时机、重新完整验收成功；没有重发测试邮件或增加正式签发次数。
 
-本地 DNS 单测 6/6 通过，覆盖拒绝码/RequestId 留存、凭据与签名回显过滤、网络/无效响应和既有 RecordId 幂等清理。额外本地入口测试 1/2：Windows 已记录的目录同步 `EPERM` 导致真实启动用例失败；部署前 Linux CI 全绿，生产真实入口启动与线上核心验证通过。最终文档提交的完整 CI 见 [PR #104 checks（检查项）](https://github.com/memoweft/weftmate/pull/104/checks)。
+本地 DNS 单测 6/6 通过，覆盖拒绝码/RequestId 留存、凭据与签名回显过滤、网络/无效响应和既有 RecordId 幂等清理。额外本地入口测试 1/2：Windows 已记录的目录同步 `EPERM` 导致真实启动用例失败；部署前 Linux CI 全绿，生产真实入口启动与线上核心验证通过。最终文档提交的完整 CI 见 [PR #104 checks（检查项）](https://github.com/memoweft/m-weft/pull/104/checks)。
 
 服务器私有证据：`baseline-20261009T012959Z`、`round2-upgraded-recheck-20261009T013756Z`、`round2-final-20261009T014115Z`（均位于 `/root/weftmate-deploy/`）及 `dep-1-dns-evidence.json`。本地无秘密报告在 `.local/dep-1/smoke-core-round2.json` 与 `smoke-result.json`，不进 Git；最终结果覆盖写 `Runtime/Orchestrator/dep-1.result.md`。
 
@@ -397,7 +397,7 @@ backup=/root/weftmate-deploy/dep-1-backup-20261011T043145Z
 
 ## S4 云端加密备份上线（尚未部署）
 
-设计与客户端协议见 [CLOUD_BACKUP.md](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLOUD_BACKUP.md)。服务只有备份密文、包裹后的主钥匙和传输／配额元数据，没有恢复码、备份主钥匙、内容条数或文件名。结构 10 的 `010-cloud-backups.sql` 新增五张表及索引：`cloud_backup_keys`、`cloud_backups`、`cloud_backup_chunks`、`cloud_backup_quota`、`cloud_backup_controls`，并增加现有清理代次的删除触发器；已有表结构与历史迁移不改写。沿启动迁移账本执行一次。遗忘／权限清理代次增加时删除账号旧云备份和未完成上传，包裹钥匙保留，旧代次重新上传返回冲突。
+设计与客户端协议见 [CLOUD_BACKUP.md](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLOUD_BACKUP.md)。服务只有备份密文、包裹后的主钥匙和传输／配额元数据，没有恢复码、备份主钥匙、内容条数或文件名。结构 10 的 `010-cloud-backups.sql` 新增五张表及索引：`cloud_backup_keys`、`cloud_backups`、`cloud_backup_chunks`、`cloud_backup_quota`、`cloud_backup_controls`，并增加现有清理代次的删除触发器；已有表结构与历史迁移不改写。沿启动迁移账本执行一次。遗忘／权限清理代次增加时删除账号旧云备份和未完成上传，包裹钥匙保留，旧代次重新上传返回冲突。
 
 可选配置 `CLOUD_BACKUP_ACCOUNT_BYTES` 默认 `314572800`（300 MiB，每账号），`CLOUD_BACKUP_GLOBAL_BYTES` 默认 `6442450944`（6 GiB，全站）。二者必须为正的安全整数字节数；未配置就用默认值。全站约 12 GB 可用盘时给数据库、WAL（预写日志）、邮件和运维暂存留空间；上涨配额必须先评估磁盘，不依赖账号数乘每人额度。额度包含完整备份和待传整包预留，服务器事务阻止并发超用。超限返回 `BACKUP_QUOTA_EXCEEDED` 或 `BACKUP_GLOBAL_QUOTA_EXCEEDED`，带该账号当前用量与配置上限；不会静默丢弃旧备份。
 

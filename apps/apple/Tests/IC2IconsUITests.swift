@@ -34,8 +34,8 @@ final class IC2IconsUITests: XCTestCase {
         }
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if !springboard.icons["WeftMate"].isHittable { springboard.swipeLeft() }
-        XCTAssertTrue(springboard.icons["WeftMate"].waitForExistence(timeout: 10))
+        if !springboard.icons["M-Weft"].isHittable { springboard.swipeLeft() }
+        XCTAssertTrue(springboard.icons["M-Weft"].waitForExistence(timeout: 10))
         capture(springboard.screenshot(), "\(style)-home")
     }
     private func capture(_ screenshot: XCUIScreenshot, _ name: String) {

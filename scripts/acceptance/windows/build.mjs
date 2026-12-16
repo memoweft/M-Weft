@@ -21,12 +21,12 @@ if(identity&&!/^[a-z0-9]+$/.test(identity))throw Error('Invalid isolated identit
 const stage=stageArg?resolve(stageArg):join(output,'stage');run('scripts/verify-dsh-vendor.mjs');if(!stageArg)run('scripts/stage-dsh-runtime.mjs',['--stage-root',stage]);
 const pkg=JSON.parse(await readFile(join(repo,'package.json'),'utf8'));
 const appId=identity?`com.memoweft.weftmate.${identity}`:pkg.build.appId;
-const config=await withMemoryRuntimeResources({...pkg.build,appId,extraMetadata:{version,...(identity?{name:`weftmate-${identity}`,desktopAppId:appId,desktopIdentity:`WeftMate ${identity}`}:{})},...(identity?{productName:`WeftMate ${identity}`,executableName:`WeftMate-${identity}`,nsis:{...pkg.build.nsis,shortcutName:`WeftMate ${identity}`,uninstallDisplayName:`WeftMate ${identity}`,createDesktopShortcut:false}}:{}),win:{...pkg.build.win,signExecutable:false},
+const config=await withMemoryRuntimeResources({...pkg.build,appId,extraMetadata:{version,...(identity?{name:`weftmate-${identity}`,desktopAppId:appId,desktopIdentity:`M-Weft ${identity}`}:{})},...(identity?{productName:`M-Weft ${identity}`,executableName:`WeftMate-${identity}`,nsis:{...pkg.build.nsis,shortcutName:`M-Weft ${identity}`,uninstallDisplayName:`M-Weft ${identity}`,createDesktopShortcut:false}}:{}),win:{...pkg.build.win,signExecutable:false},
 extraResources:[{from:stage,to:'',filter:['dsh-runtime/**/*','relay/**/*']},{from:join(repo,'src/personal-update/trusted-keys.json'),to:'update-trusted-keys.json'}],
 directories:{...pkg.build.directories,output:join(output,'build')},publish:null},{mode:'full',source:resolve(memoryArg)});
 const configFile=join(output,'builder.json');await writeFile(configFile,JSON.stringify(config,null,2));
 run('node_modules/electron-builder/out/cli/cli.js',['--win','--publish','never','--config',configFile]);
-const installer=join(output,'build',`WeftMate-Setup-${version}.exe`);
+const installer=join(output,'build',`M-Weft-Setup-${version}.exe`);
 const verification=await verifyWindowsPackage({unpacked:join(output,'build/win-unpacked'),installer});
 await writeFile(join(output,'package-check.json'),JSON.stringify(verification,null,2));
 await writeFile(join(output,'candidate.json'),JSON.stringify({source,buildHead,version,identity,appId,nsisGuid:UUID.v5(appId,UUID.parse('50e065bc-3134-11e6-9bab-38c9862bdaf3')),desktopIdentity:config.extraMetadata.desktopIdentity,executableName:config.executableName,installer,installerSha256:createHash('sha256').update(await readFile(installer)).digest('hex'),memoryRuntimeIncluded:true,published:false},null,2));

@@ -83,7 +83,7 @@ test('AUTH-1 real browser: password or email-code login → session → director
   async function cloudLogin(page, codeLogin = false) {
     await page.goto(origin + '/personal/v1/ui/');
     assert.equal((await page.request.get(origin+'/personal/v1/sessions')).status(),401,'unauthenticated browsers must not see host content');
-    await page.getByRole('heading', { name: '登录 WeftMate', exact: true }).waitFor();
+    await page.getByRole('heading', { name: '登录 M-Weft', exact: true }).waitFor();
     assert.equal(await field(page, '配对码').isVisible(), false);
     assert.equal(await button(page, '离线使用这台电脑').count(), 0, 'remote browsers have no local emergency login');
     if(codeLogin) await button(page,'用邮箱验证码登录').click();

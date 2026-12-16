@@ -1,7 +1,7 @@
 /**
  * Secure DSH snapshot bootstrap.
  *
- * This file is copied into the generated WeftMate profile and is only invoked
+ * This file is copied into the generated M-Weft profile and is only invoked
  * by DshWebRuntime when the Electron safeStorage credential bridge is active.
  * The parent has already asked the exact pinned CLI to compose the profile,
  * validated that composition, and sends the resulting entry tree once over the

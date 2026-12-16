@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream
 import kotlin.math.sqrt
 
 const val DEFAULT_VOICE_PACK_URL =
-    "https://github.com/memoweft/weftmate/releases/download/android-preview-0.8.52/weftmate-voice-pack-v1.zip"
+    "https://github.com/memoweft/m-weft/releases/download/android-preview-0.8.52/weftmate-voice-pack-v1.zip"
 
 enum class VoiceBarZone {
     Send,

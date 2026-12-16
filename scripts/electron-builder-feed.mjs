@@ -49,7 +49,7 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1)
 }
 
-const artifactName = pkg.build?.nsis?.artifactName ?? 'WeftMate-Setup-${version}.${ext}'
+const artifactName = pkg.build?.nsis?.artifactName ?? 'M-Weft-Setup-${version}.${ext}'
 const exeName = artifactName.replaceAll('${version}', pkg.version).replaceAll('${ext}', 'exe')
 const installer = join(repoRoot, 'dist', exeName)
 const latestYml = join(repoRoot, 'dist', 'latest.yml')

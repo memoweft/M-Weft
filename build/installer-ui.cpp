@@ -126,7 +126,7 @@ static InstallerTheme currentTheme() { return themeColors(dark); }
 
 static bool hasExistingAutoStart() {
   DWORD type = 0, bytes = 0;
-  return RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"WeftMate", RRF_RT_REG_SZ, &type, nullptr, &bytes) == ERROR_SUCCESS && bytes > sizeof(wchar_t);
+  return RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"M-Weft", RRF_RT_REG_SZ, &type, nullptr, &bytes) == ERROR_SUCCESS && bytes > sizeof(wchar_t);
 }
 
 static void addRoundRect(Gdiplus::GraphicsPath& path, Gdiplus::REAL x, Gdiplus::REAL y, Gdiplus::REAL w, Gdiplus::REAL h, Gdiplus::REAL r) {
@@ -248,7 +248,7 @@ static void drawWeftPortalHero(Gdiplus::Graphics& g, Surface* s, const Installer
     g.DrawArc(&penB, cx - r + s->pxf(4.0f), cy - r * 0.88f, r * 2.0f, r * 1.76f, startB, 175.0f);
   }
 
-  // Twin interlocking caustic focal rings (subtly echoes WeftMate double-ring mark)
+  // Twin interlocking caustic focal rings (subtly echoes M-Weft double-ring mark)
   {
     const float fr = s->pxf(12.0f);
     Gdiplus::Pen ringL(Gdiplus::Color(dark ? 110 : 85, t.arcA.GetR(), t.arcA.GetG(), t.arcA.GetB()), s->pxf(1.5f));
@@ -298,7 +298,7 @@ static void draw(Surface* s, HDC targetDc) {
     // Hero banner with 3D Weft-Portal graphics
     drawWeftPortalHero(g, s, t, w);
 
-    // Soft subtle halo behind the native WeftMate app icon
+    // Soft subtle halo behind the native M-Weft app icon
     {
       const float ix = s->pxf(53.0f), iy = s->pxf(50.0f), ir = s->pxf(34.0f);
       Gdiplus::GraphicsPath halo;
@@ -312,16 +312,16 @@ static void draw(Surface* s, HDC targetDc) {
       g.FillEllipse(&pgb, ix - ir, iy - ir, ir * 2.0f, ir * 2.0f);
     }
 
-    // Subtle hairline divider between "WeftMate" and "织语"
+    // Subtle hairline divider between "M-Weft" and "织忆"
     {
       Gdiplus::Pen sep(t.borderStrong, 1.0f);
-      g.DrawLine(&sep, s->pxf(192.0f), s->pxf(36.0f), s->pxf(192.0f), s->pxf(50.0f));
+      g.DrawLine(&sep, s->pxf(172.0f), s->pxf(36.0f), s->pxf(172.0f), s->pxf(50.0f));
     }
 
     // Version pill badge if available
     if (WEFT_APP_VERSION[0]) {
       Gdiplus::GraphicsPath pill;
-      addRoundRect(pill, s->pxf(242.0f), s->pxf(33.0f), s->pxf(138.0f), s->pxf(20.0f), s->pxf(10.0f));
+      addRoundRect(pill, s->pxf(222.0f), s->pxf(33.0f), s->pxf(138.0f), s->pxf(20.0f), s->pxf(10.0f));
       Gdiplus::SolidBrush pillFill(t.accentSoft);
       g.FillPath(&pillFill, &pill);
     }
@@ -433,12 +433,12 @@ static void draw(Surface* s, HDC targetDc) {
 
   // Crisp GDI ClearType text & icon on top of GDI+ art
   DrawIconEx(dc, s->px(32), s->px(27), mark, s->px(42), s->px(42), 0, nullptr, DI_NORMAL);
-  text(dc, s, L"WeftMate", 88, 29, 100, 26, s->brandFont, t.inkRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-  text(dc, s, L"织语", 202, 33, 36, 20, s->small, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  text(dc, s, L"M-Weft", 88, 29, 82, 26, s->brandFont, t.inkRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  text(dc, s, L"织忆", 182, 33, 36, 20, s->small, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
   if (WEFT_APP_VERSION[0]) {
-    text(dc, s, std::wstring(L"v") + WEFT_APP_VERSION, 242, 33, 138, 18, s->badgeFont, dark ? RGB(147, 197, 253) : RGB(37, 99, 235), DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+    text(dc, s, std::wstring(L"v") + WEFT_APP_VERSION, 222, 33, 138, 18, s->badgeFont, dark ? RGB(147, 197, 253) : RGB(37, 99, 235), DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
   }
-  text(dc, s, tr(L"同一个助手，陪你把事情做完。", L"One companion. From thought to done."), 88, 55, 320, 20, s->small, t.secondaryRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  text(dc, s, tr(L"本地优先的个人桌面助手。", L"Local-first personal desktop assistant."), 88, 55, 320, 20, s->small, t.secondaryRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
   if (s->ready) {
     text(dc, s, tr(L"安装位置", L"Install location"), 92, 236, 240, 18, s->badgeFont, t.mutedRef, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
@@ -966,8 +966,8 @@ static LRESULT CALLBACK hookProc(int code, WPARAM wp, LPARAM lp) {
           ? tr(L"暂时无法完成卸载", L"Uninstall could not finish")
           : tr(L"暂时无法完成安装", L"Setup could not finish");
         s->body = tr(
-          L"请检查磁盘是否有足够空间，并关闭正在运行的 WeftMate 后重试。\n如果安全软件拦截了文件，请先核对安装包来源，再查看它的提示。你的数据不会被删除。",
-          L"Check free disk space and close WeftMate, then retry.\nIf security software blocked a file, verify the download source and review its alert. Your data is kept.");
+          L"请检查磁盘是否有足够空间，并关闭正在运行的 M-Weft 后重试。\n如果安全软件拦截了文件，请先核对安装包来源，再查看它的提示。你的数据不会被删除。",
+          L"Check free disk space and close M-Weft, then retry.\nIf security software blocked a file, verify the download source and review its alert. Your data is kept.");
         wchar_t original[2048]{}; GetDlgItemText(hwnd, 65535, original, 2048); std::wstring reason = original;
 #ifdef WEFT_QA
         wchar_t reportFile[32768]{}; GetEnvironmentVariable(L"WEFTMATE_INSTALLER_TEST_ERROR_LOG", reportFile, 32768);
@@ -984,10 +984,10 @@ static LRESULT CALLBACK hookProc(int code, WPARAM wp, LPARAM lp) {
         if (reason.find(L"space") != std::wstring::npos || reason.find(L"空间") != std::wstring::npos || reason.find(L"112") != std::wstring::npos)
           s->body = tr(L"磁盘剩余空间不足，程序文件没有全部写入。请释放一些空间后重试。你的对话、记忆和设置不会被删除。", L"There is not enough free disk space to write the app files. Free some space and retry. Your conversations, memories and settings are kept.");
         else if (reason.find(L"closed") != std::wstring::npos || reason.find(L"关闭") != std::wstring::npos || reason.find(L"rename") != std::wstring::npos || reason.find(L"占用") != std::wstring::npos)
-          s->body = tr(L"程序文件正在被使用，暂时无法替换或移除。请关闭 WeftMate 后重试；如果已经关闭，请稍等片刻再试。你的数据会保留。", L"The app files are in use and cannot be replaced or removed yet. Close WeftMate and retry. If it is already closed, wait a moment and try again. Your data is kept.");
+          s->body = tr(L"程序文件正在被使用，暂时无法替换或移除。请关闭 M-Weft 后重试；如果已经关闭，请稍等片刻再试。你的数据会保留。", L"The app files are in use and cannot be replaced or removed yet. Close M-Weft and retry. If it is already closed, wait a moment and try again. Your data is kept.");
         else if (reason.find(L"denied") != std::wstring::npos || reason.find(L"拒绝") != std::wstring::npos)
           s->body = tr(L"Windows 暂时不允许写入程序文件。请查看安全软件是否拦截了安装包，核对下载来源后再重试。你的数据会保留。", L"Windows did not allow the app files to be written. Check whether security software blocked the installer, verify the download source and retry. Your data is kept.");
-        initSurface(s, hwnd); frame(hwnd, s); resizeWindow(hwnd, s, WIN_H_FINISH); SetWindowText(hwnd, L"WeftMate");
+        initSurface(s, hwnd); frame(hwnd, s); resizeWindow(hwnd, s, WIN_H_FINISH); SetWindowText(hwnd, L"M-Weft");
         HWND child = GetWindow(hwnd, GW_CHILD);
         while (child) {
           auto next = GetWindow(child, GW_HWNDNEXT); wchar_t name[64]{}; GetClassName(child, name, 64);
@@ -1021,9 +1021,9 @@ extern "C" void __stdcall Work() {
 extern "C" void __stdcall Failed() {
   if (errorShown) return;
   if (progressSurface && progressSurface->operation == 2)
-    prompt(tr(L"卸载暂时未能完成", L"Uninstall could not finish"), tr(L"部分程序文件仍在使用中。请关闭 WeftMate，再从 Windows 应用列表重试卸载。你的对话、记忆和设置会保留。", L"Some app files are still in use. Close WeftMate and retry from Windows Apps. Your conversations, memories and settings are kept."), false, false);
+    prompt(tr(L"卸载暂时未能完成", L"Uninstall could not finish"), tr(L"部分程序文件仍在使用中。请关闭 M-Weft，再从 Windows 应用列表重试卸载。你的对话、记忆和设置会保留。", L"Some app files are still in use. Close M-Weft and retry from Windows Apps. Your conversations, memories and settings are kept."), false, false);
   else
-    prompt(tr(L"安装暂时未能完成", L"Setup could not finish"), tr(L"程序文件没有全部写入。请关闭 WeftMate，检查磁盘空间及安全软件提示，再重新打开安装包重试。原有数据会保留。", L"The app files could not all be written. Close WeftMate, check free disk space and security software alerts, then run the installer again. Your existing data is kept."), false, false);
+    prompt(tr(L"安装暂时未能完成", L"Setup could not finish"), tr(L"程序文件没有全部写入。请关闭 M-Weft，检查磁盘空间及安全软件提示，再重新打开安装包重试。原有数据会保留。", L"The app files could not all be written. Close M-Weft, check free disk space and security software alerts, then run the installer again. Your existing data is kept."), false, false);
 }
 extern "C" void __stdcall Initialize(HWND parent, const wchar_t* icon) {
   SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1067,22 +1067,22 @@ static Surface* attachSurface(HWND parent, int operation, bool forReady, bool fo
   Work();
   auto s = new Surface; s->operation = operation; s->ready = forReady; s->finishMode = forFinish;
   const int winH = forReady ? WIN_H_READY : (forFinish ? WIN_H_FINISH : WIN_H_PROGRESS);
-  s->title = forReady ? tr(L"欢迎安装 WeftMate", L"Install WeftMate")
-           : forFinish ? tr(L"WeftMate 安装完成", L"WeftMate is ready")
-           : operation == 2 ? tr(L"正在卸载 WeftMate", L"Uninstalling WeftMate")
-           : operation == 1 ? tr(L"正在更新 WeftMate", L"Updating WeftMate")
-                            : tr(L"正在安装 WeftMate", L"Installing WeftMate");
+  s->title = forReady ? tr(L"欢迎安装 M-Weft", L"Install M-Weft")
+           : forFinish ? tr(L"M-Weft 安装完成", L"M-Weft is ready")
+           : operation == 2 ? tr(L"正在卸载 M-Weft", L"Uninstalling M-Weft")
+           : operation == 1 ? tr(L"正在更新 M-Weft", L"Updating M-Weft")
+                            : tr(L"正在安装 M-Weft", L"Installing M-Weft");
   s->body = forReady ? tr(L"确认安装位置与偏好选项，点击「立即安装」即可开始。", L"Confirm install folder and options, then click Install.")
           : forFinish ? tr(L"一切已准备就绪，点击下方按钮即可开启使用。", L"Everything is set up and ready to use.")
           : operation == 2
             ? tr(L"仅移除程序文件，你的对话、记忆和设置都会保留。", L"Removing app files only. Conversations, memories and settings stay.")
             : operation == 1
-              ? tr(L"正在为你部署新版 WeftMate，原有数据会完整保留。", L"Preparing your new WeftMate. Existing data stays intact.")
-              : tr(L"正在将 WeftMate 与本地组件安装到这台电脑，请稍候片刻。", L"Setting up WeftMate and local components on this computer.");
+              ? tr(L"正在为你部署新版 M-Weft，原有数据会完整保留。", L"Preparing your new WeftMate. Existing data stays intact.")
+              : tr(L"正在将 M-Weft 与本地组件安装到这台电脑，请稍候片刻。", L"Setting up M-Weft and local components on this computer.");
   if (!forReady && !forFinish) EnumChildWindows(parent, findProgress, reinterpret_cast<LPARAM>(&s->progress));
   HWND child = GetWindow(parent, GW_CHILD);
   while (child) { SetWindowSubclass(child, hiddenProc, 1, 0); ShowWindow(child, SW_HIDE); child = GetWindow(child, GW_HWNDNEXT); }
-  SetWindowText(parent, L"WeftMate"); s->dpi = surfaceDpi(parent); frame(parent, s); resizeWindow(parent, s, winH);
+  SetWindowText(parent, L"M-Weft"); s->dpi = surfaceDpi(parent); frame(parent, s); resizeWindow(parent, s, winH);
   HWND overlay = CreateWindowEx(WS_EX_CONTROLPARENT, L"WeftMateInstallerSurface", s->title.c_str(),
     WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, s->px(WIN_W), s->px(winH), parent, nullptr, module, s);
   progressSurface = s; createLabels(s);
@@ -1112,7 +1112,7 @@ extern "C" void __stdcall Ready(HWND parent, const wchar_t* directory, unsigned 
   SetWindowSubclass(s->pathLabel, pathProc, 1, reinterpret_cast<DWORD_PTR>(s));
   s->change = CreateWindow(L"BUTTON", tr(L"更改", L"Change"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(81), module, nullptr);
   s->chkShortcut = CreateWindow(L"BUTTON", tr(L"创建桌面快捷方式", L"Create desktop shortcut"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(82), module, nullptr);
-  s->chkAutoStart = CreateWindow(L"BUTTON", tr(L"开机自动启动 WeftMate", L"Launch at Windows sign-in"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(83), module, nullptr);
+  s->chkAutoStart = CreateWindow(L"BUTTON", tr(L"开机自动启动 M-Weft", L"Launch at Windows sign-in"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(83), module, nullptr);
   s->primary = CreateWindow(L"BUTTON", tr(L"立即安装", L"Install"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(80), module, nullptr);
   SetWindowSubclass(s->primary, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
   SetWindowSubclass(s->change, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
@@ -1137,7 +1137,7 @@ extern "C" void __stdcall Finish(HWND parent, const wchar_t* directory) {
 #endif
   s->pathLabel = CreateWindow(L"STATIC", display.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, 0, 0, 0, s->window, nullptr, module, nullptr);
   SetWindowSubclass(s->pathLabel, pathProc, 1, reinterpret_cast<DWORD_PTR>(s));
-  s->chkLaunch = CreateWindow(L"BUTTON", tr(L"立即启动 WeftMate", L"Launch WeftMate now"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(84), module, nullptr);
+  s->chkLaunch = CreateWindow(L"BUTTON", tr(L"立即启动 M-Weft", L"Launch M-Weft now"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(84), module, nullptr);
   s->primary = CreateWindow(L"BUTTON", tr(L"完成并启动", L"Finish & Launch"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, s->window, reinterpret_cast<HMENU>(85), module, nullptr);
   SetWindowSubclass(s->chkLaunch, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
   SetWindowSubclass(s->primary, buttonProc, 1, reinterpret_cast<DWORD_PTR>(s));
@@ -1214,9 +1214,9 @@ static std::wstring dataPath(const wchar_t* config, const wchar_t* fallback) {
   return result;
 }
 extern "C" int __stdcall Confirm(const wchar_t* config, const wchar_t* fallback) {
-  auto body = std::wstring(tr(L"只移除 WeftMate 程序。你的对话、记忆和设置会保留在：\n", L"Only the WeftMate app will be removed. Your conversations, memories and settings stay in:\n"))
+  auto body = std::wstring(tr(L"只移除 M-Weft 程序。你的对话、记忆和设置会保留在：\n", L"Only the M-Weft app will be removed. Your conversations, memories and settings stay in:\n"))
     + dataPath(config, fallback) + tr(L"\n不会被删除，重新安装后可以继续使用。", L"\nNothing will be deleted. Reinstall to continue.");
-  return prompt(tr(L"卸载 WeftMate？", L"Uninstall WeftMate?"), body) == IDOK;
+  return prompt(tr(L"卸载 M-Weft？", L"Uninstall M-Weft?"), body) == IDOK;
 }
 static bool runningIn(const wchar_t* directory) {
   if (!directory || !*directory) return false;
@@ -1237,9 +1237,9 @@ static bool runningIn(const wchar_t* directory) {
 }
 extern "C" int __stdcall WaitForApp(const wchar_t* directory) {
   while (runningIn(directory)) {
-    if (prompt(tr(L"先关闭正在运行的 WeftMate", L"Close WeftMate to continue"),
-      tr(L"WeftMate 还在使用程序文件。请保存正在做的事情并退出程序，然后点“重试”。对话和数据会保留。",
-         L"WeftMate is still using its program files. Save your work and quit the app, then choose Retry. Conversations and data are kept."), true) != IDRETRY) return 0;
+    if (prompt(tr(L"先关闭正在运行的 M-Weft", L"Close M-Weft to continue"),
+      tr(L"M-Weft 还在使用程序文件。请保存正在做的事情并退出程序，然后点“重试”。对话和数据会保留。",
+         L"M-Weft is still using its program files. Save your work and quit the app, then choose Retry. Conversations and data are kept."), true) != IDRETRY) return 0;
   }
   return 1;
 }
@@ -1261,8 +1261,8 @@ extern "C" int __stdcall QuitApp(const wchar_t* directory, const wchar_t* execut
 }
 extern "C" void __stdcall CleanupWarning() {
   prompt(tr(L"程序清理未完成", L"App cleanup could not finish"),
-    tr(L"你的数据已保留。请关闭 WeftMate 后重新安装，再尝试卸载；也可以在设置里关闭开机自启。",
-       L"Your data is kept. Close WeftMate, reinstall and retry uninstalling. You can also disable launch at login in Settings."), false, false);
+    tr(L"你的数据已保留。请关闭 M-Weft 后重新安装，再尝试卸载；也可以在设置里关闭开机自启。",
+       L"Your data is kept. Close M-Weft, reinstall and retry uninstalling. You can also disable launch at login in Settings."), false, false);
 }
 extern "C" void __stdcall AdminRequired() {
   errorShown = true;
@@ -1297,7 +1297,7 @@ static bool launchNonElevated(const wchar_t* executable, std::wstring& command) 
 extern "C" int __stdcall Launch(const wchar_t* executable, const wchar_t* args) {
   std::wstring command = L"\"" + std::wstring(executable) + L"\" " + args;
   // When setup ran elevated (e.g. migrating a legacy per-machine install), launch
-  // WeftMate under Explorer's normal user token so UIPI drag-and-drop and file ACLs work.
+  // M-Weft under Explorer's normal user token so UIPI drag-and-drop and file ACLs work.
   bool elevated = false;
   HANDLE selfToken = nullptr;
   if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &selfToken)) {
@@ -1311,7 +1311,7 @@ extern "C" int __stdcall Launch(const wchar_t* executable, const wchar_t* args) 
     if (CreateProcess(executable, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
       CloseHandle(process.hThread); CloseHandle(process.hProcess); return 1;
     }
-  } while (prompt(tr(L"程序暂时无法打开", L"WeftMate could not open"),
+  } while (prompt(tr(L"程序暂时无法打开", L"M-Weft could not open"),
     tr(L"程序已经安装，但 Windows 暂时没有允许打开它。请查看安全软件的提示，并核对安装包来源，然后重试。你的数据会保留。",
        L"The app is installed, but Windows did not allow it to open. Check security software alerts, verify the download source and retry. Your data is kept."), true) == IDRETRY);
   return 0;

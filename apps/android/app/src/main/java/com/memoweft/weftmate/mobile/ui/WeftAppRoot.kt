@@ -56,7 +56,7 @@ import com.memoweft.weftmate.mobile.ui.tabs.LibraryScreen
 import com.memoweft.weftmate.mobile.ui.theme.WeftTheme
 
 /**
- * Single-focus AI Agent navigation architecture (inspired by modern Agent apps & WeftMate v2):
+ * Single-focus AI Agent navigation architecture (inspired by modern Agent apps & M-Weft v2):
  * - Full-screen Chat is the home canvas (no bottom 5-tab bar clutter).
  * - Unified slide-out Agent Drawer holds Feed / Goals / Library / Conversation History / Account & Settings.
  * - Secondary pages open full-screen with crisp Back navigation returning to Chat.

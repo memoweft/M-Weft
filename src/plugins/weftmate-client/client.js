@@ -1,6 +1,6 @@
 globalThis.weftmateSurface?.onNotice?.(async notice => { await globalThis.WeftDialogs.inform(notice.title, notice.message); globalThis.weftmateSurface.closeNotice(notice.id); });
 /**
- * WeftMate 客户端插件（R3-01/R3-02），浏览器 half，手写 classic script（无构建步骤）。
+ * M-Weft 客户端插件（R3-01/R3-02），浏览器 half，手写 classic script（无构建步骤）。
  *
  * 载入：modules node half 服务本文件于 `/plugins/@weftmate/client/client.js`（cache-control: no-cache），
  * 以外部 classic script 注入；脚本唯一职责是向 window.__ModuleLoader__ 注册 factory。
@@ -19,7 +19,7 @@ globalThis.weftmateSurface?.onNotice?.(async notice => { await globalThis.WeftDi
  * - 连接态：继续从官方 connection.hostDescription 可观察源读「运行时已连接」真值。
  *
  * 开关面（R6/R8 收口）：感知/桌宠浮动胶囊已删，全部开关并入官方设置页
- * `settings.section` 槽位的「WeftMate」节（感知/桌宠/设备配对块）；
+ * `settings.section` 槽位的「M-Weft」节（感知/桌宠/设备配对块）；
  * 记忆状态统一进入 Weave 导航、状态栏、右工作台和记忆整页，不再注册旧浮动胶囊。
  */
 window.__ModuleLoader__.load({
@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
         'html[data-weftmate-electron-shell] ._0yhV9W_logoRow { height: 52px; margin-bottom: 4px; padding-left: 4px; }',
         'html[data-weftmate-electron-shell] ._0yhV9W_brand { gap: 8px; min-height: 36px; }',
         'html[data-weftmate-electron-shell] ._0yhV9W_brand > * { display: none; }',
-        'html[data-weftmate-electron-shell] ._0yhV9W_brand::before { content: "WeftMate"; color: var(--dsw-alias-label-primary); font: 650 16px/20px var(--dsw-font-family, system-ui, sans-serif); letter-spacing: -.025em; }',
+        'html[data-weftmate-electron-shell] ._0yhV9W_brand::before { content: "M-Weft"; color: var(--dsw-alias-label-primary); font: 650 16px/20px var(--dsw-font-family, system-ui, sans-serif); letter-spacing: -.025em; }',
         'html[data-weftmate-electron-shell] ._0yhV9W_newSession { border-radius: 11px; border-color: var(--dsw-alias-border-l3); color: var(--dsw-alias-state-business-primary); box-shadow: 0 2px 6px color-mix(in srgb, var(--dsw-alias-border-l2) 25%, transparent); }',
         'html[data-weftmate-electron-shell] ._0yhV9W_newSession:hover { background: var(--dsw-alias-interactive-bg-hover); }',
         'html[data-weftmate-electron-shell] ._0yhV9W_regionArea { border-top: 1px solid var(--dsw-alias-border-l2); margin-top: 3px; padding-top: 8px; }',
@@ -75,7 +75,7 @@ window.__ModuleLoader__.load({
       dragRegion.id = 'weftmate-electron-drag-region'
       dragRegion.setAttribute('aria-hidden', 'true')
       // This is inert native chrome, not a second navigation or state source.
-      dragRegion.innerHTML = '<span class="weftmate-mark">W</span><span class="weftmate-wordmark">WeftMate</span>'
+      dragRegion.innerHTML = '<span class="weftmate-mark">W</span><span class="weftmate-wordmark">M-Weft</span>'
       document.body.appendChild(dragRegion)
 
       var lastThemeSignature = null
@@ -141,7 +141,7 @@ window.__ModuleLoader__.load({
 
     /** 状态接口失败/首次加载时的回退（与宿主插件 fallbackState 同形状语义）。 */
     var FALLBACK_STATE = {
-      app: { name: 'WeftMate', version: 'dev' },
+      app: { name: 'M-Weft', version: 'dev' },
       tray: { resident: false },
       dataDirs: null,
       update: { enabled: false, status: 'disabled', version: null, error: null },
@@ -254,7 +254,7 @@ window.__ModuleLoader__.load({
       var updateFailed = update.status === 'error'
 
       var children = [
-        React.createElement('span', { key: 'brand', style: brandStyle }, 'WeftMate'),
+        React.createElement('span', { key: 'brand', style: brandStyle }, 'M-Weft'),
         React.createElement('span', { key: 'version', style: dimStyle }, 'v' + version),
         React.createElement('span', { key: 'sep1', style: separatorStyle }),
         React.createElement('span', { key: 'dot', style: dotStyle(connected) }),
@@ -296,7 +296,7 @@ window.__ModuleLoader__.load({
         containerStyle.pointerEvents = 'none'
         containerStyle.userSelect = 'none'
       }
-      var title = 'WeftMate 托盘联动状态条'
+      var title = 'M-Weft 托盘联动状态条'
       if (status.dataDirs && typeof status.dataDirs.workspace === 'string') {
         title += ' · 工作区 ' + status.dataDirs.workspace
       }
@@ -458,7 +458,7 @@ window.__ModuleLoader__.load({
             React.createElement('button', { key: 'c', type: 'button', style: sectionSmallBtnStyle, onClick: copyToken }, copied ? '已复制' : '复制'),
             React.createElement('span', { key: 'x', style: sectionHintStyle }, leftMs === null ? '' : '有效期 ' + fmtTokenLeft(leftMs)),
           )
-        : React.createElement('div', { key: 'no-token', style: sectionHintStyle }, '运行时未生成配对 token（重启 WeftMate 后生成）')
+        : React.createElement('div', { key: 'no-token', style: sectionHintStyle }, '运行时未生成配对 token（重启 M-Weft 后生成）')
 
       var deviceRows = devices.length === 0
         ? [React.createElement('div', { key: 'empty', style: sectionHintStyle }, '暂无已配对设备——手机 App 输入上方 token 完成配对（token 10 分钟有效，可配多台）')]
@@ -2067,8 +2067,8 @@ window.__ModuleLoader__.load({
             React.createElement('div', { className: 'sg-title' }, '关于'),
             React.createElement('div', { className: 'set-row' },
               React.createElement('div', null,
-                React.createElement('div', { className: 'sr-k' }, 'WeftMate'),
-                React.createElement('div', { className: 'sr-d' }, '设计语言 v2 · 织语 Weave 体系')
+                React.createElement('div', { className: 'sr-k' }, 'M-Weft'),
+                React.createElement('div', { className: 'sr-d' }, '设计语言 v2 · 织忆 Weave 体系')
               ),
               React.createElement('div', { className: 'sr-v' }, props.appVersion || '暂不可用')
             ),
@@ -2324,7 +2324,7 @@ window.__ModuleLoader__.load({
                     React.createElement('div', { className: 'set-row' },
                       React.createElement('div', null,
                         React.createElement('div', { className: 'sr-k' }, '@weftmate/client'),
-                        React.createElement('div', { className: 'sr-d' }, 'WeftMate V2 现代化工作台与会话扩展')
+                        React.createElement('div', { className: 'sr-d' }, 'M-Weft V2 现代化工作台与会话扩展')
                       ),
                       React.createElement('div', { className: 'sr-v' }, '核心已启用')
                     ),
@@ -2430,7 +2430,7 @@ window.__ModuleLoader__.load({
                     activeTab === 'about' ? React.createElement('div', { className: 'weftmate-v2-about-panel', 'data-setting-panel': 'about' },
                       React.createElement('div', { className: 'weftmate-v2-panel-head' },
                         React.createElement('div', null,
-                          React.createElement('div', { className: 'ph-panel-title' }, '关于 WeftMate'),
+                          React.createElement('div', { className: 'ph-panel-title' }, '关于 M-Weft'),
                           React.createElement('div', { className: 'ph-panel-desc' }, '机器本地的，都是你的')
                         )
                       ),
@@ -2438,8 +2438,8 @@ window.__ModuleLoader__.load({
                         React.createElement('div', { className: 'sg-title' }, '版本信息'),
                         React.createElement('div', { className: 'set-row' },
                           React.createElement('div', null,
-                            React.createElement('div', { className: 'sr-k' }, 'WeftMate'),
-                            React.createElement('div', { className: 'sr-d' }, '设计语言 v2 · 织语 Weave 体系')
+                            React.createElement('div', { className: 'sr-k' }, 'M-Weft'),
+                            React.createElement('div', { className: 'sr-d' }, '设计语言 v2 · 织忆 Weave 体系')
                           ),
                           React.createElement('div', { className: 'sr-v' }, props.appVersion || '暂不可用')
                         ),
@@ -2942,10 +2942,10 @@ window.__ModuleLoader__.load({
       }
       var crumbTitle = isSettings ? ('设置 · ' + (subpageLabels[settingsSubpage] || '通用与外观')) : '对话'
 
-      return React.createElement('div', { className: 'weftmate-v2-shell app', 'data-theme': theme, 'data-page': pageKey, 'aria-label': 'WeftMate V2 shell' },
+      return React.createElement('div', { className: 'weftmate-v2-shell app', 'data-theme': theme, 'data-page': pageKey, 'aria-label': 'M-Weft V2 shell' },
         React.createElement('header', { className: 'weftmate-v2-title titlebar' },
           React.createElement('span', { className: 'tb-logo' }, '纬'),
-          React.createElement('b', { className: 'tb-name' }, 'WeftMate'),
+          React.createElement('b', { className: 'tb-name' }, 'M-Weft'),
           React.createElement('span', { className: 'tb-sep' }, '·'),
           React.createElement('span', { className: 'tb-crumb' }, crumbTitle),
           React.createElement('div', {
@@ -2968,7 +2968,7 @@ window.__ModuleLoader__.load({
             React.createElement('button', { className: 'icon-btn', type: 'button', 'aria-label': '切换主题', onClick: function () { props.theme && props.theme.setTheme && props.theme.setTheme(theme === 'dark' ? 'light' : 'dark') } }, icon('theme'))
           )
         ),
-        React.createElement('nav', { className: 'weftmate-v2-rail rail', 'aria-label': 'WeftMate 导航' },
+        React.createElement('nav', { className: 'weftmate-v2-rail rail', 'aria-label': 'M-Weft 导航' },
           React.createElement('button', { className: 'rl-item ' + (pageKey === 'chat' ? 'on' : ''), type: 'button', 'aria-label': '对话', onClick: function () { choose('chat') } }, icon('chat'), '对话', pageKey === 'chat' ? React.createElement('span', { className: 'rl-dot' }) : null),
           React.createElement('button', { className: 'rl-item ' + (pageKey === 'settings' ? 'on' : ''), type: 'button', 'aria-label': '设置', onClick: function () { choose('settings') } }, icon('settings'), '设置', pageKey === 'settings' ? React.createElement('span', { className: 'rl-dot' }) : null),
           React.createElement('div', { className: 'r-bottom' },
@@ -3044,7 +3044,7 @@ window.__ModuleLoader__.load({
         // 声明 shell.overlay）登记；`slots.inject(key, cb)` 是官方「声明依赖」接缝——声明已存在则
         // 同步注册，否则等声明者的 register 提交后再注册（回调返回注册的 disposer，随声明生命周期回收）。
         // 本行注册进官方 shell.overlay 槽位（list 槽位：additive；inject 面把 hostDescription 源传给组件）。
-        // R6/R8 开关面收口：感知/桌宠胶囊已删，全部开关进官方设置页「WeftMate」节
+        // R6/R8 开关面收口：感知/桌宠胶囊已删，全部开关进官方设置页「M-Weft」节
         // （settings.section 由 ui-settings-general 在占据 sidebar.settings 时声明；
         // slots.inject 声明依赖接缝——声明就绪后注册，节内块：桌面感知/桌面宠物/设备配对）。
         ctx.slots.inject('settings.section', function () {
@@ -3052,7 +3052,7 @@ window.__ModuleLoader__.load({
             name: 'settings.section',
             id: 'weftmate',
             order: 5000,
-            label: 'WeftMate',
+            label: 'M-Weft',
             inject: function () { return {} },
           }, WeftMateSettingsSection)
         })

@@ -90,7 +90,7 @@ globalThis.WeftMobileCloudForms = (core, ui) => {
         if (key !== screenKey) {
             screenKey = key;
             const registration = value.mode === 'registration', recovery = value.mode === 'recovery', codeLogin = value.mode === 'code-login';
-            const title = registration ? '注册 WeftMate' : recovery ? '找回密码' : value.mode === 'confirm' ? '确认是你在登录' : '登录 WeftMate';
+            const title = registration ? '注册 M-Weft' : recovery ? '找回密码' : value.mode === 'confirm' ? '确认是你在登录' : '登录 M-Weft';
             let controls;
             if (value.step === 'code') controls = `<p class="muted auth-code-help">${value.mode === 'confirm' ? '首次在这台设备登录，请用邮箱验证码确认是你本人。' : '请输入邮箱收到的 6 位验证码。'}</p><p id="auth-code-email" class="field-help"></p>${field('auth-code', '邮箱验证码', 'text', 'one-time-code')}<button type="submit" class="button primary submit">${registration || recovery ? '验证邮箱' : '确认并登录'}</button>${recovery ? '<p class="field-help">${value.recoveryHelp}</p><button type="button" class="button secondary" id="auth-register">去注册</button>' : ''}${value.mode !== 'confirm' ? '<button type="button" id="auth-resend" class="button secondary auth-resend">重新发送验证码</button>' : ''}`;
             else if (value.step === 'password') controls = `${field('auth-password', recovery ? '新密码' : '设置密码', 'password', 'new-password')}<p class="field-help" id="auth-strength">至少 8 位</p>${field('auth-confirm', '确认密码', 'password', 'new-password')}${registration ? field('auth-device', '设备名称') : ''}<button type="submit" class="button primary submit">${recovery ? '重设密码' : '完成注册'}</button>`;

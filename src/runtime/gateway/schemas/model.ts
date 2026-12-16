@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · model 面（P1-01）。
+ * M-Weft API v1 · model 面（P1-01）。
  *
  * 模型路由与调用：`model.list`（可用模型/当前激活）+ 调用生命周期事件
  * `model.call.started / completed / failed`。G1 验收探针（最小 HTML/CLI）

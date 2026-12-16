@@ -15,7 +15,7 @@ make build-mac build-phone build-watch
 For the HealthKit integration scenario, **create a disposable simulator** and pass its ID. Do not target a physical device, personal simulator or real host:
 
 ```sh
-xcrun simctl create 'WeftMate H1 isolated HealthKit' com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-3
+xcrun simctl create 'M-Weft H1 isolated HealthKit' com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-3
 xcodebuild -project WeftMate.xcodeproj -scheme WeftMatePhone \
   -destination 'platform=iOS Simulator,id=<disposable ID>' \
   -derivedDataPath Build/H1Derived -resultBundlePath Build/H1HealthKit.xcresult \

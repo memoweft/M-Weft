@@ -235,7 +235,7 @@ fun ChatScreen(
                                     row = row,
                                     isLast = row.id == state.timeline.lastOrNull()?.id,
                                     canRegenerate = state.activeConversation?.isPhone == true && !state.isRunning,
-                                    onCopy = { state.copyToClipboard("WeftMate 回复", it) },
+                                    onCopy = { state.copyToClipboard("M-Weft 回复", it) },
                                     onRegenerate = { state.regenerateLastReply() },
                                 )
                                 is TimelineRow.ProgressGroup -> ProgressGroupCard(
@@ -1282,7 +1282,7 @@ private fun ChatComposerBar(
                             text = if (state.approvalMode == ApprovalMode.Plan && isComputerChat) {
                                 "计划模式：描述目标，只分析规划不改文件…"
                             } else {
-                                "向 WeftMate 说说你的目标…"
+                                "向 M-Weft 说说你的目标…"
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = scheme.onSurfaceVariant.copy(alpha = 0.7f),

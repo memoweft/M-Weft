@@ -145,7 +145,7 @@ struct ModelServiceEditor: View {
                 if let notice=store.notice { Text(notice).foregroundStyle(Weave.muted) }
                 if existing != nil { Button("删除模型服务") { removing=true }.buttonStyle(ServiceActionStyle()).foregroundStyle(Weave.danger).accessibilityIdentifier("modelServices.delete") }
             }.padding(AppleTokens.Space.p20)
-        }.background(editorCanvas).navigationTitle(embedded ? "WeftMate" : existing == nil ? "添加模型服务" : "管理模型服务")
+        }.background(editorCanvas).navigationTitle(embedded ? "M-Weft" : existing == nil ? "添加模型服务" : "管理模型服务")
             .toolbar { if !embedded { ToolbarItem(placement:.cancellationAction) { Button("关闭") { key="";onClose() }.foregroundStyle(Weave.secondary) } } }
             .onAppear { if let existing { name=existing.name;base=existing.baseUrl;type=existing.interfaceType;selected=existing.selectedModelId;enabled=Set(existing.models.filter(\.enabled).map(\.modelId)) } }
             #if DEBUG

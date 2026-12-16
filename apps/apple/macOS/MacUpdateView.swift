@@ -5,7 +5,7 @@ struct MacUpdateView: View {
     @EnvironmentObject private var updates: MacUpdateModel
     var body: some View {
         VStack(alignment: .leading, spacing: AppleTokens.Space.p20) {
-            Text("WeftMate · Mac 更新").font(AppleTokens.Fonts.title2)
+            Text("M-Weft · Mac 更新").font(AppleTokens.Fonts.title2)
             LabeledContent("App 版本", value: updates.installedVersionDisplay).accessibilityIdentifier("installedVersion")
             Text(updates.statusText).accessibilityIdentifier("updateStatus")
             Button("检查更新") { updates.check() }.disabled(updates.checking).accessibilityIdentifier("checkUpdatesButton")

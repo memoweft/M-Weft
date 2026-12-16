@@ -134,7 +134,7 @@ export function approvalRequired(mode, risks, allowed = []) {
 }
 
 export function approvalPrompt(mode) {
-  return `WeftMate approval mode: ${mode}. Respect the user's verbal instructions. Invoke risky tools for native approval; never retry a rejected action through another route. ${mode === 'plan' ? 'In native plan mode, present a Markdown plan starting with a # heading using exit_plan_mode before execution. After confirmation execute under automatic risk approval.' : ''}`;
+  return `M-Weft approval mode: ${mode}. Respect the user's verbal instructions. Invoke risky tools for native approval; never retry a rejected action through another route. ${mode === 'plan' ? 'In native plan mode, present a Markdown plan starting with a # heading using exit_plan_mode before execution. After confirmation execute under automatic risk approval.' : ''}`;
 }
 
 export function isUnrestrictedAllowAll(policy) {

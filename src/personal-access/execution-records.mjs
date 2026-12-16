@@ -19,7 +19,7 @@ export function executionRecords(account, params = new URLSearchParams()) {
     if (!session || session.deleting) continue;
     const chat = chatForSession(account, command.sessionId), project = account.projects?.[command.payload?.projectId];
     const base = { sessionId: command.sessionId, conversationId: chat?.chatId ?? null,
-      conversationName: session.title ?? (chat?.kind === 'main' ? 'WeftMate' : command.payload?.text?.replace(/\s+/g,' ').slice(0,80)) ?? '对话', projectId: project?.projectId ?? null, projectName: project?.name ?? null };
+      conversationName: session.title ?? (chat?.kind === 'main' ? 'M-Weft' : command.payload?.text?.replace(/\s+/g,' ').slice(0,80)) ?? '对话', projectId: project?.projectId ?? null, projectName: project?.name ?? null };
     for (const approval of command.toolApprovals ?? []) {
       const outcome = approval.decisionOutcome ?? approval.outcome;
       const execution = command.toolExecutions?.find(row => row.callId === approval.callId);

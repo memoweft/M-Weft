@@ -42,7 +42,7 @@ final class A5ParityUITests: XCTestCase {
         let enabled=XCTNSPredicateExpectation(predicate:ready,object:button)
         let readyResult=XCTWaiter.wait(for:[enabled],timeout:20);XCTAssertEqual(readyResult,.completed)
         guard readyResult == .completed else { throw NSError(domain:"A5SendReadiness",code:1) };button.tap()
-        let empty=NSPredicate(format:"value == %@", "向 WeftMate 说说你的目标")
+        let empty=NSPredicate(format:"value == %@", "向 M-Weft 说说你的目标")
         // A cleared TextField reports its placeholder as value.
         let cleared=XCTNSPredicateExpectation(predicate:empty,object:app.textFields["conversationDraft"])
         XCTAssertEqual(XCTWaiter.wait(for:[cleared],timeout:20),.completed)
@@ -59,7 +59,7 @@ final class A5ParityUITests: XCTestCase {
             app.launchArguments = ["--ui-testing", "--ui-testing-namespace", namespace, "--a5-theme", theme, "--server-url", ready["host"] as! String, "--s1c-cloud-url", ready["cloud"] as! String]
             app.launchArguments += scene == "login" ? ["--lg2-cloud"] : ["--a5-local-server", "--a10-ephemeral-credentials"]
             app.launch()
-            if scene == "login" { try expect(app.staticTexts["登录 WeftMate"]) }
+            if scene == "login" { try expect(app.staticTexts["登录 M-Weft"]) }
             else {
                 try openSideList(app)
                 if ["conversation", "approval", "question", "outputs-sources", "session-menu", "composer-context", "composer-menu"].contains(scene) {
@@ -127,13 +127,13 @@ final class A5ParityUITests: XCTestCase {
         let ready=try await get("/ready"),credentials=try await get("/credentials")
         let app=XCUIApplication();app.launchArguments=["--ui-testing","--ui-testing-namespace","a5-" + UUID().uuidString.prefix(8),"--lg2-cloud","--a5-theme",theme,
             "--server-url",ready["host"] as! String,"--s1c-cloud-url",ready["cloud"] as! String,"--s1c-qr-url",driver + "/pairing.png"]
-        app.launch();try expect(app.staticTexts["登录 WeftMate"]);keep(app,"login",theme)
+        app.launch();try expect(app.staticTexts["登录 M-Weft"]);keep(app,"login",theme)
         try fill(app,"accountEmail",credentials["email"] as! String);try tap(app,"accountRegistration");try tap(app,"accountSubmit")
         try fill(app,"accountCode",try await get("/code")["code"] as! String);try tap(app,"accountSubmit")
         try fill(app,"accountPassword",credentials["password"] as! String,secure:true);try fill(app,"accountRepeatedPassword",credentials["password"] as! String,secure:true);try tap(app,"accountSubmit")
         try expect(app.textFields["accountDeviceName"]);try tap(app,"accountSubmit");try expect(app.textFields["accountCode"])
         try fill(app,"accountCode",try await get("/code")["code"] as! String);try tap(app,"accountSubmit")
-        try expect(app.staticTexts["已登录 WeftMate"]);_ = try await get("/bootstrap")
+        try expect(app.staticTexts["已登录 M-Weft"]);_ = try await get("/bootstrap")
         try tap(app,"设置 → 设备");try tap(app,"刷新设备")
         try tap(app,"connectHost." + (ready["hostId"] as! String));try expect(app.descendants(matching:.any)["cloudPairingReady"].firstMatch)
         try tap(app,"cloudRequestApproval");try expect(app.staticTexts["cloudWaiting"]);_ = try await get("/approve")

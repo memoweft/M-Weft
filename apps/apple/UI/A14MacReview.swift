@@ -12,7 +12,7 @@ import WeftMateCore
             if A13MacReview.texts().contains(text) { visible = true; break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        guard visible, let window = NSApplication.shared.windows.first(where: { $0.isVisible && $0.title == "WeftMate" }) else { throw OfflineFailure.invalid }
+        guard visible, let window = NSApplication.shared.windows.first(where: { $0.isVisible && $0.title == "M-Weft" }) else { throw OfflineFailure.invalid }
         try await Task.sleep(for: .milliseconds(500))
         typealias Images = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { throw OfflineFailure.invalid }

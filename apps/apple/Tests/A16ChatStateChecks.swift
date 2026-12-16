@@ -29,7 +29,7 @@ private actor HTTP:HTTPTransport {
         let path=request.url!.path,query=request.url!.query ?? ""
         let auth:[String:Any]=["account":["ownerId":"owner-fixture","username":"tester","displayName":"Synthetic"],"device":["id":"device-fixture","name":"Fixture"],"csrfToken":String(repeating:"b",count:43)]
         var object:[String:Any]=[:],headers:[String:String]=[:]
-        let chat:[String:Any]=["chatId":"chat-main","kind":"main","title":"WeftMate","activeSessionId":"session-fixture","timeZone":"UTC","revision":1,"contentRevision":revision,"running":false,"sendAvailable":true,"pinned":true,"archived":false,"unread":false]
+        let chat:[String:Any]=["chatId":"chat-main","kind":"main","title":"M-Weft","activeSessionId":"session-fixture","timeZone":"UTC","revision":1,"contentRevision":revision,"running":false,"sendAvailable":true,"pinned":true,"archived":false,"unread":false]
         var temporary = chat; temporary["chatId"]="chat-temporary"; temporary["kind"]="side"; temporary["activeSessionId"]="session-temp"
         temporary["temporary"]=true; temporary["memoryMode"]="off"; temporary["hasTemporaryContent"]=true; temporary["recallEnabled"]=true; temporary["autoDeleteDays"]=1
         switch path{

@@ -123,7 +123,7 @@ test('registration → verification → device-confirmed code/PKCE login → ref
       JSON.parse(await readFile(path.join(app.config.mailDir, name), 'utf8')),
     ),
   );
-  assert.ok(outbox.some((mail) => mail.subject === 'WeftMate 密码已更改'));
+  assert.ok(outbox.some((mail) => mail.subject === 'M-Weft 密码已更改'));
   assert.doesNotMatch(app.logs(), /account@example|验证码|password|access_token|refresh_token/);
   if (process.platform !== 'win32')
     assert.equal(

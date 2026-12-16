@@ -27,6 +27,6 @@ $trigger = New-ScheduledTaskTrigger -Daily -At '03:00'
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes ($MaxMinutes + 5)) -MultipleInstances IgnoreNew
 # Default settings: DisallowStartIfOnBatteries=true, StopIfGoingOnBatteries=true.
-if ($PSCmdlet.ShouldProcess('WeftMate Nightly Regression', 'Register current-user daily AC-only task')) {
-    Register-ScheduledTask -TaskName 'WeftMate Nightly Regression' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Synthetic five-end nightly screenshots; isolated worktrees; 14-day local reports' -Force
+if ($PSCmdlet.ShouldProcess('M-Weft Nightly Regression', 'Register current-user daily AC-only task')) {
+    Register-ScheduledTask -TaskName 'M-Weft Nightly Regression' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Synthetic five-end nightly screenshots; isolated worktrees; 14-day local reports' -Force
 }

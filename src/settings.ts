@@ -1,5 +1,5 @@
 /**
- * WeftMate 非机密设置存储——明文 JSON 存 userData/weftmate-settings.json。
+ * M-Weft 非机密设置存储——明文 JSON 存 userData/weftmate-settings.json。
  *
  * 与 config-store 分工：模型 key 是机密、走 config-store 的 safeStorage 加密；这里只放【非机密偏好】
  *   （如"感知是否开启"），明文 JSON 即可，不必加密。跑在主进程（用 app.getPath('userData')）。

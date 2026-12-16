@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · HTTP 路由面（P1-02 自 weftmate-host.mjs 原样拆分）。
+ * M-Weft Gateway · legacy seam · HTTP 路由面（P1-02 自 weftmate-host.mjs 原样拆分）。
  *
  * `/weftmate/*` 路由表：状态面 GET + 动作面 POST；其余 404。
  * 路由顺序即原插件内顺序（status → update → perception → pet → device → 404），

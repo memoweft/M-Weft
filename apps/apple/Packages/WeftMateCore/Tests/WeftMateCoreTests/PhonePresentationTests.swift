@@ -5,7 +5,7 @@ import Testing
     #expect(PhonePresentation.title(main: true, assistant: "小纬", conversation: "主对话") == "小纬")
     #expect(PhonePresentation.title(main: false, conversation: "周末计划") == "周末计划")
     #expect(PhonePresentation.title(main: false, conversation: "  ") == "对话")
-    #expect(PhonePresentation.title(main: true, assistant: "", conversation: "主对话") == "WeftMate")
+    #expect(PhonePresentation.title(main: true, assistant: "", conversation: "主对话") == "M-Weft")
 }
 @Test func phoneControlDisabledAndPressedOverrideSelection() {
     #expect(PhonePresentation.controlState(selected: true, pressed: true, enabled: false) == "disabled")

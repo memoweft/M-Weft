@@ -39,7 +39,7 @@ export function registerHostScheduleTools(ctx, agent, scheduleMod = schedule) {
       name: 'schedule_create',
       description: 'Create a durable scheduled reminder or task.',
       parameters: {
-        prompt: { type: 'string', required: true, description: 'WeftMate schedule JSON string.' },
+        prompt: { type: 'string', required: true, description: 'M-Weft schedule JSON string.' },
         title: { type: 'string', description: 'Optional short task name (<=120 chars). Derived from prompt text when omitted.' },
         at: {
           oneOf: [
@@ -77,7 +77,7 @@ export function registerHostScheduleTools(ctx, agent, scheduleMod = schedule) {
             : args.every_seconds !== undefined
               ? { kind: 'every', every_seconds: args.every_seconds }
               : { kind: 'rrule', rrule: args.rrule };
-        let title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 120) : 'WeftMate 提醒';
+        let title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 120) : 'M-Weft 提醒';
         try {
           const parsed = scheduleContent(args.prompt);
           if (!(typeof args.title === 'string' && args.title.trim()) && typeof parsed.text === 'string' && parsed.text.trim()) {

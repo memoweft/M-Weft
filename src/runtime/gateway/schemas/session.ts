@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · session 面（P1-01）。
+ * M-Weft API v1 · session 面（P1-01）。
  *
  * 会话生命周期事件（归一化自 DSH 会话事件，经 dsh-adapter 翻译）：
  *  created / activated / compacted / closed。UI 的会话列表、压缩提示、

@@ -70,7 +70,7 @@ class ModelClient(context: Context, private val http: JsonTransport = JsonHttp()
         if (attachments.any { it.kind == "image" } && !supportsAttachmentImage(settings))
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content",
-            "你是手机上的WeftMate助手。仅在用户要求手机动作时调用工具。打开应用后只能说明请求已派发，不能声称目标页面已核对。不要重复无进展动作。"))
+            "你是手机上的M-Weft助手。仅在用户要求手机动作时调用工具。打开应用后只能说明请求已派发，不能声称目标页面已核对。不要重复无进展动作。"))
         val selected = mutableListOf<LocalMessage>()
         var contextBytes = 0
         for (message in history.asReversed()) {

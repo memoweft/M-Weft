@@ -27,7 +27,7 @@ Please fill in as much as you can so we can reproduce it.
 ## 环境 / Environment
 
 - 系统 / OS:
-- WeftMate 版本 / version:
+- M-Weft 版本 / version:
 - 用的模型 / model (可选·别贴 API key):
 
 ## 崩溃日志 / Crash log (可选 / optional)

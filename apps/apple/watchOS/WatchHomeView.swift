@@ -161,7 +161,7 @@ import WeftMateCore
         }
         #endif
         guard !busy else { return }
-        guard session.isReachable else { notice = "打开手机上的 WeftMate 后重试。"; return }
+        guard session.isReachable else { notice = "打开手机上的 M-Weft 后重试。"; return }
         busy = true; notice = nil
         let epoch=messageEpoch
         let approvalID = message["approvalID"] as? String
@@ -224,10 +224,10 @@ struct WatchHomeView: View {
                     Button("刷新") { model.refresh() }.disabled(model.busy)
                     if let notice = model.notice { Text(notice).font(AppleTokens.Fonts.caption).foregroundStyle(AppleTokens.Styles.secondary) }
                     if !model.reachable {
-                        Text("打开手机上的 WeftMate 后再试。").font(AppleTokens.Fonts.caption2).foregroundStyle(AppleTokens.Styles.secondary)
+                        Text("打开手机上的 M-Weft 后再试。").font(AppleTokens.Fonts.caption2).foregroundStyle(AppleTokens.Styles.secondary)
                     }
                 }.padding(AppleTokens.Space.p8)
-            }.navigationTitle("WeftMate").tint(AppleTokens.Colors.primary)
+            }.navigationTitle("M-Weft").tint(AppleTokens.Colors.primary)
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }

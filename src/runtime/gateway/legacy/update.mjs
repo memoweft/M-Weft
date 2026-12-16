@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · 升级请求面（P1-02 自 weftmate-host.mjs 原样拆分）。
+ * M-Weft Gateway · legacy seam · 升级请求面（P1-02 自 weftmate-host.mjs 原样拆分）。
  *
  * 动作面：官方 UI 点「检查更新/重启安装」→ `POST /weftmate/update` → 本模块写
  * `$DSH_HOME/weftmate-update-request.json` → main 轮询消费执行（check → electron-updater，

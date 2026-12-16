@@ -77,7 +77,7 @@ struct MessageActionsPresentation: ViewModifier {
                 }.padding(AppleTokens.Space.p20).frame(minWidth: AppleTokens.Space.p24 * 10, minHeight: AppleTokens.Space.p32 * 10)
             }.accessibilityIdentifier("message.exportPreview")
         }
-        .fileExporter(isPresented: $saving, document: MessageExportDocument(text: exportText), contentType: MessageExportDocument.exportType, defaultFilename: "WeftMate-reply") { @Sendable result in
+        .fileExporter(isPresented: $saving, document: MessageExportDocument(text: exportText), contentType: MessageExportDocument.exportType, defaultFilename: "M-Weft-reply") { @Sendable result in
             Task { @MainActor in
             switch result {
             case .success: exportStatus = "已保存。"

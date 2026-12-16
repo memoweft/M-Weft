@@ -49,7 +49,7 @@ env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
 env.PYTHONDONTWRITEBYTECODE = '1';
 ok(run(process.execPath, [join(repo, 'node_modules/electron-builder/out/cli/cli.js'),
   '--win', '--publish', 'never', '--config', configPath], { cwd: repo, env, stdio: 'inherit' }), 'Windows package');
-const installer = join(build, 'WeftMate-Setup-' + version + '.exe');
+const installer = join(build, 'M-Weft-Setup-' + version + '.exe');
 const { verifyWindowsPackage } = await import(pathToFileURL(join(repo, 'scripts/verify-windows-package.mjs')).href);
 const verified = await verifyWindowsPackage({ unpacked: join(build, 'win-unpacked'), installer });
 const report = { version, sourceCommit: commit, sourceTree: tree, installer, sha256: await shaFile(installer),

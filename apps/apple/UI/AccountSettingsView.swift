@@ -95,7 +95,7 @@ struct CloudAccountHome: View {
             VStack(spacing: AppleTokens.Space.p24) {
                 BrandMark(size: 48)
                 Text("电脑没开或没联网").font(AppleTokens.Fonts.title2)
-                Text("你已登录。打开电脑上的 WeftMate 后再试一次；本机内容可以继续使用。")
+                Text("你已登录。打开电脑上的 M-Weft 后再试一次；本机内容可以继续使用。")
                     .font(AppleTokens.Fonts.callout).foregroundStyle(Weave.muted).multilineTextAlignment(.center)
                 Button("再试一次") { Task { await cloud.retryConnection() } }.buttonStyle(PrimaryActionStyle()).accessibilityIdentifier("retryComputer")
                 Button("继续使用本机") { cloud.useLocalWorkspace = true }.buttonStyle(OutlineActionStyle()).accessibilityIdentifier("continueLocal")
@@ -109,7 +109,7 @@ struct CloudAccountHome: View {
                 if let error = cloud.error { InlineNotice(message: error, isError: true) }
             }.padding(AppleTokens.Space.p24).frame(maxWidth: 468).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top) { PreviousRunNotice().padding(.horizontal, AppleTokens.Space.p16) }
-                .background(Weave.canvas).navigationTitle("WeftMate")
+                .background(Weave.canvas).navigationTitle("M-Weft")
         }
     }
 }
@@ -144,13 +144,13 @@ struct LocalAccountWorkspace: View {
                         HStack {
                             Button("保存到本机") { if !draft.isEmpty { notes += (notes.isEmpty ? "" : "\n\n") + draft; draft = "" } }
                                 .buttonStyle(OutlineActionStyle()).accessibilityIdentifier("saveLocalNote")
-                            Button("让 WeftMate 帮忙") { if let onHelp { onHelp(draft) } else { cloud.requireLogin() } }.buttonStyle(PrimaryActionStyle(fillsWidth: false))
+                            Button("让 M-Weft 帮忙") { if let onHelp { onHelp(draft) } else { cloud.requireLogin() } }.buttonStyle(PrimaryActionStyle(fillsWidth: false))
                                 .accessibilityIdentifier("requestServer")
                         }
                     }
                 }
             }.padding(AppleTokens.Space.p20).frame(maxWidth: 620).frame(maxWidth: .infinity)
-                .background(Weave.canvas).navigationTitle("WeftMate").accessibilityElement(children: .contain).accessibilityIdentifier("localWorkspace")
+                .background(Weave.canvas).navigationTitle("M-Weft").accessibilityElement(children: .contain).accessibilityIdentifier("localWorkspace")
                 .toolbar { ToolbarItem(placement: .primaryAction) { Button("登录") { cloud.requireLogin() }.accessibilityIdentifier("openAccountLogin") } }
         }
     }

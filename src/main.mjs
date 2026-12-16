@@ -8,7 +8,7 @@ import { createLatestFileWriter } from './latest-file-writer.mjs';
 import { requestDesktopQuit, desktopQuitReply } from './desktop-quit.mjs';
 import { repairWindowsLoginItem } from './desktop-autostart.mjs';
 /**
- * WeftMate · Electron 主进程：个人宿主 + 原生桌面窗口。
+ * M-Weft · Electron 主进程：个人宿主 + 原生桌面窗口。
  *
  * 职责（docs/ARCHITECTURE.md v3 §2）：
  *   ① 凭据接缝：safeStorage 解密按 ref 请求的模型密钥 → 只经受管 Node child IPC 返回给
@@ -16,7 +16,7 @@ import { repairWindowsLoginItem } from './desktop-autostart.mjs';
  *   ② 运行时：boot 时把 profile `weftmate` 写进 dsh-home（bundles [dsh-base, dsh-web-app]
  *     + cordis.patch.yml 补丁层），spawn 官方 CLI `dsh --profile weftmate --port 0`
  *     （ELECTRON_RUN_AS_NODE=1，Node 用 Electron 自带，不依赖 PATH 里的 node）。
- *   ③ 窗口：默认加载个人宿主的 WeftMate /personal/v1/ui；--headless 不创建窗口，
+ *   ③ 窗口：默认加载个人宿主的 M-Weft /personal/v1/ui；--headless 不创建窗口，
  *     --dsh-window 显式保留官方 DSH 管理/诊断页面。
  *   ④ 桌面壳遗产（v2 保留）：托盘常驻、单实例、关窗收托盘、before-quit 收口、更新接缝、
  *     桌面宠物窗口（R4 收口为「托盘+主窗口」，宠物代码保留在盘上待 R6 恢复完整桌宠）。
@@ -126,7 +126,7 @@ if (process.argv.includes('--quit')) {
   } catch { app.exit(4); }
 }
 if (process.argv.includes('--repair-installation')) {
-  repairWindowsLoginItem({ name: packageInfo.desktopIdentity || 'WeftMate', executable: process.execPath, force: true });
+  repairWindowsLoginItem({ name: packageInfo.desktopIdentity || 'M-Weft', executable: process.execPath, force: true });
   app.exit(0);
 }
 // Argument/configuration failures precede the instance lock. Record them only in
@@ -147,7 +147,7 @@ if (process.argv.includes('--uninstall-cleanup')) {
   try {
     if (!app.isPackaged) throw new Error('UNINSTALL_REQUIRES_INSTALLED_PROGRAM');
     const { uninstallDesktopData } = await import('./desktop-uninstall.mjs');
-    app.setLoginItemSettings({ openAtLogin: false, name: packageInfo.desktopIdentity || 'WeftMate', path: process.execPath });
+    app.setLoginItemSettings({ openAtLogin: false, name: packageInfo.desktopIdentity || 'M-Weft', path: process.execPath });
     await uninstallDesktopData({ appData: desktopControlAppData, deleteData: process.argv.includes('--delete-data') });
     app.exit(0);
   } catch { app.exit(1); }
@@ -155,7 +155,7 @@ if (process.argv.includes('--uninstall-cleanup')) {
 let installedDesktopConfig;
 try { installedDesktopConfig = applyDesktopConfig({ appData: desktopControlAppData, packaged: app.isPackaged, appVersion: app.getVersion() }); }
 catch (error) { recordEarlyStartupFailure('desktop-config', error, 1); throw error; }
-if (app.isPackaged) repairWindowsLoginItem({ name: packageInfo.desktopIdentity || 'WeftMate', executable: process.execPath });
+if (app.isPackaged) repairWindowsLoginItem({ name: packageInfo.desktopIdentity || 'M-Weft', executable: process.execPath });
 if (app.isPackaged && process.env.WEFTMATE_RELAY_ENABLED === 'true') {
   process.env.WEFTMATE_FRPC_FILE = join(process.resourcesPath, 'relay', 'frpc.exe');
   process.env.WEFTMATE_RELAY_CA_FILE = join(process.resourcesPath, 'relay', 'transport-ca.pem');
@@ -236,7 +236,7 @@ if (personalHostMode) {
 
 // ── R5 · userData 隔离 ──
 // 打包形态产品数据目录 = <appData>/com.memoweft.weftmate（appId 命名，与 dev 的 'weftmate'
-// 大小写不敏感冲突——Windows 上 'WeftMate' ≡ 'weftmate' 是同一目录，产品名命名无效）。
+// 大小写不敏感冲突——Windows 上 'M-Weft' ≡ 'weftmate' 是同一目录，产品名命名无效）。
 // 隔离目的：① 单实例锁不再互斥（dev 与打包可同时跑）；② v2 遗留的开发数据
 // （weftmate.db/旧画像/旧设置）不进产品目录。必须在任何 userData 读取（含顶部擦除请求）之前设置。
 const requestedUserData = personalHostUserData ?? process.env.WEFTMATE_USER_DATA?.trim() ?? '';
@@ -256,7 +256,7 @@ if (wipeLaunch) {
       userData: app.getPath('userData'),
       tempDir: tmpdir(),
     });
-    console.log('[weftmate] ✓ 已删除全部 WeftMate 本机数据，开始全新初始化');
+    console.log('[weftmate] ✓ 已删除全部 M-Weft 本机数据，开始全新初始化');
   } catch (error) {
     console.error('[weftmate] ✗ 删除全部本机数据失败:', error && error.message ? error.message : error);
     recordEarlyStartupFailure('startup-data-wipe', error, 1);
@@ -308,7 +308,7 @@ if (!app.requestSingleInstanceLock()) {
   hostLog.write('host.exit', { reason: 'single-instance', exitCode: personalHostMode && headless ? 2 : 0,
     normal: !(personalHostMode && headless), durationMs: 0, cleanupComplete: true });
   if (personalHostMode && headless) {
-    console.error('[weftmate] personal-host refused: this userData already has a WeftMate instance');
+    console.error('[weftmate] personal-host refused: this userData already has a M-Weft instance');
     app.exit(2);
   } else app.quit();
 } else {
@@ -560,8 +560,8 @@ function failHarnessStartup(error) {
 
 function failBootstrap(error) {
   requestFatalStartupExit('主进程启动失败', error, {
-    title: 'WeftMate 启动失败',
-    message: 'WeftMate 未能完成启动。请重试；若问题持续，请查看本机 WeftMate 崩溃日志。',
+    title: 'M-Weft 启动失败',
+    message: 'M-Weft 未能完成启动。请重试；若问题持续，请查看本机 M-Weft 崩溃日志。',
   });
 }
 
@@ -1080,7 +1080,7 @@ async function ensureDesktopPetWindow() {
   desktopPetWin = new BrowserWindow({
     ...desktopPetBounds(saved), show: false, frame: false, transparent: true, resizable: false,
     maximizable: false, minimizable: false, fullscreenable: false, alwaysOnTop: true,
-    skipTaskbar: true, hasShadow: false, title: 'WeftMate Pet',
+    skipTaskbar: true, hasShadow: false, title: 'M-Weft Pet',
     webPreferences: {
       preload: join(import.meta.dirname, 'desktop-pet-preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
@@ -1186,7 +1186,7 @@ function openDesktopPetPage() {
 function showDesktopPetContextMenu() {
   if (!desktopPetWin || desktopPetWin.isDestroyed()) return;
   desktopPetInteractionUntil = Date.now() + 8_000;
-  const name = desktopCompanion ? `${desktopCompanion.pet.name} · ${desktopCompanion.persona.name}` : 'WeftMate';
+  const name = desktopCompanion ? `${desktopCompanion.pet.name} · ${desktopCompanion.persona.name}` : 'M-Weft';
   Menu.buildFromTemplate([
     { label: name, enabled: false },
     { type: 'separator' },
@@ -1200,7 +1200,7 @@ function showDesktopPetContextMenu() {
 }
 
 // ── R6-02 · 伴侣状态源：userData/weftmate-pets.json（PetStore）→ sanitize → 宠物窗口 ──
-//   新基座无旧人格层：persona 面用产品身份（WeftMate），宠物 = store 绑定（默认内置星瑶）。
+//   新基座无旧人格层：persona 面用产品身份（M-Weft），宠物 = store 绑定（默认内置星瑶）。
 //   记忆驱动接缝（§7.8）：proactivity/activity 已在 companion 状态里，R7 记忆内核接上后驱动。
 async function loadCompanion() {
   try {
@@ -1208,7 +1208,7 @@ async function loadCompanion() {
     petStoreMod = new PetStore(join(app.getPath('userData'), 'weftmate-pets.json'));
     const pet = petStoreMod.petForPersona('weftmate');
     desktopCompanion = sanitizeCompanionState({
-      persona: { id: 'weftmate', name: 'WeftMate' },
+      persona: { id: 'weftmate', name: 'M-Weft' },
       // image 形态的 asset 是文件 id（v2 pet-assets 机制），sanitize 只放行 dataUrl——
       // 不匹配时回落内置星瑶渲染（形态资产解析留 R6 后续）。
       pet: { ...pet, form: pet.form?.kind === 'image' ? undefined : pet.form },
@@ -1298,7 +1298,7 @@ async function bootstrap() {
   let officialRouteMigrationComplete = false;
   let officialRouteMigrationRoutes = new Set();
   /** Last CLI overlay: even a handwritten profile patch cannot re-enable the
-   * file-backed credential provider after WeftMate selected safeStorage IPC. */
+   * file-backed credential provider after M-Weft selected safeStorage IPC. */
   function writeCredentialSecurityPatch() {
     const content = [
       '# Generated by WeftMate. This final CLI overlay keeps secrets out of DSH_HOME.',
@@ -1342,8 +1342,8 @@ async function bootstrap() {
       settingsPath: join(userDataDir, 'weftmate-settings.json'), vaultPath: join(userDataDir, 'weftmate-model.enc'), patchPath: ROUTES_PATCH });
   } catch (error) {
     requestFatalStartupExit('模型路由恢复失败', error, {
-      title: 'WeftMate 启动已安全停止',
-      message: '检测到损坏或无法恢复的模型路由记录。为保护原有模型设置和凭据，WeftMate 没有继续启动。',
+      title: 'M-Weft 启动已安全停止',
+      message: '检测到损坏或无法恢复的模型路由记录。为保护原有模型设置和凭据，M-Weft 没有继续启动。',
     });
     return;
   }
@@ -1454,7 +1454,7 @@ async function bootstrap() {
       mkdirSync(dshHome, { recursive: true });
       const payload = {
         schemaVersion: 1,
-        app: { name: 'WeftMate', version: appVersion },
+        app: { name: 'M-Weft', version: appVersion },
         mode: personalHostMode ? 'personal-host' : 'desktop',
         tray: { resident: !headless },
         runtime: hostRuntimeState(hostLifecycleState, runtimeOrigin ? new URL(runtimeOrigin).origin : null),
@@ -1585,7 +1585,7 @@ async function bootstrap() {
   }
   /**
    * DSH credential references are deliberately just POSIX-style identifiers.
-   * They are names, not environment variables in WeftMate: the child receives
+   * They are names, not environment variables in M-Weft: the child receives
    * no secret environment at all, and this handler is the sole resolver.
    */
   const isCredentialRef = (value) => typeof value === 'string'
@@ -1736,7 +1736,7 @@ async function bootstrap() {
     noOpen: personalHostMode,
     personalHostApiProxy: personalHostMode,
     modelScheduling: true,
-    // WeftMate 始终使用产品自有的固定 vendor runtime。开发版来自仓内
+    // M-Weft 始终使用产品自有的固定 vendor runtime。开发版来自仓内
     // vendor/dsh-runtime，安装版来自 resources/dsh-runtime；显式传值也会压过
     // shell 中遗留的 WEFTMATE_DSH_CHECKOUT/WEFTMATE_DSH_RUNTIME，绝不启动个人 DSH checkout。
     runtimePath: productDshRuntime,
@@ -2045,7 +2045,7 @@ async function bootstrap() {
     }
   } catch (error) {
     requestFatalStartupExit('旧模型迁移失败', error, {
-      title: 'WeftMate 启动已安全停止',
+      title: 'M-Weft 启动已安全停止',
       message: '旧模型配置无法在受保护的路由事务中迁移，原始配置已保留。',
     });
     return;
@@ -2060,7 +2060,7 @@ async function bootstrap() {
       }));
     } catch (error) {
       requestFatalStartupExit('旧模型兼容归属回填失败', error, {
-        title: 'WeftMate 启动已安全停止',
+        title: 'M-Weft 启动已安全停止',
         message: '旧模型兼容归属无法安全回填，原有设置与凭据已保留。',
       });
       return;
@@ -2153,7 +2153,7 @@ async function bootstrap() {
   const initialWindowPalette = nativeWindowPalette();
   win = new BrowserWindow({
     width: 1200, height: 800, minWidth: 760, minHeight: 520,
-    title: 'WeftMate', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialWindowPalette.background,
+    title: 'M-Weft', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialWindowPalette.background,
     ...(process.platform === 'win32' ? {
       titleBarStyle: 'hidden',
       titleBarOverlay: { color: initialWindowPalette.background, symbolColor: initialWindowPalette.symbols, height: TITLE_BAR_OVERLAY_HEIGHT },
@@ -2175,7 +2175,7 @@ async function bootstrap() {
   // outer shell identity and does not alter the official DSH page title/DOM.
   win.webContents.on('page-title-updated', (event) => {
     event.preventDefault();
-    if (!win.isDestroyed()) win.setTitle('WeftMate');
+    if (!win.isDestroyed()) win.setTitle('M-Weft');
   });
   nativeTheme.on('updated', () => {
     if (nativeTheme.themeSource === 'system' && dshResolvedTheme === null && win && !win.isDestroyed()) {
@@ -3366,7 +3366,7 @@ async function bootstrap() {
       await hydrateLegacySessionBindings();
       win.show();
       writeHostState();
-      console.log('[weftmate] ✓ WeftMate 官方 DSH 界面加载完成');
+      console.log('[weftmate] ✓ M-Weft 官方 DSH 界面加载完成');
     }
   } catch (e) {
     requestFatalStartupExit(personalHostMode ? 'Personal host 启动失败' : 'Harness 前端加载失败', e, formatHarnessStartupError(e));
@@ -3388,7 +3388,7 @@ async function bootstrap() {
 
 async function exportRedactedDiagnosticsFromMain() {
   const options = {
-    title: '导出 WeftMate 脱敏诊断',
+    title: '导出 M-Weft 脱敏诊断',
     defaultPath: `weftmate-diagnostics-${app.getVersion()}.json`,
     filters: [{ name: 'JSON', extensions: ['json'] }],
   };
@@ -3423,7 +3423,7 @@ async function checkPreviewUpdateFromTray() {
   if (state.status === 'error') {
     const options = {
       type: 'warning',
-      title: 'WeftMate 更新检查未完成',
+      title: 'M-Weft 更新检查未完成',
       message: state.error ?? '更新未完成。当前版本保持不变，请稍后重试。',
       buttons: ['知道了'],
     };
@@ -3446,7 +3446,7 @@ async function installPreviewUpdateFromTray() {
   if (!installed) {
     const options = {
       type: 'info',
-      title: 'WeftMate 更新尚未就绪',
+      title: 'M-Weft 更新尚未就绪',
       message: requiresManualAppInstall() && updateState().status === 'downloaded' ? manualUpdateMessage : '更新尚未就绪或任务仍在运行。请等待下载与任务完成后重试。',
       buttons: ['知道了'],
     };
@@ -3458,7 +3458,7 @@ async function installPreviewUpdateFromTray() {
 function setupTray() {
   if (tray) return;
   tray = new Tray(nativeImage.createFromPath(trayIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI)));
-  tray.setToolTip('WeftMate');
+  tray.setToolTip('M-Weft');
   nativeTheme.on('updated', () => {
     if (tray && !tray.isDestroyed()) tray.setImage(nativeImage.createFromPath(trayIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI)));
     if (win && !win.isDestroyed()) win.setIcon(resolveWindowIcon(nativeImage));
@@ -3480,7 +3480,7 @@ function refreshTrayMenu() {
         ? '检查更新…'
         : '检查更新（未配置更新源）';
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开 WeftMate', click: showWindow },
+    { label: '打开 M-Weft', click: showWindow },
     ...(personalHostMode ? [{ label: `宿主：${desktopStatus.host} · 模型：${desktopStatus.model}`, enabled: false }] : []),
     { type: 'separator' },
     { label: updateLabel, enabled: credentialsVerified && (updateReady || (update.enabled && !updateBusy)), click: updateReady ? installPreviewUpdateFromTray : () => { void checkPreviewUpdateFromTray(); } },

@@ -1,6 +1,6 @@
-# WeftMate Apple 客户端
+# M-Weft Apple 客户端
 
-此目录是 WeftMate 主仓的 Apple 客户端。A0 已将旧独立工作副本截至 `278bc6c` 的 Apple 成果合入主仓；后续开发直接在主仓工作，旧任务卡不作为开工入口。
+此目录是 M-Weft 主仓的 Apple 客户端。A0 已将旧独立工作副本截至 `278bc6c` 的 Apple 成果合入主仓；后续开发直接在主仓工作，旧任务卡不作为开工入口。
 
 原生 SwiftUI 工程包括 `WeftMateMac`、`WeftMatePhone` 与手机伴随 `WeftMateWatch`，通过本地包 `Packages/WeftMateCore` 共用 `/personal/v1` 网络接口、模型与凭据存储实现。macOS 14、iOS 17、watchOS 10 是当前工程最低部署设置；当前源码版本为 `0.1.0 / build 11`。
 
@@ -12,7 +12,7 @@ iPhone 只加密保存原话、附件、日期、草稿、模型配置和原话�
 
 记忆页展示当前账号、当前电脑的获准副本和来源，空副本就显示空状态。手机模型可在原话交接尚未完成或选择稍后交时读取副本；账号切换或电脑移除不会恢复手机自记。电脑在线时，“修改或忘掉电脑记忆”进入现有电脑接口；电脑不可达时只读获准副本。未连接过电脑也可用已配置模型聊天，排队、停止、原话同步、提醒来源和电脑任务入口保持可用。
 
-最终手机候选使用独立的 `WeftMatePhoneWindowTest` 目标和 Scheme（构建方案），身份固定为 `com.weftmate.apple.windowtest`，显示名为“WeftMate 苹果测试”，不嵌入 Watch，启用只读 HealthKit、后台送达与健康后台注册。它在 Debug、Release 与隔离配置中保持同一测试身份。原三端另保留 `DebugWindowTest`、`WindowTestRelease` 配置，Mac/Watch 保留对应的 WindowTest Scheme；调试配置名保留 Debug，使 Xcode 同时按 Debug 构建共享 Swift 包。Watch 的隔离身份为 `com.weftmate.apple.windowtest.watch`，伴随绑定匹配。
+最终手机候选使用独立的 `WeftMatePhoneWindowTest` 目标和 Scheme（构建方案），身份固定为 `com.weftmate.apple.windowtest`，显示名为“M-Weft 苹果测试”，不嵌入 Watch，启用只读 HealthKit、后台送达与健康后台注册。它在 Debug、Release 与隔离配置中保持同一测试身份。原三端另保留 `DebugWindowTest`、`WindowTestRelease` 配置，Mac/Watch 保留对应的 WindowTest Scheme；调试配置名保留 Debug，使 Xcode 同时按 Debug 构建共享 Swift 包。Watch 的隔离身份为 `com.weftmate.apple.windowtest.watch`，伴随绑定匹配。
 
 Windows 可运行 `python apps/apple/Scripts/generate_project.py` 和 `python -m unittest discover -s apps/apple/Tests -p 'test_*window*.py'`。Swift 与原生界面结果须在 Mac 实测；源码和项目生成成功不代表已编译通过。整合后的候选统一按下方 APPLE-5 的 `run_phone_window_checks.py` 步骤串行检查，状态阶段默认执行全部 24 组状态检查，修复时才用 --check 定点复测。
 
@@ -103,7 +103,7 @@ python3 Scripts/run_private_ui_test.py \
 
 手机测试把 Scheme 改为 `WeftMatePhone`、destination 改为 `platform=iOS Simulator,id=<UUID>`。脚本为每次运行建立独立证据目录，生成权限 600 的 xctestrun 并注入测试环境；密码不会进入源码或命令行，控制台及文本日志会隐藏密码。UI 使用 `--ui-testing` 和独立 `--ui-testing-namespace`；同一用例重启复用此 namespace，验证 Keychain 恢复及服务器设备 ID 保持。用例核对原会话 ID、标题、原消息正文、当前设备、重启恢复和退出；存在 `<credentials路径>.second-account.json` 时，再执行 A→B→A 的账户隔离。缺少第二账户时只记录该扩展未执行。测试结果、xctestrun、账号文件均属私有运行材料，不加入源码包。
 
-Mac 的 XCTest Runner 初始化失败时，可以在当前宿主**已经获准辅助功能访问**的条件下，运行有限的真实原生 AX 验收。脚本只操作它自己启动的 WeftMate 窗口，不申请权限、修改 TCC、启用代理或操作其他应用；它读取同一份 0600 隔离 fixture，完成原 ID／标题／正文、当前设备、重启恢复、A→B→A 及退出后重启。运行前由开发者确认普通 URLSession 已可达；这是 AX 界面证据，不能记为 XCTest 通过：
+Mac 的 XCTest Runner 初始化失败时，可以在当前宿主**已经获准辅助功能访问**的条件下，运行有限的真实原生 AX 验收。脚本只操作它自己启动的 M-Weft 窗口，不申请权限、修改 TCC、启用代理或操作其他应用；它读取同一份 0600 隔离 fixture，完成原 ID／标题／正文、当前设备、重启恢复、A→B→A 及退出后重启。运行前由开发者确认普通 URLSession 已可达；这是 AX 界面证据，不能记为 XCTest 通过：
 
 ```sh
 swift Scripts/run_mac_ax_test.swift \
@@ -149,7 +149,7 @@ python3 Scripts/package_mac_trial.py --artifacts /private/path/apple-delivery
 
 ### 独立 iPhone 测试候选（APPLE-5）
 
-生成器另外提供 `WeftMatePhoneWindowTest` 和对应 UI 测试目标。候选固定为 `com.weftmate.apple.windowtest`，主屏幕显示“WeftMate 苹果测试”；使用独立应用容器、固定的测试 Keychain service、应用偏好域与本机状态目录。普通手动重开仍使用这些测试存储，不需要保留 Xcode 启动参数。原 Phone、Mac、Watch 目标仍分别构建。
+生成器另外提供 `WeftMatePhoneWindowTest` 和对应 UI 测试目标。候选固定为 `com.weftmate.apple.windowtest`，主屏幕显示“M-Weft 苹果测试”；使用独立应用容器、固定的测试 Keychain service、应用偏好域与本机状态目录。普通手动重开仍使用这些测试存储，不需要保留 Xcode 启动参数。原 Phone、Mac、Watch 目标仍分别构建。
 
 只有 Debug 模拟器自动测试显式传入 `--ui-testing --ui-testing-namespace <独立名称>` 时，候选才使用该命名空间隔离合成账号、偏好和草稿；同名重启恢复，不同名称互不读取。实体 iPhone 与普通 Xcode／主屏幕启动继续使用固定候选存储，覆盖安装不改其数据域。
 

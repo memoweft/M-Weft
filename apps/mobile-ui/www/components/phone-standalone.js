@@ -120,7 +120,7 @@
       if (turn.workRequest?.status === 'pending') {
         const card = document.createElement('section'); card.className = 'work-switch-card'; card.setAttribute('aria-label', '切换到工作');
         const title = document.createElement('h3'); title.textContent = '这件事需要在电脑上做。要切换到工作吗？';
-        const hint = document.createElement('p'); hint.textContent = '需要一台在线的电脑。在电脑上安装 WeftMate，用同一账号登录，就能在电脑上做事。';
+        const hint = document.createElement('p'); hint.textContent = '需要一台在线的电脑。在电脑上安装 M-Weft，用同一账号登录，就能在电脑上做事。';
         const later = document.createElement('button'); later.type = 'button'; later.className = 'button secondary'; later.textContent = '先不用'; later.onclick = () => engine.declineWork(turn.id);
         const actions = document.createElement('div'); actions.className = 'work-switch-actions'; actions.append(later);
         const work = globalThis.WeftMobileCloud?.core;
@@ -344,7 +344,7 @@
         health: `这里显示来自 iPhone 或 Apple Watch 的健康数据。接上之后会出现在这里；${window.weftNative?'安卓目前不采集健康数据':'手机网页不直接采集健康数据'}。`,
         goals: '你想长期推进的目标会出现在这里。连上电脑后可添加目标和定时任务。',
         library: '对话中生成的文件和成果会出现在这里。连上电脑后可查看电脑上的成果。',
-        memory: '记忆在电脑上形成。连上电脑后，这里会显示 WeftMate 记得的事。' };
+        memory: '记忆在电脑上形成。连上电脑后，这里会显示 M-Weft 记得的事。' };
       const icon=el('span','empty-state-icon');icon.append(WeftIcons.create({health:'health',activity:'bell',goals:'goal',library:'folder',memory:'memory'}[name]||'device',32));
       target.replaceChildren(heading(mobilePageNames[name] || mobileSettingsRegistry.get(name)?.name || (name==='memory'?'记忆':'设置')), icon,notice(copy[name] || '连上电脑后可用。'), action('怎么连上电脑', () => page('devices'), false));
     },

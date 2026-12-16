@@ -224,7 +224,7 @@ async function libraryPage(target){
   }});libraryView.render();
   const generation=state.generation,owner=state.owner;
   try{const status=await uiCore.accessApi('/status');if(generation!==state.generation||owner!==state.owner)return;uiCore.state.personalCapabilities=status.personalCapabilities??{};
-    if(uiCore.state.personalCapabilities.library!==1){target.replaceChildren(el('p','library-empty','请更新电脑上的 WeftMate 后查看成果库。'));return;}
+    if(uiCore.state.personalCapabilities.library!==1){target.replaceChildren(el('p','library-empty','请更新电脑上的 M-Weft 后查看成果库。'));return;}
     await uiCore.readLibrary();
   }catch(error){if(generation===state.generation){uiCore.library.error=error.status===401||error.status===403?safeError(error):'电脑离线，连接电脑后可查看成果库。';libraryView?.render();}}
 }
@@ -256,7 +256,7 @@ async function activityPage(target){
   const generation=state.generation,owner=state.owner;
   try {const info=await uiCore.accessApi('/status');if(generation!==state.generation||owner!==state.owner)return;
     uiCore.state.personalCapabilities=info.personalCapabilities??{};
-    if(uiCore.state.personalCapabilities.activity!==1){target.replaceChildren(document.createTextNode('这台电脑尚不支持动态。更新电脑上的 WeftMate 后重试。'));return;}
+    if(uiCore.state.personalCapabilities.activity!==1){target.replaceChildren(document.createTextNode('这台电脑尚不支持动态。更新电脑上的 M-Weft 后重试。'));return;}
     if(notificationActivityId)await uiCore.setActivityFilter('all');else await uiCore.readActivity();
     if(notificationActivityId){const id=notificationActivityId;while(state.page==='activity'&&owner===state.owner&&!uiCore.activity.items.some(row=>row.id===id)&&uiCore.activity.nextCursor)await uiCore.readActivity(true);
       if(owner===state.owner&&state.page==='activity'){const row=target.querySelector(`[data-activity-id="${CSS.escape(id)}"]`);row?.scrollIntoView({block:'center'});row?.focus();notificationActivityId=null;}}

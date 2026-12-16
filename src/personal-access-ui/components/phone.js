@@ -170,7 +170,7 @@ globalThis.WeftUiComponents.factories.phone = (core, ui) => {
             row.dataset.seq = String(event.seq);
             row.append(ui.element('span', 'message-label', event.payload.role === 'user'
                 ? event.sourceDeviceId === core.state.device?.id ? '你 · 电脑同步' : '你 · 手机 MiMo'
-                : 'WeftMate · 手机 MiMo'));
+                : 'M-Weft · 手机 MiMo'));
             const display = core.phoneMessageText(event.payload.text);
             if (display.text)
                 row.append(event.payload.role === 'assistant' && window.WeftDesktop
@@ -257,7 +257,7 @@ globalThis.WeftUiComponents.factories.phone = (core, ui) => {
                     row.dataset.receiptId = event.data.receiptId;
                 row.dataset.seq = String(event.seq);
                 row.append(ui.element('span', 'message-label', event.type === 'user.message'
-                    ? '你 · 电脑续聊' : 'WeftMate · 电脑模型'));
+                    ? '你 · 电脑续聊' : 'M-Weft · 电脑模型'));
                 if (text)
                     row.append(event.type === 'assistant.message' && window.WeftDesktop
                         ? window.WeftDesktop.markdown(text, 'message-text markdown-body') : ui.element('span', 'message-text', text));

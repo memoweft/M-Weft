@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · legacy seam · 设备面（R8-01 手机 App 上报；P1-02 原样拆分）。
+ * M-Weft Gateway · legacy seam · 设备面（R8-01 手机 App 上报；P1-02 原样拆分）。
  *
  * loopback + 配对 token；token 校验（等值 + 时效）先于任何动作。
  * 已有代码冻结保留（Core 1.0 执行期不增强），仅随 seam 面迁移。

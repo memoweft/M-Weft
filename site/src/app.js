@@ -1,70 +1,141 @@
-import c from './copy.js';
-import { esc, icon, bubble, answer, progress, files, preview } from '../demo-view.js';
-document.documentElement.classList.add('has-js');
-const triggers=[...document.querySelectorAll('[data-menu]')];
-function closeMenus(){for(const b of triggers){b.setAttribute('aria-expanded','false');document.getElementById(b.dataset.menu).hidden=true;}}
-function updateTheme(){for(const b of document.querySelectorAll('button[data-theme-choice]'))b.setAttribute('aria-pressed',String(b.dataset.themeChoice===document.documentElement.dataset.themeChoice));}
-for(const b of triggers)b.addEventListener('click',()=>{const open=b.getAttribute('aria-expanded')==='true';closeMenus();if(!open){document.getElementById(b.dataset.menu).hidden=false;b.setAttribute('aria-expanded','true');updateTheme();}});
-document.addEventListener('click',e=>{if(!e.target.closest('.menu-wrap')||e.target.closest('.menu a'))closeMenus();});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){const open=triggers.find(b=>b.getAttribute('aria-expanded')==='true');closeMenus();open?.focus();}if(['ArrowDown','ArrowUp'].includes(e.key)&&e.target.closest('.menu-wrap')){const wrap=e.target.closest('.menu-wrap'),items=[...wrap.querySelectorAll('.menu a,.menu button')];if(wrap.querySelector('.menu').hidden)return;e.preventDefault();let i=items.indexOf(document.activeElement);items[(i+(e.key==='ArrowDown'?1:items.length-1)+items.length)%items.length].focus();}});
-for(const b of document.querySelectorAll('button[data-theme-choice]'))b.addEventListener('click',()=>{window.weftmateTheme.set(b.dataset.themeChoice);updateTheme();closeMenus();b.closest('.menu-wrap').querySelector('[data-menu]').focus();});
-function wireTabs(tabs,select){tabs.forEach((b,i)=>{b.addEventListener('click',()=>select(i));b.addEventListener('keydown',e=>{let next=i;if(e.key==='ArrowRight')next=(i+1)%tabs.length;else if(e.key==='ArrowLeft')next=(i+tabs.length-1)%tabs.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=tabs.length-1;else return;e.preventDefault();select(next);tabs[next].focus();});});}
+import copy from './copy.js';
 
-const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-const finalSteps=[10,6,7];
-const approvalSteps=[6,-1,4];
-class Demo {
- constructor(el) {
-  this.el=el;this.hero=el.dataset.demo==='hero';this.local=el.querySelector('.local-stage')||el;this.product=this.local.querySelector('.product');this.messages=this.product.querySelector('[data-messages]');this.approval=this.product.querySelector('[data-approval]');this.remote=el.querySelector('.remote-stage');
-  this.scene=0;this.step=this.hero?3:0;this.view='desktop';this.playing=this.hero;this.visible=false;this.memory='original';this.expanded=false;this.editing=false;this.suggestion=null;this.declined=false;
-  this.render();el.addEventListener('click',e=>{const b=e.target.closest('button[data-action]');if(b)this.action(b.dataset.action,b);});
-  wireTabs([...el.querySelectorAll('[data-scene]')],i=>this.setScene(i));
-  el.querySelectorAll('button[data-view]').forEach(b=>b.addEventListener('click',()=>{this.view=b.dataset.view;this.render();}));
-  new IntersectionObserver(entries=>{this.visible=entries[0].isIntersecting;if(this.visible&&!this.started){this.started=true;this.playing=true;}if(!this.visible)this.stopTyping();this.syncControls();this.schedule();},{threshold:.15}).observe(el);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)this.stopTyping();this.schedule();});
- }
- get last(){return finalSteps[this.scene];}
- waiting(){return this.step===approvalSteps[this.scene]&&!this.declined;}
- setScene(scene){this.stopTyping();clearTimeout(this.timer);this.scene=scene;this.step=0;this.declined=false;this.expanded=false;this.editing=false;this.suggestion=null;this.playing=false;this.previewFile=null;this.view='desktop';this.render();this.el.querySelector('[role="tabpanel"]')?.setAttribute('aria-labelledby',`scene-${scene}`);this.el.querySelectorAll('[data-scene]').forEach((b,i)=>{b.setAttribute('aria-selected',String(i===scene));b.tabIndex=i===scene?0:-1;});}
- schedule(){clearTimeout(this.timer);if(!this.visible||document.hidden||!this.playing||this.previewFile||this.declined)return;if(this.waiting()&&!this.hero)return;if(this.step===this.last){if(this.hero)this.timer=setTimeout(()=>{this.step=0;this.render();},2200);return;}this.timer=setTimeout(()=>this.advance(true),this.hero?(this.waiting()?900:1250):this.step===1?2400:1600);}
- advance(animate=false){this.stopTyping();if(this.waiting()&&!this.hero||this.step>=this.last||this.declined)return;this.step++;if(this.scene===1&&this.step===this.last)this.expanded=true;this.render();if(animate&&this.step===1)this.typePlan();}
- stopTyping(){clearTimeout(this.typeTimer);if(this.typeNode)this.typeNode.textContent=this.typeText;this.typeNode=null;}
- typePlan(){if(reduced.matches||this.hero)return;const node=this.scene===2?this.remote.querySelector('[data-plan]'):this.messages.querySelector('[data-plan]');if(!node)return;this.typeNode=node;this.typeText=node.textContent;const chars=[...this.typeText];let i=0;node.textContent='';const tick=()=>{if(!this.playing||!this.visible||document.hidden){this.stopTyping();return;}node.textContent=chars.slice(0,++i).join('');if(i<chars.length)this.typeTimer=setTimeout(tick,16);else this.typeNode=null;};tick();}
- announce(text){const node=this.el.querySelector('[data-hint]');if(node)node.textContent=text;}
- action(action,button){
-  if(action==='play'){this.stopTyping();this.playing=!this.playing;this.syncControls();this.schedule();return;}
-  if(action==='next'){this.playing=false;this.advance();return;}
-  if(action==='restart'){this.memory='original';this.customMemory=null;this.setScene(this.scene);return;}
-  if(['allow','always','remote-allow'].includes(action)&&this.waiting()){if(this.scene===2&&action!=='remote-allow')return;this.step++;this.playing=true;this.render();this.el.querySelector('[data-action="play"]')?.focus();return;}
-  if(['deny','remote-deny'].includes(action)&&this.waiting()){this.declined=true;this.playing=false;this.render();this.el.querySelector('[data-action="restart"]')?.focus();return;}
-  if(action==='preview'){this.previewTrigger=button;this.previewFile=button.dataset.file;this.playing=false;this.updatePreview();this.syncControls();this.el.querySelector('[data-action="close-preview"]')?.focus();return;}
-  if(action==='close-preview'){this.previewFile=null;this.updatePreview();this.previewTrigger?.focus();return;}
-  if(action==='suggestion'){this.suggestion=Number(button.dataset.suggestion);this.render();this.announce([c.scheduledTitle,c.duplicatesTitle,c.shortenedTitle][this.suggestion]);return;}
-  if(action==='memory'){this.expanded=!this.expanded;this.render();this.messages.querySelector('[data-action="memory"]')?.focus();}
-  if(action==='correct'){this.editing=true;this.expanded=true;this.render();this.messages.querySelector('[data-memory-input]')?.focus();}
-  if(action==='cancel'){this.editing=false;this.render();this.messages.querySelector('[data-action="correct"]')?.focus();}
-  if(action==='save'){const input=this.messages.querySelector('[data-memory-input]'),value=input.value.trim();if(!value){input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby','memory-error');let error=this.el.querySelector('#memory-error');if(!error){error=document.createElement('p');error.id='memory-error';error.className='field-error';error.setAttribute('role','alert');input.closest('label').append(error);}error.textContent=c.memoryError;input.focus();return;}this.memory='corrected';this.customMemory=value;this.editing=false;this.render();this.announce(c.corrected);this.messages.querySelector('[data-action="correct"]')?.focus();}
-  if(action==='forget'){this.memory='forgotten';this.editing=false;this.render();this.announce(c.forgotten);this.messages.querySelector('[data-action="memory"]')?.focus();}
- }
- approvals(question,remote=false){return `<div class="approval-bar"><p>${icon('approval')}<strong>${esc(question)}</strong></p><div class="approval-actions"><button class="button primary ${this.hero?'auto-allow':''}" type="button" data-action="${remote?'remote-allow':'allow'}">${icon('allow')}${remote?c.watchAction:c.allow}</button><button class="button secondary" type="button" data-action="${remote?'remote-deny':'deny'}">${c.deny}</button>${!remote?`<button class="button secondary always" type="button" data-action="always">${c.always}</button>`:''}</div></div>`;}
- suggestions(){return `<div class="next-suggestions"><p>${c.suggestionTitle}</p>${c.suggestions.map((t,i)=>`<button class="button secondary" type="button" data-action="suggestion" data-suggestion="${i}">${esc(t)}${icon('right')}</button>`).join('')}</div>${this.suggestion!==null?bubble(c.suggestions[this.suggestion])+`<div class="suggestion-card" ${this.suggestion===0?'data-scheduled':''}>${icon(this.suggestion===0?'clock':'file')}<div><strong>${[c.scheduledTitle,c.duplicatesTitle,c.shortenedTitle][this.suggestion]}</strong><p>${[c.scheduledDetail,c.duplicatesDetail,c.shortenedDetail][this.suggestion]}</p>${this.suggestion===0?`<small>${c.scheduledNote}</small>`:''}</div></div>`:''}`;}
- memories(){const count=this.memory==='forgotten'?1:2;return `<button class="memory-chip" type="button" data-action="memory" aria-expanded="${this.expanded}" aria-controls="memory-main">${icon('memory')}${esc(c.memoryUsed.replace('2',String(count)))}${icon(this.expanded?'collapse':'chevron')}</button>${this.expanded?`<div class="memory-card" id="memory-main"><p>${c.memoryOne}</p><small>${c.sourceLabel}</small>${this.memory!=='forgotten'?`<div class="memory-source"><strong>${esc(this.memory==='corrected'?this.customMemory:c.memoryTwo)}</strong><blockquote>${c.sourceQuote}</blockquote><small>${c.sourceLabel}</small></div>${this.editing?`<label class="correction-label">${c.correctionLabel}<input data-memory-input value="${esc(this.customMemory||c.correctionValue)}" maxlength="160"></label><div class="memory-actions"><button class="button primary" type="button" data-action="save">${c.save}</button><button class="button secondary" type="button" data-action="cancel">${c.cancel}</button></div>`:`<div class="memory-actions"><button class="button secondary" type="button" data-action="correct">${icon('edit')}${c.correct}</button><button class="button secondary danger" type="button" data-action="forget">${icon('trash')}${c.forget}</button></div>`}`:`<p class="forgotten">${icon('allow')}${c.forgotten}</p>`}</div>`:''}`;}
- memoryReply(){const distance=(this.customMemory||c.correctionValue).match(/\d+/)?.[0];let reply=this.memory==='corrected'?(distance?c.memoryReply.replace(/20/g,distance):c.memoryForgotReply+' '+this.customMemory):this.memory==='forgotten'?c.memoryForgotReply:c.memoryReply;reply=esc(reply);const words=c.memoryHighlightWords.map(w=>this.memory==='corrected'&&distance?w.replace('20',distance):w);for(const word of words)reply=reply.replace(esc(word),`<mark class="memory-reference">${esc(word)}</mark>`);return `<p class="chat-assistant memory-reply">${reply}</p>`;}
- updatePreview(){if(this.hero)return;for(const [stage,node]of [[this.local,this.el.querySelector('[data-preview]')],[this.remote,this.el.querySelector('[data-remote-preview]')]]){const show=this.previewFile&&((this.scene===2)===(stage===this.remote));stage.classList.toggle('has-preview',Boolean(show));node.hidden=!show;node.innerHTML=show?preview(c,this.previewFile):'';}}
- remoteRender(){const computer=this.remote.querySelector('.remote-desktop .product'),phone=this.remote.querySelector('.remote-phone .product');const cm=computer.querySelector('[data-messages]'),pm=phone.querySelector('[data-messages]');let html=bubble(c.quarterPrompt);if(this.step>=1)html+=`<p class="chat-assistant" data-plan>${c.quarterPlan}</p>`;if(this.step>=2)html+=progress(c.quarterRead);if(this.step>=3)html+=progress(c.quarterExported);if(this.step===4&&!this.declined)html+=`<div class="computer-wait">${icon('phone')}<strong>${c.computerWaiting}</strong><p>${c.remoteNote}</p></div>`;if(this.step>=5)html+=progress(c.quarterAllowed);if(this.step>=6)html+=progress(c.quarterSaved)+files(c,{quarter:true});if(this.step===7)html+=answer(c.quarterFinish);if(this.declined)html+=`<p class="declined">${icon('deny')}${c.remoteDeclined}</p>`;cm.innerHTML=html;
-  const status=this.declined?c.remoteDeclined:this.step>=7?c.computerComplete:this.step===4?c.computerWaiting:c.computerWorking;computer.querySelector('[data-product-status]').textContent=status;computer.dataset.content=this.step<2?'brief':'full';
-  pm.innerHTML=this.step<3?`<div class="phone-idle">${icon('desktop')}<strong>${c.remoteIdle}</strong><p>${c.quarterFile}</p></div>`:`<div class="system-notification" data-notification>${icon('bell')}<div><strong>${this.step>=7?c.notificationDoneTitle:this.step>=5?c.notificationApprovedTitle:c.notificationTitle}</strong><p>${this.step>=7?c.phoneFinished:this.step>=5?c.phoneAllowed:c.notificationBody}</p></div></div>${answer(this.step>=7?c.phoneFinished:this.step>=5?c.phoneAllowed:c.phoneRequest)}${this.step>=7?`<div class="phone-complete">${icon('allow')}<strong>${c.phoneFinished}</strong></div>`+files(c,{quarter:true}):''}`;
-  phone.querySelector('[data-approval]').innerHTML=this.waiting()?this.approvals(c.quarterApproval,true):'';const watch=this.remote.querySelector('.watch-device');watch.classList.toggle('watch-complete',this.step>=7);watch.classList.toggle('watch-waiting',this.step===4);watch.querySelector('[data-watch-message]').textContent=this.step>=7?c.watchDoneLine:this.step===4?c.watchQuestion:this.step>=5?c.watchApprovedLine:c.watchIdle;watch.querySelector('.watch-approval').innerHTML=icon(this.step===4||this.step>=7?'allow':'clock')+(this.step>=7?c.watchFinished:this.step===4?c.watchAction:this.step>=5?c.watchSaving:c.watchWorking);pm.scrollTo({top:pm.scrollHeight,behavior:'instant'});cm.scrollTo({top:cm.scrollHeight,behavior:'instant'});
- }
- render(){this.stopTyping();let html='';this.el.dataset.scene=String(this.scene);this.el.dataset.step=String(this.step);this.el.dataset.state=this.declined?'declined':this.waiting()?'waiting':this.step===this.last?'complete':'playing';this.product.dataset.demoView=this.view;this.product.dataset.content=this.step<3?'brief':'full';this.approval.innerHTML='';
-  if(!this.hero){this.local.hidden=this.scene===2;this.remote.hidden=this.scene!==2;this.el.querySelector('.view-toggle').hidden=this.scene===2;this.local.dataset.view=this.view;this.el.querySelectorAll('button[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===this.view)));}
-  if(this.scene===0){html=bubble(c.workPrompt);if(this.step>=1)html+=`<p class="chat-assistant" data-plan>${c.workPlan}</p>`;if(this.step>=2)html+=progress(this.step===2?c.workReadEarly:c.workRead);if(this.step>=4)html+=progress(c.workClassified);if(this.step>=5)html+=progress(c.workDuplicates);if(this.step>=7)html+=progress(c.workMoved);if(this.step>=8)html+=progress(c.workWritten);if(this.step>=9)html+=files(c,{interactive:!this.hero});if(this.step===10)html+=answer(c.workFinish)+(this.hero?'':this.suggestions());if(this.waiting())this.approval.innerHTML=this.approvals(c.workApproval);}
-  if(this.scene===1){html=`<div class="date-divider">${c.lastWeek}</div>`+bubble(c.memoryOld);if(this.step>=1)html+=answer(c.memoryOldReply);if(this.step>=2)html+=bubble(c.memoryOldMore);if(this.step>=3)html+=answer(c.memoryOldMoreReply);if(this.step>=4)html+=`<div class="date-divider">${c.today}</div>`+bubble(c.memoryRequest);if(this.step>=5)html+=this.memoryReply()+this.memories();}
-  if(this.scene===2)this.remoteRender();else{if(this.declined)html+=`<p class="declined">${icon('deny')}${c.stopped}</p>`;this.messages.innerHTML=html;this.messages.scrollTo({top:this.messages.scrollHeight,behavior:'instant'});}
-  this.updatePreview();this.syncControls();this.announce(this.declined?(this.scene===2?c.remoteDeclined:c.stopped):this.waiting()?(this.scene===2?c.remoteNote:c.waiting):this.step===this.last?c.done:this.scene===1&&this.step>=5?c.memoryHint:'');this.schedule();
- }
- syncControls(){const play=this.el.querySelector('[data-action="play"]');if(play){play.innerHTML=icon(this.playing?'pause':'play')+`<span>${this.playing?c.pause:c.play}</span>`;play.setAttribute('aria-pressed',String(this.playing));play.disabled=this.waiting()||this.step===this.last||this.declined;}const next=this.el.querySelector('[data-action="next"]');if(next)next.disabled=this.waiting()||this.step===this.last||this.declined;const label=this.el.querySelector('[data-step]');if(label)label.textContent=`${c.step} ${this.step+1} / ${this.last+1}`;}
+document.documentElement.classList.add('has-js');
+
+const menus = [...document.querySelectorAll('.menu-trigger')];
+const closeMenus = (except = null) => {
+  for (const btn of menus) {
+    if (btn === except) continue;
+    btn.setAttribute('aria-expanded', 'false');
+    const panel = document.getElementById(btn.dataset.menu);
+    if (panel) panel.hidden = true;
+  }
+};
+
+for (const btn of menus) {
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const panel = document.getElementById(btn.dataset.menu);
+    if (!panel) return;
+    const open = btn.getAttribute('aria-expanded') === 'true';
+    closeMenus(btn);
+    btn.setAttribute('aria-expanded', String(!open));
+    panel.hidden = open;
+  });
 }
-const demos=[...document.querySelectorAll('[data-demo]')].map(el=>new Demo(el));
-document.querySelectorAll('[data-jump-scene]').forEach(a=>a.addEventListener('click',()=>demos.find(d=>!d.hero)?.setScene(Number(a.dataset.jumpScene))));
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){const d=demos.find(d=>d.previewFile);if(d)d.action('close-preview');}});
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('.menu-wrap')) closeMenus();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeMenus();
+});
+
+// Theme switcher synced with theme.js storage key
+const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+const syncThemeButtons = () => {
+  const saved = localStorage.getItem('weftmate-site-theme') || 'system';
+  for (const b of themeButtons) {
+    b.setAttribute('aria-pressed', String(b.dataset.themeChoice === saved));
+  }
+};
+for (const b of themeButtons) {
+  b.addEventListener('click', () => {
+    const mode = b.dataset.themeChoice;
+    if (window.weftmateTheme) {
+      window.weftmateTheme.set(mode);
+    } else if (mode === 'system') {
+      localStorage.removeItem('weftmate-site-theme');
+      document.documentElement.removeAttribute('data-theme');
+    } else {
+      localStorage.setItem('weftmate-site-theme', mode);
+      document.documentElement.setAttribute('data-theme', mode);
+    }
+    syncThemeButtons();
+    closeMenus();
+  });
+}
+syncThemeButtons();
+
+// Interactive Workbench tabs & controls
+const wb = document.querySelector('[data-workbench]');
+if (wb) {
+  const tabs = [...wb.querySelectorAll('[data-wb-tab]')];
+  const panels = [...wb.querySelectorAll('[data-wb-panel]')];
+  const selectTab = idx => {
+    tabs.forEach((t, i) => {
+      const active = i === idx;
+      t.setAttribute('aria-selected', String(active));
+      t.tabIndex = active ? 0 : -1;
+    });
+    panels.forEach((p, i) => { p.hidden = i !== idx; });
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => selectTab(i));
+    t.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight') { const next = (i + 1) % tabs.length; selectTab(next); tabs[next].focus(); }
+      if (e.key === 'ArrowLeft') { const prev = (i - 1 + tabs.length) % tabs.length; selectTab(prev); tabs[prev].focus(); }
+    });
+  });
+
+  // Tab 1: Task approval micro-interaction
+  const approval = wb.querySelector('.wb-approval');
+  const badge = wb.querySelector('[data-task-badge]');
+  const actions = wb.querySelector('[data-task-actions]');
+  const result = wb.querySelector('[data-task-result]');
+  const resultText = wb.querySelector('[data-task-result-text]');
+  wb.querySelectorAll('[data-task-action]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.taskAction;
+      if (act === 'approve') {
+        approval.dataset.taskState = 'approved';
+        badge.textContent = copy.mockStatusApproved;
+        resultText.textContent = copy.mockResultApproved;
+        actions.hidden = true;
+        result.hidden = false;
+      } else if (act === 'deny') {
+        approval.dataset.taskState = 'declined';
+        badge.textContent = copy.mockStatusDeclined;
+        resultText.textContent = copy.mockResultDeclined;
+        actions.hidden = true;
+        result.hidden = false;
+      } else {
+        approval.dataset.taskState = 'waiting';
+        badge.textContent = copy.mockStatusRunning;
+        actions.hidden = false;
+        result.hidden = true;
+      }
+    });
+  });
+
+  // Tab 2: Secret mask toggle
+  const secretBtn = wb.querySelector('[data-secret-toggle]');
+  const secretVal = wb.querySelector('[data-secret-value]');
+  if (secretBtn && secretVal) {
+    secretBtn.addEventListener('click', () => {
+      const shown = secretBtn.getAttribute('aria-pressed') === 'true';
+      secretBtn.setAttribute('aria-pressed', String(!shown));
+      secretVal.textContent = shown ? copy.mockSecretMasked : copy.mockSecretPlain;
+    });
+  }
+
+  // Tab 3: Remote approval micro-interaction
+  const remoteApprove = wb.querySelector('[data-remote-approve]');
+  const remoteReset = wb.querySelector('[data-remote-reset]');
+  const remoteBadge = wb.querySelector('[data-remote-badge]');
+  const remoteMsg = wb.querySelector('[data-remote-desktop-msg]');
+  if (remoteApprove && remoteReset) {
+    remoteApprove.addEventListener('click', () => {
+      remoteBadge.textContent = copy.mockStatusApproved;
+      remoteMsg.textContent = copy.mockRemoteDone;
+      remoteApprove.hidden = true;
+      remoteReset.hidden = false;
+    });
+    remoteReset.addEventListener('click', () => {
+      remoteBadge.textContent = copy.mockStatusRunning;
+      remoteMsg.textContent = copy.mockRemoteWaiting;
+      remoteApprove.hidden = false;
+      remoteReset.hidden = true;
+    });
+  }
+}

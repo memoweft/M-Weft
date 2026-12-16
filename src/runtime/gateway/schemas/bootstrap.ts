@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · bootstrap 面（P1-01）。
+ * M-Weft API v1 · bootstrap 面（P1-01）。
  *
  * 客户端握手（请求 → 响应）：客户端报身份与能力位，Gateway 回
  * 协议版本 + 完整健康快照 + 支持的事件目录。G1 的最小 HTML/CLI 探针

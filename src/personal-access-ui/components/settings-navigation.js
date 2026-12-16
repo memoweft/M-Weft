@@ -53,7 +53,7 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         approvals: '设定新建对话的默认审批策略与各类工具操作的安全边界。',
         connectors: '管理已安装的工具连接器、MCP 服务与扩展技能。',
         schedules: '查看、暂停或清理周期性提醒与定时自动化任务。',
-        account: '编辑个人资料昵称与头像，管理 WeftMate 远程访问账号。',
+        account: '编辑个人资料昵称与头像，管理 M-Weft 远程访问账号。',
         devices: '查看当前账号下的电脑与移动设备，扫码配对或管理同步状态。',
         usage: '统计各模型的 Token 消耗、缓存命中率与月度费用预算。',
         data: '查看各类本地数据空间占用，一键清理缓存或导出完整存档。',
@@ -318,7 +318,7 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         }
         for(const [key,item]of view.rows)item.row.hidden=!(value.layers||[]).some(layer=>layer.layer===key);
         view.refresh.textContent=failed?'重试更新':'检查更新';
-        view.notice.textContent=failed?'更新未完成，当前版本仍可继续使用。':value.canRestart?'新版已准备好。':downloading?'更新正在下载，你可以继续使用 WeftMate。':value.layers?.length?'版本状态已同步。':'暂时没有可用的更新信息。你可以稍后重新检查。';
+        view.notice.textContent=failed?'更新未完成，当前版本仍可继续使用。':value.canRestart?'新版已准备好。':downloading?'更新正在下载，你可以继续使用 M-Weft。':value.layers?.length?'版本状态已同步。':'暂时没有可用的更新信息。你可以稍后重新检查。';
         view.channelRow.hidden=!value.channel;
         if(value.channel){if(document.activeElement!==view.channel)view.channel.value=value.channel;view.channel.disabled=!value.canChangeChannel;view.channel.dispatchEvent(new Event('weft:sync'));}
         paintRestartAttempt(view,revealAttempt);
@@ -448,8 +448,8 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
             panels.get('general').append(globalThis.WeftSettingsControls.row('开机自启', '启动后留在托盘，随时继续对话。', nativeSettings)); original.remove();
         }
         const description = (id, name, help, value) => panels.get(id).append(globalThis.WeftSettingsControls.row(name, help, node('span', 'settings-value', value)));
-        if (!nativeSettings) description('general', '开机自启', '在 WeftMate 桌面程序中设置。', '仅桌面程序');
-        description('general', '关闭窗口时最小化到托盘', '关闭窗口后，WeftMate 继续在后台运行。', globalThis.weftmateDesktop ? '已启用' : '仅桌面程序');
+        if (!nativeSettings) description('general', '开机自启', '在 M-Weft 桌面程序中设置。', '仅桌面程序');
+        description('general', '关闭窗口时最小化到托盘', '关闭窗口后，M-Weft 继续在后台运行。', globalThis.weftmateDesktop ? '已启用' : '仅桌面程序');
         if (globalThis.weftmateDesktop?.openLogs) {
             const logs = node('button', 'button secondary small', '打开日志文件夹'); logs.type = 'button';
             logs.addEventListener('click', async () => { try { await globalThis.weftmateDesktop.openLogs(); } catch { ui.toast('日志文件夹暂时无法打开，请重试。'); } });
@@ -473,13 +473,13 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         appVersion.append(WeftControls.skeleton({rows:1,compact:true}));
         const product=node('header','settings-product'),productCopy=node('div','settings-product-copy');
         const brandTile=node('span','settings-brand-tile'); brandTile.setAttribute('aria-hidden','true'); brandTile.append(node('span','wm-brand'));
-        productCopy.append(node('h2','','WeftMate'),appVersion,node('p','muted','对话、工作与记忆，在你的电脑上。'));
+        productCopy.append(node('h2','','M-Weft'),appVersion,node('p','muted','对话、工作与记忆，在你的电脑上。'));
         product.append(brandTile,productCopy);panels.get('about').prepend(product);
         if(globalThis.weftmateDesktop)void globalThis.weftmateDesktop.settings().then(settings=>{appVersion.textContent='Windows · '+settings.version;}).catch(()=>{appVersion.textContent='Windows · 版本暂时无法读取';});
         else appVersion.textContent='远程网页';
         const version = node('span', 'settings-value'); version.id = 'settings-host-version'; version.append(WeftControls.skeleton({rows:1,compact:true}));
         aboutLinks.append(globalThis.WeftSettingsControls.row('宿主版本', '来自当前连接的宿主。', version));
-        const feedback = node('a', 'button secondary', '反馈问题'); feedback.href = 'https://github.com/memoweft/weftmate/issues'; feedback.target = '_blank'; feedback.rel = 'noopener noreferrer';
+        const feedback = node('a', 'button secondary', '反馈问题'); feedback.href = 'https://github.com/memoweft/m-weft/issues'; feedback.target = '_blank'; feedback.rel = 'noopener noreferrer';
         aboutLinks.append(globalThis.WeftSettingsControls.row('帮助与反馈', '描述问题时请勿包含密码或私人对话。', feedback));
         for (const [name, kind] of [['服务条款', 'terms'], ['隐私政策', 'privacy']]) {
             const button = node('button', 'button secondary', '阅读' + name); button.type = 'button';

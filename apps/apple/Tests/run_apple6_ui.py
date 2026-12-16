@@ -59,7 +59,7 @@ finally:
     after=inventory();changes=after-before
     afterUptime=subprocess.check_output(['uptime'],text=True).strip()
     afterBoot=time.time()-float(subprocess.check_output(['sysctl','-n','kern.boottime'],text=True).split('sec = ')[1].split(',')[0])
-    entry={'boot':prior['boots'],'headless':True,'device':'WeftMate shots iPhone 16 Pro','simultaneousDevices':1,'uptimeBefore':uptime,'uptimeAfter':afterUptime,'rebootObserved':afterBoot<bootTime,'gpuRestartOrWindowServerAdded':sum(any(k in f.lower() for k in ['gpurestart','windowserver']) for f,t in changes),'weftmateCrashAdded':sum('weftmate' in f.lower() for f,t in changes)}
+    entry={'boot':prior['boots'],'headless':True,'device':'M-Weft shots iPhone 16 Pro','simultaneousDevices':1,'uptimeBefore':uptime,'uptimeAfter':afterUptime,'rebootObserved':afterBoot<bootTime,'gpuRestartOrWindowServerAdded':sum(any(k in f.lower() for k in ['gpurestart','windowserver']) for f,t in changes),'weftmateCrashAdded':sum('weftmate' in f.lower() for f,t in changes)}
     prior['batches'].append(entry);prior['coolUntil']=time.time()+(600 if entry['gpuRestartOrWindowServerAdded'] else 180);ledger.write_text(json.dumps(prior,indent=2)+'\n')
     for service in reversed(services):
         service.terminate()

@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · coding 面（P1-01）。
+ * M-Weft API v1 · coding 面（P1-01）。
  *
  * Coding Agent 活动流（G6 Coding 产品的消费面，Stage 1 先定型）：
  *  toolCall（工具调用三态）/ fileChange / command / testRun / commit。

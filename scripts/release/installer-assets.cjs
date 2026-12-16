@@ -20,7 +20,7 @@ module.exports = async context => {
   const color=hex=>`RGB(${parseInt(hex.slice(1,3),16)},${parseInt(hex.slice(3,5),16)},${parseInt(hex.slice(5,7),16)})`;
   writeFileSync(join(out,'palette.h'),[light,dark].map((t,i)=>`static const Palette ${i?'DARK':'LIGHT'} = {${['--canvas','--ink','--ink-secondary','--line'].map(k=>color(values(t)[k])).join(',')},${color(tokens.shared.color[i?'brand-dark':'brand-light'])}};`).join('\n'));
   const identity=context.packager.config.extraMetadata?.desktopIdentity;
-  if(identity&&!/^WeftMate [a-z0-9]+$/.test(identity))throw Error('Invalid installer test identity');
+  if(identity&&!/^(?:M-Weft|WeftMate) [a-z0-9]+$/.test(identity))throw Error('Invalid installer test identity');
   writeFileSync(join(out,'identity.nsh'),`!define WEFT_CONTROL_NAMESPACE "${identity?identity+'\\':''}"\n${identity?'!define WEFT_TEST_IDENTITY\n':''}`);
 };
 // afterPack sees the final app.asar, unpacked dependencies, DSH and memory

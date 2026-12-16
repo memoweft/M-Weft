@@ -1,5 +1,5 @@
 /**
- * WeftMate Gateway · 运行时入口（P1-02 起）。
+ * M-Weft Gateway · 运行时入口（P1-02 起）。
  *
  * 本 barrel 是宿主插件（src/plugins/weftmate-host.mjs）与后续 Gateway 面
  * （v1 API / 事件流归一 / 健康面）的统一 import 点。P1-02 阶段先收编迁移期的

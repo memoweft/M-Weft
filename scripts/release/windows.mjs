@@ -77,7 +77,7 @@ export async function buildWindowsRelease(options) {
   }
   const configFile = join(output, 'builder.json'); await writeFile(configFile, JSON.stringify(config, null, 2));
   run('node_modules/electron-builder/out/cli/cli.js', ['--win', '--publish', 'never', '--config', configFile]);
-  const packageCheck = await verifyWindowsPackage({ unpacked: join(output, 'build/win-unpacked'), installer: join(output, 'build', `WeftMate-Setup-${version}.exe`) });
+  const packageCheck = await verifyWindowsPackage({ unpacked: join(output, 'build/win-unpacked'), installer: join(output, 'build', `M-Weft-Setup-${version}.exe`) });
   await writeFile(join(output, 'package-check.json'), JSON.stringify(packageCheck, null, 2));
   console.log(JSON.stringify(packageCheck, null, 2));
   const upload = join(output, 'upload/updates/windows/x64', channel);
@@ -91,7 +91,7 @@ export async function buildWindowsRelease(options) {
   await copyFile(keysFile, join(output, 'upload/update-public-keys.json'));
   const signature = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     '[Console]::Out.Write((Get-AuthenticodeSignature -LiteralPath $env:WEFTMATE_RELEASE_INSTALLER).Status.ToString())'],
-    { encoding: 'utf8', windowsHide: true, env: { ...process.env, WEFTMATE_RELEASE_INSTALLER: join(output, 'build', `WeftMate-Setup-${version}.exe`),
+    { encoding: 'utf8', windowsHide: true, env: { ...process.env, WEFTMATE_RELEASE_INSTALLER: join(output, 'build', `M-Weft-Setup-${version}.exe`),
       PSModulePath: join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/Modules') } });
   if (signature.status !== 0) throw new Error('Could not inspect installer Authenticode status');
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' });

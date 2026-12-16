@@ -317,7 +317,7 @@ try {
     const seam = await res.json()
     seamAppName = seam?.app?.name ?? null
     seamDshHome = seam?.dataDirs?.dshHome ?? null
-    seamOk = res.status === 200 && seamAppName === 'WeftMate' && typeof seamDshHome === 'string' && seamDshHome.length > 0
+    seamOk = res.status === 200 && seamAppName === 'M-Weft' && typeof seamDshHome === 'string' && seamDshHome.length > 0
   } catch { /* 接缝失败 → seamOk 保持 false */ }
   evidence = {
     ok: true, origin, bootGraph, rootDiv, profileManifest, profilePatch,

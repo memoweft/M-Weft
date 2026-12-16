@@ -31,17 +31,16 @@ test('approved icon sources stay themeable and published mobile assets match the
   assert.equal(read('apps/mobile-ui/www/icons/arrow.svg'), read('design/icons/ui/send.svg'))
 })
 
-test('C4 keeps its over-under masks and Windows ICO containers cover 16 through 256 pixels', () => {
+test('M-Weft brand mark keeps pure closed paths, gradient, and Windows ICO containers cover 16 through 256 pixels', () => {
   const light = read('design/icons/app/color-light.svg'), mono = read('design/icons/app/monochrome.svg')
-  assert.match(light, /cx="25" cy="32" r="13"/)
-  assert.match(light, /cx="39" cy="32" r="13"/)
-  assert.match(light, /r="2\.6" fill="#0A7AFF"/)
-  assert.equal((light.match(/<mask /g) || []).length, 2)
-  assert.equal((mono.match(/opacity="\.55"/g) || []).length, 2)
+  assert.match(light, /viewBox="0 0 64 64"/)
+  assert.match(light, /<linearGradient id="mw-l"/)
+  assert.match(light, /<path fill="url\(#mw-l\)"/)
+  assert.match(mono, /<path fill="currentColor"/)
   const vector = read('apps/android/app/src/main/res/drawable/weftmate_foreground.xml')
-  assert.equal((vector.match(/<clip-path /g) || []).length, 2)
-  assert.match(vector, /android:fillType="evenOdd"/)
-  assert.match(read('apps/android/app/src/main/res/drawable/ic_stat_weftmate.xml'), /android:strokeAlpha="\.55"/)
+  assert.match(vector, /xmlns:aapt="http:\/\/schemas\.android\.com\/aapt"/)
+  assert.match(vector, /<aapt:attr name="android:fillColor"><gradient android:type="linear"/)
+  assert.match(read('apps/android/app/src/main/res/drawable/ic_stat_weftmate.xml'), /android:fillColor="#FFFFFFFF"/)
   for (const path of ['build/icon.ico', 'src/assets/icons/window-light.ico', 'src/assets/icons/window-dark.ico']) {
     const bytes = readFileSync(new URL(path, root))
     assert.equal(bytes.readUInt16LE(2), 1)

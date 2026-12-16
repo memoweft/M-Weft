@@ -45,7 +45,7 @@ import WeftMateCore
             guard identity == chat.reminderSnapshotAccount else { await reconcile(); return }
             try chat.acknowledgeReminderCancellations(Set(cancellations.map(\.id)))
             if authorized { authorizationFailed = false }
-            deliveryNotice = status == .denied ? "提醒已保存。请在系统设置里允许 WeftMate 发送通知，才能到点提醒你。" : authorizationFailed ? "通知权限暂时没能开启，请在系统设置里重试。" : nil
+            deliveryNotice = status == .denied ? "提醒已保存。请在系统设置里允许 M-Weft 发送通知，才能到点提醒你。" : authorizationFailed ? "通知权限暂时没能开启，请在系统设置里重试。" : nil
         } catch { deliveryNotice = "提醒已保存，通知暂时没排好；稍后会自动重试。" }
     }
     func requestPermission() async {

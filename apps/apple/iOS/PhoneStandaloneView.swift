@@ -92,9 +92,9 @@ struct PhoneStandaloneChat: View {
                         }
                     }.phoneChatComposer()
                 }
-            }.background(Weave.canvas).navigationTitle("WeftMate").navigationBarTitleDisplayMode(.inline)
+            }.background(Weave.canvas).navigationTitle("M-Weft").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement:.principal) { VStack(spacing:AppleTokens.Space.p3) { Text("WeftMate").font(AppleTokens.Fonts.headline); Text("手机自己答的").font(AppleTokens.Fonts.caption).foregroundStyle(Weave.muted) } }
+                    ToolbarItem(placement:.principal) { VStack(spacing:AppleTokens.Space.p3) { Text("M-Weft").font(AppleTokens.Fonts.headline); Text("手机自己答的").font(AppleTokens.Fonts.caption).foregroundStyle(Weave.muted) } }
                     ToolbarItem(placement:.topBarLeading) { Button { focused=false; sidebar?() } label: { WeftIcon("sidebar") }.phoneIcon().accessibilityLabel("对话列表").accessibilityIdentifier("phoneChat.sidebar") }
                     ToolbarItem(placement:.topBarTrailing) { PhoneAccountMenu(model:app) }
                 }
@@ -122,7 +122,7 @@ struct PhoneStandaloneChat: View {
         .alert("相机权限没有开启",isPresented:$cameraDenied) {
             Button("去设置") { if let url=URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             Button("取消",role:.cancel) {}
-        } message: { Text("在设置里允许 WeftMate 使用相机；照片图库和文件仍可添加。") }
+        } message: { Text("在设置里允许 M-Weft 使用相机；照片图库和文件仍可添加。") }
         .fullScreenCover(item:$preview) { attachment in PhoneStandaloneAttachmentPreview(attachment:attachment,close:{preview=nil}) }
         .sheet(isPresented:$queueOpen) {
             ScrollView {

@@ -27,7 +27,7 @@ const escape = (value) =>
   );
 const formCss = 'body{font-family:system-ui,sans-serif;color:#202020;background:#f5f4f2;margin:0;padding:24px}main{max-width:380px;margin:8vh auto;background:white;padding:32px;border-radius:16px}h1{font-size:24px}p{color:#666;line-height:1.6}label{display:block;margin:16px 0}input{box-sizing:border-box;width:100%;padding:12px;border:1px solid #ddd;border-radius:8px;margin-top:8px;font:inherit}button{width:100%;padding:12px;border:0;border-radius:8px;background:#282828;color:white;font:inherit;cursor:pointer}';
 const html = (body) =>
-  `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>WeftMate 云账号</title><style>${formCss}</style><body><main><h1>WeftMate 云账号</h1>${body}</main></body></html>`;
+  `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>M-Weft 云账号</title><style>${formCss}</style><body><main><h1>M-Weft 云账号</h1>${body}</main></body></html>`;
 function reply(res, status, body, headers = {}) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...headers });
   res.end(JSON.stringify(body));
@@ -329,7 +329,7 @@ export async function createIdentity({ database, config, mailer, logger, now = D
     if(interaction?.params.wm_app!=='1')return;
     const device=await accounts.device({deviceId:interaction.params.wm_device_id,publicJwk:JSON.parse(interaction.params.wm_public_jwk)});
     database.prepare('INSERT OR IGNORE INTO cloud_devices(account_id,fingerprint,device_id,public_jwk,confirmed_at,name,type,last_seen) VALUES(?,?,?,?,?,?,?,?)')
-      .run(accountId,device.fingerprint,device.deviceId,JSON.stringify(device.publicJwk),now(),'WeftMate device','unknown',now());
+      .run(accountId,device.fingerprint,device.deviceId,JSON.stringify(device.publicJwk),now(),'M-Weft device','unknown',now());
   }
   const routes = new Map([
     [CLOUD_PATH+'/password/capabilities','passwordCapabilities'],
@@ -475,7 +475,7 @@ export async function createIdentity({ database, config, mailer, logger, now = D
           else
             formReply(
               res,
-              `<p>登录 WeftMate 账号</p><form method="post" action="${CLOUD_PATH}/auth/login">${field('interactionUid', interaction.uid)}${field('csrfToken', csrfToken)}${interaction.params.wm_device_id ? field('deviceId', interaction.params.wm_device_id) : '<p><label>设备标识 <input name="deviceId" required></label></p>'}${interaction.params.wm_public_jwk ? field('publicJwk', interaction.params.wm_public_jwk) : ''}<p><label>邮箱 <input type="email" name="email" required autocomplete="username"></label></p><p><label>密码 <input type="password" name="password" required autocomplete="current-password"></label></p><button>登录</button></form>`, interaction.params.redirect_uri,
+              `<p>登录 M-Weft 账号</p><form method="post" action="${CLOUD_PATH}/auth/login">${field('interactionUid', interaction.uid)}${field('csrfToken', csrfToken)}${interaction.params.wm_device_id ? field('deviceId', interaction.params.wm_device_id) : '<p><label>设备标识 <input name="deviceId" required></label></p>'}${interaction.params.wm_public_jwk ? field('publicJwk', interaction.params.wm_public_jwk) : ''}<p><label>邮箱 <input type="email" name="email" required autocomplete="username"></label></p><p><label>密码 <input type="password" name="password" required autocomplete="current-password"></label></p><button>登录</button></form>`, interaction.params.redirect_uri,
             );
           return true;
         }

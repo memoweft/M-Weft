@@ -17,7 +17,7 @@ try:
   status=child.wait(timeout=90)
   assert status==0
   text=json.loads((a.evidence/(a.state+'-'+a.theme+'.text.json')).read_text())['text']
-  expected={'empty':'从这里开始','no-model':'添加模型，开始对话','error':'重试','loading':'正在打开 WeftMate'}[a.state]
+  expected={'empty':'从这里开始','no-model':'添加模型，开始对话','error':'重试','loading':'正在打开 M-Weft'}[a.state]
   assert expected in text, 'State not visible: '+a.state
  else:
   config=plistlib.loads(a.xctestrun.read_bytes())

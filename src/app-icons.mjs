@@ -16,7 +16,7 @@ export const trayIcon = dark => iconPath(`assets/icons/tray-${dark ? 'dark' : 'l
 export const windowIcon = dark => iconPath(`assets/icons/window-${dark ? 'dark' : 'light'}.ico`);
 
 /**
- * Load the full-color WeftMate brand icon as a NativeImage from buffer so
+ * Load the full-color M-Weft brand icon as a NativeImage from buffer so
  * Windows taskbar, Alt+Tab, and window title never fall back to the Electron atom icon
  * even when running inside an asar archive.
  */
@@ -50,7 +50,7 @@ export function applyWindowsAppDetails(win, appId = 'com.memoweft.weftmate') {
       appIconPath: appIcon,
       appIconIndex: 0,
       relaunchCommand: `"${process.execPath}"`,
-      relaunchDisplayName: 'WeftMate',
+      relaunchDisplayName: 'M-Weft',
     });
   } catch { /* ignore on unsupported shells */ }
 }

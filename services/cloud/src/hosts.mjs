@@ -204,7 +204,7 @@ export function createHosts({ database: db, config, keys, authenticate, now, rel
       if (typeof payload.name !== 'string' || !payload.name.trim() || payload.name.length > 128 ||
           typeof payload.sub !== 'string' || !db.prepare('SELECT 1 FROM host_memberships WHERE host_id=? AND account_id=?')
             .get(body.hostId, payload.sub)) throw new CloudError(400, 'INVALID_REQUEST');
-      db.prepare("UPDATE cloud_hosts SET name=? WHERE host_id=? AND name='WeftMate computer'").run(payload.name.trim(), body.hostId);
+      db.prepare("UPDATE cloud_hosts SET name=? WHERE host_id=? AND name IN ('WeftMate computer', 'M-Weft computer')").run(payload.name.trim(), body.hostId);
       return { updated: true };
     }
     if (route === '/hosts/devices/status') {

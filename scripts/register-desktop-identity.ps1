@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Registers the per-user WeftMate development shortcut; requires no administrator.
+Registers the per-user M-Weft development shortcut; requires no administrator.
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/register-desktop-identity.ps1
 .EXAMPLE
@@ -28,7 +28,7 @@ if ($Undo) {
     if (Test-Path -LiteralPath $backupPath) { Move-Item -LiteralPath $backupPath -Destination $shortcutPath -Force }
     elseif (Test-Path -LiteralPath $markerPath) { Remove-Item -LiteralPath $shortcutPath -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $markerPath -ErrorAction SilentlyContinue
-    Write-Output 'WeftMate development shortcut registration undone.'
+    Write-Output 'M-Weft development shortcut registration undone.'
     return
 }
 $electronPath = Join-Path $Repository 'node_modules\electron\dist\electron.exe'
@@ -87,11 +87,11 @@ try {
     $shortcut.Arguments = '"' + $Repository + '"'
     $shortcut.WorkingDirectory = $Repository
     $shortcut.IconLocation = $iconPath + ',0'
-    $shortcut.Description = 'WeftMate'
+    $shortcut.Description = 'M-Weft'
     $shortcut.Save()
 } finally { if ($shortcut) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut) }; [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
 $appId = [WeftMateShortcutProperty]::SetAndRead($shortcutPath, 'com.memoweft.weftmate')
 if ($appId -ne 'com.memoweft.weftmate') { throw 'Shortcut AppUserModelID verification failed.' }
-Set-Content -LiteralPath $markerPath -Value 'WeftMate development identity v1' -Encoding UTF8
-Write-Output "WeftMate shortcut registered: $shortcutPath"
+Set-Content -LiteralPath $markerPath -Value 'M-Weft development identity v1' -Encoding UTF8
+Write-Output "M-Weft shortcut registered: $shortcutPath"
 Write-Output "AppUserModelID: $appId"

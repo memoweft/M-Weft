@@ -400,7 +400,7 @@ export function createHttpHandler(context) {
           const opened = await handle.stat();
           if (!opened.isFile() || opened.size !== entry.size) throw failure('NOT_FOUND', 404);
           response.writeHead(200, { 'content-type': 'application/vnd.android.package-archive',
-            'content-disposition': 'attachment; filename="WeftMate-Android.apk"',
+            'content-disposition': 'attachment; filename="M-Weft-Android.apk"',
             'content-length': String(opened.size), 'cache-control': 'no-store',
             'x-content-type-options': 'nosniff' });
           await new Promise((resolve, reject) => {

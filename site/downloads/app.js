@@ -158,7 +158,7 @@
     image.hidden = true
     fallback.hidden = false
     fallback.textContent = '正在读取此平台二维码…'
-    image.alt = `WeftMate ${platform.name} 下载页二维码`
+    image.alt = `M-Weft ${platform.name} 下载页二维码`
     image.onload = () => {
       if (state.qrGeneration !== token || state.selected !== platform.id) return
       image.hidden = false
@@ -201,7 +201,7 @@
     byId('release-summary').textContent = platform.status === 'available'
       ? '官方下载包已发布。'
       : platform.status === 'web'
-        ? 'Windows 可通过现有网页版使用 WeftMate。'
+        ? 'Windows 可通过现有网页版使用 M-Weft。'
         : `${platform.name} 安装包暂未分发。`
     byId('availability-note').textContent = platform.status === 'available'
       ? '公开安装包可直接下载，无需登录。'

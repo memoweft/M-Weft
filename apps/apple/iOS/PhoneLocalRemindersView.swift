@@ -14,7 +14,7 @@ struct PhoneLocalRemindersSection: View {
         VStack(alignment:.leading,spacing:AppleTokens.Space.p16) {
             HStack { Text("手机提醒").font(AppleTokens.Fonts.title2);Spacer();Button("新建提醒") { creating=true }.buttonStyle(OutlineActionStyle()).accessibilityIdentifier("reminders.new") }
             if !notifications.notificationsEnabled {
-                Text("没开通知，到点不会弹。请在 iPhone 设置 → 通知 → WeftMate 中开启。").font(AppleTokens.Fonts.footnote).foregroundStyle(Weave.muted).accessibilityIdentifier("reminders.permission")
+                Text("没开通知，到点不会弹。请在 iPhone 设置 → 通知 → M-Weft 中开启。").font(AppleTokens.Fonts.footnote).foregroundStyle(Weave.muted).accessibilityIdentifier("reminders.permission")
                 Button(notifications.denied ? "去系统设置" : "开启通知") {
                     if notifications.denied { if let url=URL(string:UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) } }
                     else { Task { await notifications.requestPermission() } }

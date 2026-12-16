@@ -194,7 +194,7 @@ class WeftAppState(
     private var voiceDownloadJob: Job? = null
     private var pendingVoiceModeAfterDownload: String? = null
 
-    // In-App Self-Update (served from official WeftMate HTTPS update channel)
+    // In-App Self-Update (served from official M-Weft HTTPS update channel)
     var availableUpdate by mutableStateOf<AppUpdateManifest?>(null)
         private set
     var showUpdateDialog by mutableStateOf(false)
@@ -2350,7 +2350,7 @@ class WeftAppState(
         val apk = downloadedUpdateApk ?: return
         val launched = runCatching { appUpdateEngine.launchApkInstaller(apk) }.getOrDefault(false)
         if (!launched) {
-            showNotice("请先允许 WeftMate「安装未知应用」，返回后再点「立即安装」")
+            showNotice("请先允许 M-Weft「安装未知应用」，返回后再点「立即安装」")
         }
     }
 
@@ -2721,7 +2721,7 @@ class WeftAppState(
         }
     }
 
-    // ---- WeftMate Cloud Login & One-Tap Computer Connect (Zero QR / Zero URL) ----
+    // ---- M-Weft Cloud Login & One-Tap Computer Connect (Zero QR / Zero URL) ----
 
     fun requestCloudEmailCode(email: String) {
         scope.launch {
@@ -2801,7 +2801,7 @@ class WeftAppState(
         if (online.size == 1) {
             connectCloudComputerInternal(online.first())
         } else if (online.isEmpty()) {
-            showNotice("账号已登录，但暂无在线电脑（请确认电脑端 WeftMate 已打开）")
+            showNotice("账号已登录，但暂无在线电脑（请确认电脑端 M-Weft 已打开）")
         } else {
             showNotice("账号已登录，请点选要连接的电脑")
         }
@@ -2865,7 +2865,7 @@ class WeftAppState(
             cloudNeedsDeviceConfirm = false
             hostEngine.logout()
             enterPhoneLocalMode()
-            showNotice("已退出 WeftMate 账号")
+            showNotice("已退出 M-Weft 账号")
         }
     }
 
@@ -3240,7 +3240,7 @@ fun friendlyError(error: Throwable): String {
             "INVALID_LOGIN_CODE", "CODE_INVALID" -> "6 位验证码不对或已过期，请重试。"
             "CHALLENGE_INVALID" -> "验证码已失效，请重新获取。"
             "RATE_LIMITED", "LOGIN_RATE_LIMITED" -> "操作太频繁，请稍等 1 分钟后再试。"
-            "COMPUTER_OFFLINE" -> "这台电脑当前不在线，请确认电脑端 WeftMate 已启动。"
+            "COMPUTER_OFFLINE" -> "这台电脑当前不在线，请确认电脑端 M-Weft 已启动。"
             "RELAY_UNAVAILABLE" -> "远程通道暂不可用，请确认电脑端已开启远程连接。"
             "OPAQUE_REQUIRED" -> "该账号已开启安全密码模式，请改用「邮箱验证码登录」。"
             "HTTP_401" -> "API Key 无效或无权限（HTTP 401），请检查密钥是否正确。"

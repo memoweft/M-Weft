@@ -31,7 +31,7 @@ for(const surface of ['mac-light','mac-dark','iphone-light','iphone-dark']){
 const launches=JSON.parse(await readFile(join(base,'mac-launches.json'),'utf8'));
 if(!launches.passed||launches.launches.length!==20||launches.launches.some(x=>x.exitCode!==0||!x.ownWindowPNG))throw Error('Twenty final Mac launches missing');
 const crashes=JSON.parse(await readFile(join(base,'crash-check.json'),'utf8'));
-if(crashes.resumeNewCount!==0||crashes.finalBuildNewCount!==0)throw Error('New WeftMate crash report');
+if(crashes.resumeNewCount!==0||crashes.finalBuildNewCount!==0)throw Error('New M-Weft crash report');
 const watch=JSON.parse(await readFile(join(base,'watch/xctest-summary.json'),'utf8'));
 if(watch.passedTests!==1||watch.failedTests!==0||watch.skippedTests!==0)throw Error('Paired Watch test missing');
 const watchText=frames.frames.filter(f=>f.surface==='watch');

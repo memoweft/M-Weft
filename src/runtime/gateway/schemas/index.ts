@@ -1,5 +1,5 @@
 /**
- * WeftMate API v1 · schemas 入口（P1-01）。
+ * M-Weft API v1 · schemas 入口（P1-01）。
  *
  * 对外三个校验函数：
  *  - validateEvent：统一信封 + 按 type 分派的 data 守卫（事件流入口）；

@@ -11,7 +11,7 @@ export function createRouteMutationQueue() {
   // A rejected task must not poison the next user retry.
   const settled = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, () => undefined);
   const admitted = (): Promise<unknown> => shared.size ? Promise.all([tail, ...shared]) : tail;
-  const closed = () => Promise.reject(new Error('WeftMate 正在退出，已拒绝新的模型、设置或会话操作。'));
+  const closed = () => Promise.reject(new Error('M-Weft 正在退出，已拒绝新的模型、设置或会话操作。'));
   const enqueue = <T>(work: () => Promise<T> | T): Promise<T> => {
     const result = admitted().then(work, work);
     tail = settled(result);

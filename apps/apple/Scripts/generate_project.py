@@ -60,7 +60,7 @@ def configs(name, settings, is_project=False):
             build.update(SWIFT_OPTIMIZATION_LEVEL="-O", DEBUG_INFORMATION_FORMAT="dwarf-with-dsym", ONLY_ACTIVE_ARCH="NO")
         if config in ["DebugWindowTest", "WindowTestRelease"] and not is_project:
             build["PRODUCT_BUNDLE_IDENTIFIER"] = "com.weftmate.apple.windowtest." + name.lower()
-            build["INFOPLIST_KEY_CFBundleDisplayName"] = "WeftMate 苹果测试"
+            build["INFOPLIST_KEY_CFBundleDisplayName"] = "M-Weft 苹果测试"
             if name in ["WeftMatePhone", "WeftMatePhoneWindowTest"]:
                 build["PRODUCT_BUNDLE_IDENTIFIER"] = "com.weftmate.apple.windowtest"
             elif name == "WeftMateWatch":
@@ -138,16 +138,16 @@ def target(name, platform, sources, testing=None):
     elif platform in ["macosx", "iphoneos"]:
         if platform == "iphoneos":
             settings["INFOPLIST_KEY_NSCameraUsageDescription"] = "拍摄你选择的图片作为对话附件，或扫描电脑上的一次性配对二维码。"
-        settings["INFOPLIST_KEY_NSLocalNetworkUsageDescription"] = "WeftMate 连接你选择的个人服务器，以便同步账户和会话。"
+        settings["INFOPLIST_KEY_NSLocalNetworkUsageDescription"] = "M-Weft 连接你选择的个人服务器，以便同步账户和会话。"
     if not is_test and platform in ["iphoneos", "watchos"]:
         settings["CODE_SIGN_ENTITLEMENTS"] = "Config/WeftMateHealth.entitlements"
-        settings["INFOPLIST_KEY_NSHealthShareUsageDescription"] = "WeftMate 只读取你选择的健康项目，在设备上汇总每日摘要，用于个人陪伴。"
+        settings["INFOPLIST_KEY_NSHealthShareUsageDescription"] = "M-Weft 只读取你选择的健康项目，在设备上汇总每日摘要，用于个人陪伴。"
         if name in ["WeftMatePhone", "WeftMatePhoneWindowTest"]:
             settings["CODE_SIGN_ENTITLEMENTS"] = "Config/WeftMatePhoneHealth.entitlements"
-            settings["INFOPLIST_KEY_NSHealthShareUsageDescription"] = "WeftMate 会读取你的步数、睡眠、心率和运动，把每天的汇总送到你自己的电脑，用来回答『我最近睡得怎么样』这类问题。"
+            settings["INFOPLIST_KEY_NSHealthShareUsageDescription"] = "M-Weft 会读取你的步数、睡眠、心率和运动，把每天的汇总送到你自己的电脑，用来回答『我最近睡得怎么样』这类问题。"
     if name == "WeftMatePhoneWindowTest":
         settings.update(PRODUCT_BUNDLE_IDENTIFIER="com.weftmate.apple.windowtest",
-                        INFOPLIST_KEY_CFBundleDisplayName="WeftMate 苹果测试",
+                        INFOPLIST_KEY_CFBundleDisplayName="M-Weft 苹果测试",
                         INFOPLIST_FILE="Config/PhoneWindowInfo.plist",
                         SWIFT_ACTIVE_COMPILATION_CONDITIONS="$(inherited) WEFTMATE_WINDOW_TEST")
     cfg = configs(name, settings)

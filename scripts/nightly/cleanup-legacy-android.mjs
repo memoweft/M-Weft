@@ -24,6 +24,6 @@ try {
     if(command('uninstall',pkg).trim()!=='Success') throw Error('卸载未确认：'+pkg);
     removed.push(pkg);
   }
-  const result={removed,occupancy:'持有 MuMu 锁；设备无 WeftMate 进程 / 活动仪器测试；Windows 无安卓测试命令',at:new Date().toISOString()};
+  const result={removed,occupancy:'持有 MuMu 锁；设备无 M-Weft 进程 / 活动仪器测试；Windows 无安卓测试命令',at:new Date().toISOString()};
   await writeFile('.local/night-2/legacy-cleanup.json',JSON.stringify(result,null,2)); console.log(JSON.stringify(result));
 } finally { if(serial) try {execFileSync(adb,['disconnect',serial],{windowsHide:true,timeout:5000});} catch {} await rm(lock,{force:true}); }

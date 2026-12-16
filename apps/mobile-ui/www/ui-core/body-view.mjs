@@ -19,7 +19,7 @@ export async function showBody(core,ui,chatId) {
     messages.replaceChildren();
     for(const message of [...(state?.doc?.messages??[]),...(state?.local??[])]){
       const row=ui.element('div','message '+message.role);
-      row.append(ui.element('span','muted',message.role==='user'?'我':'WeftMate'),globalThis.WeftContent.create(message.text));
+      row.append(ui.element('span','muted',message.role==='user'?'我':'M-Weft'),globalThis.WeftContent.create(message.text));
       messages.append(row);
     }
     files.replaceChildren();

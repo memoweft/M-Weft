@@ -1,4 +1,4 @@
-/* Stage-1 3D Luminous Weft (织语 · 纬光穿梭) — ring-free, locked-60fps, wall-clock synced with Stage-2 boot-portal.js */
+/* Stage-1 3D Luminous Weft (织忆 · 纬光穿梭) — ring-free, locked-60fps, wall-clock synced with Stage-2 boot-portal.js */
 const scheme = matchMedia('(prefers-color-scheme: dark)');
 const updateTheme = () => {
   document.documentElement.dataset.theme = scheme.matches ? 'dark' : 'light';

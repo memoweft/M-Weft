@@ -34,7 +34,7 @@ function toHexColor(value, fallback = '#1f2328') {
   document.documentElement.classList.add('weftmate-desktop');
   document.documentElement.dataset.nativePlatform = native.platform;
   const bar = document.createElement('div');
-  bar.className = 'desktop-titlebar'; bar.textContent = 'WeftMate';
+  bar.className = 'desktop-titlebar'; bar.textContent = 'M-Weft';
   const mark = document.createElement('span'); mark.className = 'wm-brand'; bar.prepend(mark);
   const toggle = document.getElementById('rail-open'); toggle.classList.add('titlebar-rail-toggle'); toggle.title = '切换会话侧栏 · Ctrl B'; toggle.setAttribute('aria-label', '切换会话侧栏'); bar.append(toggle);
   document.body.prepend(bar);
@@ -146,7 +146,7 @@ function toHexColor(value, fallback = '#1f2328') {
       if (native.platform === 'win32' && native.setSendToEnabled) {
         const sendTo = document.createElement('input'); sendTo.type = 'checkbox'; sendTo.className = 'settings-switch'; sendTo.id = 'desktop-send-to';
         WeftSettingsControls.toggle(sendTo);
-        section.append(WeftSettingsControls.row('资源管理器右键', '显示“发送到 WeftMate”；Windows 11 中位于“显示更多选项”。', sendTo));
+        section.append(WeftSettingsControls.row('资源管理器右键', '显示“发送到 M-Weft”；Windows 11 中位于“显示更多选项”。', sendTo));
         void native.settings().then(value => { sendTo.checked = value.sendToEnabled; }).catch(() => error('右键菜单状态暂时无法读取，请重新打开设置。'));
         sendTo.addEventListener('change', async () => {
           const enabled = sendTo.checked; sendTo.disabled = true;

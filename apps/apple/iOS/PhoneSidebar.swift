@@ -16,7 +16,7 @@ struct PhoneSidebar: View {
     var body: some View {
         VStack(spacing: AppleTokens.Space.p0) {
             HStack {
-                Text("WeftMate").font(AppleTokens.Fonts.headline); Spacer()
+                Text("M-Weft").font(AppleTokens.Fonts.headline); Spacer()
                 Button(action: close) { WeftIcon("deny") }.phoneIcon(quiet: true)
                     .accessibilityLabel("关闭侧栏").accessibilityIdentifier("phone.sidebar.close")
             }.padding(.horizontal, AppleTokens.Space.p16)

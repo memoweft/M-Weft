@@ -6,9 +6,9 @@ Add-Type -AssemblyName System.Drawing
 $icon = [System.Windows.Forms.NotifyIcon]::new()
 try {
     $icon.Icon = [System.Drawing.SystemIcons]::Warning
-    $icon.Text = 'WeftMate 夜间回归'
+    $icon.Text = 'M-Weft 夜间回归'
     $icon.Visible = $true
-    $icon.ShowBalloonTip(5000, 'WeftMate 夜间回归报警', "$($status.alerts.Count) 项异常，请查看 nightly-report.md。", [System.Windows.Forms.ToolTipIcon]::Warning)
+    $icon.ShowBalloonTip(5000, 'M-Weft 夜间回归报警', "$($status.alerts.Count) 项异常，请查看 nightly-report.md。", [System.Windows.Forms.ToolTipIcon]::Warning)
     # Keep the transient notification icon alive long enough for Explorer to show it.
     $until = [datetime]::UtcNow.AddSeconds(5)
     while ([datetime]::UtcNow -lt $until) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }

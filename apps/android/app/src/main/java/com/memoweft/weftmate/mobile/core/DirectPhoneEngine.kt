@@ -375,7 +375,7 @@ class DirectPhoneEngine(
         val payload = JSONObject()
             .put("model", settings.modelId)
             .put("max_tokens", 4096)
-            .put("system", "你是手机上的 WeftMate 助手，回复简洁清晰。")
+            .put("system", "你是手机上的 M-Weft 助手，回复简洁清晰。")
             .put("messages", msgs)
         val response = JsonHttp().request(
             settings.endpoint.removeSuffix("/chat/completions") + "/messages",

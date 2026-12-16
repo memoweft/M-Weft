@@ -175,7 +175,7 @@ function turnFailure(code,httpStatus){const status=Number(httpStatus);
 
 function el(tag, cls='', text='') {const n=document.createElement(tag); if(cls)n.className=cls;if(text)n.textContent=text;return n}
 
-function logo(){const mark=el('span','logo');mark.setAttribute('aria-label','WeftMate');return mark}
+function logo(){const mark=el('span','logo');mark.setAttribute('aria-label','M-Weft');return mark}
 
 function mobileAccountLabel(){return WeftUiCore.accountLabel({...state.profile,username:state.username},globalThis.WeftMobileCloud?.core?.cloudAuthView?.().email);}
 function showProfile(profile){const display=[profile?.displayName,profile?.username].find(value=>value&&value!=='local-owner')||'我的账户';
@@ -516,7 +516,7 @@ function enhanceMarkdown(content){if(globalThis.WeftContent)WeftContent.enhance(
 async function saveRenderedImage(url,name){const owner=state.owner,epoch=state.authEpoch;const image=new Image();image.src=url;await image.decode();
   const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;canvas.getContext('2d').drawImage(image,0,0);
   if(owner!==state.owner||epoch!==state.authEpoch)throw new Error('账户已切换');
-  const safeName=String(name||'WeftMate-图片').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/\.[a-z0-9]+$/i,'').slice(0,100)+'.png';
+  const safeName=String(name||'M-Weft-图片').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/\.[a-z0-9]+$/i,'').slice(0,100)+'.png';
   await call('conversation.export',{name:safeName,contentType:'image/png',data:canvas.toDataURL('image/png').split(',')[1]},120000);toast('请选择图片保存位置');}
 
 async function copyText(text){try{await call('clipboard.copy',{text});toast('已复制')}catch{toast('复制未完成，请长按选择文字',true)}}

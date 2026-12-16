@@ -4,7 +4,7 @@ let noticeListener;
 ipcRenderer.on('wm:ui:notice', (_event, notice) => { if (noticeListener) noticeListener(notice); else pendingNotices.push(notice); });
 function onNotice(callback) { noticeListener = callback; for (const notice of pendingNotices.splice(0)) callback(notice); return () => { if (noticeListener === callback) noticeListener = null; }; }
 
-// The official DSH document is intentionally not given the legacy WeftMate
+// The official DSH document is intentionally not given the legacy M-Weft
 // renderer bridge. It only receives UI notices and reports the resolved theme.
 function normalizeSurfaceColor(value) {
   if (typeof value !== 'string') return null;

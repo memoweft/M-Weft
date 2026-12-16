@@ -12,7 +12,7 @@ struct PhoneLibraryView: View {
                 VStack(alignment:.leading,spacing:AppleTokens.Space.p12) {
                     HStack { WeftIcon("search"); TextField("搜索文件名",text:$model.search).textFieldStyle(.plain).onSubmit { reload() }.accessibilityIdentifier("library.search"); Button("搜索") { reload() }.buttonStyle(OutlineActionStyle()) }.phoneCard()
                     Picker("文件类型",selection:$model.type) { Text("全部").tag(""); ForEach(["document","spreadsheet","image","code","other"],id:\.self) { type in Text(PhoneFeaturePolicy.fileType(type)).tag(type) } }.pickerStyle(.menu).accessibilityIdentifier("library.filter")
-                    PhonePageState(loading:model.loading,error:model.errors["library"],empty:model.files.isEmpty,title:"还没有成果文件",message:"WeftMate 做好的文档、图片和其他文件会出现在这里。") { reload() }
+                    PhonePageState(loading:model.loading,error:model.errors["library"],empty:model.files.isEmpty,title:"还没有成果文件",message:"M-Weft 做好的文档、图片和其他文件会出现在这里。") { reload() }
                     ForEach(model.files) { row in
                         HStack(alignment:.top) {
                             Button { selected=row } label: {

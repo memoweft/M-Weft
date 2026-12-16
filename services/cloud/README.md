@@ -1,6 +1,6 @@
-# WeftMate Cloud · S1a–S2 / S1d
+# M-Weft Cloud · S1a–S2 / S1d
 
-独立的 Node **24.x** ESM 服务。S1a 实现云账号、邮箱验证、密码找回、新云设备邮件确认和 OIDC；设计见 [CLOUD.md](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLOUD.md)，接口见 [CLIENT_API.md 第 7 节](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLIENT_API.md#7-云端账号s1a客户端接入在后续包)。S1b 已接宿主认领、安装签名与设备撤权；S2 已接官方 frp 授权与 TLS 透传。五端完整客户端在 S1c。不接收对话、记忆、健康或宿主密码。
+独立的 Node **24.x** ESM 服务。S1a 实现云账号、邮箱验证、密码找回、新云设备邮件确认和 OIDC；设计见 [CLOUD.md](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLOUD.md)，接口见 [CLIENT_API.md 第 7 节](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLIENT_API.md#7-云端账号s1a客户端接入在后续包)。S1b 已接宿主认领、安装签名与设备撤权；S2 已接官方 frp 授权与 TLS 透传。五端完整客户端在 S1c。不接收对话、记忆、健康或宿主密码。
 
 ## 本地运行
 
@@ -25,7 +25,7 @@ npm start
 | `CLOUD_OIDC_CLIENTS` | `[]`；JSON 数组，每项仅 `client_id` 与 `redirect_uris`。公开原生客户端，`token_endpoint_auth_method=none`、public subject、RS256、code/refresh grants；不接受 client secret。示例：`[{"client_id":"example-native","redirect_uris":["com.example.weftmate:/callback"]}]` |
 | `CLOUD_TRUST_PROXY` | `false`；只在 Node 仅监听回环且反向代理覆盖转发头时启用 `true`。仅来自 loopback 的代理头可信；来源限速读取单个合法 `X-Forwarded-For` IP，Host/forwarded Host 必须匹配 issuer |
 | `CLOUD_MAIL_TRANSPORT` | `file` 或 `resend`；其他值启动失败 |
-| `CLOUD_MAIL_FROM` | `WeftMate <no-reply@example.com>`；Resend 必须显式配置 |
+| `CLOUD_MAIL_FROM` | `M-Weft <no-reply@example.com>`；Resend 必须显式配置 |
 | `CLOUD_MAIL_DIR` | `<CLOUD_DATA_DIR>/mail-outbox`；显式相对路径按工作目录解析 |
 | `CLOUD_RESEND_API_KEY` | 无默认值；Resend 必填，仅放运行环境，不进 Git |
 | `CLOUD_BACKUP_ACCOUNT_BYTES` | `314572800`（300 MiB，每账号），完整备份加待传整包预留的上限 |
@@ -65,11 +65,11 @@ npm start
 
 版式以表格和行内样式为基础；`<style>` 仅含深色与窄屏媒体查询，无外链样式、网页字体、脚本、表单、背景图、跟踪像素或第三方资源。不支持媒体查询的客户端保持完整浅色；支持 `prefers-color-scheme: dark`（跟随系统深色）时同时改变画布、卡片、文字和分隔线。未声明全局自动深色，避免只改变部分区域。经典 Outlook 使用条件表格固定最大阅读宽度，可能将圆角退化为直角。客户端强制反色、图片策略及预览提取由客户端控制，本包不声称浏览器截图等于实际送达验收。
 
-上线无需新增配置项或数据库迁移：按现有发布方式包含整个 `services/cloud/`（特别是 `assets/weftmate-mark.png` 与 `src/mail-tokens.mjs`），重启云服务即可；现有 nginx（反向代理）`location /` 会转发固定图片，不需修改它。上线后由本人授权验证固定图片和六种真实邮箱送达；MAIL-1 未连接服务器、未发真实邮件。完整合成截图、六种文案、选区／剪贴板断言和兼容性限制见 [邮件证据](https://github.com/memoweft/weftmate/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/mail-1/README.md)。
+上线无需新增配置项或数据库迁移：按现有发布方式包含整个 `services/cloud/`（特别是 `assets/weftmate-mark.png` 与 `src/mail-tokens.mjs`），重启云服务即可；现有 nginx（反向代理）`location /` 会转发固定图片，不需修改它。上线后由本人授权验证固定图片和六种真实邮箱送达；MAIL-1 未连接服务器、未发真实邮件。完整合成截图、六种文案、选区／剪贴板断言和兼容性限制见 [邮件证据](https://github.com/memoweft/m-weft/blob/85321e89888552fb25abe95b0fc8d61f62f2ef5f/tests/evidence/mail-1/README.md)。
 
 ## OIDC、存储与密钥
 
-S1d / D29 的 App（应用）内完整账号页、设备目录/连接和受信 pin（证书公钥指纹）交付见 [CLIENT_API 7.8](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLIENT_API.md#78-app-内账号与设置设备s1d--d29) 与 [CLOUD 第 14 节](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLOUD.md#14-s1d-app-内账号与设置设备d29)。`/auth/authorization` / resume 封装 provider 标准授权交互，不导航外部网页；新 App grant 强制 P-256 DPoP（设备密钥持有证明）。以下 S1a/S1c 表述为兼容路径。独立相关验证：`node --test test/app-devices.test.mjs test/identity.test.mjs test/hosts.test.mjs`；新 test 含真实 main 进程、file 邮件与隔离宿主闭环，数据只在系统临时目录。
+S1d / D29 的 App（应用）内完整账号页、设备目录/连接和受信 pin（证书公钥指纹）交付见 [CLIENT_API 7.8](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLIENT_API.md#78-app-内账号与设置设备s1d--d29) 与 [CLOUD 第 14 节](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLOUD.md#14-s1d-app-内账号与设置设备d29)。`/auth/authorization` / resume 封装 provider 标准授权交互，不导航外部网页；新 App grant 强制 P-256 DPoP（设备密钥持有证明）。以下 S1a/S1c 表述为兼容路径。独立相关验证：`node --test test/app-devices.test.mjs test/identity.test.mjs test/hosts.test.mjs`；新 test 含真实 main 进程、file 邮件与隔离宿主闭环，数据只在系统临时目录。
 
 锁定 `oidc-provider 9.12.2` 和 `jose 6.2.12`，自己的 package-lock；不手写 OAuth/JWT。Authorization Code + 强制 PKCE S256，授权码 60 秒、单次使用；访问/ID token 300 秒，访问 token 的 audience 仅 `<issuer origin>/personal/v1/cloud`。scope 为 `cloud:account`；JWT 不包含邮箱或内容。请求 `openid offline_access cloud:account` 且 `prompt=consent` 才有离线刷新；原生客户端须校验 state、ID token nonce/issuer/audience/RS256/exp，并将刷新凭据放系统凭据库。浏览器不把刷新凭据放 localStorage。[oidc-provider](https://github.com/panva/node-oidc-provider)、[jose](https://github.com/panva/jose)
 
@@ -96,7 +96,7 @@ npm audit --audit-level=high
 
 30 项使用临时目录、example.com 邮箱和随机回环端口：注册→验证→新设备确认→授权码/PKCE→登录/刷新→找回→新设备→重开；验证码过期/重放/错误上限，账号/来源/邮件限速，issuer/audience/算法/type/到期，刷新轮换/复用/并发，JWKS kid 轮换/旧 key 验签/重开，邮箱变更/唯一/ID 不可变，HTTPS Cookie、Origin/CSRF/redirect URI、通知失败、Resend mock 与原 S0 健康/迁移/权限/进程测试。输出实际 runner 的 scrypt 耗时，Linux CI 用相同测试。依赖缺失时测试 helper 通过互斥锁执行本服务 `npm ci --ignore-scripts`，适配既有 Linux cloud 步骤在主仓安装前直接调用 `node --test`；不在生产入口自动安装，不依赖主仓锁文件。
 
-Mac Node 24.21.0 本地 30/30 通过，独立依赖审计 0 漏洞。[Linux Cloud foundation tests](https://github.com/memoweft/weftmate/actions/runs/37617343451/job/112778774483) 通过（同一套 30 项测试）；主仓后续检查另见 PR，不与 cloud 结果混算。
+Mac Node 24.21.0 本地 30/30 通过，独立依赖审计 0 漏洞。[Linux Cloud foundation tests](https://github.com/memoweft/m-weft/actions/runs/37617343451/job/112778774483) 通过（同一套 30 项测试）；主仓后续检查另见 PR，不与 cloud 结果混算。
 
 未做：五端完整客户端接入（S1c）、推送/备份/共享；真实邮件投递、服务器/systemd/Caddy/DNS 部署。本包未连接服务器、未发真实邮件。部署文件仍是 [审查草稿](deploy/README.md)。
 
@@ -132,4 +132,4 @@ S7：schema（存储结构）9 新增 `009-offline-tasks.sql`，不改变旧表�
 
 S7兼容能力：已有 /hosts/offline/status 与 /hosts/offline/publish 回执、签名 /hosts/revocations 事件令牌兼容增加 capabilities.offlineTasks:1。旧云没有字段，新客户端不显示或请求任务功能；刷新重新判定，没有404探测或永久负缓存。
 
-S4：结构 10 的 `010-cloud-backups.sql` 只增加云备份密文、包裹后的主钥匙、清单及配额表。精确 POST（提交）路由 `/personal/v1/cloud/backups/{key/read,key/write,start,chunk/upload,complete,list,chunk/download,delete,clear}` 使用现有 DPoP（设备持钥证明），或绑定到已登录账号成员资格的宿主安装签名；后者签名 `sub`（账号标识）和精确 `action`（请求路径），拒绝重放。`key/read {password}` 可沿现有云密码核对授权本机敏感查看，服务仍没有恢复码或解密钥匙。其他请求仅最少传输状态与密文；每块 1 MiB 加 16 字节，最多 512 块，一份待传、最近三份完整备份；7 天未完成上传自动清除。整包先预留额度，完成时按序核对密文哈希，重试返回已收索引。全部删除与账号注销核对清单、块、包裹钥匙和额度均为零。能力 `capabilities.cloudBackup:1` 加到健康检查与原签名控制回执；旧云客户端不探测新接口。完整设计／接口见 [CLOUD_BACKUP.md](https://github.com/memoweft/weftmate/blob/archive/2026-10-26/docs/CLOUD_BACKUP.md)，部署与回退见 [deploy/README.md](deploy/README.md#s4-云端加密备份上线尚未部署)。
+S4：结构 10 的 `010-cloud-backups.sql` 只增加云备份密文、包裹后的主钥匙、清单及配额表。精确 POST（提交）路由 `/personal/v1/cloud/backups/{key/read,key/write,start,chunk/upload,complete,list,chunk/download,delete,clear}` 使用现有 DPoP（设备持钥证明），或绑定到已登录账号成员资格的宿主安装签名；后者签名 `sub`（账号标识）和精确 `action`（请求路径），拒绝重放。`key/read {password}` 可沿现有云密码核对授权本机敏感查看，服务仍没有恢复码或解密钥匙。其他请求仅最少传输状态与密文；每块 1 MiB 加 16 字节，最多 512 块，一份待传、最近三份完整备份；7 天未完成上传自动清除。整包先预留额度，完成时按序核对密文哈希，重试返回已收索引。全部删除与账号注销核对清单、块、包裹钥匙和额度均为零。能力 `capabilities.cloudBackup:1` 加到健康检查与原签名控制回执；旧云客户端不探测新接口。完整设计／接口见 [CLOUD_BACKUP.md](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLOUD_BACKUP.md)，部署与回退见 [deploy/README.md](deploy/README.md#s4-云端加密备份上线尚未部署)。

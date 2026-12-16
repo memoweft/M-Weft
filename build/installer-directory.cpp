@@ -14,12 +14,12 @@ std::wstring defaultInstallFolder(const std::wstring& directory) {
   // push the default directory past the MAX_PATH suffix budget.
   wchar_t local[32768]{};GetEnvironmentVariable(L"LOCALAPPDATA",local,32768);
   const std::wstring programs=std::wstring(local)+L"\\Programs\\";
-  const std::wstring prefix=programs+L"WeftMate";
+  const std::wstring prefix=programs+L"M-Weft";
   if(_wcsicmp(directory.c_str(),prefix.c_str())==0) {
     const std::wstring shortLocal=programs+L"WM";
     if(shortLocal.size()+WEFT_INSTALL_MAX_SUFFIX<260)return shortLocal;
     if(directory.size()>=3&&directory[1]==L':'&&directory[2]==L'\\') {
-      const std::wstring driveFallback=directory.substr(0,3)+L"WeftMate";
+      const std::wstring driveFallback=directory.substr(0,3)+L"M-Weft";
       if(driveFallback.size()+WEFT_INSTALL_MAX_SUFFIX<260)return driveFallback;
     }
     return shortLocal;
@@ -53,8 +53,8 @@ static bool oldOrEmpty(const std::wstring& folder,const std::wstring& executable
 std::wstring resolveInstallFolder(const std::wstring& folder,const std::wstring& executable) {
   wchar_t full[32768]{};if(!GetFullPathName(folder.c_str(),32768,full,nullptr))return {};
   std::wstring result=full;while(result.size()>3&&result.back()==L'\\')result.pop_back();
-  if(_wcsicmp(PathFindFileName(result.c_str()),L"WeftMate")==0&&oldOrEmpty(result,executable))return result;
-  if(!result.empty()&&result.back()==L'\\')return result+L"WeftMate";
+  if(_wcsicmp(PathFindFileName(result.c_str()),L"M-Weft")==0&&oldOrEmpty(result,executable))return result;
+  if(!result.empty()&&result.back()==L'\\')return result+L"M-Weft";
   return result+L"\\WeftMate";
 }
 std::wstring validateInstallFolder(const std::wstring& path,const std::wstring& executable,const std::wstring& dataDirectory,unsigned int kilobytes,bool english) {

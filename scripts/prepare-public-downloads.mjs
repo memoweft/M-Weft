@@ -147,7 +147,7 @@ function qrSvg(payload, id) {
     .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
   return `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${width}" role="img" aria-label="${id} download QR code" shape-rendering="crispEdges">` +
-    `<title>WeftMate ${id} download page</title><desc>${escapedPayload}</desc>` +
+    `<title>M-Weft ${id} download page</title><desc>${escapedPayload}</desc>` +
     `<path fill="#fff" d="M0,0h${width}v${width}H0z"/><path fill="#111" d="${modules.join('')}"/></svg>\n`;
 }
 

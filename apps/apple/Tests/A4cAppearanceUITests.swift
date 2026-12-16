@@ -24,7 +24,7 @@ final class A4cAppearanceUITests: XCTestCase {
             row.tap()
             let draft = app.textFields["conversationDraft"]
             XCTAssertTrue(draft.waitForExistence(timeout: 20))
-            XCTAssertEqual(draft.placeholderValue, "向 WeftMate 说说你的目标")
+            XCTAssertEqual(draft.placeholderValue, "向 M-Weft 说说你的目标")
             XCTAssertFalse(app.staticTexts["本账户的本机草稿"].exists)
             assertComposerFits(app)
             if scenario == "running" {

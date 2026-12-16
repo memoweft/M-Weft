@@ -1,4 +1,4 @@
-# WeftMate 自签代码签名证书（内部 Dogfood 用）
+# M-Weft 自签代码签名证书（内部 Dogfood 用）
 # 用法（PowerShell）：.\scripts\make-self-signed-cert.ps1
 # 产出：.certs\weftmate-codesign.pfx（gitignored，不进仓库）
 # 签名打包：
@@ -18,11 +18,11 @@ New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $pfxPath = Join-Path $dir 'weftmate-codesign.pfx'
 $cerPath = Join-Path $dir 'weftmate-codesign.cer'
 
-$existing = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq 'CN=WeftMate Dev (self-signed), O=Memoweft' } | Select-Object -First 1
+$existing = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq 'CN=M-Weft Dev (self-signed), O=Memoweft' } | Select-Object -First 1
 if ($null -eq $existing) {
   $existing = New-SelfSignedCertificate -Type CodeSigningCert `
-    -Subject 'CN=WeftMate Dev (self-signed), O=Memoweft' `
-    -FriendlyName 'WeftMate Code Signing (self-signed, internal dogfood only)' `
+    -Subject 'CN=M-Weft Dev (self-signed), O=Memoweft' `
+    -FriendlyName 'M-Weft Code Signing (self-signed, internal dogfood only)' `
     -NotAfter (Get-Date).AddYears(5) -KeyAlgorithm RSA -KeyLength 3072 `
     -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My
   Write-Output "新建证书：$($existing.Thumbprint)"

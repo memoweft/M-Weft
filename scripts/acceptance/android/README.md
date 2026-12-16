@@ -44,7 +44,7 @@ python scripts/acceptance/android/local-suite.py --evidence <证据目录> --adb
 2. 在进程环境中提供 `MIMO_API_KEY`，运行 `node scripts/acceptance/android/host-setup.mjs <证据目录> [ProfileName]`（默认 `host-profile`）。脚本使用刚签发的授权创建合成本地账户，再写入 MiMo 服务；授权、会话 Cookie 和模型密钥只在进程中使用。
 3. 核对 `host-ready.json` 的 `accountConfigured: true`、`modelServiceHttpStatus: 201`（或接口成功的 2xx）、`statusHttpStatus: 200`；随后在实际页面完成一次模型问答，再通过产品流程登录云账号、连接手机。配置成功不等于模型推理或跨端验收已通过。
 
-云登录使用执行者会话已经绑定的 `codex_apps / microsoft_outlook_email`：先用 `get_profile` 在进程内取得测试地址；每次提交注册或登录请求前记录UTC时间，只检索该时间之后、主题含WeftMate的邮件，并在进程内核对收件人属于本次测试请求后提取唯一验证码。不要读取无关正文、发送邮件或修改邮箱状态。地址、验证码、密码和模型密钥不写入跑法文件、证据、PR或issue；云账户页用匹配布尔值留证，不能直接截图邮箱。
+云登录使用执行者会话已经绑定的 `codex_apps / microsoft_outlook_email`：先用 `get_profile` 在进程内取得测试地址；每次提交注册或登录请求前记录UTC时间，只检索该时间之后、主题含M-Weft的邮件，并在进程内核对收件人属于本次测试请求后提取唯一验证码。不要读取无关正文、发送邮件或修改邮箱状态。地址、验证码、密码和模型密钥不写入跑法文件、证据、PR或issue；云账户页用匹配布尔值留证，不能直接截图邮箱。
 
 `cloud-session.mjs <外部证据目录> <锁目录>` 启动26分钟上限的隔离源码电脑端，真实Electron窗口从创建时隐藏，使用随机监听端口；按 `services/cloud/deploy/README.md` 使用已登记的程序回调参数，回调参数不另开本机监听或探测该端口。继承本机工具说明提供的只读frpc和CA文件路径，以及进程内MiMo配置。`--phone-only` 只启动轻量手机驱动控制器，不占电脑端重活名额。
 

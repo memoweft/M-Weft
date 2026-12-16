@@ -134,7 +134,7 @@ test('Relay phone first input and file task', {
     };
     const enterApprovedSession = async () => {
       await phone.waitForFunction(() => globalThis.__WeftUiStarted === true);
-      await phone.getByRole('heading', { name: '登录 WeftMate', exact: true }).waitFor();
+      await phone.getByRole('heading', { name: '登录 M-Weft', exact: true }).waitFor();
       await phone.evaluate(async () => {
         await globalThis.__ciR1Startup;
         const response = await fetch('/personal/v1/auth/me'); if (!response.ok) throw new Error('approved host session missing');

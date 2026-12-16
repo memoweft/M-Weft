@@ -1,4 +1,4 @@
-# WeftMate dogfood 协议
+# M-Weft dogfood 协议
 
 Dogfood（亲自试用）由产品所有者完成。工程代理负责形成固定候选和诚实证据，不能替产品所有者宣布体验通过。
 

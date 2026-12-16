@@ -24,7 +24,7 @@ export function importChunks(c) {
   return c.messages.some(m => m.role === 'user') ? chunks : [];
 }
 export function importBoundary(c, job, chunk, index) {
-  const content = `[WeftMate 历史导入；来源 ${importApps[c.app]}${c.deviceName ? `（${c.deviceName}）` : ''}；原对话 ${c.id}；原始时间 ${c.at ?? '日期不明'}]\n` +
+  const content = `[M-Weft 历史导入；来源 ${importApps[c.app]}${c.deviceName ? `（${c.deviceName}）` : ''}；原对话 ${c.id}；原始时间 ${c.at ?? '日期不明'}]\n` +
     '以下是过去的聊天记录，仅整理用户本人说过的事实、偏好与决定。助手的话只是上下文。相对日期以原始时间为准；过去的计划与行程不能当作今天的事实或新任务。日期不明时不要推定发生时间。\n' + chunk;
   const payload = { schema_version: 1, provider_name: 'memoweft', parent_session_id: job.routeId,
     result_session_id: job.routeId, mode: 'turn', source_messages: [{ role: 'user', content, source_ref: 'source:0',

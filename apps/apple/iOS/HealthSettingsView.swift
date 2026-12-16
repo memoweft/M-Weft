@@ -11,7 +11,7 @@ struct HealthSettingsView: View {
             HealthMetricsView(summaries: Array(model.state.summaries.values))
             Section {
                 Text("只读取你选择的项目，在手机上计算指标，汇总为每日与小时摘要。手表记录会通过“健康”同步到 iPhone。")
-                Text("Apple 不公开读取权限状态。若无数据或已撤权，请到“健康” → 头像 → App → WeftMate 检查权限。")
+                Text("Apple 不公开读取权限状态。若无数据或已撤权，请到“健康” → 头像 → App → M-Weft 检查权限。")
                     .font(AppleTokens.Fonts.footnote).foregroundStyle(AppleTokens.Styles.secondary)
                 Button("选择读取权限") {
                     if model.state.preferences.cloudChoiceMade {
