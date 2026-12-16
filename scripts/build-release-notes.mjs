@@ -11,11 +11,20 @@ export function validateRelease(record){
   return record;
 }
 function compareVersionsDesc(a,b){
-  const parse=v=>v.split(/[.-]/).map(part=>/^\d+$/.test(part)?Number(part):part);
-  const aa=parse(a),bb=parse(b),len=Math.max(aa.length,bb.length);
-  for(let i=0;i<len;i++){
-    const x=aa[i]??0,y=bb[i]??0;
+  const split=v=>{const [core,pre='']=v.split('-',2);return [core.split('.').map(Number),pre?pre.split('.').map(part=>/^\d+$/.test(part)?Number(part):part):[]];};
+  const [ac,ap]=split(a),[bc,bp]=split(b);
+  for(let i=0;i<Math.max(ac.length,bc.length);i++){
+    const x=ac[i]??0,y=bc[i]??0;
+    if(x!==y)return y-x;
+  }
+  if(!ap.length&&!bp.length)return 0;
+  if(!ap.length)return -1;
+  if(!bp.length)return 1;
+  for(let i=0;i<Math.max(ap.length,bp.length);i++){
+    const x=ap[i],y=bp[i];
     if(x===y)continue;
+    if(x===undefined)return 1;
+    if(y===undefined)return -1;
     if(typeof x==='number'&&typeof y==='number')return y-x;
     return String(y).localeCompare(String(x));
   }

@@ -1,6 +1,6 @@
 {
   "name": "weftmate",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "Memoweft",
   "description": "WeftMate — a Windows desktop integration center for the official DSH client runtime.",
   "private": true,
