@@ -12,7 +12,7 @@ import packageInfo from '../../package.json' with { type: 'json' };
 import { installationScope } from '../desktop-installation.mjs';
 const controlAppData = () => packageInfo.desktopIdentity ? join(app.getPath('appData'), packageInfo.desktopIdentity) : app.getPath('appData');
 
-export const rollbackRoot = appData => join(appData, 'M-Weft', 'app-recovery');
+export const rollbackRoot = appData => join(appData, 'WeftMate', 'app-recovery');
 export async function appUpdateVersionAtBoot(appData = controlAppData()) {
   if (process.argv.includes('--updated')) return app.getVersion();
   if (!app.isPackaged) return null;

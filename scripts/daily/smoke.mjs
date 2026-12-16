@@ -17,7 +17,7 @@ try {
   const scope = managedMkdtempSync('daily-smoke-' + version + '-', { prune: false });
   Object.assign(process.env, { WEFTMATE_TEST_TEMP_SCOPE: scope, TMP: scope, TEMP: scope, TMPDIR: scope });
   const { migrationHost } = await import(pathToFileURL(join(repo, 'tests/helpers/migration-host.mjs')).href);
-  h = await migrationHost({ nativeSession: true, startInTray: true, executable: join(build, 'win-unpacked/M-Weft.exe') });
+  h = await migrationHost({ nativeSession: true, startInTray: true, executable: join(build, 'win-unpacked/WeftMate.exe') });
   report.app = await h.app.evaluate(({ app }) => ({ version: app.getVersion(), packaged: app.isPackaged }));
   assert.equal(report.app.version, version);
   assert.equal(report.app.packaged, true);

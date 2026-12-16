@@ -1,6 +1,6 @@
 {
   "name": "weftmate",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Memoweft",
   "description": "M-Weft (MemoWeft / 织忆) — a Windows desktop integration center for the official DSH client runtime.",
   "private": true,
@@ -37,6 +37,7 @@
   "build": {
     "appId": "com.memoweft.weftmate",
     "productName": "M-Weft",
+    "executableName": "WeftMate",
     "asar": true,
     "npmRebuild": false,
     "beforePack": "scripts/release/installer-assets.cjs",
@@ -48,7 +49,7 @@
     ],
     "files": [
       "src/**/*",
-      "runtime/**/*",
+      "runtime/plugins/**/*",
       "package.json",
       "!node_modules/node-pty/**/*.pdb",
       "!node_modules/node-pty/src/**/*",

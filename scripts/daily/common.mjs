@@ -62,7 +62,7 @@ export async function shaFile(file) {
 
 export function dailyPaths() {
   const installation = join(process.env.LOCALAPPDATA, 'Programs/WeftMate');
-  return { installation, exe: join(installation, 'M-Weft.exe'),
+  return { installation, exe: join(installation, 'WeftMate.exe'),
     archive: join(installation, 'resources/app.asar'),
     configFile: join(process.env.APPDATA, 'WeftMate/desktop-config.json') };
 }
@@ -71,7 +71,7 @@ export const dailyEnv = () => Object.fromEntries(Object.entries(process.env)
   .filter(([key]) => !/^ELECTRON_RUN_AS_NODE$|^(https?_proxy|all_proxy|no_proxy)$/i.test(key)));
 
 export function processes(exe, env = dailyEnv()) {
-  const command = '@(Get-Process M-Weft -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $env:WM_DAILY_EXE} | Select-Object -ExpandProperty Id) | ConvertTo-Json -Compress';
+  const command = '@(Get-Process WeftMate -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $env:WM_DAILY_EXE} | Select-Object -ExpandProperty Id) | ConvertTo-Json -Compress';
   const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command],
     { env: { ...env, WM_DAILY_EXE: resolve(exe) }, windowsHide: true, encoding: 'utf8' });
   assert.equal(result.status, 0, 'Could not inspect daily installation processes');
