@@ -1731,13 +1731,14 @@ export function createHttpHandler(context) {
         const body = await context.readJson(request, 64 * 1024);
         exactKeys(body, ['text', 'voiceId', 'speed', 'useBuiltin'], ['text']);
         if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 6000) throw failure('INVALID_REQUEST');
-        if (body.voiceId !== undefined && (typeof body.voiceId !== 'string' || !/^[A-Za-z0-9._:\u4e00-\u9fff-]{1,96}$/.test(body.voiceId))) throw failure('INVALID_REQUEST');
+        if (body.voiceId !== undefined && (typeof body.voiceId !== 'string' || !/^[A-Za-z0-9._:/\u4e00-\u9fff-]{1,96}$/.test(body.voiceId))) throw failure('INVALID_REQUEST');
         if (body.useBuiltin !== undefined && typeof body.useBuiltin !== 'boolean') throw failure('INVALID_REQUEST');
         const speed = body.speed === undefined ? 1 : Number(body.speed);
         if (!Number.isFinite(speed) || speed < 0.6 || speed > 1.6) throw failure('INVALID_REQUEST');
         const controller = new AbortController();
         const onClose = () => { if (!response.writableEnded) controller.abort(); };
-        request.on('close', onClose);
+        response.on('close', onClose);
+        context.closingSignal?.addEventListener('abort', onClose, { once: true });
         let audio = null;
         let contentType = 'audio/mpeg';
         let resolvedVoiceId = body.voiceId || EDGE_VOICE_SPEAKERS[0].id;
@@ -1755,7 +1756,8 @@ export function createHttpHandler(context) {
             audio = await synth({ text: body.text, voiceId: body.voiceId, speed, signal: controller.signal });
           }
         } finally {
-          request.off('close', onClose);
+          response.off('close', onClose);
+          context.closingSignal?.removeEventListener('abort', onClose);
         }
         const current = context.authenticate(request, 'commands:write');
         if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);

@@ -108,7 +108,6 @@ function defaultAccountVoiceConfig() {
   return {
     baseUrl: '',
     reuseServiceId: '',
-    apiKey: '',
     sttEnabled: false,
     sttModel: '',
     ttsEnabled: false,
@@ -164,10 +163,34 @@ function parseVoicesResponse(payload) {
  * Per-owner OpenAI-compatible Voice API configuration, discovery, STT transcription, and TTS synthesis store.
  * Persisted in `voice-api-v1.json` outside main account validation so existing store contracts stay unchanged.
  */
-export function createVoiceApiStore({ root, resolveServiceSecret = async () => null, fetchImpl = globalThis.fetch } = {}) {
+export function createVoiceApiStore({ root, resolveServiceSecret = async () => null, secretStore = null, fetchImpl = globalThis.fetch } = {}) {
   const file = path.join(root, 'voice-api-v1.json');
+  const memorySecrets = new Map();
   let loaded = null;
   let writeQueue = Promise.resolve();
+
+  function readStoredSecret(ownerId) {
+    if (secretStore?.get) {
+      try { return String(secretStore.get(ownerId) || ''); } catch { return ''; }
+    }
+    return memorySecrets.get(ownerId) || '';
+  }
+
+  function writeStoredSecret(ownerId, value) {
+    const clean = typeof value === 'string' ? value.trim() : '';
+    if (secretStore?.save && secretStore?.remove) {
+      if (clean) secretStore.save(ownerId, clean);
+      else secretStore.remove(ownerId);
+      return;
+    }
+    if (clean) memorySecrets.set(ownerId, clean);
+    else memorySecrets.delete(ownerId);
+  }
+
+  function sanitizeForDisk(entry) {
+    const { apiKey: _dropped, ...clean } = entry || {};
+    return clean;
+  }
 
   async function ensureLoaded() {
     if (loaded) return loaded;
@@ -176,6 +199,21 @@ export function createVoiceApiStore({ root, resolveServiceSecret = async () => n
       loaded = plainObject(raw) && plainObject(raw.accounts) ? raw : { version: 1, accounts: {} };
     } catch {
       loaded = { version: 1, accounts: {} };
+    }
+    // Migrate and scrub any legacy plaintext apiKey fields from disk immediately.
+    let scrubbed = false;
+    for (const [ownerId, entry] of Object.entries(loaded.accounts)) {
+      if (plainObject(entry) && typeof entry.apiKey === 'string') {
+        const legacy = entry.apiKey.trim();
+        if (legacy && !readStoredSecret(ownerId)) {
+          try { writeStoredSecret(ownerId, legacy); } catch { /* best-effort migration */ }
+        }
+        loaded.accounts[ownerId] = sanitizeForDisk(entry);
+        scrubbed = true;
+      }
+    }
+    if (scrubbed) {
+      await durableWrite(file, loaded).catch(() => {});
     }
     return loaded;
   }
@@ -201,9 +239,10 @@ export function createVoiceApiStore({ root, resolveServiceSecret = async () => n
       ? overrides.baseUrl
       : (saved.baseUrl || inherited?.baseUrl || '');
     const baseUrl = rawBase ? normalizeVoiceApiBaseUrl(rawBase) : '';
+    const savedSecret = readStoredSecret(ownerId);
     const explicitKey = typeof overrides.apiKey === 'string' && overrides.apiKey.trim()
       ? overrides.apiKey.trim()
-      : (overrides.clearApiKey === true ? '' : saved.apiKey);
+      : (overrides.clearApiKey === true ? '' : savedSecret);
     const effectiveKey = explicitKey || inherited?.apiKey || '';
     return { saved, reuseServiceId, inherited, baseUrl, effectiveKey };
   }
@@ -246,10 +285,10 @@ export function createVoiceApiStore({ root, resolveServiceSecret = async () => n
           next.reuseServiceId = body.reuseServiceId.trim();
         }
         if (body.clearApiKey === true) {
-          next.apiKey = '';
+          writeStoredSecret(ownerId, '');
         } else if (body.apiKey !== undefined) {
           if (typeof body.apiKey !== 'string' || body.apiKey.length > 512) throw failure('INVALID_REQUEST');
-          if (body.apiKey.trim()) next.apiKey = body.apiKey.trim();
+          if (body.apiKey.trim()) writeStoredSecret(ownerId, body.apiKey.trim());
         }
         if (body.sttEnabled !== undefined) next.sttEnabled = body.sttEnabled === true;
         if (body.ttsEnabled !== undefined) next.ttsEnabled = body.ttsEnabled === true;
@@ -265,15 +304,28 @@ export function createVoiceApiStore({ root, resolveServiceSecret = async () => n
           if (typeof body.ttsVoice !== 'string' || !SAFE_VOICE_ID.test(body.ttsVoice.trim())) throw failure('INVALID_REQUEST');
           next.ttsVoice = body.ttsVoice.trim();
         }
-        if (next.reuseServiceId && !next.baseUrl) {
+        const reuseChanged = body.reuseServiceId !== undefined && next.reuseServiceId !== prev.reuseServiceId;
+        if (next.reuseServiceId && (!next.baseUrl || (reuseChanged && !body.baseUrl?.trim()))) {
           const inherited = await resolveServiceSecret(ownerId, next.reuseServiceId).catch(() => null);
           if (inherited?.baseUrl) next.baseUrl = normalizeVoiceApiBaseUrl(inherited.baseUrl);
         }
         next.updatedAt = new Date().toISOString();
-        store.accounts[ownerId] = next;
+        store.accounts[ownerId] = sanitizeForDisk(next);
         await durableWrite(file, store);
         const { effectiveKey } = await resolveCredentials(ownerId);
         return toPublic(next, effectiveKey);
+      });
+    },
+
+    async eraseAccount(ownerId) {
+      return serial(async () => {
+        try { writeStoredSecret(ownerId, ''); } catch { /* ignore vault removal errors */ }
+        memorySecrets.delete(ownerId);
+        const store = await ensureLoaded();
+        if (Object.prototype.hasOwnProperty.call(store.accounts, ownerId)) {
+          delete store.accounts[ownerId];
+          await durableWrite(file, store);
+        }
       });
     },
 
@@ -398,7 +450,6 @@ export function createVoiceApiStore({ root, resolveServiceSecret = async () => n
           voice: chosenVoice,
           speed,
           response_format: 'mp3',
-          emotionAuto: true,
         }),
         signal: combinedSignal,
       });

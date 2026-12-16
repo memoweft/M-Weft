@@ -291,7 +291,9 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
         if (typeof core.state.historyEvents?.values === 'function') {
             for (const item of core.state.historyEvents.values()) pool.push(item);
         }
-        if (Array.isArray(core.state.chatWindow?.events)) {
+        if (typeof core.state.chatWindow?.events?.values === 'function') {
+            for (const item of core.state.chatWindow.events.values()) pool.push(item);
+        } else if (Array.isArray(core.state.chatWindow?.events)) {
             for (const item of core.state.chatWindow.events) pool.push(item);
         }
         let bestSeq = -Infinity;

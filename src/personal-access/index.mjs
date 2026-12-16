@@ -278,6 +278,8 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     get accountModelForProfile() { return accountModelForProfile; },
     get accountModelManager() { return accountModelManager; },
     get modelServices() { return modelServices; },
+    get terminalOperations() { return terminals; },
+    get nativeBrowser() { return nativeBrowser; },
     get voiceApi() { return voiceApi; },
     get voiceSynthesizer() { return voiceSynthesizer; },
     get systemManager() { return systemManager; },
@@ -782,6 +784,11 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   const scheduleOperations = createScheduleOperations(context);
   const voiceApi = createVoiceApiStore({
     root,
+    secretStore: connectorVault ? {
+      save: (ownerId, value) => connectorVault.save(ownerId, 'voice-api', 'apiKey', value),
+      get: (ownerId) => connectorVault.get(ownerId, 'voice-api', 'apiKey'),
+      remove: (ownerId) => connectorVault.remove(ownerId, 'voice-api', 'apiKey'),
+    } : null,
     resolveServiceSecret: async (ownerId, serviceId) => {
       const svc = accountState(ownerId)?.modelServices?.[serviceId];
       if (!svc || svc.status !== 'active') return null;

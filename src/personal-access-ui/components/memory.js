@@ -1213,11 +1213,13 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         empty.hidden = smartCleanCandidates.length > 0;
         for (const cand of smartCleanCandidates) {
             const key = itemKey(cand.kind, cand.id);
+            const safeText = maskTextView(cand.text, null, { personalize: false }).text;
+            const safeSuggested = cand.suggestedText ? maskTextView(cand.suggestedText, null, { personalize: false }).text : '';
             const li = ui.element('li', 'memory-clean-row');
             const check = ui.element('input');
             check.type = 'checkbox';
             check.checked = smartCleanSelected.has(key);
-            check.setAttribute('aria-label', `选择清理：${cand.text}`);
+            check.setAttribute('aria-label', `选择清理：${safeText}`);
             check.addEventListener('change', () => {
                 if (check.checked) smartCleanSelected.add(key);
                 else smartCleanSelected.delete(key);
@@ -1225,11 +1227,11 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 confirmBtn.textContent = smartCleanSelected.size ? `清理已选 ${smartCleanSelected.size} 条` : '清理已选';
             });
             const body = ui.element('div', 'memory-clean-body');
-            body.append(ui.element('p', 'memory-clean-text', cand.text));
+            body.append(ui.element('p', 'memory-clean-text', safeText));
             body.append(ui.element('span', 'memory-clean-reason', cand.reason));
             if (cand.suggestedText) {
                 const suggestRow = ui.element('div', 'memory-clean-suggest');
-                suggestRow.append(ui.element('span', '', `建议润色为：${cand.suggestedText}`));
+                suggestRow.append(ui.element('span', '', `建议润色为：${safeSuggested}`));
                 const polishBtn = ui.element('button', 'button secondary small', '采用润色');
                 polishBtn.type = 'button';
                 polishBtn.addEventListener('click', async () => {

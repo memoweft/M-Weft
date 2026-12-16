@@ -305,7 +305,7 @@
           blob=await new Promise(res=>c.toBlob(res,'image/png'))||blob;
         }
         await navigator.clipboard.write([new ClipboardItem({[blob.type||'image/png']:blob})]);
-        copyBtn.replaceChildren(WeftIcons.create('check',18));
+        copyBtn.replaceChildren(WeftIcons.create('allow',18));
         setTimeout(()=>{if(copyBtn.isConnected)copyBtn.replaceChildren(WeftIcons.create('copy',18));},1400);
       }catch{info.textContent='无法复制到剪贴板，请尝试下载图片。';}
     },'copy');

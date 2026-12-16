@@ -33,14 +33,20 @@ export function createTerminalManager({ shell = terminalShell(), maxBufferBytes 
     if (t.destroying) return t.destroying;
     t.destroying = (async () => {
       // The worker and its descendants are this terminal's owned process tree.
-      if (t.process.exitCode === null && process.platform === 'win32') await new Promise(resolve => {
-        execFile('taskkill.exe', ['/PID', String(t.process.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, () => resolve());
-      });
+      if (t.process.exitCode === null && process.platform === 'win32') {
+        const taskkill = process.env.SystemRoot ? join(process.env.SystemRoot, 'System32', 'taskkill.exe') : 'taskkill.exe';
+        await new Promise(resolve => {
+          execFile(taskkill, ['/PID', String(t.process.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, error => {
+            if (error && t.process.exitCode === null) { try { t.process.kill('SIGKILL'); } catch { /* Already exited. */ } }
+            resolve();
+          });
+        });
+      }
       if (t.process.exitCode === null && process.platform !== 'win32') {
         if (t.shellPid) { try { process.kill(-t.shellPid, 'SIGKILL'); } catch { /* Already exited. */ } }
-        t.process.kill('SIGKILL');
+        try { t.process.kill('SIGKILL'); } catch { /* Already exited. */ }
       }
-      await t.exit;
+      await Promise.race([t.exit, new Promise(resolve => setTimeout(resolve, 5000))]);
       emit(t, { type: 'closed' });
       t.listeners.clear();
       terminals.delete(t.id);
@@ -53,8 +59,11 @@ export function createTerminalManager({ shell = terminalShell(), maxBufferBytes 
       terminalSize(cols, rows);
       const prior = [...terminals.values()].find(t => t.ownerId === ownerId && t.deviceId === deviceId &&
         t.conversationId === conversationId && t.tabId === tabId);
-      if (prior) { await prior.started; return { ...project(prior), releaseToken: prior.releaseToken }; }
-      if ([...terminals.values()].filter(t => t.ownerId === ownerId).length >= 24) throw failure('SESSION_BUSY', 409);
+      if (prior) {
+        if (prior.exited) { await destroy(prior); }
+        else { await prior.started; return { ...project(prior), releaseToken: prior.releaseToken }; }
+      }
+      if ([...terminals.values()].filter(t => t.ownerId === ownerId && !t.exited).length >= 24) throw failure('SESSION_BUSY', 409);
       // Do not put host model/connector credentials in a user shell's environment.
       const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
         !/(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|AUTHORIZATION|ELECTRON_RUN_AS_NODE|NODE_OPTIONS)/i.test(key)));
@@ -105,20 +114,35 @@ export function createTerminalManager({ shell = terminalShell(), maxBufferBytes 
     input(ownerId, deviceId, id, data) {
       const t = get(ownerId, deviceId, id);
       if (typeof data !== 'string' || Buffer.byteLength(data) > 64 * 1024) throw failure('INVALID_REQUEST');
-      if (t.exited || t.destroying) throw failure('SESSION_BUSY', 409);
-      t.process.send({ type: 'input', data });
+      if (t.exited || t.destroying || !t.process.connected) throw failure('SESSION_BUSY', 409);
+      try { t.process.send({ type: 'input', data }); } catch { throw failure('SESSION_BUSY', 409); }
     },
     resize(ownerId, deviceId, id, cols, rows) {
       const t = get(ownerId, deviceId, id); terminalSize(cols, rows);
-      if (!t.exited && !t.destroying) t.process.send({ type: 'resize', cols, rows });
+      if (!t.exited && !t.destroying && t.process.connected) {
+        try { t.process.send({ type: 'resize', cols, rows }); } catch { /* Worker already disconnected. */ }
+      }
       Object.assign(t, { cols, rows });
     },
     destroy(ownerId, deviceId, id) { return destroy(get(ownerId, deviceId, id)); },
     async release(id, token) {
       const t = terminals.get(id);
       if (!t) return;
-      if (!timingSafeEqual(Buffer.from(token), Buffer.from(t.releaseToken))) throw failure('FORBIDDEN', 403);
+      const provided = Buffer.from(String(token ?? ''));
+      const expected = Buffer.from(t.releaseToken);
+      if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) throw failure('FORBIDDEN', 403);
       await destroy(t);
+    },
+    async releaseSession(ownerId, conversationIds) {
+      const ids = new Set(Array.isArray(conversationIds) ? conversationIds : [conversationIds]);
+      await Promise.all([...terminals.values()]
+        .filter(t => t.ownerId === ownerId && ids.has(t.conversationId))
+        .map(destroy));
+    },
+    async releaseOwner(ownerId) {
+      await Promise.all([...terminals.values()]
+        .filter(t => t.ownerId === ownerId)
+        .map(destroy));
     },
     async close() { closing = true; await Promise.all([...terminals.values()].map(destroy)); },
   };

@@ -166,7 +166,13 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         ui.updateAvailability();
         field.focus();
     }
+    let voiceInputStartSeq = 0;
     function stopVoiceInput(options = {}) {
+        voiceInputStartSeq++;
+        if (!options.transcribe && !options.cancelPreparation) {
+            ui.closeVoiceCall?.();
+            globalThis.WeftVoice?.stopPlayback?.();
+        }
         const input = ui.voiceInput;
         if (!input) { resetVoiceButton(); return; }
         ui.voiceInput = null;
@@ -263,7 +269,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             } catch { /* transient poll failure */ }
         }, 1200);
     }
-    async function startLocalSenseVoiceRecording(scope, maxDurationSeconds) {
+    async function startLocalSenseVoiceRecording(scope, maxDurationSeconds, startSeq) {
         if (!navigator.mediaDevices?.getUserMedia) {
             ui.toast('当前环境无法访问麦克风');
             return;
@@ -272,7 +278,15 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         try {
             stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
         } catch (error) {
-            ui.toast(error?.name === 'NotAllowedError' ? '请允许应用使用麦克风后重试' : '无法打开麦克风，请检查系统录音设备');
+            if (startSeq === voiceInputStartSeq) {
+                ui.toast(error?.name === 'NotAllowedError' ? '请允许应用使用麦克风后重试' : '无法打开麦克风，请检查系统录音设备');
+            }
+            return;
+        }
+        if (startSeq !== voiceInputStartSeq || ui.voiceInput || core.state.currentView !== 'assistant' ||
+            scope.generation !== core.state.identityGeneration || scope.session !== core.state.selectedSessionId ||
+            scope.source !== core.state.activeChatSource || scope.conversation !== core.state.selectedPhoneConversationId) {
+            stream.getTracks().forEach((t) => t.stop());
             return;
         }
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -316,6 +330,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         btn.setAttribute('aria-label', '停止语音输入');
         btn.title = '正在本地录音，再次点击结束并识别';
     }
+    let voiceInputStarting = false;
     async function startVoiceInput() {
         if (ui.voiceInput) {
             if (ui.voiceInput.kind === 'sensevoice-recording') { stopVoiceInput({ transcribe: true }); return; }
@@ -324,45 +339,56 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             ui.stopVoiceInput();
             return;
         }
-        if (ui.byId('message-text').disabled)
+        if (voiceInputStarting || ui.byId('message-text').disabled)
             return;
+        voiceInputStarting = true;
+        const startSeq = ++voiceInputStartSeq;
         const scope = {
             generation: core.state.identityGeneration,
             session: core.state.selectedSessionId,
             source: core.state.activeChatSource,
             conversation: core.state.selectedPhoneConversationId,
         };
-        if (core.state.activeChatSource !== 'phone') {
-            try {
-                const status = await core.accessApi('/speech/status');
-                if (scope.generation !== core.state.identityGeneration || scope.session !== core.state.selectedSessionId) return;
-                if (status?.available) {
-                    if (status.phase === 'ready' || status.phase === 'standby') {
-                        await startLocalSenseVoiceRecording(scope, status.maxDurationSeconds);
+        const stillCurrent = () => startSeq === voiceInputStartSeq && !ui.voiceInput && core.state.currentView === 'assistant' &&
+            scope.generation === core.state.identityGeneration && scope.session === core.state.selectedSessionId &&
+            scope.source === core.state.activeChatSource && scope.conversation === core.state.selectedPhoneConversationId;
+        try {
+            if (core.state.activeChatSource !== 'phone') {
+                try {
+                    const status = await core.accessApi('/speech/status');
+                    if (!stillCurrent()) return;
+                    if (status?.available) {
+                        if (status.phase === 'ready' || status.phase === 'standby') {
+                            await startLocalSenseVoiceRecording(scope, status.maxDurationSeconds, startSeq);
+                            return;
+                        }
+                        if (['checking', 'downloading', 'verifying', 'loading', 'waking'].includes(status.phase)) {
+                            pollSpeechPreparation(status);
+                            return;
+                        }
+                        const started = await core.accessApi('/speech/prepare', { method: 'POST', protectedWrite: true, body: { action: 'prepare' } });
+                        if (!stillCurrent()) return;
+                        if (started.phase === 'ready' || started.phase === 'standby') {
+                            await startLocalSenseVoiceRecording(scope, started.maxDurationSeconds, startSeq);
+                            return;
+                        }
+                        pollSpeechPreparation(started);
                         return;
                     }
-                    if (['checking', 'downloading', 'verifying', 'loading', 'waking'].includes(status.phase)) {
-                        pollSpeechPreparation(status);
-                        return;
-                    }
-                    const started = await core.accessApi('/speech/prepare', { method: 'POST', protectedWrite: true, body: { action: 'prepare' } });
-                    if (started.phase === 'ready' || started.phase === 'standby') {
-                        await startLocalSenseVoiceRecording(scope, started.maxDurationSeconds);
-                        return;
-                    }
-                    pollSpeechPreparation(started);
-                    return;
-                }
-            } catch { /* Fall back to browser SpeechRecognition if local SenseVoice endpoint is unavailable. */ }
+                } catch { /* Fall back to browser SpeechRecognition if local SenseVoice endpoint is unavailable. */ }
+            }
+            if (!stillCurrent()) return;
+            const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!Recognition) {
+                ui.toast('当前环境暂不支持语音输入');
+                return;
+            }
+            const input = new Recognition();
+            ui.voiceInput = input;
+            input.lang = 'zh-CN';
+        } finally {
+            voiceInputStarting = false;
         }
-        const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!Recognition) {
-            ui.toast('当前环境暂不支持语音输入');
-            return;
-        }
-        const input = new Recognition();
-        ui.voiceInput = input;
-        input.lang = 'zh-CN';
         input.interimResults = false;
         input.onresult = (event) => {
             if (ui.voiceInput !== input) return;

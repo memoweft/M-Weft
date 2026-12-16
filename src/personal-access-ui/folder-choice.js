@@ -32,13 +32,13 @@
         const selected=projectNow();
         const entries=ordered.map(project=>({name:project.name,icon:'folder',description:[project.pathHint,permission(project)].filter(Boolean).join(' · '),checked:selected?.projectId===project.projectId,action:()=>select(project)}));
         if(!entries.length)entries.push({name:core.state.projectsError?'文件夹暂时无法读取，请重试':'还没有项目文件夹',icon:core.state.projectsError?'warn':'folder',disabled:true});
-        if(core.state.projectsError)entries.push({name:'重新读取',icon:'refresh',action:()=>open(trigger)});
+        if(core.state.projectsError)entries.push({name:'重新读取',icon:'sync',action:()=>open(trigger)});
         entries.push({separator:true});
         if(native?.pickProjectFolder)entries.push({name:'选择其它文件夹…',icon:'folder',action:()=>pick()});
         else entries.push({name:'新文件夹请在电脑上添加',icon:'desktop',disabled:true});
         entries.push({name:'不使用文件夹',icon:'deny',checked:!selected,action:()=>select(null)});
         menu(trigger,entries);
-      } catch(err) {if(token===scope())menu(trigger,[{name:'文件夹暂时无法读取',icon:'warn',disabled:true},{name:'重试',icon:'refresh',action:()=>open(trigger)}]);}
+      } catch(err) {if(token===scope())menu(trigger,[{name:'文件夹暂时无法读取',icon:'warn',disabled:true},{name:'重试',icon:'sync',action:()=>open(trigger)}]);}
     }
     async function picked(path, token, fromExplorer = false) {
       if(!path||token!==scope())return;
@@ -97,20 +97,27 @@
       if(card&&card.dataset.scope!==scope()){card.remove();card=null;}
     }
     async function drop(event) {
-      if(!native?.droppedProjectFolder||blocked())return false;
+      form.classList.remove('is-dragging');
       const files=[...(event.dataTransfer?.files||[])],token=scope();
       if(!files.length)return false;
+      if(!native?.droppedProjectFolder){
+        core.addAttachmentFiles(files);
+        return false;
+      }
       try{
         const result=await core.partitionFolderDrop(files,file=>native.droppedProjectFolder(file));
         if(token!==scope())return false;
         if(result.files.length)core.addAttachmentFiles(result.files);
-        if(result.folders.length>1)toast('先选择第一个文件夹，其余文件夹可稍后添加');
-        if(result.folders.length)await picked(result.folders[0].path,token);
+        if(result.folders.length){
+          if(blocked()){toast('回复进行中，请等待结束后再切换项目文件夹');return false;}
+          if(result.folders.length>1)toast('先选择第一个文件夹，其余文件夹可稍后添加');
+          await picked(result.folders[0].path,token);
+        }
         return result.folders.length>0;
       }catch{if(token===scope())toast('文件夹未添加，请使用选择文件夹重试');return false;}
     }
     const pane=form.closest('#conversation-pane')||form.parentElement;
-    pane.addEventListener('drop',event=>{if(native&&event.dataTransfer?.files?.length){event.preventDefault();event.stopImmediatePropagation();void drop(event);}},true);
+    pane.addEventListener('drop',event=>{if(native&&event.dataTransfer?.files?.length){event.preventDefault();event.stopImmediatePropagation();form.classList.remove('is-dragging');void drop(event);}},true);
     pane.addEventListener('dragover',event=>{if(native&&[...event.dataTransfer?.items||[]].some(item=>item.kind==='file'))event.preventDefault();});
     return {paint,open,pick,select, confirm, pickWorkProject:async callback=>{let finish;const settled=new Promise(resolve=>finish=resolve);workProjectChoice=project=>{try{callback(project);}finally{finish(project);}};await pick();if(!card){const done=workProjectChoice;workProjectChoice=null;done?.(null);}return settled;}, receivePath:path=>picked(path,scope(),true), row, current};
   }

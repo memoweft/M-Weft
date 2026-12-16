@@ -24,7 +24,8 @@ async function installerPayloadPaths(root,{includeComponents=true}={}) {
     if(componentStat) {
       if(componentStat.isSymbolicLink())throw Error('Installer component root must be physical');
       const components=await installerPayloadPaths(componentRoot,{includeComponents:false});
-      maxSuffix=Math.max(maxSuffix,'.components'.length+components.maxSuffix);
+      const componentSuffix='.components'.length+components.maxSuffix;
+      if(componentSuffix>maxSuffix){maxSuffix=componentSuffix;longest='.components\\'+components.longest;}
       files+=components.files;directories+=components.directories;
     }
   }

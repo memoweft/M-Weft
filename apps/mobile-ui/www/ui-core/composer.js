@@ -301,7 +301,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         const model = core.state.models.find(row => row.id === (core.state.modelProfileId || session?.selectedModelProfileId || session?.modelProfileId));
         const enabled = core.state.newConversation ? core.state.newConversationThinking === true : session?.deepThinking === true;
         const rawEffort = core.state.newConversation ? core.state.newConversationThinkingEffort : session?.thinkingEffort;
-        const effort = enabled ? normalizeEffort(rawEffort, true) : 'off';
+        const effort = enabled ? normalizeEffort(rawEffort === 'off' ? null : rawEffort, true) : 'off';
         return { supported: model?.deepThinking?.supported === true,
             enabled,
             effort: model?.deepThinking?.supported === true ? effort : 'off',

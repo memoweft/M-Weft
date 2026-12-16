@@ -397,8 +397,8 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
       !target.pathname.startsWith('/personal/v1/')) throw new Error('Native request unavailable');
     const controller = new AbortController(); networkRequests.set(requestId, controller);
     const timeout = setTimeout(() => controller.abort(), 360000);
-    const dataOwner = target.origin === origin && target.pathname.startsWith('/personal/v1/data') && options.method === 'POST' ? (await jsonLocal('/auth/me')).account.ownerId : null;
     try {
+      const dataOwner = target.origin === origin && target.pathname.startsWith('/personal/v1/data') && options.method === 'POST' ? (await jsonLocal('/auth/me')).account.ownerId : null;
       const response = await desktopSession.fetch(target.href, { method: options.method || 'GET', body: options.body,
         headers: { ...options.headers, Origin: target.origin, ...(target.origin === origin ? {'x-weftmate-desktop':libraryDesktopToken} : {}) }, credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal });
       const body = await response.json().catch(() => ({})); if (dataOwner && body.operation?.id) dataRequests.set(body.operation.id,dataOwner);
@@ -417,7 +417,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   });
   handle('wm:desktop:model', name => { if (typeof name === 'string') updateStatus({ model: name }); });
   const publishSystemTheme = () => {
-    if (nativeTheme.themeSource === 'system') {
+    if (nativeTheme.themeSource === 'system' && !win.isDestroyed()) {
       win.webContents.send('wm:desktop:system-theme', nativeTheme.shouldUseDarkColors);
     }
   };
@@ -430,15 +430,16 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
       }
     }
     if (!win.isDestroyed()) {
-      win.setBackgroundColor(palette().background);
-    }
-    if (process.platform === 'win32') {
-      // Keep the Windows caption overlay fully transparent (#00000000) so — □ × float cleanly
-      // over light/dark surfaces, right panels, dimmed Settings backdrops, and frosted Voice Call modals.
-      const overlayColor = color === '#00000000' || !color ? '#00000000' : color;
-      const colors = { color: overlayColor, symbolColor: symbolColor || palette().symbolColor, height: 44 };
-      win.setTitleBarOverlay(colors);
-      resolvedPalette = colors;
+      const bg = palette()?.background;
+      if (typeof bg === 'string' && bg) win.setBackgroundColor(bg);
+      if (process.platform === 'win32') {
+        // Keep the Windows caption overlay fully transparent (#00000000) so — □ × float cleanly
+        // over light/dark surfaces, right panels, dimmed Settings backdrops, and frosted Voice Call modals.
+        const overlayColor = color === '#00000000' || !color ? '#00000000' : color;
+        const colors = { color: overlayColor, symbolColor: symbolColor || palette().symbolColor, height: 44 };
+        win.setTitleBarOverlay(colors);
+        resolvedPalette = colors;
+      }
     }
     if (themeSource === 'system') publishSystemTheme();
   });
@@ -547,7 +548,9 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   });
   const updatePalette = () => {
     if (!win.isDestroyed() && process.platform === 'win32') {
-      const next = resolvedPalette ?? palette();
+      const base = palette();
+      const next = nativeTheme.themeSource === 'system' ? base : (resolvedPalette ?? base);
+      if (typeof base?.background === 'string' && base.background) win.setBackgroundColor(base.background);
       win.setTitleBarOverlay({ color: next.color || '#00000000', symbolColor: next.symbolColor, height: 44 });
       win.setIcon(resolveWindowIcon(nativeImage));
       publishSystemTheme();
@@ -731,7 +734,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     await preparedWindow.close();
     browserReader?.removeListener?.('change', browserChanged);
     browserReader?.removeListener?.('screenshot', browserScreenshot);
-    win.webContents.removeListener('did-start-navigation', hideBrowsers);
+    if (!win.isDestroyed()) win.webContents.removeListener('did-start-navigation', hideBrowsers);
     await browserReader?.releaseAll?.();
     ipcMain.removeHandler('wm:desktop:browser');
     await computerUsage?.close();

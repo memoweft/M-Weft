@@ -32,10 +32,26 @@ export function pageExcerpts(text, query, limit = 4096) {
   return matches;
 }
 
+const MAX_CACHED_CAPTURES = 64;
+
 /** One browser capability for every owner conversation, independent of its task wording. */
 export function createNativeBrowserOperations(context) {
   const captures = new Map();
+  const rememberCapture = (captureId, entry) => {
+    if (captures.has(captureId)) captures.delete(captureId);
+    captures.set(captureId, entry);
+    while (captures.size > MAX_CACHED_CAPTURES) {
+      const oldest = captures.keys().next().value;
+      if (oldest === undefined) break;
+      captures.delete(oldest);
+    }
+  };
   return {
+    releaseSession(sessionId) {
+      for (const [id, entry] of [...captures.entries()]) {
+        if (entry.sessionId === sessionId) captures.delete(id);
+      }
+    },
     async browse(input) {
       const { sessionId, browserAction, snapshotId, segmentIndex = 0, linkId } = input;
       const ownerId = context.sessionOperations.executionOwnerForSession(sessionId);
@@ -131,7 +147,7 @@ export function createNativeBrowserOperations(context) {
         captureTruncated: read.captureTruncated === true, httpStatus: read.httpStatus ?? 200,
         ...(read.needsLogin !== undefined ? { needsLogin: Boolean(read.needsLogin) } : {}),
         ...(Array.isArray(read.elements) ? { elements: read.elements } : {}) };
-      captures.set(captureId, { sessionId, segments, result });
+      rememberCapture(captureId, { sessionId, segments, result });
       return result;
     },
   };

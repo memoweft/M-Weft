@@ -66,7 +66,7 @@ globalThis.WeftHistoryImportView = ({ target, request, owner, desktop = null, re
         if (desktop && ['running', 'paused'].includes(job.state))
             row.append(button(job.state === 'running' ? '暂停' : '继续', b => act(job, job.state === 'running' ? 'pause' : 'resume', b)));
         if (desktop && !['forgotten', 'forgetting'].includes(job.state)) {
-            const more = button('…', () => WeftPopover.menu(more, [...(['running', 'paused'].includes(job.state) ? [{ name: '取消后续导入', icon: 'close', action: () => act(job, 'cancel') }] : []), ...(job.state !== 'running' ? [{ name: '忘掉这次导入', icon: 'trash', danger: true, action: () => forget(job) }] : [])]));
+            const more = button('…', () => WeftPopover.menu(more, [...(['running', 'paused'].includes(job.state) ? [{ name: '取消后续导入', icon: 'deny', action: () => act(job, 'cancel') }] : []), ...(job.state !== 'running' ? [{ name: '忘掉这次导入', icon: 'trash', danger: true, action: () => forget(job) }] : [])]));
             more.setAttribute('aria-label', `${job.appName} 导入的更多操作`);
             row.append(more);
         }
@@ -124,7 +124,7 @@ globalThis.WeftHistoryImportView = ({ target, request, owner, desktop = null, re
         b.disabled = false;
     } }, 'button primary'); footer.append(button('暂不导入', () => d.close()), start); function update() { const items = p.items.filter(i => selected.has(i.key)), chars = items.reduce((n, i) => n + i.characters, 0), chunks = items.reduce((n, i) => n + i.chunks, 0), lo = Math.ceil(chars * .4) + chunks * 6000, hi = Math.ceil(chars * 1.5) + chunks * 18000, price = p.estimate.price, cost = price ? [((lo - chunks * 6000) * price.input + chunks * 6000 * Math.min(price.cachedInput, price.input) + chunks * 600 * price.output) / 1e6, (hi * price.input + chunks * 3000 * price.output) / 1e6] : null; estimate.textContent = `已选 ${selected.size} 段 · 约 ${chars.toLocaleString()} 字 · ${p.estimate.modelName} · 预计 ${((lo + chunks * 600) / 1000).toFixed(1)}–${((hi + chunks * 3000) / 1000).toFixed(1)} 千字 · ${p.estimate.local ? `不花钱，大约 ${Math.max(1, Math.ceil(chunks * 600 / 50 / 60))}–${Math.max(1, Math.ceil((hi + chunks * 3000) / 50 / 60))} 分钟` : cost ? `大致 ${WeftHumanFormat.formatMoney(cost[0])}–${WeftHumanFormat.formatMoney(cost[1])}` : '未设置单价，费用暂无法估算；可在设置 → 用量填写单价。'}`; start.disabled = !selected.size || !p.estimate.profileId; } update(); }); }
     if (desktop)
-        section.append(button('选择聊天记录', b => WeftPopover.menu(b, Object.entries({ chatgpt: 'ChatGPT 导出', claude: 'Claude 导出', codex: '本机 Codex 会话', 'claude-code': '本机 Claude Code 会话' }).map(([app, name]) => ({ name, icon: 'upload', action: async () => { b.disabled = true; status.textContent = '正在本机读取，尚未发送给模型…'; try {
+        section.append(button('选择聊天记录', b => WeftPopover.menu(b, Object.entries({ chatgpt: 'ChatGPT 导出', claude: 'Claude 导出', codex: '本机 Codex 会话', 'claude-code': '本机 Claude Code 会话' }).map(([app, name]) => ({ name, icon: 'share', action: async () => { b.disabled = true; status.textContent = '正在本机读取，尚未发送给模型…'; try {
                 const p = await desktop.previewHistoryImport(app);
                 if (p && current() && p.ownerId === identity)
                     preview(p);

@@ -133,6 +133,12 @@
 !macroend
 !macro customUnInit
   SetOutPath $TEMP
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "--silent" $R1
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
   !insertmacro WeftLoad
   ${IfNot} ${Silent}
     System::Call '$PLUGINSDIR\WeftInstaller.dll::Initialize(p $HWNDPARENT, w "$PLUGINSDIR\WeftIcon.ico")'
@@ -151,10 +157,12 @@ Var weftOldMachine
   FileOpen $R7 "$TEMP\${APP_FILENAME}-setup.log" a
   FileWrite $R7 "${message}$\r$\n"
   FileClose $R7
-  ${IfNot} ${Silent}
-    ${If} ${FileExists} "$PLUGINSDIR\WeftInstaller.dll"
+  ${If} ${FileExists} "$PLUGINSDIR\WeftInstaller.dll"
+    ${IfNot} ${Silent}
       System::Call '$PLUGINSDIR\WeftInstaller.dll::Failed()'
     ${EndIf}
+    System::Call '$PLUGINSDIR\WeftInstaller.dll::Shutdown() ? u'
+    Delete "$PLUGINSDIR\WeftInstaller.dll"
   ${EndIf}
   SetErrorLevel ${code}
   Quit
@@ -383,6 +391,10 @@ Var weftOldMachine
   FileClose $0
   ExecWait '"$appExe" --repair-installation' $0
   ${If} ${Silent}
+    ${If} ${FileExists} "$PLUGINSDIR\WeftInstaller.dll"
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::Shutdown() ? u'
+      Delete "$PLUGINSDIR\WeftInstaller.dll"
+    ${EndIf}
     ${GetParameters} $R0
     ClearErrors
     ${GetOptions} $R0 "--launch" $R1
@@ -432,5 +444,11 @@ Var weftOldMachine
       ${EndIf}
     ${EndIf}
     System::Call '$PLUGINSDIR\WeftInstaller.dll::RemoveComponents(w "$INSTDIR.components", w "${APP_ID}") i.r0'
+  ${EndIf}
+  ${If} ${Silent}
+    ${If} ${FileExists} "$PLUGINSDIR\WeftInstaller.dll"
+      System::Call '$PLUGINSDIR\WeftInstaller.dll::Shutdown() ? u'
+      Delete "$PLUGINSDIR\WeftInstaller.dll"
+    ${EndIf}
   ${EndIf}
 !macroend

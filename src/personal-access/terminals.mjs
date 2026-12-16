@@ -118,7 +118,18 @@ export function createTerminalOperations(context) {
     await manager.release(match[1], body.releaseToken);
     context.json(response, 200, { closed: true }); return true;
   }
-  return { handle, handleRelease, upgrade, async close() {
+  async function releaseSession(ownerId, sessionId) {
+    const ids = [sessionId];
+    const identity = context.accountState?.(ownerId)?.chatIdentity;
+    const segmentId = identity?.sessionSegments?.[sessionId];
+    const chatId = segmentId ? identity?.segments?.[segmentId]?.chatId : null;
+    if (chatId) ids.push(chatId);
+    await manager.releaseSession(ownerId, ids);
+  }
+  async function releaseOwner(ownerId) {
+    await manager.releaseOwner(ownerId);
+  }
+  return { handle, handleRelease, upgrade, releaseSession, releaseOwner, async close() {
     for (const ws of sockets.clients) ws.terminate();
     await manager.close(); sockets.close();
   } };

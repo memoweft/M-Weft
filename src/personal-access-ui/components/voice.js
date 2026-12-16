@@ -145,7 +145,16 @@
     const prev = playback;
     playback = null;
     prev.cancelled = true;
-    try { prev.audio?.pause(); if (prev.audio) prev.audio.src = ''; } catch { /* ignore */ }
+    try {
+      prev.audio?.pause();
+      if (prev.audio) {
+        prev.audio.onended = null;
+        prev.audio.onerror = null;
+        prev.audio.removeAttribute('src');
+        prev.audio.load();
+      }
+    } catch { /* ignore */ }
+    try { prev.resolveAudio?.(); } catch { /* ignore */ }
     if (prev.objectUrl) { try { URL.revokeObjectURL(prev.objectUrl); } catch { /* ignore */ } }
     try { globalThis.speechSynthesis?.cancel(); } catch { /* ignore */ }
     syncSpeakButtons();
@@ -212,10 +221,12 @@
         const audio = new Audio(url);
         state.audio = audio;
         await new Promise((resolve) => {
+          state.resolveAudio = resolve;
           audio.onended = resolve;
           audio.onerror = resolve;
           audio.play().catch(resolve);
         });
+        state.resolveAudio = null;
         URL.revokeObjectURL(url);
         if (state.objectUrl === url) state.objectUrl = null;
       } else {
@@ -613,6 +624,7 @@
     activeCore = core;
     activeUi = ui;
     let lastAutoSpokenKey = '';
+    let lastAutoSpokenSession = '';
 
     function setCallPhase(phase, hintText) {
       if (!voiceBar || !callState) return;
@@ -750,11 +762,18 @@
       const input = ui.byId('message-text');
       input.value = cleaned;
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      let sendResult;
       try {
-        await core.sendDraft();
+        sendResult = await core.sendDraft();
       } catch (err) {
         if (!callState?.open) return;
         ui.toast(core.failureMessage?.(err) || '消息未发出，请重试');
+        if (!callState.muted) void beginCallListening();
+        return;
+      }
+      if (!callState?.open) return;
+      if (sendResult && sendResult.sent === false) {
+        if (sendResult.reason) ui.toast(sendResult.reason);
         if (!callState.muted) void beginCallListening();
         return;
       }
@@ -1124,6 +1143,13 @@
         return;
       }
 
+      if (sessionId !== lastAutoSpokenSession) {
+        lastAutoSpokenSession = sessionId;
+        if (lastAutoSpokenKey !== '__new__') {
+          lastAutoSpokenKey = key;
+          return;
+        }
+      }
       if (prefs.autoRead && lastAutoSpokenKey && lastAutoSpokenKey !== key) {
         lastAutoSpokenKey = key;
         const plain = globalThis.WeftUiCore?.messagePlainText ? WeftUiCore.messagePlainText(latestAssistant.data.text) : latestAssistant.data.text;
@@ -1171,7 +1197,14 @@
         };
         const prevSelect = ui.paintSelectedSession;
         ui.paintSelectedSession = (...args) => {
-          lastAutoSpokenKey = '';
+          const nextSessionId = args[0] ?? core.state.selectedSessionId ?? '';
+          if (core.state.newConversation || !nextSessionId) {
+            lastAutoSpokenSession = '';
+            lastAutoSpokenKey = '__new__';
+          } else if (nextSessionId !== lastAutoSpokenSession) {
+            lastAutoSpokenSession = '';
+            lastAutoSpokenKey = '';
+          }
           const res = prevSelect(...args);
           syncVoiceTrigger();
           return res;

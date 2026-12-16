@@ -1,5 +1,5 @@
 import { setProcessWarningLog } from './process-output.mjs';
-import { readFile, writeFile, rename, rm, mkdir } from 'node:fs/promises';
+import { readFile, readdir, lstat, writeFile, rename, rm, mkdir } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
@@ -8,6 +8,30 @@ import { copyPhysicalTree, removePhysicalTree } from './physical-copy.mjs';
 import { boundedCommand, relevantProcesses as queryProcesses, STOP_PROCESS_TIMEOUT_MS, REGISTRY_TIMEOUT_MS } from './watchdog-commands.mjs';
 import { createHostLog } from './watchdog-host-log.mjs';
 const run = (command,args,options={}) => boundedCommand(command,args,{timeoutMs:STOP_PROCESS_TIMEOUT_MS,...options,windowsHide:true}), pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function pruneOldRuntimeComponents(installation) {
+  const manifest = await readFile(join(installation, 'resources', 'runtime-components.json'), 'utf8').then(JSON.parse).catch(() => null);
+  if (!manifest || typeof manifest.components !== 'object') return;
+  const componentsRoot = `${installation}.components`;
+  const rootInfo = await lstat(componentsRoot).catch(() => null);
+  if (!rootInfo || !rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return;
+  const folders = { 'dsh-runtime': 'dsh', 'memory-runtime': 'memory' };
+  for (const [name, version] of Object.entries(manifest.components)) {
+    const dirName = folders[name];
+    if (!dirName || typeof version !== 'string' || version.length < 16) continue;
+    const keepKey = version.slice(0, 16).toLowerCase();
+    const bucket = join(componentsRoot, dirName);
+    const entries = await readdir(bucket).catch(() => []);
+    for (const entry of entries) {
+      const lower = entry.toLowerCase();
+      if (lower === keepKey || lower === `${keepKey}.complete`) continue;
+      const target = join(bucket, entry);
+      const info = await lstat(target).catch(() => null);
+      if (!info || info.isSymbolicLink()) continue;
+      if (info.isDirectory()) await removePhysicalTree(target).catch(() => {});
+      else await rm(target, { force: true }).catch(() => {});
+    }
+  }
+}
 async function moveDirectory(from, to) {
   for (let attempt = 0; ; attempt++) {
     try { await rename(from, to); return; }
@@ -77,24 +101,32 @@ try {
   });
   installResult = await new Promise(resolve => {
     let timedOut=false;
-    const timer = setTimeout(() => { timedOut=true; child.kill(); recordFailure(Object.assign(new Error('EXTERNAL_COMMAND_TIMEOUT'),{code:'EXTERNAL_COMMAND_TIMEOUT'})); resolve(1); }, 600000);
+    const timer = setTimeout(() => {
+      timedOut=true;
+      if (child.pid) void run('taskkill.exe', ['/PID', String(child.pid), '/T', '/F']).catch(() => { try { child.kill(); } catch {} });
+      else try { child.kill(); } catch {}
+      recordFailure(Object.assign(new Error('EXTERNAL_COMMAND_TIMEOUT'),{code:'EXTERNAL_COMMAND_TIMEOUT'}));
+      resolve(1);
+    }, 600000);
     child.once('error', () => { clearTimeout(timer); recordFailure(Object.assign(new Error('EXTERNAL_COMMAND_FAILED'),{code:'EXTERNAL_COMMAND_FAILED'})); resolve(1); });
     child.once('exit', code => { clearTimeout(timer); if(code!==0&&!timedOut)recordFailure(Object.assign(new Error('EXTERNAL_COMMAND_FAILED'),{code:'EXTERNAL_COMMAND_FAILED'})); resolve(code ?? 1); });
   });
-} catch { /* Restore the old installation on launch or integrity failure. */ }
+} catch (error) { recordFailure(error); /* Restore the old installation on launch or integrity failure. */ }
 // Separate installer extraction from startup health: a cold install can take minutes.
 const installDeadline = Date.now() + state.timeoutMs;
 let newAppPid = null;
+let launchedNewApp = false;
 if (installResult === 0) {
   try {
     const metadata = JSON.parse(await readFile(join(state.installation, 'resources/app.asar/package.json'), 'utf8'));
     if (metadata.version !== state.nextVersion) throw new Error('installed version mismatch');
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(state.executable, [`--desktop-config=${state.configFile}`, '--updated'], { cwd: state.snapshot, detached: true, windowsHide: true, stdio: 'ignore', env });
+    const child = spawn(state.executable, [`--desktop-config=${state.configFile}`, '--updated'], { cwd: state.installation, detached: true, windowsHide: true, stdio: 'ignore', env });
     newAppPid = child.pid;
+    launchedNewApp = true;
     child.on('error', () => {}); child.unref();
     await save('monitor-state.json', { phase: 'checking-startup', token: state.token });
-  } catch { installResult = 1; }
+  } catch (error) { recordFailure(error); installResult = 1; }
 }
 while (installResult === 0 && Date.now() < installDeadline) {
   const healthy = await json('healthy.json');
@@ -102,6 +134,7 @@ while (installResult === 0 && Date.now() < installDeadline) {
     await save('last-result.json', { phase: 'healthy', version: state.nextVersion, previousVersion: state.oldVersion });
     await rm(join(root, 'pending.json'), { force: true });
     if (movedProgram) await removePhysicalTree(replacedProgram).catch(() => {});
+    await pruneOldRuntimeComponents(state.installation).catch(() => {});
     process.exit(0);
   }
   await pause(1000);
@@ -134,9 +167,11 @@ try {
     for (const row of rows) if (row.key?.startsWith('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\'))
       await run('reg.exe', ['add', row.key, '/v', 'DisplayVersion', '/t', 'REG_SZ', '/d', state.oldVersion, '/f'], { windowsHide: true, timeoutMs:REGISTRY_TIMEOUT_MS });
   }
-  const rejected = (await json('rejected.json')) || [];
-  await save('rejected.json', [...new Set([...rejected, state.nextVersion])]);
-  await save('last-result.json', { phase: 'rolled-back', version: state.oldVersion, rejectedVersion: state.nextVersion });
+  if (launchedNewApp) {
+    const rejected = (await json('rejected.json')) || [];
+    await save('rejected.json', [...new Set([...rejected, state.nextVersion])]);
+  }
+  await save('last-result.json', { phase: 'rolled-back', version: state.oldVersion, ...(launchedNewApp ? { rejectedVersion: state.nextVersion } : {}) });
   await rm(join(root, 'pending.json'), { force: true });
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(state.executable, [`--desktop-config=${state.configFile}`, '--start-in-tray'], { detached: true, windowsHide: true, stdio: 'ignore', env });

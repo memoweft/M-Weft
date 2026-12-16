@@ -61,6 +61,7 @@ export class DesktopBrowser extends EventEmitter {
       session, getParent, resolveScope, fallbackReader, resolver, connect, syntheticFixture });
     this.tabs = new Map();
     this.ownerSessions = new Map();
+    this.configuredSessions = new WeakSet();
     this.jobs = new Set();
     this.closed = false;
     this.order = 0;
@@ -117,8 +118,10 @@ export class DesktopBrowser extends EventEmitter {
       tab.view.setVisible(Boolean(width > 0 && viewHeight > 0 && !tab.error && tab.url));
       return;
     }
-    const parent = tab.parent, wc = parent.webContents;
-    if (!parent || parent.isDestroyed()) return;
+    const parent = tab.parent;
+    if (!parent || parent.isDestroyed?.()) return;
+    const wc = parent.webContents;
+    if (!wc || wc.isDestroyed?.()) return;
     const zoom = wc.getZoomFactor();
     const [width, height] = parent.getContentSize();
     const box = tab.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
@@ -156,8 +159,8 @@ export class DesktopBrowser extends EventEmitter {
           proxyRules: `http=127.0.0.1:${port};https=127.0.0.1:${port}`,
           proxyBypassRules: '<-loopback>',
         });
-        if (!entry.configured) {
-          entry.configured = true;
+        if (!this.configuredSessions.has(ses)) {
+          this.configuredSessions.add(ses);
           ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
           ses.setPermissionCheckHandler(() => false);
           ses.on('will-download', (event, item) => { event.preventDefault(); item.cancel(); });
@@ -170,6 +173,7 @@ export class DesktopBrowser extends EventEmitter {
             }
           });
         }
+        entry.configured = true;
         return entry;
       })().catch(async (error) => {
         if (this.ownerSessions.get(ownerId) === entry) this.ownerSessions.delete(ownerId);
@@ -194,7 +198,10 @@ export class DesktopBrowser extends EventEmitter {
     entry.session?.flushStorageData?.();
     if (entry.refs > 0) return;
     this.ownerSessions.delete(ownerId);
-    await entry.session?.closeAllConnections?.().catch(() => {});
+    // Only close connections if no new session entry was re-acquired for this owner.
+    if (!this.ownerSessions.has(ownerId)) {
+      await entry.session?.closeAllConnections?.().catch(() => {});
+    }
     entry.session?.flushStorageData?.();
     await entry.proxy?.close?.().catch(() => {});
   }
@@ -236,7 +243,7 @@ export class DesktopBrowser extends EventEmitter {
     tab.ownerSession = ownerSession;
     tab.session = ownerSession.session;
     tab.proxy = ownerSession.proxy;
-    if (tab.closed) throw fault('BROWSER_CLOSED');
+    if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
     const view = new this.WebContentsView({
       webPreferences: {
         session: ownerSession.session,
@@ -307,7 +314,7 @@ export class DesktopBrowser extends EventEmitter {
     tab.parent.webContents.on('zoom-changed', tab.onResize);
     // loadURL resolves only after the actual renderer exists and finished load.
     await wc.loadURL('about:blank');
-    if (tab.closed) throw fault('BROWSER_CLOSED');
+    if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
     tab.registered = true; this.changed(tab);
     return tab;
   }
@@ -331,7 +338,7 @@ export class DesktopBrowser extends EventEmitter {
     if (!tab || !sameScope(tab, scope)) throw fault('BROWSER_TAB_UNAVAILABLE');
     if (action === 'close') { await this.remove(tab); return { closed: true }; }
     await tab.ready;
-    if (tab.closed) throw fault('BROWSER_CLOSED');
+    if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
     if (action === 'layout') {
       const box = input.bounds;
       if (box && !['x', 'y', 'width', 'height'].every(key => Number.isFinite(box[key]) && Math.abs(box[key]) <= 100_000))
@@ -453,7 +460,7 @@ export class DesktopBrowser extends EventEmitter {
     if (pwc?.ipc) {
       pwc.ipc.handle('wm:browser-popout:state', () => this.state(tab));
       pwc.ipc.handle('wm:browser-popout:command', async (_event, action, payload = {}) => {
-        if (tab.closed) throw fault('BROWSER_CLOSED');
+        if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
         if (action === 'dock') return this.dock(tab, { focusMain: true });
         if (action === 'navigate') { await this.navigate(tab, payload?.url); return this.state(tab); }
         if (action === 'retry') { await this.navigate(tab, tab.url); return this.state(tab); }
@@ -516,6 +523,7 @@ export class DesktopBrowser extends EventEmitter {
     }
     popoutWin.contentView.addChildView(tab.view);
     tab.detached = true;
+    tab.visible = false;
     tab.popout = popout;
     tab.selected = ++this.order;
 
@@ -601,7 +609,7 @@ export class DesktopBrowser extends EventEmitter {
   navigate(tab, value, reload = false, signal) {
     const operation = async () => {
       await tab.ready;
-      if (tab.closed) throw fault('BROWSER_CLOSED');
+      if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
       if (signal?.aborted) throw fault('BROWSER_CANCELLED');
       try {
         this.canonicalUrl(value);
@@ -618,16 +626,16 @@ export class DesktopBrowser extends EventEmitter {
               throw err;
             }),
             new Promise((resolve, reject) => {
-              abort = () => { wc.stop(); reject(fault('BROWSER_CANCELLED')); };
+              abort = () => { if (!wc.isDestroyed()) wc.stop(); reject(fault('BROWSER_CANCELLED')); };
               signal?.addEventListener('abort', abort, { once: true });
               onDomReady = () => {
                 domReadyReached = true;
                 clearTimeout(settleTimer);
-                settleTimer = setTimeout(() => { wc.stop(); resolve(); }, 2_500);
+                settleTimer = setTimeout(() => { if (!wc.isDestroyed()) wc.stop(); resolve(); }, 2_500);
               };
               wc.once('dom-ready', onDomReady);
               timer = setTimeout(() => {
-                wc.stop();
+                if (!wc.isDestroyed()) wc.stop();
                 if (domReadyReached) resolve();
                 else reject(fault('BROWSER_NETWORK_ERROR'));
               }, 18_000);
@@ -696,11 +704,13 @@ export class DesktopBrowser extends EventEmitter {
       const requestedUrl = this.canonicalUrl(input.url);
       await this.navigate(tab, input.url, false, signal);
       await delay(700, null, { signal });
-      if (tab.closed) throw fault('BROWSER_CLOSED');
+      if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
       const wc = tab.view.webContents;
       const generation = tab.generation, before = wc.getURL();
+      let fragment = '';
+      try { fragment = decodeURIComponent(new URL(input.url).hash.slice(1)); } catch { fragment = new URL(input.url).hash.slice(1); }
       const extracted = await wc.executeJavaScriptInIsolatedWorld(1001,
-        [{ code: browserExtractScript(decodeURIComponent(new URL(input.url).hash.slice(1))) }]);
+        [{ code: browserExtractScript(fragment) }]);
       if (before !== wc.getURL() || generation !== tab.generation) throw fault('BROWSER_PAGE_CHANGED');
       if (tab.blocked || tab.error) throw fault(tab.error ?? 'BROWSER_TARGET_BLOCKED');
       const snap = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: buildSnapshotScript(60, 0) }]).catch(() => null);
@@ -756,7 +766,7 @@ export class DesktopBrowser extends EventEmitter {
     };
     return this.runAgentJob(tab, input, action, labels[action] || '正在操作浏览器', async (signal) => {
       await tab.ready;
-      if (tab.closed) throw fault('BROWSER_CLOSED');
+      if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
       if (input.url && (!tab.url || tab.url === 'about:blank')) {
         await this.navigate(tab, input.url, false, signal);
         await delay(500, null, { signal });
@@ -974,10 +984,14 @@ export class DesktopBrowser extends EventEmitter {
       }
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
     }
-    if (tab.onParentClosed) tab.parent.removeListener('closed', tab.onParentClosed);
-    if (tab.onResize) {
-      tab.parent.removeListener('resize', tab.onResize);
-      tab.parent.webContents.removeListener('zoom-changed', tab.onResize);
+    if (tab.parent && !tab.parent.isDestroyed?.()) {
+      if (tab.onParentClosed) tab.parent.removeListener('closed', tab.onParentClosed);
+      if (tab.onResize) {
+        tab.parent.removeListener('resize', tab.onResize);
+        if (tab.parent.webContents && !tab.parent.webContents.isDestroyed?.()) {
+          tab.parent.webContents.removeListener('zoom-changed', tab.onResize);
+        }
+      }
     }
     if (tab.ownerSession) {
       tab.ownerSession = null;

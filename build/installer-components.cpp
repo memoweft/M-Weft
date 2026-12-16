@@ -59,15 +59,19 @@ extern "C" int __stdcall CompleteComponent(const wchar_t* directory,const wchar_
 static bool removeTree(const std::wstring& root) {
   const auto flags=GetFileAttributesW(root.c_str());
   if(flags==INVALID_FILE_ATTRIBUTES)return GetLastError()==ERROR_FILE_NOT_FOUND||GetLastError()==ERROR_PATH_NOT_FOUND;
-  if(!(flags&FILE_ATTRIBUTE_DIRECTORY))return DeleteFileW(root.c_str())!=FALSE;
+  if(!(flags&FILE_ATTRIBUTE_DIRECTORY)) {
+    if(flags&FILE_ATTRIBUTE_READONLY)SetFileAttributesW(root.c_str(),flags&~FILE_ATTRIBUTE_READONLY);
+    return DeleteFileW(root.c_str())!=FALSE;
+  }
   if(flags&FILE_ATTRIBUTE_REPARSE_POINT)return RemoveDirectoryW(root.c_str())!=FALSE;
   WIN32_FIND_DATAW data{};auto search=FindFirstFileW((root+L"\\*").c_str(),&data);
   if(search==INVALID_HANDLE_VALUE)return false;
   bool ok=true;
   do {
-    if(wcscmp(data.cFileName,L".")&&wcscmp(data.cFileName,L"..")&&!removeTree(root+L"\\"+data.cFileName)){ok=false;break;}
+    if(wcscmp(data.cFileName,L".")&&wcscmp(data.cFileName,L"..")&&!removeTree(root+L"\\"+data.cFileName)){ok=false;}
   } while(FindNextFileW(search,&data));
   FindClose(search);
+  if(flags&FILE_ATTRIBUTE_READONLY)SetFileAttributesW(root.c_str(),flags&~FILE_ATTRIBUTE_READONLY);
   return ok&&RemoveDirectoryW(root.c_str())!=FALSE;
 }
 extern "C" int __stdcall RemoveComponents(const wchar_t* directory,const wchar_t* owner) {

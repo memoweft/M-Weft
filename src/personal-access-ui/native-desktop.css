@@ -63,6 +63,9 @@
 .weftmate-desktop[data-native-platform="win32"] .phone-image-preview img {
   max-width: 100%; max-height: 100%;
 }
+.weftmate-desktop[data-native-platform="win32"] .render-gallery.is-desktop-lightbox .render-gallery-head {
+  top: calc(var(--desktop-caption-height, var(--wm-space-44)) + 12px);
+}
 @media (max-width: 720px) {
   .weftmate-desktop[data-native-platform="win32"] .settings-dialog {
     --desktop-dialog-gap: var(--wm-space-12);

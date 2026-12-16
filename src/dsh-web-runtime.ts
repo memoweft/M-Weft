@@ -1540,6 +1540,21 @@ export class DshWebRuntime {
       this.invalidatePersonalRuntime(child)
       this.failPersonalDesktopRequests(child)
     })
+    child.once('error', () => {
+      if (!child.pid) {
+        this.invalidatePersonalRuntime(child)
+        this.failCredentialRequests(child)
+        this.failPersonalDesktopRequests(child)
+        this.failPersonalMemoryRequests(child)
+        this.failPersonalConversationContextRequests(child)
+        this.failTaskStopRequests(child)
+        this.failProjectProofRequests(child)
+        this.failModelIdleRequests(child)
+        this.failReplyEvidenceRequests(child)
+        this.closedChildren.add(child)
+        this.children.delete(child)
+      }
+    })
     child.once('close', () => {
       this.invalidatePersonalRuntime(child)
       this.failCredentialRequests(child)
@@ -2515,10 +2530,27 @@ export class DshWebRuntime {
     )
   }
 
-  private waitForChildClose(child: ChildProcess): Promise<void> {
+  private waitForChildClose(child: ChildProcess, timeoutMs?: number): Promise<void> {
     if (this.closedChildren.has(child)) return Promise.resolve()
     return new Promise((resolve) => {
-      child.once('close', () => { resolve() })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = () => {
+        if (timer) clearTimeout(timer)
+        child.off('close', done)
+        resolve()
+      }
+      child.once('close', done)
+      if (typeof timeoutMs === 'number' && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          try { child.stdout?.destroy() } catch { /* ignore */ }
+          try { child.stderr?.destroy() } catch { /* ignore */ }
+          try { child.stdin?.destroy() } catch { /* ignore */ }
+          this.closedChildren.add(child)
+          this.children.delete(child)
+          done()
+        }, timeoutMs)
+        timer.unref?.()
+      }
     })
   }
 
@@ -2555,7 +2587,9 @@ export class DshWebRuntime {
         // 根进程刚好自行退出或 taskkill 失败时，仍给 ChildProcess 一个本地强杀兜底。
         try { child.kill('SIGKILL') } catch { /* 已退出 */ }
       }
-      await this.waitForChildClose(child)
+      // If a grandchild inherited stdout/stderr after the root PID already exited,
+      // wait briefly then release pipes so host shutdown cannot hang indefinitely.
+      await this.waitForChildClose(child, 5_000)
       return
     }
 

@@ -1070,7 +1070,8 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
             person: '人物', evaluation: '评价', decision: '决定', preference: '偏好',
             commitment: '交互承诺', recommendation: '交互建议', agreement: '共同约定',
             interaction_context: '对话记忆副本', preceding_ai_context: '记忆前文副本' }[item.itemType ?? item.kind] ?? core.memoryKinds[item.kind];
-        return `${item.text.length > 160 ? item.text.slice(0, 160) + '…' : item.text}（${label}）`;
+        const safeText = maskMemorySecrets(item.text ?? '').text;
+        return `${safeText.length > 160 ? safeText.slice(0, 160) + '…' : safeText}（${label}）`;
     }
     core.forgetItemSummary = forgetItemSummary;
     core.openDigestMemoryDetail = openDigestMemoryDetail;

@@ -1,7 +1,7 @@
 export function restoreDesktopBounds(saved, displays) {
   const bounds = saved?.bounds;
   if (!bounds || !['x', 'y', 'width', 'height'].every(key => Number.isFinite(bounds[key])) ||
-      bounds.width < 760 || bounds.height < 520) return { width: 1200, height: 800 };
+      bounds.width < 480 || bounds.height < 520) return { width: 1200, height: 800 };
   const display = displays.find(({ workArea: area }) => bounds.x + bounds.width > area.x &&
     bounds.y + bounds.height > area.y && bounds.x < area.x + area.width && bounds.y < area.y + area.height);
   if (!display) return { width: 1200, height: 800 };

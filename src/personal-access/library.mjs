@@ -33,7 +33,9 @@ export function createLibrary(context, nativeActions = null) {
     const file=fileFor(owner,row),metadata=row.nativeFile??row.libraryExport;
     try {
       const stat=await lstat(file),identity=await lstat(file,{bigint:true});
-      if(!stat.isFile()||stat.isSymbolicLink()||await realpath(file)!==file || metadata &&
+      const resolved=await realpath(file);
+      const pathMismatch=process.platform==='win32'?resolved.toLowerCase()!==file.toLowerCase():resolved!==file;
+      if(!stat.isFile()||stat.isSymbolicLink()||pathMismatch || metadata &&
         (String(identity.dev)!==String(metadata.device)||String(identity.ino)!==String(metadata.inode)))return {exists:false};
       return {exists:true,stat,file,identity};
     }catch{return {exists:false};}

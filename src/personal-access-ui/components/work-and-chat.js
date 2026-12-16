@@ -15,7 +15,7 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
   ];
   const WORK_STARTERS = [
     { icon: 'folder-open', tone: 'blue', title: '梳理项目结构', desc: '快速理解代码架构、核心入口与依赖', prompt: '帮我梳理这个项目的整体目录结构、核心模块和启动入口。' },
-    { icon: 'review', tone: 'teal', title: '定位并修复问题', desc: '追踪报错根因并直接验证修复方案', prompt: '帮我排查下面这个问题，定位根本原因并修复验证：' },
+    { icon: 'code', tone: 'teal', title: '定位并修复问题', desc: '追踪报错根因并直接验证修复方案', prompt: '帮我排查下面这个问题，定位根本原因并修复验证：' },
     { icon: 'compose', tone: 'amber', title: '优化页面与体验', desc: '打磨视觉细节、布局响应与交互质感', prompt: '帮我审查当前页面的视觉和交互细节，并做一轮整体优化：' },
     { icon: 'terminal', tone: 'violet', title: '编写自动化脚本', desc: '批量处理文件、构建或重复性工作流', prompt: '帮我写一个稳定易用的脚本，自动完成以下任务：' },
   ];
@@ -158,7 +158,7 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     entries.push({ separator: true });
     if (globalThis.weftmateDesktop?.pickProjectFolder && !core.remoteComputerSelected?.()) entries.push({ name: '选择文件夹…', icon: 'folder-open', action: () => ui.folderChoice?.pick() });
     else entries.push({ name: '新文件夹请在电脑上添加', icon: 'desktop', disabled: true });
-    entries.push({ name: '重新读取项目', icon: 'refresh', action: async () => { await core.refreshSessionProjects(); return chooseFolder(trigger); } });
+    entries.push({ name: '重新读取项目', icon: 'sync', action: async () => { await core.refreshSessionProjects(); return chooseFolder(trigger); } });
     WeftPopover.openMenu(trigger, entries, { label: '选择项目或文件夹' });
   }
   function renderWorkSwitch(context, row, target, locked = false) {

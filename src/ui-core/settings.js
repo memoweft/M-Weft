@@ -17,7 +17,9 @@ globalThis.WeftUiCore.factories.settings = (core, effects, environment) => {
         core.state.personalization = value.settings;
         core.state.personalizationOwner = owner();
         if (core.state.newConversation && !core.state.selectedSessionId && core.state.newConversationThinkingTouched !== true) {
-            core.state.newConversationThinking = value.settings.defaultDeepThinking === true;
+            const defaultDeep = value.settings.defaultDeepThinking === true;
+            core.state.newConversationThinking = defaultDeep;
+            core.state.newConversationThinkingEffort = defaultDeep ? 'high' : 'off';
         }
         if (changed) effects.updateAvailability?.();
         const syncChanged=core.state.personalizationSynced!==value.synced;

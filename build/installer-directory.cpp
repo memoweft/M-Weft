@@ -10,15 +10,25 @@ static thread_local bool pickerOpen=false;
 bool choosingInstallFolder(){return pickerOpen;}
 std::wstring defaultInstallFolder(const std::wstring& directory) {
   if(directory.size()+WEFT_INSTALL_MAX_SUFFIX<260||GetFileAttributes(directory.c_str())!=INVALID_FILE_ATTRIBUTES)return directory;
-  // Only shorten the auto-generated per-user candidate name. Normal WeftMate
-  // already fits; existing locations and custom paths stay authoritative.
+  // Shorten auto-generated per-user candidate paths when long Windows usernames
+  // push the default directory past the MAX_PATH suffix budget.
   wchar_t local[32768]{};GetEnvironmentVariable(L"LOCALAPPDATA",local,32768);
-  const std::wstring prefix=std::wstring(local)+L"\\Programs\\WeftMate";
+  const std::wstring programs=std::wstring(local)+L"\\Programs\\";
+  const std::wstring prefix=programs+L"WeftMate";
+  if(_wcsicmp(directory.c_str(),prefix.c_str())==0) {
+    const std::wstring shortLocal=programs+L"WM";
+    if(shortLocal.size()+WEFT_INSTALL_MAX_SUFFIX<260)return shortLocal;
+    if(directory.size()>=3&&directory[1]==L':'&&directory[2]==L'\\') {
+      const std::wstring driveFallback=directory.substr(0,3)+L"WeftMate";
+      if(driveFallback.size()+WEFT_INSTALL_MAX_SUFFIX<260)return driveFallback;
+    }
+    return shortLocal;
+  }
   if(directory.compare(0,prefix.size(),prefix)!=0)return directory;
   if(directory.size()<=prefix.size()||(directory[prefix.size()]!=L' '&&directory[prefix.size()]!=L'-'))return directory;
   const auto identity=directory.substr(prefix.size()+1);
   if(identity.empty()||identity.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789")!=std::wstring::npos)return directory;
-  return std::wstring(local)+L"\\Programs\\WM-"+identity;
+  return programs+L"WM-"+identity;
 }
 
 static bool within(const std::wstring& path,const std::wstring& root) {
@@ -44,6 +54,7 @@ std::wstring resolveInstallFolder(const std::wstring& folder,const std::wstring&
   wchar_t full[32768]{};if(!GetFullPathName(folder.c_str(),32768,full,nullptr))return {};
   std::wstring result=full;while(result.size()>3&&result.back()==L'\\')result.pop_back();
   if(_wcsicmp(PathFindFileName(result.c_str()),L"WeftMate")==0&&oldOrEmpty(result,executable))return result;
+  if(!result.empty()&&result.back()==L'\\')return result+L"WeftMate";
   return result+L"\\WeftMate";
 }
 std::wstring validateInstallFolder(const std::wstring& path,const std::wstring& executable,const std::wstring& dataDirectory,unsigned int kilobytes,bool english) {
@@ -63,7 +74,8 @@ std::wstring validateInstallFolder(const std::wstring& path,const std::wstring& 
   // An alias must not bypass the system/data boundary or make uninstall follow
   // a junction into another tree. Require a physical folder for program files.
   for(std::wstring ancestor=parent;;) {
-    if(GetFileAttributes(ancestor.c_str())&FILE_ATTRIBUTE_REPARSE_POINT)
+    const DWORD attrs=GetFileAttributes(ancestor.c_str());
+    if(attrs!=INVALID_FILE_ATTRIBUTES&&(attrs&FILE_ATTRIBUTE_REPARSE_POINT))
       return tr(L"这个位置经过了文件夹链接。请选择一个实际的文件夹。",L"This location uses a folder link. Choose a physical folder.");
     std::vector<wchar_t> value(ancestor.begin(),ancestor.end());value.push_back(0);
     if(!PathRemoveFileSpec(value.data())||ancestor==value.data())break;ancestor=value.data();

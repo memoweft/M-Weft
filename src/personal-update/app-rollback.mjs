@@ -1,6 +1,6 @@
 /** The monitor runs from a copy of the trusted old program, outside the install tree. */
 import { app } from 'electron';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, rm, lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { readUninstallRegistry, recoveryEnvironment } from './watchdog-commands.mjs';
@@ -27,6 +27,7 @@ export async function prepareAppRollback({ configFile, nextVersion, appData = ap
   if (!app.isPackaged || process.platform !== 'win32') throw new Error('APP_RECOVERY_REQUIRES_WINDOWS_PACKAGE');
   if (installationScope() === 'all') throw new Error('APP_UPDATE_REQUIRES_INTERACTIVE_INSTALLER');
   const root = rollbackRoot(appData), snapshot = join(root, randomUUID());
+  await pruneAppRollbackSnapshots(appData, snapshot).catch(() => {});
   await mkdir(snapshot, { recursive: true });
   const installation = dirname(process.execPath);
   try {
@@ -76,6 +77,28 @@ export async function rejectedAppVersion(version, appData = controlAppData()) {
   const value = await readFile(join(rollbackRoot(appData), 'rejected.json'), 'utf8').then(JSON.parse).catch(() => []);
   return value.includes(version);
 }
+export async function pruneAppRollbackSnapshots(appData = controlAppData(), keepSnapshot = null) {
+  const root = rollbackRoot(appData);
+  const pending = await readFile(join(root, 'pending.json'), 'utf8').then(JSON.parse).catch(() => null);
+  const activeSnapshot = pending?.snapshot ? pending.snapshot.toLowerCase() : null;
+  const keepLower = keepSnapshot ? keepSnapshot.toLowerCase() : null;
+  const entries = await readdir(root).catch(() => []);
+  for (const name of entries) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name)) continue;
+    const candidate = join(root, name);
+    const lower = candidate.toLowerCase();
+    if (lower === activeSnapshot || lower === keepLower) continue;
+    const info = await lstat(candidate).catch(() => null);
+    if (!info || !info.isDirectory() || info.isSymbolicLink()) continue;
+    await removePhysicalTree(candidate).catch(() => {});
+  }
+}
 export async function cancelAppRollback(appData = controlAppData()) {
-  await rm(join(rollbackRoot(appData), 'pending.json'), { force: true });
+  const root = rollbackRoot(appData);
+  const pending = await readFile(join(root, 'pending.json'), 'utf8').then(JSON.parse).catch(() => null);
+  await rm(join(root, 'pending.json'), { force: true });
+  if (pending?.snapshot && dirname(pending.snapshot).toLowerCase() === root.toLowerCase()) {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await removePhysicalTree(pending.snapshot).catch(() => {});
+  }
 }

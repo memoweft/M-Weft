@@ -103,10 +103,14 @@ export async function createSharedAttachmentStore({ root }) {
         for (const name of await readdir(root)) {
           if (!name.endsWith('.image')) continue;
           const file = path.join(root, name);
-          const encoded = await readFile(file);
-          const headerLength = encoded.readUInt32BE(0);
-          const stored = JSON.parse(encoded.toString('utf8', 4, 4 + headerLength));
-          if (stored.sessionId === sessionId) await rm(file, { force: true });
+          try {
+            const encoded = await readFile(file);
+            if (encoded.length < 4) continue;
+            const headerLength = encoded.readUInt32BE(0);
+            if (headerLength <= 0 || 4 + headerLength > encoded.length) continue;
+            const stored = JSON.parse(encoded.toString('utf8', 4, 4 + headerLength));
+            if (stored?.sessionId === sessionId) await rm(file, { force: true });
+          } catch { /* Ignore corrupted/unreadable files so session deletion and erasure stay reliable. */ }
         }
       });
     },

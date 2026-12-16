@@ -136,7 +136,17 @@ export async function persistedWindowsStorageKey(safeStorage, sessionDirectory, 
         // Only Chromium writes Local State. We authenticate and flush its file;
         // no recovery material or unwrapped master is ever written by this module.
         diagnostic.phase='local-state-open';
-        const fd=openSync(join(sessionDirectory,'Local State'),'r+');
+        let fd;
+        try {
+          fd=openSync(join(sessionDirectory,'Local State'),'r+');
+        } catch(error) {
+          if (error && (error.code === 'EBUSY' || error.code === 'ENOENT' || error.code === 'EAGAIN')) {
+            diagnostic.exceptionCode=diagnosticCode(error);
+            if(Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,Math.min(100,deadline-Date.now())));
+            continue;
+          }
+          throw error;
+        }
         try {diagnostic.phase='local-state-fsync';diagnostic.fsyncAttempted=true;fsyncSync(fd);diagnostic.fsyncSucceeded=true;}
         finally {
           diagnostic.closeAttempted=true;

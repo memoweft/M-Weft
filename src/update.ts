@@ -8,7 +8,9 @@
  *  - 签名：下载前验证 Ed25519 清单，下载后核对安装包 SHA-256；正式发布仍需可信签名证书。
  *  - 状态机只保留 UI 需要的极简叶子，绝不 log 任何路径/凭据。
  */
-import { app, BrowserWindow, shell } from 'electron'
+import * as electron from 'electron'
+const { app, shell } = electron
+import type { BrowserWindow } from 'electron'
 import { installationScope, manualUpdateMessage } from './desktop-installation.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -47,6 +49,7 @@ let stateListener: ((state: UpdateState) => void) | null = null
 let signedAppManifest: UpdateManifest | null = null
 let checking = false
 let downloadedInstaller: string | null = null
+let lastGetWindow: (() => BrowserWindow | null) | undefined
 
 function publishState(getWindow?: () => BrowserWindow | null): void {
   const snapshot = updateState()
@@ -75,6 +78,7 @@ export function updateState(): UpdateState {
 
 /** 初始化：打包形态 + 有渠道才装 electron-updater（懒 import，dev 不加载）。 */
 export async function initUpdater(getWindow: () => BrowserWindow | null, onStateChange?: (state: UpdateState) => void): Promise<UpdateState> {
+  lastGetWindow = getWindow
   if (onStateChange) stateListener = onStateChange
   if (installed) { publishState(getWindow); return state }
   installed = true
@@ -163,7 +167,11 @@ export async function checkForUpdates(getWindow: () => BrowserWindow | null): Pr
     // UPD-3 must provide the companion signed manifest URL for a packaged provider.
     const manifestFeed = process.env.WEFTMATE_APP_MANIFEST_FEED || (feed !== 'packaged' ? feed : null)
     if (!manifestFeed) throw new Error('signature manifest source missing')
-    signedAppManifest = await readAppUpdateManifest(manifestFeed, app.getVersion(), process.env.WEFTMATE_UPDATE_CHANNEL || defaultUpdateChannel(app.getVersion()))
+    const netMod = (electron as any).net
+    const updateFetcher: typeof fetch | undefined = typeof netMod?.fetch === 'function'
+      ? ((input, init) => netMod.fetch(String(input), init)) as typeof fetch
+      : undefined
+    signedAppManifest = await readAppUpdateManifest(manifestFeed, app.getVersion(), process.env.WEFTMATE_UPDATE_CHANNEL || defaultUpdateChannel(app.getVersion()), updateFetcher)
     if (await rejectedAppVersion(signedAppManifest.version)) throw new Error('startup version rejected')
     state.releaseNotes = typeof signedAppManifest.releaseNotes === 'string' ? signedAppManifest.releaseNotes : ''
     if (compareVersions(signedAppManifest.version, app.getVersion()) <= 0) {
@@ -213,6 +221,7 @@ export function changeUpdateChannel(): void {
     autoUpdater.allowDowngrade = false
     state.enabled = !!feed; state.status = feed ? 'idle' : 'disabled'
   }
+  publishState(lastGetWindow)
 }
 export function preparedInstallerPath(): string | null { return state.status === 'downloaded' ? downloadedInstaller : null }
 export function preparedInstallerHash(): string | null {

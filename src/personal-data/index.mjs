@@ -207,6 +207,8 @@ export function createDataControls(context) {
     await erasurePhase('conversations_erase', async () => { for (const sessionId of Object.keys(state.sessions)) {
       await context.sessionOperations.deleteSession(owner, sessionId, { accountErasure: true }); op.completed++;
     } });
+    await erasurePhase('terminals_erase', () => context.terminalOperations?.releaseOwner?.(owner), { skip: !context.terminalOperations?.releaseOwner });
+    await erasurePhase('voice_api_erase', () => context.voiceApi?.eraseAccount?.(owner), { skip: !context.voiceApi?.eraseAccount });
     op.category = 'memory';
     await erasurePhase('memory_activity', () => event(owner,'开始删除',op.category,'处理中'));
     await erasurePhase('memory_health_erase', () => context.memoryManager?.healthStore?.delete(owner), { skip: !context.memoryManager?.healthStore });

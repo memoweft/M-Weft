@@ -10,6 +10,7 @@
 #include <objidl.h>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <cwctype>
@@ -104,6 +105,7 @@ static constexpr int HERO_H = 124;
 static HINSTANCE module;
 static HICON mark;
 static ULONG_PTR gdipToken;
+static std::mutex uiStateMutex;
 static std::vector<std::pair<DWORD,HHOOK>> messageHooks;
 static bool errorShown;
 static bool english, dark;
@@ -564,33 +566,35 @@ static void drawButton(Surface* s, const DRAWITEMSTRUCT* item) {
   }
 
   if (item->hwndItem == s->close) {
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-    // Paint exact translated hero banner + Weft-Portal optics underneath so close button is 100% seamless
     {
-      auto saved = g.Save();
-      g.TranslateTransform(-s->pxf(static_cast<float>(WIN_W - 50)), -s->pxf(16.0f));
-      drawWeftPortalHero(g, s, t, s->px(WIN_W));
-      g.Restore(saved);
-    }
-    if (!disabled && (pressed || s->hoverClose)) {
-      Gdiplus::GraphicsPath circle;
-      addRoundRect(circle, s->pxf(2.0f), s->pxf(2.0f), static_cast<float>(w) - s->pxf(4.0f), static_cast<float>(h) - s->pxf(4.0f), s->pxf(10.0f));
-      Gdiplus::SolidBrush hoverFill(pressed ? t.borderStrong : t.closeHover);
-      g.FillPath(&hoverFill, &circle);
-    }
-    Gdiplus::Color xCol = disabled ? t.border : (s->hoverClose ? t.closeHoverInk : t.secondary);
-    Gdiplus::Pen pen(xCol, s->pxf(1.6f));
-    pen.SetStartCap(Gdiplus::LineCapRound); pen.SetEndCap(Gdiplus::LineCapRound);
-    const float midX = static_cast<float>(w) * 0.5f, midY = static_cast<float>(h) * 0.5f, half = s->pxf(4.8f);
-    g.DrawLine(&pen, midX - half, midY - half, midX + half, midY + half);
-    g.DrawLine(&pen, midX + half, midY - half, midX - half, midY + half);
-    if (focused) {
-      Gdiplus::GraphicsPath ring;
-      addRoundRect(ring, s->pxf(1.5f), s->pxf(1.5f), static_cast<float>(w) - s->pxf(3.0f), static_cast<float>(h) - s->pxf(3.0f), s->pxf(10.0f));
-      Gdiplus::Pen fpen(t.accent, s->pxf(1.5f));
-      g.DrawPath(&fpen, &ring);
+      Gdiplus::Graphics g(dc);
+      g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+      g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+      // Paint exact translated hero banner + Weft-Portal optics underneath so close button is 100% seamless
+      {
+        auto saved = g.Save();
+        g.TranslateTransform(-s->pxf(static_cast<float>(WIN_W - 50)), -s->pxf(16.0f));
+        drawWeftPortalHero(g, s, t, s->px(WIN_W));
+        g.Restore(saved);
+      }
+      if (!disabled && (pressed || s->hoverClose)) {
+        Gdiplus::GraphicsPath circle;
+        addRoundRect(circle, s->pxf(2.0f), s->pxf(2.0f), static_cast<float>(w) - s->pxf(4.0f), static_cast<float>(h) - s->pxf(4.0f), s->pxf(10.0f));
+        Gdiplus::SolidBrush hoverFill(pressed ? t.borderStrong : t.closeHover);
+        g.FillPath(&hoverFill, &circle);
+      }
+      Gdiplus::Color xCol = disabled ? t.border : (s->hoverClose ? t.closeHoverInk : t.secondary);
+      Gdiplus::Pen pen(xCol, s->pxf(1.6f));
+      pen.SetStartCap(Gdiplus::LineCapRound); pen.SetEndCap(Gdiplus::LineCapRound);
+      const float midX = static_cast<float>(w) * 0.5f, midY = static_cast<float>(h) * 0.5f, half = s->pxf(4.8f);
+      g.DrawLine(&pen, midX - half, midY - half, midX + half, midY + half);
+      g.DrawLine(&pen, midX + half, midY - half, midX - half, midY + half);
+      if (focused) {
+        Gdiplus::GraphicsPath ring;
+        addRoundRect(ring, s->pxf(1.5f), s->pxf(1.5f), static_cast<float>(w) - s->pxf(3.0f), static_cast<float>(h) - s->pxf(3.0f), s->pxf(10.0f));
+        Gdiplus::Pen fpen(t.accent, s->pxf(1.5f));
+        g.DrawPath(&fpen, &ring);
+      }
     }
     BitBlt(item->hDC, 0, 0, w, h, dc, 0, 0, SRCCOPY);
     SelectObject(dc, oldBmp); DeleteObject(bmp); DeleteDC(dc);
@@ -766,6 +770,7 @@ static LRESULT CALLBACK surfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
       }
+      if (id == 0) return 0;
       s->result = id; DestroyWindow(hwnd); PostThreadMessage(GetCurrentThreadId(), WM_NULL, 0, 0);
     } return 0;
     case WM_CLOSE:
@@ -913,10 +918,22 @@ static int prompt(const std::wstring& title, const std::wstring& body, bool retr
   closeControl(&s, true);
   SendMessage(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
   if (installParent) EnableWindow(installParent, FALSE);
-  ShowWindow(hwnd, SW_SHOWNOACTIVATE); SetFocus(cancel ? s.secondary : s.primary);
+#ifdef WEFT_QA
+  ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+#else
+  ShowWindow(hwnd, SW_SHOW);
+  SetForegroundWindow(hwnd);
+#endif
+  SetFocus(cancel ? s.secondary : s.primary);
   MSG msg; while (IsWindow(hwnd) && GetMessage(&msg, nullptr, 0, 0) > 0) {
     if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { SendMessage(hwnd, WM_CLOSE, 0, 0); continue; }
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) { SendMessage(hwnd, WM_COMMAND, GetDlgCtrlID(GetFocus()), 0); continue; }
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+      HWND focused = GetFocus();
+      int targetId = (focused && IsChild(hwnd, focused)) ? GetDlgCtrlID(focused) : 0;
+      if (targetId == 0) targetId = GetDlgCtrlID(cancel ? s.secondary : s.primary);
+      if (targetId != 0) SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(targetId, BN_CLICKED), 0);
+      continue;
+    }
     if (!IsDialogMessage(hwnd, &msg)) { TranslateMessage(&msg); DispatchMessage(&msg); }
   }
   if (installParent) EnableWindow(installParent, TRUE);
@@ -997,6 +1014,7 @@ static LRESULT CALLBACK hookProc(int code, WPARAM wp, LPARAM lp) {
 extern "C" void __stdcall Work() {
   SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   DWORD thread = GetCurrentThreadId();
+  std::lock_guard<std::mutex> guard(uiStateMutex);
   for (const auto& hook : messageHooks) if (hook.first == thread) return;
   messageHooks.emplace_back(thread, SetWindowsHookEx(WH_CBT, hookProc, nullptr, thread));
 }
@@ -1139,27 +1157,47 @@ extern "C" const wchar_t* __stdcall Directory() { return selectedDirectory.c_str
 static std::wstring dataPath(const wchar_t* config, const wchar_t* fallback) {
   HANDLE file = CreateFile(config, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) return fallback;
-  DWORD size = GetFileSize(file, nullptr), read = 0; std::string bytes(size, '\0'); ReadFile(file, bytes.data(), size, &read, nullptr); CloseHandle(file);
+  DWORD size = GetFileSize(file, nullptr), read = 0;
+  if (size == INVALID_FILE_SIZE || size > 4 * 1024 * 1024) { CloseHandle(file); return fallback; }
+  std::string bytes(size, '\0');
+  BOOL readOk = size == 0 || ReadFile(file, bytes.data(), size, &read, nullptr);
+  CloseHandle(file);
+  if (!readOk) return fallback;
+  bytes.resize(read);
   auto start = bytes.find("\"dataDirectory\""); if (start == std::string::npos) return fallback;
   start = bytes.find(':', start); start = bytes.find('"', start); if (start == std::string::npos) return fallback;
+  auto parseHex4 = [&](size_t pos, unsigned int& out) -> bool {
+    if (pos + 4 > bytes.size()) return false;
+    unsigned int cp = 0;
+    for (size_t j = 0; j < 4; j++) {
+      char h = bytes[pos + j];
+      int n = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+      if (n < 0) return false;
+      cp = cp * 16 + static_cast<unsigned>(n);
+    }
+    out = cp; return true;
+  };
   std::string decoded; bool complete = false;
   for (size_t i = start + 1; i < bytes.size(); i++) {
     char c = bytes[i]; if (c == '"') { complete = true; break; }
     if (c == '\\') {
       if (++i >= bytes.size()) break;
       c = bytes[i];
-      if (c == 'u' && i + 4 < bytes.size()) {
-        unsigned int cp = 0; bool valid = true;
-        for (int j = 0; j < 4; j++) {
-          char h = bytes[++i];
-          int n = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
-          if (n < 0) { valid = false; break; }
-          cp = cp * 16 + static_cast<unsigned>(n);
+      if (c == 'u') {
+        unsigned int cp = 0;
+        if (!parseHex4(i + 1, cp)) return fallback;
+        i += 4;
+        wchar_t units[2]{ static_cast<wchar_t>(cp), 0 }; int unitCount = 1;
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 < bytes.size() && bytes[i + 1] == '\\' && bytes[i + 2] == 'u') {
+          unsigned int low = 0;
+          if (parseHex4(i + 3, low) && low >= 0xDC00 && low <= 0xDFFF) {
+            units[1] = static_cast<wchar_t>(low); unitCount = 2; i += 6;
+          }
         }
-        if (!valid) return fallback;
-        wchar_t ch = static_cast<wchar_t>(cp); char utf[8]{};
-        int len = WideCharToMultiByte(CP_UTF8, 0, &ch, 1, utf, 8, nullptr, nullptr);
-        decoded.append(utf, len); continue;
+        char utf[8]{};
+        int len = WideCharToMultiByte(CP_UTF8, 0, units, unitCount, utf, 8, nullptr, nullptr);
+        if (len > 0) decoded.append(utf, len);
+        continue;
       }
       if (c == 'n') c = '\n'; else if (c == 'r') c = '\r'; else if (c == 't') c = '\t';
     }
@@ -1181,7 +1219,11 @@ extern "C" int __stdcall Confirm(const wchar_t* config, const wchar_t* fallback)
   return prompt(tr(L"卸载 WeftMate？", L"Uninstall WeftMate?"), body) == IDOK;
 }
 static bool runningIn(const wchar_t* directory) {
-  std::wstring prefix = directory; if (prefix.empty()) return false; if (prefix.back() != '\\') prefix += L'\\';
+  if (!directory || !*directory) return false;
+  wchar_t norm[32768]{};
+  std::wstring prefix = GetFullPathName(directory, 32768, norm, nullptr) ? norm : directory;
+  if (prefix.empty()) return false;
+  if (prefix.back() != '\\') prefix += L'\\';
   HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (snapshot == INVALID_HANDLE_VALUE) return false;
   PROCESSENTRY32 entry{}; entry.dwSize = sizeof(entry); bool found = false;
   if (Process32First(snapshot, &entry)) do {
@@ -1228,10 +1270,44 @@ extern "C" void __stdcall AdminRequired() {
     tr(L"请右键安装包，选择“以管理员身份运行”，再继续更新。原有程序和数据会保留。",
        L"Right-click the installer and choose Run as administrator to continue updating. Your current app and data are kept."), false, false);
 }
+static bool launchNonElevated(const wchar_t* executable, std::wstring& command) {
+  HWND shellWin = GetShellWindow();
+  if (!shellWin) return false;
+  DWORD shellPid = 0;
+  GetWindowThreadProcessId(shellWin, &shellPid);
+  if (!shellPid) return false;
+  HANDLE shellProc = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, shellPid);
+  if (!shellProc) return false;
+  HANDLE shellToken = nullptr, primaryToken = nullptr;
+  bool ok = false;
+  if (OpenProcessToken(shellProc, TOKEN_DUPLICATE, &shellToken)) {
+    if (DuplicateTokenEx(shellToken, TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+        nullptr, SecurityImpersonation, TokenPrimary, &primaryToken)) {
+      STARTUPINFO startup{}; startup.cb = sizeof(startup); PROCESS_INFORMATION process{};
+      if (CreateProcessWithTokenW(primaryToken, LOGON_WITH_PROFILE, executable, command.data(), 0, nullptr, nullptr, &startup, &process)) {
+        CloseHandle(process.hThread); CloseHandle(process.hProcess); ok = true;
+      }
+      CloseHandle(primaryToken);
+    }
+    CloseHandle(shellToken);
+  }
+  CloseHandle(shellProc);
+  return ok;
+}
 extern "C" int __stdcall Launch(const wchar_t* executable, const wchar_t* args) {
   std::wstring command = L"\"" + std::wstring(executable) + L"\" " + args;
+  // When setup ran elevated (e.g. migrating a legacy per-machine install), launch
+  // WeftMate under Explorer's normal user token so UIPI drag-and-drop and file ACLs work.
+  bool elevated = false;
+  HANDLE selfToken = nullptr;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &selfToken)) {
+    TOKEN_ELEVATION elev{}; DWORD len = sizeof(elev);
+    if (GetTokenInformation(selfToken, TokenElevation, &elev, sizeof(elev), &len)) elevated = elev.TokenIsElevated != 0;
+    CloseHandle(selfToken);
+  }
   STARTUPINFO startup{}; startup.cb = sizeof(startup); PROCESS_INFORMATION process{};
   do {
+    if (elevated && launchNonElevated(executable, command)) return 1;
     if (CreateProcess(executable, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
       CloseHandle(process.hThread); CloseHandle(process.hProcess); return 1;
     }
@@ -1241,8 +1317,11 @@ extern "C" int __stdcall Launch(const wchar_t* executable, const wchar_t* args) 
   return 0;
 }
 extern "C" void __stdcall Shutdown() {
-  for (const auto& hook : messageHooks) if (hook.second) UnhookWindowsHookEx(hook.second);
-  messageHooks.clear();
+  {
+    std::lock_guard<std::mutex> guard(uiStateMutex);
+    for (const auto& hook : messageHooks) if (hook.second) UnhookWindowsHookEx(hook.second);
+    messageHooks.clear();
+  }
   if (progressSurface) { if (IsWindow(progressSurface->window)) DestroyWindow(progressSurface->window); delete progressSurface; progressSurface = nullptr; }
   if (IsWindow(installParent)) {
     RemoveWindowSubclass(installParent, frameProc, 2);

@@ -353,11 +353,22 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
     function renameInline(session) {
         const row = [...ui.byId('session-list').querySelectorAll('.session-row')].find(item => item.dataset.sessionId === session.sessionId);
         if (!row) return;
-        const button = row.firstElementChild, input = ui.element('input','session-rename'); input.value = session.title || '新对话'; input.maxLength = 256; input.setAttribute('aria-label','重命名对话');
+        const button = row.querySelector(':scope > button:not(.session-more)') || row.firstElementChild;
+        if (!button || row.querySelector('.session-rename')) return;
+        const initialTitle = session.title || '新对话';
+        const input = ui.element('input','session-rename'); input.value = initialTitle; input.maxLength = 256; input.setAttribute('aria-label','重命名对话');
         button.hidden = true; row.prepend(input); input.focus(); input.select();
-        const cancel = () => { input.remove(); button.hidden = false; button.focus(); };
-        input.onkeydown = async event => { if(event.isComposing || event.keyCode===229)return; if(event.key === 'Escape'){event.preventDefault();cancel();}
-            if(event.key === 'Enter'){event.preventDefault();input.disabled = true;try{await core.updateSession(session.sessionId,{title:input.value});if(core.state.selectedSessionId===session.sessionId)paintSelectedSession(session.sessionId);}catch(error){input.disabled=false;input.setCustomValidity(core.failureMessage(error));input.reportValidity();input.focus();}} };
+        let closed = false;
+        const restore = (focusButton = false) => {
+            if (closed) return;
+            closed = true;
+            input.remove();
+            button.hidden = false;
+            if (focusButton && button.isConnected) button.focus();
+        };
+        input.addEventListener('blur', () => { if (!input.disabled) restore(false); });
+        input.onkeydown = async event => { if(event.isComposing || event.keyCode===229)return; if(event.key === 'Escape'){event.preventDefault();restore(true);return;}
+            if(event.key === 'Enter'){event.preventDefault();const nextTitle=input.value.trim();if(!nextTitle||nextTitle===initialTitle.trim()){restore(true);return;}input.disabled = true;try{await core.updateSession(session.sessionId,{title:nextTitle});restore(true);if(core.state.selectedSessionId===session.sessionId)paintSelectedSession(session.sessionId);}catch(error){input.disabled=false;input.setCustomValidity(core.failureMessage(error));input.reportValidity();input.focus();}} };
         input.oninput = () => input.setCustomValidity('');
     }
     function sessionMenu(session, trigger, groupsOnly = false, point = null) {
@@ -628,9 +639,9 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
                     if (oldText && newText && oldText.textContent !== newText.textContent) oldText.textContent = newText.textContent;
                     const oldIcon = directChildWithClass(oldToggle, 'sidebar-project-icon');
                     const newIcon = directChildWithClass(newToggle, 'sidebar-project-icon');
-                    const oldUse = oldIcon?.firstElementChild?.firstElementChild;
-                    const newUse = newIcon?.firstElementChild?.firstElementChild;
-                    if (oldUse && newUse && oldUse.getAttribute('href') !== newUse.getAttribute('href')) oldUse.setAttribute('href', newUse.getAttribute('href'));
+                    const oldSvg = oldIcon?.firstElementChild;
+                    const newSvg = newIcon?.firstElementChild;
+                    if (oldSvg && newSvg && oldSvg.innerHTML !== newSvg.innerHTML) oldSvg.innerHTML = newSvg.innerHTML;
                     const oldActions = [...oldHead.children].filter(el => el.classList?.contains('project-action'));
                     const newActions = [...newHead.children].filter(el => el.classList?.contains('project-action'));
                     if (oldActions.length && newActions.length) oldActions[oldActions.length - 1].disabled = newActions[newActions.length - 1].disabled;
@@ -835,7 +846,7 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         const search=ui.element('input','settings-search');search.type='search';search.setAttribute('aria-label','搜索已归档对话');search.placeholder='搜索已归档对话';
         searchBox.append(WeftIcons.create('search',16),search);
         const list=ui.element('div','archived-session-list'),notice=ui.element('p','muted archived-empty');notice.setAttribute('role','status');target.replaceChildren(searchBox,list,notice);
-        const draw=()=>{list.replaceChildren();for(const session of core.sessionList(true).filter(item=>(recentFilter==='all'||core.conversationMode(item)===recentFilter) && (item.title||'').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()))){
+        const draw=()=>{list.replaceChildren();for(const session of core.sessionList(true).filter(item=>(item.title||'').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()))){
             const row=ui.element('div','archived-session-row');row.append(ui.element('span','',session.title||'新对话'));
             const restore=ui.element('button','button secondary','恢复');restore.type='button';restore.onclick=async()=>{restore.disabled=true;try{await core.archiveSession(session.sessionId,false);draw();}catch(error){notice.textContent=core.failureMessage(error);restore.disabled=false;}};
             const remove=ui.element('button','button danger','删除');remove.type='button';remove.onclick=()=>confirmDelete(session);row.append(restore,remove);list.append(row);}

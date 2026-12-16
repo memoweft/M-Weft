@@ -3583,15 +3583,22 @@ app.on('before-quit', (e) => {
     }
     nextShutdownStep('dsh-runtime');
     try {
-      if (exclusiveMainQueue) {
-        await exclusiveMainQueue.stopAcceptingAndDrain(async () => {
+      const closeDsh = async () => {
+        if (exclusiveMainQueue) {
+          await exclusiveMainQueue.stopAcceptingAndDrain(async () => {
+            await webRuntime?.close?.();
+          });
+        } else {
+          // Startup failed before the lane existed: no admitted work can race a
+          // runtime close, so retain the bounded fallback.
           await webRuntime?.close?.();
-        });
-      } else {
-        // Startup failed before the lane existed: no admitted work can race a
-        // runtime close, so retain the bounded fallback.
-        await webRuntime?.close?.();
-      }
+        }
+      };
+      let dshTimeout;
+      await Promise.race([
+        closeDsh().finally(() => clearTimeout(dshTimeout)),
+        new Promise((_, reject) => { dshTimeout = setTimeout(() => reject(new Error('DSH_RUNTIME_CLOSE_TIMEOUT')), 10_000); }),
+      ]);
       console.log('[weftmate] ✓ 退出收尾:DSH web 运行时收口完成');
     } catch (err) {
       backupSafe = false;

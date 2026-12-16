@@ -16,7 +16,7 @@ test('desktop bounds preserve a negative-position second monitor and clamp only 
 
 test('missing, malformed, too-small and disconnected-screen bounds retain the default recovery', () => {
   for (const bounds of [undefined, { x: NaN, y: 0, width: 1000, height: 600 },
-    { x: 0, y: 0, width: 759, height: 600 }, { x: 0, y: 0, width: 1000, height: 519 },
+    { x: 0, y: 0, width: 479, height: 600 }, { x: 0, y: 0, width: 1000, height: 519 },
     { x: 4000, y: 4000, width: 1000, height: 600 }]) {
     assert.deepEqual(restoreDesktopBounds({ bounds }, displays), { width: 1200, height: 800 });
   }

@@ -1,4 +1,5 @@
-import { app, ipcMain } from 'electron';
+import * as electron from 'electron';
+const { app, ipcMain } = electron;
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { UpdateStore, updateSource } from './store.mjs';
@@ -8,7 +9,7 @@ import { manualUpdateMessage } from '../desktop-installation.mjs';
 import { configureUpdateEnvironment, saveDesktopConfig, defaultUpdateChannel } from '../desktop-config.mjs';
 import { createMobileUiPublisher } from '../personal-access/mobile-ui-release.mjs';
 import { installPreparedUpdate } from '../update-policy.ts';
-import { cancelAppRollback, appUpdateVersionAtBoot, appBootSignal } from './app-rollback.mjs';
+import { cancelAppRollback, appUpdateVersionAtBoot, appBootSignal, pruneAppRollbackSnapshots } from './app-rollback.mjs';
 
 export async function updateTrustedKeys({ development = false, feed = null } = {}) {
   // Packaged applications never accept an environment-provided trust root.
@@ -23,12 +24,14 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
   trustedKeys = null, selfCheckTimeout = 10000, mobileUiDir = null, beforeAppInstall = async () => {}, onAppInstall = () => {}, desktopConfig = null } = {}) {
   let channel = process.env.WEFTMATE_UPDATE_CHANNEL || defaultUpdateChannel(appVersion);
   const completedVersion = await appUpdateVersionAtBoot();
+  const updateFetcher = typeof electron.net?.fetch === 'function' ? (url, init) => electron.net.fetch(String(url), init) : fetch;
   const store = await new UpdateStore({ root, trustedKeys: trustedKeys || await updateTrustedKeys({ development: !app.isPackaged, feed }),
     versions: { app: appVersion, host: appVersion, bridge: 1 }, channel, builtInVersion: appVersion,
-    allowedPaths: new Set(personalAccessUiResources.keys()), builtInFile: name => personalAccessUiResources.get(name) }).init();
+    allowedPaths: new Set(personalAccessUiResources.keys()), builtInFile: name => personalAccessUiResources.get(name),
+    fetcher: updateFetcher }).init();
   setPersonalAccessUiResourceReader(name => store.resource(name));
   const mobile = mobileUiDir ? createMobileUiPublisher({ root: mobileUiDir, trustedKeys: store.trustedKeys, hostVersion: appVersion }) : null;
-  let window = null, switching = false, checkTimer = null, healthTimer = null, startFailed = false, appStartupConfirmed = false;
+  let window = null, switching = false, restarting = false, checkTimer = null, healthTimer = null, startFailed = false, appStartupConfirmed = false;
   const state = async () => {
     let mobileManifest = null, mobileError = null;
     try { mobileManifest = await mobile?.current(); } catch { mobileError = '手机界面包清单校验失败'; }
@@ -86,31 +89,38 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
     win.webContents.on('did-finish-load', () => void loaded());
     win.webContents.on('did-fail-load', (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) void failed(); });
     win.webContents.on('render-process-gone', () => void failed());
-    win.webContents.on('console-message', (_event, details) => {
-      if (store.pointer.trial && /Uncaught|SyntaxError/.test(details?.message || '')) { startFailed = true; void failed(); }
+    win.webContents.on('console-message', (event, _level, legacyMessage) => {
+      const text = typeof event?.message === 'string' ? event.message : (typeof legacyMessage === 'string' ? legacyMessage : '');
+      if (store.pointer.trial && /Uncaught|SyntaxError/.test(text)) { startFailed = true; void failed(); }
     });
     if (store.pointer.trial) { healthTimer = setTimeout(() => void failed(), selfCheckTimeout); if (!win.webContents.isLoading()) void loaded(); }
   }
   const trusted = event => window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
     event.senderFrame.url === window.webContents.getURL() && ['/personal/v1/ui', '/personal/v1/ui/'].includes(new URL(event.senderFrame.url).pathname);
   async function restart(onPreparationFailure) {
+    if (restarting) return false;
     if (requiresManualAppInstall() && updateState().status === 'downloaded') {
       showPreparedInstaller();
       return false;
     }
-    const result = await installPreparedUpdate({ ready: () => updateState().status === 'downloaded', idle: isIdle,
-      beforeInstall: async () => {
-        try { await beforeAppInstall(); }
-        catch (error) {
-          if (error?.code === 'BACKUP_PAUSE_TIMEOUT') onPreparationFailure?.({
-            stage: 'backup', code: 'BACKUP_PAUSE_TIMEOUT',
-            reason: '更新前备份未完成，暂未开始安装。当前程序继续运行，请稍后重试。',
-          });
-          throw error;
-        }
-      }, install: () => { try { onAppInstall(); } catch { /* diagnostics cannot block installation */ } return quitAndInstall(); } });
-    if (!result && app.isPackaged) await cancelAppRollback();
-    return result;
+    restarting = true;
+    try {
+      const result = await installPreparedUpdate({ ready: () => updateState().status === 'downloaded', idle: isIdle,
+        beforeInstall: async () => {
+          try { await beforeAppInstall(); }
+          catch (error) {
+            if (error?.code === 'BACKUP_PAUSE_TIMEOUT') onPreparationFailure?.({
+              stage: 'backup', code: 'BACKUP_PAUSE_TIMEOUT',
+              reason: '更新前备份未完成，暂未开始安装。当前程序继续运行，请稍后重试。',
+            });
+            throw error;
+          }
+        }, install: () => { try { onAppInstall(); } catch { /* diagnostics cannot block installation */ } return quitAndInstall(); } });
+      if (!result && app.isPackaged) await cancelAppRollback();
+      return result;
+    } finally {
+      restarting = false;
+    }
   }
   async function setChannel(value) {
     if (!desktopConfig || !['stable', 'preview'].includes(value) || store.inFlight || ['available', 'checking'].includes(updateState().status)) throw new Error('UPDATE_CHANNEL_UNAVAILABLE');
@@ -142,6 +152,11 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
     // keep their existing visibility; subsequent loads never take focus again.
     if (completedVersion) await showWindow();
     await appBootSignal('healthy');
+    // Reclaim old rollback snapshots after healthy startup (and after watchdog exits).
+    if (app.isPackaged) {
+      const cleanupTimer = setTimeout(() => { void pruneAppRollbackSnapshots().catch(() => {}); }, completedVersion ? 5000 : 1000);
+      cleanupTimer.unref?.();
+    }
     return true;
   }, async prepareWindow() {
     if (await isIdle()) try { await store.activate({ idle: true }); } catch { await rollback(); }
