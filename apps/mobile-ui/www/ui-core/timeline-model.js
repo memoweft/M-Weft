@@ -2,13 +2,16 @@
 (() => {
     const toolLabels = { __proto__: null,
         open_settings:'系统设置', open_app:'打开应用', list_launchable_apps:'应用列表',
-        read:'读取文件', read_file:'读取文件', pwsh:'运行命令', powershell:'运行命令', shell:'运行命令', bash:'运行命令', exec_command:'运行命令', run_command:'运行命令',
-        search:'搜索内容', grep:'搜索内容', glob:'查找文件', write:'写入文件', write_file:'写入文件', edit:'修改文件', apply_patch:'修改文件',
-        ask_user_question:'请求补充信息', load_tools:'准备可用工具', web_fetch:'读取网页', web_search:'搜索网页',
+        read:'读取文件', read_file:'读取文件', read_image:'查看图片', list_files:'查看文件列表', pwsh:'运行命令', powershell:'运行命令', shell:'运行命令', bash:'运行命令', exec_command:'运行命令', run_command:'运行命令',
+        search:'搜索内容', grep:'搜索内容', glob:'查找文件', write:'写入文件', write_file:'写入文件', create_file:'写入文件', edit:'修改文件', apply_patch:'修改文件', str_replace_editor:'修改文件',
+        ask_user_question:'请求补充信息', load_tools:'准备可用工具', skill:'加载技能', web_fetch:'读取网页', web_search:'搜索网页',
         create_goal:'建立任务目标', get_goal:'查看任务目标', update_goal:'更新任务目标', todo:'整理执行计划', todo_write:'整理执行计划',
-        run_code:'运行脚本', weftmod:'操作电脑应用', weftmod_script:'运行脚本', job_output:'读取后台输出', job_list:'查看后台任务', job_kill:'停止后台任务',
-        spawn_agent:'启动子任务', subagent:'处理子任务', enter_plan_mode:'开始制定计划', exit_plan_mode:'提交执行计划',
-        memory:'查询记忆', recall:'查询记忆', remember:'记录记忆', delete:'删除文件', remove:'删除文件',
+        run_code:'运行脚本', run_workflow:'运行工作流', workflow:'运行工作流', present:'交付文件',
+        office_render:'处理文档', office_convert:'转换文档', office_recalculate:'重算表格', get_current_time:'查看当前时间', read_local_time:'查看当前时间',
+        working_directory:'查看工作目录', agent_instructions:'读取项目说明',
+        weftmod:'操作电脑应用', weftmod_script:'运行脚本', job_output:'读取后台输出', job_list:'查看后台任务', job_kill:'停止后台任务',
+        spawn_agent:'启动子任务', subagent:'处理子任务', subagent_fork:'分支子任务', wait_agent:'协同子任务', list_agents:'查看子任务', close_agent:'结束子任务', send_message:'发送协同消息', enter_plan_mode:'开始制定计划', exit_plan_mode:'提交执行计划',
+        memory:'查询记忆', recall:'查询记忆', remember:'记录记忆', delete:'删除文件', remove:'删除文件', compaction:'压缩对话上下文',
     };
     const fieldLabels = { __proto__: null, arguments:'参数', parameters:'参数', command:'命令', cmd:'命令', script:'脚本', cwd:'执行目录', workdir:'执行目录', workingDirectory:'执行目录',
         path:'路径', paths:'路径', files:'文件', file_path:'文件路径', filePath:'文件路径', target:'目标', query:'查询内容', pattern:'匹配内容', glob:'文件范围',
@@ -132,8 +135,17 @@
         if (/^calendar_(create|update|delete)$/.test(name)) return { summary: {calendar_create:'新建日程',calendar_update:'修改日程',calendar_delete:'删除日程'}[name], kind: name };
         if (/^(mail_query|mail_list|mail_search|mail_read|email_query|email_list|email_search|email_read)$/.test(name)) return { summary: '读取邮件', kind: 'mail' };
         if (/^mail_(send|reply|forward|mark|move|delete)$/.test(name)) return { summary: {mail_send:'发送邮件',mail_reply:'回复邮件',mail_forward:'转发邮件',mail_mark:'标记邮件',mail_move:'移动邮件',mail_delete:'删除邮件'}[name], kind: name };
-        if (name === 'read_local_time') return {summary:'查看当前时间',kind:'clock'};
+        if (name === 'read_image') return { summary: '查看图片', kind: 'image' };
+        if (name === 'read_local_time' || name === 'get_current_time') return {summary:'查看当前时间',kind:'clock'};
+        if (name === 'working_directory') return { summary: '查看工作目录', kind: 'read' };
+        if (name === 'agent_instructions') return { summary: '读取项目说明', kind: 'read' };
+        if (/^(wait_agent|list_agents|close_agent|send_message)$/.test(name)) return { summary: '处理子任务', kind: 'subagent' };
         if (name === 'load_tools') return { summary: '准备可用工具', internal: true };
+        if (name === 'skill') return { summary: '加载技能', internal: true };
+        if (name === 'compaction') return { summary: '压缩对话上下文', kind: 'compaction' };
+        if (name === 'present') return { summary: '交付文件', kind: 'present' };
+        if (name === 'run_workflow' || name === 'workflow') return { summary: '运行工作流', kind: 'workflow' };
+        if (/^office_(render|convert|recalculate)$/.test(name)) return { summary: '处理文档', kind: 'office' };
         if (/^(get_goal|create_goal|update_goal)$/.test(name)) return { summary: {get_goal:'查看任务目标',create_goal:'建立任务目标',update_goal:'更新任务目标'}[name], kind: {get_goal:'goalRead',create_goal:'goalCreate',update_goal:'goal'}[name] };
         if (/^(todo|todo_write|enter_plan_mode|exit_plan_mode)$/.test(name)) return { summary: '整理执行计划', kind: 'plan' };
         if (/^schedule_/.test(name)) return { summary: /list/.test(name) ? '查看定时安排' : /delete/.test(name) ? '删除定时安排' : '更新定时安排', kind: 'schedule' };
@@ -147,12 +159,13 @@
     function toolActivity(name, language = 'zh') {
         const activity = chineseToolActivity(name);
         if (!activity || language !== 'en') return activity;
-        const labels = { health:'Query health data', calendar:'Query calendar', mail:'Read mail', clock:'Check current time',
+        const labels = { health:'Query health data', calendar:'Query calendar', mail:'Read mail', clock:'Check current time', image:'View image', read:'Read file', subagent:'Handle subtask',
             calendar_create:'Create calendar event', calendar_update:'Update calendar event', calendar_delete:'Delete calendar event',
             mail_send:'Send mail', mail_reply:'Reply to mail', mail_forward:'Forward mail', mail_mark:'Mark mail', mail_move:'Move mail', mail_delete:'Delete mail',
             goalRead:'View task goal', goalCreate:'Create task goal', goal:'Update task goal', plan:'Organize execution plan',
+            present:'Present file', workflow:'Run workflow', office:'Process document', compaction:'Compact conversation context',
             code:'Run script', computer:'Operate computer app', memory:'Query or update memory', question:'Request information' };
-        const summary = activity.internal ? 'Prepare tools' : activity.kind === 'schedule'
+        const summary = activity.internal ? (name === 'compaction' ? 'Compact conversation context' : name === 'skill' ? 'Load skill' : 'Prepare tools') : activity.kind === 'schedule'
             ? /list/.test(name) ? 'List schedules' : /delete/.test(name) ? 'Delete schedule' : 'Update schedule'
             : activity.kind === 'job' ? /kill/.test(name) ? 'Stop background command' : 'Check background command' : labels[activity.kind];
         return { ...activity, summary };
@@ -177,7 +190,7 @@
     function progressWaitingText(value, language) {
         if (language !== 'en') return value;
         let text = String(value || '');
-        const labels = {'等待模型回复…':'Waiting for the model…','正在读取记忆…':'Reading memory…','模型响应慢，正在重试…':'The model is slow; retrying…','正在思考…':'Thinking…','正在回复…':'Replying…','等待接续':'Waiting to resume','正在停止…':'Stopping…'};
+        const labels = {'等待模型回复…':'Waiting for the model…','等待模型响应…':'Waiting for model response…','正在读取记忆…':'Reading memory…','模型响应慢，正在重试…':'The model is slow; retrying…','正在思考…':'Thinking…','正在回复…':'Replying…','等待接续':'Waiting to resume','正在停止…':'Stopping…'};
         for (const [source, target] of Object.entries(labels)) text = text.replace(source, target);
         text = text.replace(/^正在加载模型(.*?)…/, 'Loading model$1…').replace(/模型排队中，前面还有 (\d+) 个请求/, 'Queued; $1 requests ahead').replace(/(\d+) 秒$/, '$1 s');
         return text;
@@ -237,7 +250,7 @@
         const end = events.filter(event => ['task.ended','turn.ended'].includes(event.type) && matches(event)).at(-1);
         if (stopView?.terminal && stopView.text === '已停止' && end?.data?.reason !== 'completed') return {terminal:true,reason:'aborted'};
         if (stopView?.terminal && !end) return {terminal:true,reason:stopView.text==='已结束'?'completed':'aborted'};
-        return end ? { terminal: true, reason: end.data?.reason, endReasonKind: end.data?.endReasonKind } : { terminal: false };
+        return end ? { terminal: true, reason: end.data?.reason, endReasonKind: end.data?.endReasonKind, errorDetail: end.data?.errorDetail } : { terminal: false };
     }
     function classifyProgress(steps, outcome = {}) {
         if (typeof outcome === 'boolean') outcome = { terminal: outcome };
@@ -276,13 +289,23 @@
         if (progress.state === 'failed') {
             const problem = failed?.summary || '这次回复';
             const limit = outcome.endReasonKind === 'max-tokens';
+            const rawDetail = typeof outcome.errorDetail === 'string' && outcome.errorDetail.trim() ? outcome.errorDetail.trim() : '';
+            const timeoutMatch = /pi-ai stream idle timeout after (\d+)ms/i.exec(rawDetail);
+            const timeoutSecs = timeoutMatch ? Math.max(1, Math.round(Number(timeoutMatch[1]) / 1000)) : null;
+            const connectTimeout = /UND_ERR_CONNECT_TIMEOUT|Connect Timeout Error/i.test(rawDetail);
+            const detail = timeoutSecs !== null
+                ? (english ? `Model waited ${timeoutSecs}s without streaming output (idle timeout)` : `模型等待输出超时（${timeoutSecs} 秒未收到响应），可重试或继续`)
+                : connectTimeout
+                ? (english ? 'Timed out connecting to the model server. Check network or service status and retry.' : '连接模型服务超时，请检查网络或模型服务是否正常后重试')
+                : rawDetail;
             if (english) return { text: limit ? 'Reply incomplete: the response length limit was reached. You can ask me to continue.'
+                : detail ? `Could not finish: ${detail}`
                 : `Could not finish: ${failed ? toolSummary(failed.toolName,failed.arguments,language) : 'this reply'} encountered an issue. You can ask me to retry.`, failed:true, running:false };
             return { text: limit ? '回复未完成：内容超出了本次可回复的长度，可以让我接着做。'
+                : detail ? `未能完成：${detail}`
                 : `未能完成：${problem}遇到问题，可以让我重试或补充说明。`, failed: true, running: false };
         }
         if (progress.state === 'stopped') return { text: english ? 'Interrupted' : '已中断', running: false };
-        if (failed && !progress.terminal) return { text: english ? `Step ${failed.ordinal || steps.indexOf(failed) + 1} encountered an issue; continuing` : `第 ${failed.ordinal || steps.indexOf(failed) + 1} 步遇到问题，正在继续`, running: true };
         if (!progress.terminal && outcome?.terminal !== false &&
             steps.some(step => executionState(step) === 'cancelled') &&
             steps.findLastIndex(step => executionState(step) === 'completed') < steps.findLastIndex(step => executionState(step) === 'cancelled') &&
@@ -294,6 +317,7 @@
             if (english) return { text: `${current.approvalStatus === 'pending' ? 'Awaiting approval: ' : current.jobState === 'stopping' ? 'Stopping: ' : ''}${summary}…`, running:current.approvalStatus !== 'pending' };
             return { text: current.approvalStatus === 'pending' ? `等待批准：${summary}` : current.jobState === 'stopping' ? `正在停止：${summary}…` : `正在${summary.replace(/^运行命令：/, '运行命令 ')}…`, running: current.approvalStatus !== 'pending' };
         }
+        if (failed && !progress.terminal) return { text: english ? 'Thinking…' : '正在思考…', running: true };
         const counts = new Map();
         for (const step of steps) {
             if (executionState(step) !== 'completed') continue;
@@ -311,17 +335,16 @@
             const amount = ['read','write','delete'].includes(kind) ? paths.length || Number(/(\d+) 个文件/.exec(summary)?.[1]) || 1 : 1;
             counts.set(kind, (counts.get(kind) || 0) + amount);
         }
-        const labels = { health: n => n === 1 ? '查了健康数据' : `查了 ${n} 次健康数据`, calendar: n => n === 1 ? '查了日历' : `查了 ${n} 次日历`, mail: n => n === 1 ? '读了邮件' : `读了 ${n} 次邮件`, clock: n => `查看了 ${n} 次当前时间`, calendar_create: n => `新建了 ${n} 次日程`, calendar_update: n => `修改了 ${n} 次日程`, calendar_delete: n => `删除了 ${n} 次日程`, mail_send: n => `发送了 ${n} 次邮件`, mail_reply: n => `回复了 ${n} 次邮件`, mail_forward: n => `转发了 ${n} 次邮件`, mail_mark: n => `标记了 ${n} 次邮件`, mail_move: n => `移动了 ${n} 次邮件`, mail_delete: n => `删除了 ${n} 次邮件`, command: n => `已运行 ${n} 个命令`, read: n => `读取了 ${n} 个文件`, search: n => `搜索了 ${n} 次`, write: n => `修改了 ${n} 个文件`, delete: n => `删除了 ${n} 个文件`, web: n => `访问了 ${n} 次网页`, subagent: n => `处理了 ${n} 个子任务`, goal: n => `更新了 ${n} 次任务目标`, goalRead: n => `查看了 ${n} 次任务目标`, goalCreate: n => `建立了 ${n} 个任务目标`, plan: n => `整理了 ${n} 次执行计划`, schedule: n => `处理了 ${n} 次定时安排`, job: n => `查看或管理了 ${n} 次后台命令`, code: n => `运行了 ${n} 次脚本`, computer: n => `操作了 ${n} 次电脑应用`, memory: n => `查询或更新了 ${n} 次记忆`, question: n => `请求了 ${n} 次补充信息`, extension: n => n === 1 ? '用了一个扩展工具' : `用了 ${n} 次扩展工具` };
-        const englishLabels = { health:['Queried','health record'], calendar:['Queried','calendar'], mail:['Read','mail item'], clock:['Checked','time'],
+        const labels = { health: n => n === 1 ? '查了健康数据' : `查了 ${n} 次健康数据`, calendar: n => n === 1 ? '查了日历' : `查了 ${n} 次日历`, mail: n => n === 1 ? '读了邮件' : `读了 ${n} 次邮件`, clock: n => `查看了 ${n} 次当前时间`, image: n => `查看了 ${n} 张图片`, calendar_create: n => `新建了 ${n} 次日程`, calendar_update: n => `修改了 ${n} 次日程`, calendar_delete: n => `删除了 ${n} 次日程`, mail_send: n => `发送了 ${n} 次邮件`, mail_reply: n => `回复了 ${n} 次邮件`, mail_forward: n => `转发了 ${n} 次邮件`, mail_mark: n => `标记了 ${n} 次邮件`, mail_move: n => `移动了 ${n} 次邮件`, mail_delete: n => `删除了 ${n} 次邮件`, command: n => `已运行 ${n} 个命令`, read: n => `读取了 ${n} 个文件`, search: n => `搜索了 ${n} 次`, write: n => `修改了 ${n} 个文件`, delete: n => `删除了 ${n} 个文件`, web: n => `访问了 ${n} 次网页`, subagent: n => `处理了 ${n} 个子任务`, present: n => `交付了 ${n} 个文件`, workflow: n => `运行了 ${n} 次工作流`, office: n => `处理了 ${n} 次文档`, compaction: n => n === 1 ? '已压缩对话上下文' : `压缩了 ${n} 次对话上下文`, goal: n => `更新了 ${n} 次任务目标`, goalRead: n => `查看了 ${n} 次任务目标`, goalCreate: n => `建立了 ${n} 个任务目标`, plan: n => `整理了 ${n} 次执行计划`, schedule: n => `处理了 ${n} 次定时安排`, job: n => `查看或管理了 ${n} 次后台命令`, code: n => `运行了 ${n} 次脚本`, computer: n => `操作了 ${n} 次电脑应用`, memory: n => `查询或更新了 ${n} 次记忆`, question: n => `请求了 ${n} 次补充信息`, extension: n => n === 1 ? '用了一个扩展工具' : `用了 ${n} 次扩展工具` };
+        const englishLabels = { health:['Queried','health record'], calendar:['Queried','calendar'], mail:['Read','mail item'], clock:['Checked','time'], image:['Viewed','image'],
             calendar_create:['Created','calendar event'], calendar_update:['Updated','calendar event'], calendar_delete:['Deleted','calendar event'],
             mail_send:['Sent','email'],mail_reply:['Replied to','email'],mail_forward:['Forwarded','email'],mail_mark:['Marked','email'],mail_move:['Moved','email'],mail_delete:['Deleted','email'],
-            command:['Ran','command'],read:['Read','file'],search:['Performed','search'],write:['Updated','file'],delete:['Deleted','file'],web:['Visited','webpage'],subagent:['Handled','subtask'],
+            command:['Ran','command'],read:['Read','file'],search:['Performed','search'],write:['Updated','file'],delete:['Deleted','file'],web:['Visited','webpage'],subagent:['Handled','subtask'],present:['Presented','file'],workflow:['Ran','workflow'],office:['Processed','document'],compaction:['Compacted','conversation context'],
             goal:['Updated','task goal'],goalRead:['Viewed','task goal'],goalCreate:['Created','task goal'],plan:['Organized','execution plan'],schedule:['Handled','scheduling action'],job:['Checked','background command'],code:['Ran','script'],computer:['Performed','computer action'],memory:['Queried or updated','memory item'],question:['Requested','clarification'],extension:['Used','extension'] };
         const text = [...counts].map(([kind, count]) => english ? `${englishLabels[kind][0]} ${count} ${englishLabels[kind][1]}${count === 1 ? '' : kind === 'search' ? 'es' : 's'}` : labels[kind](count)).join(english ? ', ' : '、')
             || (progress.terminal ? english ? 'Turn ended' : '本轮结束' : steps.length ? english ? 'Tools ready' : '工具已就绪' : '');
         const unresolved = progress.terminal ? steps.filter(step => ['running','pending'].includes(executionState(step))).length : 0;
-        return { text: text + (unresolved ? english ? ` · ${unresolved} operation result(s) unconfirmed` : ` · ${unresolved} 项操作结果待确认` : '')
-            + (progress.state === 'completed' && progress.retries ? english ? ` · ${progress.retries} retried step(s)` : ` · 中途有 ${progress.retries} 步重试` : ''), running: false };
+        return { text: text + (unresolved ? english ? ` · ${unresolved} operation result(s) unconfirmed` : ` · ${unresolved} 项操作结果待确认` : ''), running: false };
     }
     function approvalProgress(row) {
         return ({ 'allowed-once': '已批准', rejected: '已拒绝', cancelled: '已取消', unavailable: '已失效' })[row?.outcome || row?.decisionOutcome] || (row?.status === 'pending' ? '等待批准' : '');

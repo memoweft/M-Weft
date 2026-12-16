@@ -2,7 +2,7 @@ import { dispatchSendRejection, dispatchDeviceRejection } from './send-gates.mjs
 import { isRemoteSession } from './backend-boundary.mjs';
 import { initialMemorySettings } from './temporary-chats.mjs';
 import { chatForSession } from './chat-identity.mjs';
-import { digest, failure, id, modelTextWithAttachments, safeCode, withDeadline } from './common.mjs';
+import { digest, failure, id, materializeTruncatedTextAttachments, modelTextWithAttachments, safeCode, withDeadline } from './common.mjs';
 import { TEXT_ATTACHMENT_TYPES } from '../personal-sync/attachments.mjs';
 import { DISPATCH_TIMEOUT_MS, ID, IMAGE_REASONS, MAX_COMMANDS } from './constants.mjs';
 import { canonicalCommand, explicitNotepadOpenIntent, publicCommand } from './command-policy.mjs';
@@ -195,12 +195,16 @@ export function createCommandOperations(context) {
             const staged = snapshot.payload.attachments
               ? await context.sharedAttachmentStores.get(ownerId).resolve({ sessionId: snapshot.sessionId,
                 requestId: snapshot.requestId, attachments: snapshot.payload.attachments }) : [];
+            const localPaths = await materializeTruncatedTextAttachments(context, ownerId, snapshot.sessionId, staged,
+              snapshot.payload.originalAttachments, snapshot.payload.attachmentMessageId);
             callback = Promise.resolve(context.backend.sendMessage({
               sessionId: snapshot.sessionId, text: modelTextWithAttachments(snapshot.payload.text, staged,
-                snapshot.payload.originalAttachments), mode: snapshot.payload.mode, ownerId,
+                snapshot.payload.originalAttachments, localPaths), mode: snapshot.payload.mode, ownerId,
               ...(snapshot.payload.modelProfileId ? { modelProfileId: snapshot.payload.modelProfileId } : {}),
               ...((chatForSession(context.accountState(ownerId),snapshot.sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[snapshot.sessionId]?.deepThinking) !== undefined ?
                 { deepThinking: chatForSession(context.accountState(ownerId),snapshot.sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[snapshot.sessionId].deepThinking } : {}),
+              ...((chatForSession(context.accountState(ownerId),snapshot.sessionId)?.thinkingEffort ?? context.accountState(ownerId).sessions[snapshot.sessionId]?.thinkingEffort) ?
+                { thinkingEffort: chatForSession(context.accountState(ownerId),snapshot.sessionId)?.thinkingEffort ?? context.accountState(ownerId).sessions[snapshot.sessionId].thinkingEffort } : {}),
               attachments: staged.filter((item) => !TEXT_ATTACHMENT_TYPES.has(item.contentType))
                 .map((item) => ({ name: item.name, contentType: item.contentType,
                 data: item.bytes.toString('base64') })),
@@ -227,8 +231,10 @@ export function createCommandOperations(context) {
         return;
       }
       if (context.closing) return;
-      const defaultThinking = snapshot.kind === 'session.create' && context.accountState(ownerId).personalization?.defaultDeepThinking === true &&
-        (await context.callBackend(() => context.backend.listModels({ ownerId }))).find(model => model.id === snapshot.payload.modelProfileId)?.deepThinking?.supported === true;
+      const rawModels = snapshot.kind === 'session.create' && context.accountState(ownerId).personalization?.defaultDeepThinking === true
+        ? await context.callBackend(() => context.backend.listModels({ ownerId })) : [];
+      const effectiveModels = typeof context.visibleModels === 'function' ? context.visibleModels(ownerId, rawModels) : rawModels;
+      const defaultThinking = effectiveModels.find(model => model.id === snapshot.payload.modelProfileId)?.deepThinking?.supported === true;
       if (context.closing) return;
       await context.serial(() => context.mutate(ownerId, (next) => {
         const command = next.commands[commandId];

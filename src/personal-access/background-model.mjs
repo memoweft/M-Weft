@@ -1,4 +1,4 @@
-import { currentChatProfile } from '../background-model-selection.mjs';
+import { currentChatProfile, sameSelfHostedEndpoint } from '../background-model-selection.mjs';
 
 /** The existing account setting owns fallback; an available model never flips it back. */
 export function createBackgroundModels(context) {
@@ -32,7 +32,20 @@ export function createBackgroundModels(context) {
   async function resolve(owner, models) {
     const id = context.accountState(owner).backgroundModelProfileId;
     if (id && (!selectable(owner, id) || !models.some(row => row.id === id && row.configured !== false))) await fallback(owner, id);
-    return context.accountState(owner).backgroundModelProfileId ?? chat(owner);
+    const explicitId = context.accountState(owner).backgroundModelProfileId;
+    const activeId = chat(owner);
+    if (explicitId && activeId && explicitId !== activeId) {
+      const explicitRow = models.find(row => row.id === explicitId);
+      const activeRow = models.find(row => row.id === activeId);
+      const sameSelfHostedGpu = Boolean(
+        explicitRow && activeRow &&
+        explicitRow.model !== activeRow.model &&
+        ((explicitRow.selfHostedEndpointId && explicitRow.selfHostedEndpointId === activeRow.selfHostedEndpointId) ||
+          sameSelfHostedEndpoint(explicitRow.baseUrl, activeRow.baseUrl))
+      );
+      if (sameSelfHostedGpu) return activeId;
+    }
+    return explicitId ?? activeId;
   }
   async function report(owner, profileId, { unavailable = false, failed = false, aborted = false } = {}) {
     if (!owner || aborted || context.accountState(owner).backgroundModelProfileId !== profileId) return;

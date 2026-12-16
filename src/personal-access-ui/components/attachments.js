@@ -2,11 +2,31 @@
 globalThis.WeftUiComponents.factories.attachments = (core, ui) => {
     const thumbnails = new Map();
     const phone = () => globalThis.WeftPhoneUnify?.isPhone() === true;
+    const canObjectUrl = () => typeof URL?.createObjectURL === 'function';
     function clearThumbnails(keep = new Set()) {
-        for (const [id, value] of thumbnails) if (!keep.has(id)) { URL.revokeObjectURL(value.url); thumbnails.delete(id); }
+        for (const [id, value] of thumbnails) {
+            if (!keep.has(id)) {
+                if (typeof URL?.revokeObjectURL === 'function') URL.revokeObjectURL(value.url);
+                thumbnails.delete(id);
+            }
+        }
     }
     const releaseThumbnails = () => clearThumbnails();
     globalThis.addEventListener?.('pagehide', releaseThumbnails);
+    function ensureThumbnail(item) {
+        if (!canObjectUrl()) return null;
+        let value = thumbnails.get(item.attachmentId);
+        if (value && value.file !== item.file) {
+            if (typeof URL?.revokeObjectURL === 'function') URL.revokeObjectURL(value.url);
+            thumbnails.delete(item.attachmentId);
+            value = null;
+        }
+        if (!value) {
+            value = { file: item.file, url: URL.createObjectURL(item.file) };
+            thumbnails.set(item.attachmentId, value);
+        }
+        return value;
+    }
     function paintPhoneAttachmentState(message) {
         if (!phone()) return;
         const uploading = !!core.state.attachmentUpload;
@@ -27,39 +47,83 @@ globalThis.WeftUiComponents.factories.attachments = (core, ui) => {
         const drafts = core.state.activeChatSource === 'desktop' ? core.currentAttachmentDrafts() : [];
         const root = ui.byId('composer-attachments');
         const list = ui.byId('attachment-draft-list');
-        clearThumbnails(phone() ? new Set(drafts.map(item => item.attachmentId)) : new Set());
+        const isPhone = phone();
+        const imageDrafts = drafts.filter(item => /^image\//.test(item.contentType));
+        clearThumbnails(new Set(imageDrafts.map(item => item.attachmentId)));
+        const galleryItems = imageDrafts.map(item => ({
+            attachmentId: item.attachmentId,
+            url: ensureThumbnail(item)?.url || '',
+            name: item.file.name,
+        })).filter(entry => entry.url);
         list.replaceChildren();
         for (const item of drafts) {
+            const isImage = /^image\//.test(item.contentType);
             const row = ui.element('div', 'attachment-draft');
-            const copy = ui.element('span', 'attachment-draft-copy');
-            copy.append(ui.element('strong', '', item.file.name), ui.element('small', '', `${core.originalFileSize(item.file.size)} · ${core.attachmentHint(item)}`));
-            if (phone()) {
-                row.dataset.fileSize = core.originalFileSize(item.file.size);
-                row.title = `${item.file.name} · ${core.attachmentHint(item)}`;
-                if (/^image\//.test(item.contentType)) {
-                    let value = thumbnails.get(item.attachmentId);
-                    if (value && value.file !== item.file) { URL.revokeObjectURL(value.url); thumbnails.delete(item.attachmentId); value = null; }
-                    if (!value) { value = {file:item.file, url:URL.createObjectURL(item.file)}; thumbnails.set(item.attachmentId, value); }
-                    const image = ui.element('img', 'attachment-draft-image'); image.src = value.url; image.alt = item.file.name;
-                    row.classList.add('has-image'); row.append(image);
-                    image.addEventListener('error', () => { image.remove(); row.classList.remove('has-image'); row.prepend(WeftIcons.create('file', 24)); });
-                } else {
-                    const icon = WeftIcons.create('file', 24); icon.classList.add('attachment-draft-icon'); row.append(icon);
-                }
-            }
             const remove = ui.element('button', 'attachment-remove icon-button');
-            remove.append(WeftIcons.create('deny', 16));
+            remove.append(WeftIcons.create('deny', isImage && !isPhone ? 12 : 16));
             remove.type = 'button';
             remove.disabled = !!core.state.attachmentUpload;
-            remove.setAttribute('aria-label', `移除文件 ${item.file.name}`);
-            remove.title = `移除文件 ${item.file.name}`;
-            remove.addEventListener('click', () => core.removeAttachmentDraft(item.attachmentId));
-            if(phone()){
-                const preview=ui.element('button','attachment-preview-trigger');preview.type='button';preview.setAttribute('aria-label',`预览待发送${/^image\//.test(item.contentType)?'图片':'文件'} ${item.file.name}`);
-                preview.append(...row.children,copy);
-                preview.onclick=()=>/^image\//.test(item.contentType)?WeftContent.openGallery([{url:thumbnails.get(item.attachmentId).url,name:item.file.name}],0,preview,{phone:true}):WeftPhoneFiles.open({name:item.file.name,trigger:preview,getBlob:async()=>item.file});
-                row.append(preview,remove);
-            }else row.append(copy, remove);
+            remove.setAttribute('aria-label', `移除${isImage ? '图片' : '文件'} ${item.file.name}`);
+            remove.title = isImage ? '移除图片' : `移除文件 ${item.file.name}`;
+            remove.addEventListener('click', (event) => {
+                event.stopPropagation();
+                core.removeAttachmentDraft(item.attachmentId);
+            });
+            if (isImage) {
+                const thumb = ensureThumbnail(item);
+                row.classList.add('has-image');
+                row.dataset.fileSize = core.originalFileSize(item.file.size);
+                const oversized = item.file.size > core.sharedImageBytes;
+                if (oversized) row.classList.add('is-oversized');
+                const preview = ui.element('button', 'attachment-preview-trigger');
+                preview.type = 'button';
+                preview.setAttribute('aria-label', `预览待发送图片 ${item.file.name}`);
+                preview.title = oversized ? '图片超过模型大小限制，点击预览大图' : '点击预览大图';
+                if (thumb) {
+                    const image = ui.element('img', 'attachment-draft-image');
+                    image.src = thumb.url;
+                    image.alt = item.file.name;
+                    preview.append(image);
+                    image.addEventListener('error', () => {
+                        image.remove();
+                        row.classList.remove('has-image');
+                        preview.prepend(WeftIcons.create('file', 22));
+                    });
+                } else {
+                    preview.append(WeftIcons.create('file', 22));
+                }
+                if (isPhone) {
+                    const copy = ui.element('span', 'attachment-draft-copy');
+                    copy.append(ui.element('strong', '', item.file.name), ui.element('small', '', `${core.originalFileSize(item.file.size)} · ${core.attachmentHint(item)}`));
+                    preview.append(copy);
+                }
+                preview.onclick = () => {
+                    const idx = Math.max(0, galleryItems.findIndex(entry => entry.attachmentId === item.attachmentId));
+                    if (galleryItems.length) {
+                        WeftContent.openGallery(galleryItems, idx, preview, isPhone ? { phone: true } : {});
+                    }
+                };
+                row.append(preview, remove);
+            } else {
+                const copy = ui.element('span', 'attachment-draft-copy');
+                copy.append(ui.element('strong', '', item.file.name), ui.element('small', '', isPhone ? `${core.originalFileSize(item.file.size)} · ${core.attachmentHint(item)}` : core.originalFileSize(item.file.size)));
+                const icon = WeftIcons.create('file', isPhone ? 24 : 16);
+                icon.classList.add('attachment-draft-icon');
+                if (isPhone) {
+                    row.dataset.fileSize = core.originalFileSize(item.file.size);
+                    row.title = `${item.file.name} · ${core.attachmentHint(item)}`;
+                    const preview = ui.element('button', 'attachment-preview-trigger');
+                    preview.type = 'button';
+                    preview.setAttribute('aria-label', `预览待发送文件 ${item.file.name}`);
+                    preview.append(icon, copy);
+                    preview.onclick = () => WeftPhoneFiles.open({ name: item.file.name, trigger: preview, getBlob: async () => item.file });
+                    row.append(preview, remove);
+                } else {
+                    row.classList.add('is-file');
+                    row.title = `${item.file.name} · ${core.originalFileSize(item.file.size)} · ${core.attachmentHint(item)}`;
+                    row.append(icon, copy, remove);
+                }
+            }
             list.append(row);
         }
         root.hidden = drafts.length === 0 && !core.state.attachmentStatus;

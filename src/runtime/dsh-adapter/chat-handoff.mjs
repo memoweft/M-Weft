@@ -79,18 +79,40 @@ export async function prepareNativeHandoff(ctx, agent) {
     estimatedTokens: estimated, contextWindow: state.contextWindow, summaryMs: performance.now() - start };
 }
 
-export async function installNativeHandoff(ctx, agent, handoff, createMessage) {
+export const HANDOFF_RECORD_TYPE = 'plugin:weftmate/chat-handoff';
+
+export function pendingNativeHandoffMessage(session) {
+  const events = sessionEvents(session);
+  const staged = events.find(event => event.type === HANDOFF_RECORD_TYPE && sourceKind(event.data?.source) === 'weftmate-chat-handoff');
+  if (!staged) return null;
+  const materialized = events.some(event => event.type === 'user/message' && sourceKind(event.data?.source) === 'weftmate-chat-handoff');
+  if (materialized) return null;
+  const text = (staged.data?.content ?? []).filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n');
+  if (!text.trim()) return null;
+  return { source: staged.data.source, content: staged.data.content };
+}
+
+export async function installNativeHandoff(ctx, agent, handoff, createMessage, appendRecord = null) {
   if (agent.status !== 'idle' || agent.inbox?.hasPending) throw busy();
   if (typeof handoff?.text !== 'string' || !handoff.text || !Array.isArray(handoff.sourceRefs) ||
       !Number.isSafeInteger(handoff.throughSeq) || typeof handoff.sourceSessionId !== 'string') throw new TypeError('invalid handoff');
-  const prior = sessionEvents(agent.session).find(event => event.type === 'user/message' && sourceKind(event.data?.source) === 'weftmate-chat-handoff');
+  const prior = sessionEvents(agent.session).find(event =>
+    (event.type === HANDOFF_RECORD_TYPE || event.type === 'user/message') &&
+    sourceKind(event.data?.source) === 'weftmate-chat-handoff');
   if (prior) {
     if (prior.data.source.sourceSessionId !== handoff.sourceSessionId || prior.data.source.throughSeq !== handoff.throughSeq) throw new TypeError('handoff conflict');
     return { installed: true };
   }
-  agent.session.append('user/message', createMessage({ source: { kind: 'weftmate-chat-handoff',
+  // DSH v4 requires `system/message` to be the first surface node (`protectedHead`).
+  // Appending a `user/message` with `surfaceOp: 'append'` before Turn 1 commits
+  // `system/message` corrupts the stored v4 log on cold resume. Stage an
+  // ignorable non-surface plugin record instead; `agent/pre-step` materializes
+  // it onto the surface on Turn 1 Step 1, right after `system/message`.
+  const payload = createMessage({ source: { kind: 'weftmate-chat-handoff',
     sourceSessionId: handoff.sourceSessionId, throughSeq: handoff.throughSeq, sourceRefs: handoff.sourceRefs },
-    content: [{ type: 'text', text: handoff.text }] }), { surfaceOp: 'append' });
+    content: [{ type: 'text', text: handoff.text }] });
+  if (typeof appendRecord === 'function') appendRecord(agent.session, HANDOFF_RECORD_TYPE, payload);
+  else agent.session.append(HANDOFF_RECORD_TYPE, payload, { ignorable: true });
   await ctx.sessions.flush(agent.session);
   return { installed: true };
 }

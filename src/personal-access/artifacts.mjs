@@ -190,6 +190,7 @@ export function createArtifactOperations(context) {
           ...(nativeFile ? { nativeFile: true } : {}),
           ...(projectSession || browserSession ? { sourceReceiptId: receiptId, sourceSnapshotIds } : {}) }, next.hostId, true);
         const now = new Date(context.timestamp()).toISOString();
+        const immediateObserved = nativeFile !== undefined && !nativeMetadata.snapshot;
         next.commands[commandId] = { commandId, ownerId, requestId,
           ...(nativeFile !== undefined ? { nativeFileObserved: true, nativeFile: { path: nativeFile, ...nativeMetadata } } : {}),
           payloadHash: digest(JSON.stringify(payload)), payload,
@@ -201,7 +202,9 @@ export function createArtifactOperations(context) {
           toolSource: { sessionId, turn, callId, sourceCommandId: source.commandId },
           libraryProjectId: executionProject(source).projectId ?? null,
           libraryPrivate: !(next.sessions[sessionId]?.memoryTurns?.[turn]?.ingest ?? (next.sessions[sessionId]?.memoryMode !== 'off' && next.sessions[sessionId]?.temporary !== true)),
-          state: 'dispatching', createdAt: now, updatedAt: now };
+          state: immediateObserved ? 'observed' : 'dispatching',
+          ...(immediateObserved ? { verification: { status: 'observed', method: 'sha256_readback', observedAt: now } } : {}),
+          createdAt: now, updatedAt: now };
         return commandId;
       }));
       const command = context.accountState(ownerId).commands[commandId];

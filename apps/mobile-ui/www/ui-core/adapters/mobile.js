@@ -267,7 +267,7 @@ function newSharedRequestId(){return `ui-${Date.now().toString(36)}-${(++request
 async function sendShared(options={}){core.syncMobileIdentity();const intent=options.intent==='queue'||options.intent==='steer'?options.intent:core.composerInputMode(state.sharedSessionId);const text=(options.retryRow?.text ?? effects.readMessageDraft()).trim(),session=selectedSharedSession();
   const blocker=sendBlocker(text);if(blocker)return explainSendBlocker(blocker);
   const items=[...currentAttachments()];
-  if(text.length>16384){effects.status('消息过长，请缩短后发送',true);return}
+  if(text.length>32768){effects.status('消息过长，请缩短后发送',true);return}
   const owner=state.owner,epoch=state.authEpoch,generation=state.sharedGeneration,sessionId=session.sessionId,
     requestId=options.retryRow?.requestId || newSharedRequestId(),key=sharedDraftKey(),attachmentIds=options.retryRow?.attachmentIds || items.map(item=>item.attachmentId);
   const optimistic=options.retryRow || core.beginOptimistic({sessionId,text,requestId,attachmentIds,afterSeq:state.sharedNextSeq,
@@ -326,7 +326,7 @@ async function sendLinked(options={}){core.syncMobileIdentity();const intent=opt
 async function send(options={}){if(state.chatSource==='host')return sendShared(options);
   if(selectedBinding())return sendLinked(options);
   const text=effects.readMessageDraft().trim(),items=[...currentAttachments()];const blocker=sendBlocker(text);if(blocker)return explainSendBlocker(blocker);
-  if(text.length>16384){effects.status('消息过长，请缩短后发送',true);return}
+  if(text.length>32768){effects.status('消息过长，请缩短后发送',true);return}
   const owner=state.owner,epoch=state.authEpoch,conversationId=state.conversationId||'',attachmentIds=items.map(item=>item.attachmentId);
   const attempt={owner,epoch,conversationId,key:attachmentKey(),draftKey:draftKey(),text,acceptedId:null,turnId:null,adopted:false};
   state.activeSend=attempt;state.lastTerminal=null;state.busy=true;effects.updateComposer();effects.status('消息正在保存…');

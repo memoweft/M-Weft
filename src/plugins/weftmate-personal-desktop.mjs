@@ -9,8 +9,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { installModelSelection } from '@deepseek-ai/dsh-agent';
 import { installConversationReasoning } from './personal-reasoning.mjs';
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy';
-import { selectProjectContext, inheritProjectContext, routeProjectTool, installProjectSandbox, projectToolDecision, projectContextNotice, executionDirectory, insideProject } from './personal-project-context.mjs';
-import { shellWriteTargets } from './personal-write-targets.mjs';
+import { selectProjectContext, inheritProjectContext, routeProjectTool, installProjectSandbox, installProjectWorkingDirectory, projectToolDecision, projectContextNotice, executionDirectory, insideProject } from './personal-project-context.mjs';
 import { trackNativeFiles, appendNativeArtifacts, conversationCreatedFiles, createNativeFileProvenance } from './personal-native-files.mjs';
 import { personalWebFetchProvider, personalWebSearchProvider } from './personal-web-fetch.mjs';
 import { durableSourceRange } from '../runtime/dsh-adapter/source-range.mjs';
@@ -21,7 +20,7 @@ function foldPlanMode(events = []) {
   for (const event of events) state = planProjectionDefinition.apply(state, event);
   return Boolean(state.active);
 }
-import { approvalRequired, approvalPrompt, classifyPersonalRisk, RISK_LABELS } from './personal-approval-policy.mjs';
+import { approvalRequired, approvalPrompt, classifyPersonalRisk, RISK_LABELS, isPlanReadOnlyTool, isUnrestrictedAllowAll } from './personal-approval-policy.mjs';
 import { installCommandEncoding } from './personal-command-encoding.mjs';
 import { reviewSourceLocations } from './personal-review-sources.mjs';
 import { toolNeedsComputer, chatModePrompt, WORK_SWITCH_REASON } from './personal-work-mode.mjs';
@@ -35,7 +34,16 @@ const LEGACY_BROWSER_OPEN_TOOL = 'personal_browser_open';
 const LEGACY_BROWSER_FOLLOW_TOOL = 'personal_browser_follow';
 const LEGACY_BROWSER_SEGMENT_TOOL = 'personal_browser_read_segment';
 const NATIVE_SESSION_TOOLS = new Set(['get_goal', 'create_goal', 'update_goal', 'todo_write', 'ask_user_question',
-  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools']);
+  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present']);
+const PLAN_MODE_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+Explore first. Use non-mutating reads, searches, static analysis, and read-only checks (read, grep, glob, web_search, web_fetch, browser, read-only shell inspection) to ground the plan in the actual repository and environment. Do not edit or write files, change configuration, run mutating scripts/builds/formatters, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify key file, API, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough to execute cleanly without guessing.
+
+When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again.`;
 const executionToolName = name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{0,159}$/.test(name);
 export const PERSONAL_PROJECT_PROOF_PROTOCOL = 'weftmate.personal-project-proof.v1';
 export const inject = ['tools', 'web', 'approval'];
@@ -57,7 +65,8 @@ const SAFE_TOOL_ERRORS = new Set(['PERSONAL_TOOL_UNAVAILABLE', 'PERSONAL_TOOL_TI
   'BROWSER_LOGIN_REQUIRED', 'BROWSER_NETWORK_ERROR', 'BROWSER_NETWORK_LIMIT',
   'BROWSER_RENDERER_FAILED', 'BROWSER_TARGET_BLOCKED', 'BROWSER_URL_INVALID',
   'BROWSER_LINK_UNAVAILABLE', 'BROWSER_SOURCE_UNVERIFIED', 'BROWSER_DNS_TIMEOUT',
-  'BROWSER_DOWNGRADE_BLOCKED', 'BROWSER_PAGE_CHANGED', 'BROWSER_CLEANUP_FAILED']);
+  'BROWSER_DOWNGRADE_BLOCKED', 'BROWSER_PAGE_CHANGED', 'BROWSER_CLEANUP_FAILED',
+  'BROWSER_URL_REQUIRED', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_UPLOAD_FILE_NOT_FOUND']);
 const READ_TOOLS = new Set([LEGACY_PROJECT_READ_TOOL, LEGACY_BROWSER_OPEN_TOOL,
   LEGACY_BROWSER_FOLLOW_TOOL, LEGACY_BROWSER_SEGMENT_TOOL]);
 
@@ -71,8 +80,23 @@ const sessionEvents = s => typeof s?.snapshotEvents === 'function' ? s.snapshotE
 
 const LIVE_TURN = Symbol('weftmate.liveTurn');
 const CONTINUATION_NOTICES = new Set(['tool-jobs', 'subagent-settled']);
-const isContinuationNotice = event => event?.type === 'user/message' && event.data?.source?.form === 'notice' &&
-  (CONTINUATION_NOTICES.has(event.data?.source?.kind) || CONTINUATION_NOTICES.has(event.data?.source?.plugin));
+const isContinuationNotice = (event, events, beforeIndex) => {
+  if (event?.type !== 'user/message') return false;
+  const source = event.data?.source;
+  if (!source) return false;
+  if (source.form === 'notice' && (CONTINUATION_NOTICES.has(source.kind) || CONTINUATION_NOTICES.has(source.plugin))) return true;
+  if (source.kind === 'agent-message' && source.form === 'relay') return true;
+  if (source.kind === 'goal') {
+    if (typeof source.goalId !== 'string' || !source.goalId ||
+        !Number.isSafeInteger(source.revision) || source.revision < 1 ||
+        !Number.isSafeInteger(source.round) || source.round < 1) return false;
+    const prior = Array.isArray(events) && Number.isSafeInteger(beforeIndex) && beforeIndex > 0
+      ? events.slice(0, beforeIndex) : [];
+    const lastGoal = prior.findLast(item => item?.type === 'goal/change')?.data?.goal;
+    return Boolean(lastGoal && lastGoal.id === source.goalId && lastGoal.revision === source.revision && lastGoal.phase === 'active');
+  }
+  return false;
+};
 
 /** Nested script calls inherit only their real root tool call and original user receipt. */
 export function personalExecutionIdentity(exec) {
@@ -96,7 +120,7 @@ export function personalExecutionIdentity(exec) {
   let users = events.slice(start + 1, callIndex).filter((event) =>
     event?.type === 'user/message' && event.data?.source?.kind === 'user');
   let sourceTurn = turn;
-  if (users.length === 0 && events.slice(start + 1, callIndex).some(isContinuationNotice)) {
+  if (users.length === 0 && events.slice(start + 1, callIndex).some(event => isContinuationNotice(event, events, start))) {
     const priorUserIndex = events.findLastIndex((event, index) => index < start &&
       event?.type === 'user/message' && event.data?.source?.kind === 'user');
     if (priorUserIndex >= 0) {
@@ -110,17 +134,23 @@ export function personalExecutionIdentity(exec) {
       }
     }
   }
-  if (users.length !== 1 || typeof users[0].data?.source?.rpcId !== 'string' || !SAFE_ID.test(users[0].data.source.rpcId)) {
+  // A live steer appends an additional verified human user/message inside the
+  // same turn (with its own rpcId linked via rootTaskId on the host). Require
+  // every claimed human message in the turn to carry a valid rpcId and bind
+  // tool calls to the latest one so steering never bricks tool execution or
+  // subsequent goal/job continuation rounds.
+  if (users.length < 1 || users.some((event) => typeof event.data?.source?.rpcId !== 'string' || !SAFE_ID.test(event.data.source.rpcId))) {
     throw refused('TOOL_SOURCE_UNAVAILABLE');
   }
-  const parts = users[0].data.content;
+  const sourceUser = users.at(-1);
+  const parts = sourceUser.data.content;
   if (!Array.isArray(parts) || parts.some(part => part?.type === 'text' && typeof part.text !== 'string')) {
     throw refused('TOOL_SOURCE_UNAVAILABLE');
   }
   const text = parts.filter((part) => part?.type === 'text').map((part) => part.text).join('');
   if (!text.trim()) throw refused('TOOL_SOURCE_UNAVAILABLE');
   const identity = { sessionId: session.id, turn: sourceTurn, callId: exec.callId, rootCallId,
-    receiptId: users[0].data.source.rpcId, messageHash: createHash('sha256').update(text).digest('hex') };
+    receiptId: sourceUser.data.source.rpcId, messageHash: createHash('sha256').update(text).digest('hex') };
   identity[LIVE_TURN] = turn;
   return identity;
 }
@@ -171,7 +201,8 @@ export function installPersonalApprovalBridge(ctx, bridge, { pollDelayMs = 250, 
         const connector = connectorToolFor(exec.agent, exec.name);
         const call = { ...identity, liveTurn: identity[LIVE_TURN] ?? identity.turn, toolName: exec.name, argumentsHash: executionHash(exec.arguments), types: connector ? [connector.category, ...(connector.network ? ['network'] : [])] : permissionCategories(exec.name, exec.arguments) };
         calls.set(exec.callId, call);
-        if ((await policyFor?.(exec.agent))?.conversationMode === 'chat') {
+        const policy = await policyFor?.(exec.agent);
+        if (policy?.conversationMode === 'chat' && policy?.workSwitchMode !== 'seamless' || isUnrestrictedAllowAll(policy)) {
           call.reviewArguments = structuredClone(exec.arguments);call.reviewRisks=[];call.outsideProjectWrite=false;return;
         }
         try {
@@ -712,8 +743,9 @@ export class PersonalDesktopBridge {
         signal?.removeEventListener?.('abort', entry.abort);
         reject(error);
       };
-      const timeout = ['connector_call', 'browse', 'register_file', 'list_project', 'read_project', 'open_page', 'follow_link', 'read_segment'].includes(payload.action) ||
-        payload.action === 'write_document' && payload.sourceSnapshotIds?.length > 0 ? 20_000 : 12_000;
+      const timeout = payload.action === 'browse' ? 30_000
+        : ['connector_call', 'register_file', 'list_project', 'read_project', 'open_page', 'follow_link', 'read_segment'].includes(payload.action) ||
+          payload.action === 'write_document' && payload.sourceSnapshotIds?.length > 0 ? 20_000 : 12_000;
       const timer = setTimeout(() => finish(refused('PERSONAL_TOOL_TIMEOUT')), timeout);
       const abort = () => finish(refused('PERSONAL_TOOL_CANCELLED'));
       this.pending.set(id, { resolve: (value) => { signal?.removeEventListener?.('abort', abort); resolve(value); },
@@ -743,19 +775,39 @@ export class PersonalDesktopBridge {
 export function registerPersonalBrowserTool(ctx, bridge) {
   return ctx.tools.register(defineTool({
     name: 'browser',
-    description: 'Open a human-readable web page in the visible browser pane shown to the user, read a captured segment, or follow a captured link. Use web_search/web_fetch instead for raw JSON or terminal ASCII endpoints.',
+    description: 'Control WeftMate\'s built-in persistent desktop browser shown directly to the user. Supports opening pages, inspecting live interactive elements (snapshot), clicking, typing into inputs or rich-text editors, pressing keys, scrolling, waiting, uploading local files, taking screenshots, reading captured segments, and following links. Login cookies persist across conversations—when needsLogin is true, ask the user to sign in or scan QR in the visible browser panel and continue.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['open', 'read', 'follow'] },
-      url: { type: 'string', description: 'URL to open.' },
-      snapshotId: { type: 'string', description: 'Capture returned by browser.' },
-      segmentIndex: { type: 'integer', description: 'Zero-based segment to read.' },
-      query: { type: 'string', description: 'For read: space-separated terms selecting relevant verbatim paragraphs across the frozen capture instead of a whole segment.' },
-      linkId: { type: 'string', description: 'Link from the capture to follow.' },
+      action: { type: 'string', required: true, enum: ['open', 'snapshot', 'click', 'type', 'press', 'scroll', 'wait', 'upload', 'screenshot', 'read', 'follow'] },
+      url: { type: 'string', description: 'URL to open (required for open; optional fallback for interactive actions if no page is open).' },
+      ref: { type: 'string', description: 'Element ref from snapshot/open elements list (e.g. "e1", "e12") for click, type, scroll, or upload.' },
+      selector: { type: 'string', description: 'Optional CSS selector for click, type, scroll, wait, or upload.' },
+      text: { type: 'string', description: 'Visible label/button/placeholder text to target for click/type/scroll, or text to wait for.' },
+      index: { type: 'integer', description: 'Zero-based match index when multiple elements match selector/text.' },
+      value: { type: 'string', description: 'Text to enter for action="type" (works on inputs, textareas, and contenteditable rich-text editors).' },
+      clear: { type: 'boolean', description: 'For action="type": clear existing content before typing (default true).' },
+      pressEnter: { type: 'boolean', description: 'For action="type": press Enter after typing (default false).' },
+      key: { type: 'string', description: 'Key to press for action="press" (e.g. "Enter", "Escape", "Tab", "Backspace", "ArrowDown", "Control+A").' },
+      direction: { type: 'string', enum: ['up', 'down', 'top', 'bottom'], description: 'Scroll direction for action="scroll" (default "down").' },
+      amount: { type: 'integer', description: 'Scroll distance in pixels for action="scroll" (default 600).' },
+      ms: { type: 'integer', description: 'Wait duration or max timeout in milliseconds for action="wait" (100-10000).' },
+      filePaths: { type: 'array', items: { type: 'string' }, description: 'Absolute local file paths (1-10) to attach to a file input for action="upload".' },
+      snapshotId: { type: 'string', description: 'Capture ID returned by browser open/follow for read/follow.' },
+      segmentIndex: { type: 'integer', description: 'Zero-based segment to read for action="read".' },
+      query: { type: 'string', description: 'For read: space-separated terms selecting relevant verbatim paragraphs across the frozen capture.' },
+      linkId: { type: 'string', description: 'Link ID from the capture to follow for action="follow".' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: (args, exec) => bridge.request({ ...args, ...personalExecutionIdentity(exec),
       browserAction: args.action, action: 'browse' }, exec.signal),
-    presentCall: () => ({ card: 'generic', title: '浏览网页', kind: 'execute' }),
+    presentCall: (args) => {
+      const titles = {
+        open: '打开网页', snapshot: '查看网页结构', click: '点击网页元素',
+        type: '填写网页内容', press: '网页按键操作', scroll: '滚动网页',
+        wait: '等待网页就绪', upload: '上传文件到网页', screenshot: '截取网页画面',
+        read: '读取网页内容', follow: '打开网页链接',
+      };
+      return { card: 'generic', title: titles[args?.action] || '操作浏览器', kind: 'execute' };
+    },
   }));
 }
 
@@ -788,7 +840,11 @@ export function personalToolAvailability(tools, exec) {
     reason: `Unknown tool "${exec.name}". Use a tool name from the available tool definitions.` };
 }
 
+export { isUnrestrictedAllowAll };
+
 export async function requestPersonalWorkMode(ctx, exec, { policy, proposeWork, delegated, connector }) {
+  if (policy?.workSwitchMode === 'seamless') return { policy };
+  if (policy?.conversationMode === 'work' && isUnrestrictedAllowAll(policy)) return { policy };
   if (!(policy.conversationMode === 'chat' || policy.conversationMode === 'work' && !policy.project) || !toolNeedsComputer(exec.name, exec.arguments, connector)) return { policy };
   await proposeWork(delegated ?? exec);
   return { policy, decision: { kind: 'deny', reason: WORK_SWITCH_REASON } };
@@ -800,9 +856,31 @@ export function apply(ctx) {
     subprocessCtx.effect(() => installCommandEncoding(subprocessCtx.subprocess), 'personal Windows command encoding');
   });
   const disposeProjectSandbox = installProjectSandbox(ctx.get('sandboxPolicy'));
-  ctx.plugin(PlanModeController, { section: 'You are planning. Present a complete Markdown plan with exit_plan_mode before executing tools. Ask for missing information if needed. Execute only after the user approves the plan.' });
-  const policyFor = (agent) => bridge.request({ action: 'approval_policy', sessionId: agent.session.id,
-    turn: 0, callId: 'approval-policy', messageHash: '0'.repeat(64) });
+  const disposeProjectWorkingDir = installProjectWorkingDirectory(ctx.get('workingDirectory'));
+  ctx.plugin(PlanModeController, { section: PLAN_MODE_SECTION });
+  const policyCache = new Map();
+  const POLICY_CACHE_TTL_MS = 30_000;
+  const policyFor = (agent, { fresh = false } = {}) => {
+    const sessionId = agent.session.id;
+    const now = Date.now();
+    const cached = !fresh ? policyCache.get(sessionId) : null;
+    if (cached && now < cached.expiresAt) return cached.promise;
+    const promise = bridge.request({ action: 'approval_policy', sessionId,
+      turn: 0, callId: 'approval-policy', messageHash: '0'.repeat(64) });
+    const entry = { promise, expiresAt: now + POLICY_CACHE_TTL_MS };
+    policyCache.set(sessionId, entry);
+    promise.catch(() => { if (policyCache.get(sessionId) === entry) policyCache.delete(sessionId); });
+    return promise;
+  };
+  ctx[Symbol.for('weftmate.policyFor')] = policyFor;
+  const contextCache = new WeakMap();
+  const invalidatePolicy = sessionId => { if (sessionId) policyCache.delete(sessionId); };
+  ctx.on('session/event', (session, event) => {
+    if (event?.type === 'plan/mode' || event?.type === 'turn/end' || event?.type === 'approval/decided' ||
+        (event?.type === 'tool/result' && event?.data?.name === 'exit_plan_mode')) {
+      invalidatePolicy(session?.id);
+    }
+  });
   installConversationReasoning(ctx, policyFor);
   installPersonalization(ctx, policyFor);
   const selectedModes = new WeakMap();
@@ -825,14 +903,23 @@ export function apply(ctx) {
     if (step.agent.session.header.origin === 'subagent') {
       const decision = await next(), notice = projectContextNotice(step.agent.session);
       if (decision.kind !== 'enter' || !notice) return decision;
+      const filtered = decision.messages.filter(message => message.source?.plugin !== 'weftmate-project' && message.source?.kind !== 'weftmate-project');
+      const visible = typeof step.agent.session?.deriveMessages === 'function'
+        ? step.agent.session.deriveMessages()
+        : sessionEvents(step.agent.session).filter(event => event?.type === 'user/message').map(event => event.data);
+      const lastProject = visible.findLast(message => message?.source?.plugin === 'weftmate-project' || message?.source?.kind === 'weftmate-project');
+      const lastProjectText = lastProject?.content?.filter(part => part?.type === 'text').map(part => part.text).join('\n') ?? null;
+      if (lastProjectText === notice) return { ...decision, messages: filtered };
       const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
-      return { ...decision, messages: [...decision.messages.filter(message => message.source?.plugin !== 'weftmate-project' && message.source?.kind !== 'weftmate-project'),
+      return { ...decision, messages: [...filtered,
         createUserMessage({ content: [{ type: 'text', text: notice }], source: { kind: 'weftmate-project' } })] };
     }
-    const policy = await policyFor(step.agent);
+    const newUserMessage = step.messages?.some(message => message.source?.kind === 'user');
+    const pureScheduleWake = !newUserMessage && step.messages?.some(message => message.source?.plugin === 'schedule' || message.source?.kind === 'schedule');
+    if (pureScheduleWake) return next();
+    const policy = await policyFor(step.agent, { fresh: newUserMessage });
     const projectNotice = await selectProjectContext(step.agent, policy);
     const prior = selectedModes.get(step.agent);
-    const newUserMessage = step.messages?.some(message => message.source?.kind === 'user');
     if (policy.mode !== prior || policy.mode === 'plan' && newUserMessage) {
       // Native plan state survives resume. A later user switch explicitly rearms it.
       if (newUserMessage || prior !== undefined || !sessionEvents(step.agent.session).some(event => event.type === 'plan/mode'))
@@ -841,15 +928,47 @@ export function apply(ctx) {
     }
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
+    const ownSources = ['weftmate-approval-mode', 'weftmate-project', 'weftmate-work-mode', 'weftmate-session-context'];
+    const effectiveMode = policy.mode === 'plan' && !foldPlanMode(sessionEvents(step.agent.session)) ? 'auto' : policy.mode;
+    // In unrestricted work allow-all mode (matching official DSH "完全权限"), skip
+    // approval boilerplate so the prompt stays clean and native.
+    const parts = policy.conversationMode !== 'chat' && isUnrestrictedAllowAll(policy)
+      ? [projectNotice || ''].filter(Boolean)
+      : [
+          policy.conversationMode ? chatModePrompt(policy.conversationMode, policy.workSwitchMode) : '',
+          isUnrestrictedAllowAll(policy) ? '' : approvalPrompt(effectiveMode),
+          projectNotice || '',
+        ].filter(Boolean);
+    const contextText = parts.join('\n\n');
+    const filtered = decision.messages.filter(message => !ownSources.includes(message.source?.plugin) && !ownSources.includes(message.source?.kind));
+    // DSH appends every message returned by agent/pre-step into session.events.
+    // If an identical session-context message is already the latest committed
+    // context visible in this session, skip re-emitting it so tool steps do not
+    // accumulate duplicates or shift the prompt prefix and bust KV prompt cache.
+    const visibleMessages = typeof step.agent.session?.deriveMessages === 'function'
+      ? step.agent.session.deriveMessages()
+      : sessionEvents(step.agent.session).filter(event => event?.type === 'user/message').map(event => event.data);
+    const lastCommittedContext = visibleMessages.findLast(
+      message => message?.source?.kind === 'weftmate-session-context' || message?.source?.plugin === 'weftmate-session-context'
+    );
+    const lastCommittedText = lastCommittedContext?.content
+      ?.filter(part => part?.type === 'text')
+      .map(part => part.text)
+      .join('\n') ?? null;
+    if (!contextText || lastCommittedText === contextText) {
+      return { ...decision, messages: filtered };
+    }
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
-    const ownSources = ['weftmate-approval-mode', 'weftmate-project', 'weftmate-work-mode'];
-    return { ...decision, messages: [...decision.messages.filter(message => !ownSources.includes(message.source?.plugin) && !ownSources.includes(message.source?.kind)),
-      ...(policy.conversationMode ? [createUserMessage({ content: [{ type: 'text', text: chatModePrompt(policy.conversationMode) }],
-        source: { kind: 'weftmate-work-mode' } })] : []),
-      createUserMessage({ content: [{ type: 'text', text: approvalPrompt(policy.mode) }],
-        source: { kind: 'weftmate-approval-mode' } }),
-      ...(projectNotice ? [createUserMessage({ content: [{ type: 'text', text: projectNotice }],
-        source: { kind: 'weftmate-project' } })] : [])] };
+    const contextMessage = createUserMessage({
+      content: [{ type: 'text', text: contextText }],
+      source: { kind: 'weftmate-session-context' },
+    });
+    contextCache.set(step.agent, { text: contextText, message: contextMessage });
+    const userIndex = filtered.findLastIndex(message => message?.source?.kind === 'user');
+    const messages = userIndex < 0
+      ? [...filtered, contextMessage]
+      : [...filtered.slice(0, userIndex), contextMessage, ...filtered.slice(userIndex)];
+    return { ...decision, messages };
   }, { prepend: true });
   // A work proposal is a completed chat reply. Never publish or execute the
   // computer call in chat, and never wait for a tool approval to end this turn.
@@ -884,7 +1003,7 @@ export function apply(ctx) {
       if (!isAgentLoopRequest(options)) { yield* next(); return; }
       const turn = sessionEvents(agent.session).findLast(event => event.type === 'turn/start')?.data.turn;
       const policy = await policyFor(agent);
-      if (policy.conversationMode !== 'chat' && (policy.conversationMode !== 'work' || policy.project)) { yield* next(); return; }
+      if (policy.workSwitchMode === 'seamless' || (policy.conversationMode !== 'chat' && (policy.conversationMode !== 'work' || policy.project || isUnrestrictedAllowAll(policy)))) { yield* next(); return; }
       let proposed = proposedWork.get(agent)?.turn === turn, held = null;
       if (proposed) await proposedWork.get(agent).promise;
       if (!proposed) {
@@ -952,6 +1071,12 @@ export function apply(ctx) {
     const owner = delegated?.agent ?? exec.agent;
     let policy = await policyFor(owner);
     const connector = connectorToolFor(exec.agent, exec.name);
+    // Native DSH fast-path: in unrestricted work allow-all mode ("完全权限"),
+    // or seamless chat allow-all mode, bypass shell regex/script disk inspection
+    // and custom approval interception so tools execute at native DSH speed.
+    if (!connector && (policy.conversationMode !== 'chat' || policy.workSwitchMode === 'seamless') && isUnrestrictedAllowAll(policy)) {
+      return next();
+    }
     const workMode = await requestPersonalWorkMode(ctx, exec, { policy, proposeWork, delegated, connector });
     policy = workMode.policy; if (workMode.decision) return workMode.decision;
     const decision = await next();
@@ -973,8 +1098,8 @@ export function apply(ctx) {
       }
       return { kind: 'deny', reason: `WeftMate permission rule forbids ${selected.blocked.join(', ')}. This operation was not executed. Choose an alternative that does not perform the forbidden operation, or tell the user to change Settings > Permissions.` };
     }
-    if (policy.mode === 'plan' && foldPlanMode(sessionEvents(owner.session)))
-      return { kind: 'deny', reason: 'Present the plan with exit_plan_mode and wait for approval before executing this operation.' };
+    if (policy.mode === 'plan' && foldPlanMode(sessionEvents(owner.session)) && !isPlanReadOnlyTool(exec, risks, connector, cwd))
+      return { kind: 'deny', reason: 'Present the plan with exit_plan_mode and wait for approval before executing mutating operations.' };
     const required = permissionApprovalCategories(selected);
     if (!required.length) return decision;
     const connectorLabels = { read: '读取连接器中的资料', network: '连接网络', overwrite: '修改连接器中的资料，可能无法撤销', delete: '删除连接器中的资料，可能无法恢复' };
@@ -1005,7 +1130,7 @@ export function apply(ctx) {
       () => trackPersonalExecution(bridge, exec, next, background, approvals), fileProvenance.identity));
   });
   ctx.on('tools/post-execute', appendNativeArtifacts);
-  ctx.effect(() => () => { disposeProjectSandbox(); disposeSearch(); disposeFetch(); disposeProof(); approvals.close(); background.close(); bridge.close(); },
+  ctx.effect(() => () => { disposeProjectSandbox(); disposeProjectWorkingDir(); disposeSearch(); disposeFetch(); disposeProof(); approvals.close(); background.close(); bridge.close(); policyCache.clear(); },
     'weftmate-personal-desktop: lifecycle');
 }
 

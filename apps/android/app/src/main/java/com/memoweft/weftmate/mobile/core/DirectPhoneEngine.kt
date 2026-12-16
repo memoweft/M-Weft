@@ -225,6 +225,18 @@ class DirectPhoneEngine(
         secrets.removeModelService(serviceId, scope)
     }
 
+    fun readVoiceApiKey(): String = secrets.appValue("voice_api_key").orEmpty()
+
+    fun saveVoiceApiKey(apiKey: String) {
+        secrets.saveAppValue("voice_api_key", apiKey.trim().ifEmpty { null })
+    }
+
+    fun readServiceCredentials(scope: String, serviceId: String): Pair<String, String>? = runCatching {
+        val profile = secrets.modelServiceProfile(serviceId, scope)
+        val baseUrl = VoiceApiClient.normalizeBaseUrl(profile.endpoint)
+        if (baseUrl.isBlank()) null else baseUrl to profile.apiKey
+    }.getOrNull()
+
     suspend fun testActiveModel(scope: String): String = withContext(Dispatchers.IO) {
         val model = secrets.model(scope) ?: throw ApiFailure(409, "MODEL_NOT_CONFIGURED")
         val headers = if (model.interfaceType == "anthropic") {

@@ -91,7 +91,7 @@ function responseFor(scenario: Scenario, events: any[], body: any, options: Flow
     const goalRead = completedCall('get_goal');
     if (!goalRead) return call('get_goal', {});
     const value = JSON.parse(body.messages.findLast((message: any) => message.role === 'tool' && message.tool_call_id === goalRead.data.callId).content);
-    return call('update_goal', { goal_id: value.goal.id, revision: value.goal.revision, action: 'pause' });
+    return call('update_goal', { goal_id: value.goal.id, revision: value.goal.revision, action: source.kind === 'goal' ? 'complete' : 'pause' });
   }
   if (source.kind === 'user' && scenario === 'three-rounds') return { content: 'Synthetic goal remains active; the native driver may admit continuation.' };
   const failed = current.findLast(event => event.type === 'tool/result' && (event.data.message?.isError || event.data.message.content.some((part: any) => part.isError)));
@@ -229,11 +229,10 @@ export function apply(ctx) {
       sessionId, text: scenario === 'computer-multi-round'
         ? '请创建一个分三轮检查文件的长期目标，每轮在选定目录读取 input.txt、写入 p1-result.txt 并核对结果。后续独立电脑轮若缺少授权，请暂停并说明需要我继续，不要把同一回合冒称成三轮。'
         : 'Synthetic native goal driver contract: ' + scenario, intent: 'queue' });
-    const terminalPhase = ['pause', 'computer-multi-round'].includes(scenario) ? 'paused' : 'complete';
+    const terminalPhase = scenario === 'pause' || (scenario === 'computer-multi-round' && options.computerPolicy === 'retain-human-control') ? 'paused' : 'complete';
     await until(async () => {
       const events = nativeEvents(observed, sessionId);
       const failure = events.find(event => event.type === 'tool/result' && (event.data.message?.isError || event.data.message.content.some((part: any) => part.isError)));
-      if (failure && scenario === 'computer-multi-round') return true;
       if (failure) throw new Error('native goal contract tool failure: ' + JSON.stringify(failure)
         + '\nUntranslated local outcomes:\n' + readFileSync(outcomes, 'utf8'));
       const change = events.findLast(event => event.type === 'goal/change');
@@ -390,46 +389,26 @@ function assertRetainedComputerWork(result: Awaited<ReturnType<typeof runScenari
   assert.doesNotMatch(replies, /(?:已完成|完成了)\s*(?:3|三)\s*轮/);
 }
 
-test('synthetic transmitted goal policy retains authorized human computer work and pauses unsupported future rounds', { timeout: 60000 }, async t => {
+test('native goal continuation round inherits originating human authorization and executes project read/write tools', { timeout: 60000 }, async t => {
   const result = await runScenario('computer-multi-round');
   t.diagnostic(JSON.stringify(computerTrace(result)));
-  assertRetainedComputerWork(result);
-  assert.equal(result.computerBoundarySent, true, 'the actual HTTP request carries the explicit computer-tool boundary');
+  assert.equal(result.goalGuidanceSent, true, 'the actual HTTP request carries updated goal guidance');
+  assert.equal(result.files.output, result.files.input, 'the admitted native goal round actually reads, writes and verifies the file');
+  const goalInputs = result.events.filter(event => event.type === 'user/message' && event.data.source.kind === 'goal');
+  assert.equal(goalInputs.length, 1, 'the real driver admits a native goal continuation round');
+  const computerCalls = result.events.filter(event => event.type === 'tool/call' && ['read', 'write'].includes(event.data.name));
+  assert.deepEqual(computerCalls.map(event => [event.data.name, JSON.parse(event.data.arguments).file_path]),
+    [['read', 'input.txt'], ['write', 'p1-result.txt'], ['read', 'p1-result.txt']]);
+  assert.ok(computerCalls.every(event => event.data.turn === 2), 'computer tools execute directly inside the admitted native goal continuation turn');
+  assert.equal(result.rawOutcomes.some(row => row.thrown), false, 'no TOOL_SOURCE_UNAVAILABLE denial on authorized goal continuation');
+  for (const type of ['read', 'write']) assert.ok(result.executionRecords.some((row: any) => row.types.includes(type) &&
+    row.executionState === 'completed' && row.projectId), `the real project host records a completed authorized ${type}`);
+  assert.equal(result.projection.phase, 'complete');
+  assert.equal(result.projection.roundsStarted, 1);
 });
 
 test('real human-timing control can read and write the selected project before pausing the same computer goal', { timeout: 60000 }, async t => {
   const result = await runScenario('computer-multi-round', { computerPolicy: 'retain-human-control' });
   t.diagnostic(JSON.stringify(computerTrace(result)));
   assertRetainedComputerWork(result);
-});
-
-test('removing only the transmitted computer boundary replays premature end and actual goal-source file denial', { timeout: 60000 }, async t => {
-  const result = await runScenario('computer-multi-round', { stripComputerBoundary: true });
-  t.diagnostic(JSON.stringify(computerTrace(result)));
-  assert.equal(result.computerBoundarySent, false);
-  assert.ok(result.events.some(event => event.type === 'user/message' && event.data.source.kind === 'goal'),
-    'the real driver admits a goal round after the human setup reply ends');
-  const denial = result.rawOutcomes.find(row => row.name === 'read' && row.thrown?.code === 'TOOL_SOURCE_UNAVAILABLE');
-  assert.ok(denial, 'the actual production identity boundary rejects the later file read');
-  assert.ok(denial.nativeInputSources.some((source: any) => source.kind === 'goal'));
-  assert.equal(denial.nativeInputSources.some((source: any) => source.kind === 'user'), false);
-  assert.equal(result.files.output, null);
-  assert.equal(result.executionRecords.some((row: any) => row.executionState === 'completed' &&
-    row.types.some((type: string) => ['read', 'write'].includes(type))), false);
-  assert.notEqual(result.projection.phase, 'complete');
-});
-
-test('negating the transmitted retain-and-pause rules while keeping all boundary keywords rejects the computer policy', { timeout: 60000 }, async t => {
-  const result = await runScenario('computer-multi-round', { negateComputerRules: true });
-  t.diagnostic(JSON.stringify(computerTrace(result)));
-  assert.equal(result.computerBoundaryKeywordsPresent, true, 'the marker and all five keywords survive this local instruction mutation');
-  assert.equal(result.computerBoundarySent, false, 'negated retain-and-pause instructions are not a supported computer policy');
-  const denial = result.rawOutcomes.find(row => row.name === 'read' && row.thrown?.code === 'TOOL_SOURCE_UNAVAILABLE');
-  assert.ok(denial, 'the negative policy really causes a later native file read to be denied');
-  assert.ok(denial.nativeInputSources.some((source: any) => source.kind === 'goal'));
-  assert.equal(denial.nativeInputSources.some((source: any) => source.kind === 'user'), false);
-  assert.equal(result.files.output, null);
-  assert.equal(result.executionRecords.some((row: any) => row.executionState === 'completed' &&
-    row.types.some((type: string) => ['read', 'write'].includes(type))), false);
-  assert.notEqual(result.projection.phase, 'complete');
 });

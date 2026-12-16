@@ -1,5 +1,139 @@
 /* Shared memory state, data and actions. Presentation is supplied through named effects. */
 globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
+    const NON_SECRET_TOKENS = new Set(['http', 'https', 'ssh', 'sftp', 'ftp', 'tcp', 'udp', 'smb', 'rdp', 'win10', 'win11', 'windows', 'macos', 'linux', 'ubuntu', 'debian', 'centos', 'android', 'ios', 'port', 'none', 'null', 'true', 'false', 'localhost', 'root', 'admin', 'user']);
+    const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+    const MASK_STARS = '********';
+    function looksLikeSecretToken(token) {
+        if (typeof token !== 'string') return false;
+        const clean = token.trim();
+        if (clean.length < 3 || /^\*+$/.test(clean) || IPV4_RE.test(clean)) return false;
+        if (NON_SECRET_TOKENS.has(clean.toLowerCase())) return false;
+        return true;
+    }
+    function maskMemorySecrets(rawText) {
+        if (typeof rawText !== 'string' || !rawText) return { text: String(rawText ?? ''), masked: false };
+        let masked = false;
+        const maskValue = (val) => {
+            if (!looksLikeSecretToken(val)) return val;
+            masked = true;
+            return MASK_STARS;
+        };
+        const lines = rawText.split('\n').map(line => {
+            let next = line;
+            // 1. URI inline credentials: scheme://user:pass@host
+            next = next.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)([^\s/@]{3,})(@)/gi, (m, p1, p2, p3) => {
+                if (!looksLikeSecretToken(p2)) return m;
+                masked = true;
+                return `${p1}${MASK_STARS}${p3}`;
+            });
+            // 2. Explicit Chinese/English secret labels with separator (: / ： / = / 是 / 为)
+            next = next.replace(/((?:登录|开机|锁屏|管理|账号|服务器|WiFi|wifi|Wi-Fi|SSH|ssh|SMB|smb|数据库|邮箱)?(?:密码|口令|通行码|密钥|秘钥|令牌|授权码|pin码|password|passwd|pwd|passphrase|secret|api[ _-]?key|access[ _-]?token|token)\s*[:：=是为]\s*)([^\s，。；,;、）)\]}"']+)/giu, (m, label, val) => {
+                if (!looksLikeSecretToken(val) || /^[\u4e00-\u9fff]+$/.test(val)) return m;
+                return `${label}${maskValue(val)}`;
+            });
+            // 3. Explicit label followed by whitespace and an ASCII/symbol secret token (>= 4 chars)
+            next = next.replace(/((?:密码|口令|密钥|秘钥|password|passwd|pwd|secret|token)\s+)([A-Za-z0-9!@#$%^&*_+\-=.~?]{4,})/giu, (m, label, val) => {
+                return `${label}${maskValue(val)}`;
+            });
+            // 4. Account / password pairs: root / Pass123+, admin:Pass123, user / Pass123
+            next = next.replace(/(^|[\s,，;；:：(（\[【])((?:root|admin|administrator|ubuntu|centos|debian|ec2-user|sa|postgres|mysql|redis|ftp|ssh|user)\s*[/／:：]\s*)([A-Za-z0-9!@#$%^&*_+\-=.~?]{4,})(?=$|[\s,，。;；)）\]】])/giu, (m, lead, userSep, val) => {
+                return `${lead}${userSep}${maskValue(val)}`;
+            });
+            // 5. Server line with IPv4 + username + space + password token: 1.2.3.4 root Pass123+
+            if (/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(next)) {
+                next = next.replace(/(\b(?:root|admin|administrator|ubuntu|centos|debian|ec2-user|sa|postgres|mysql|redis|ftp|ssh|user)\b\s+)([A-Za-z0-9!@#$%^&*_+\-=.~?]{5,})(?=$|[\s,，。;；)）\]】])/giu, (m, userSp, val) => {
+                    return `${userSp}${maskValue(val)}`;
+                });
+            }
+            // 6. Common API key / token prefixes
+            next = next.replace(/\b(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/g, () => {
+                masked = true;
+                return MASK_STARS;
+            });
+            return next;
+        });
+        return { text: lines.join('\n'), masked };
+    }
+    core.maskMemorySecrets = maskMemorySecrets;
+
+    const NON_CALL_NAMES = new Set(['用户', '自己', '我', '你', '您', '他', '她', '它', '什么', '名字', '昵称', '称呼', '语气', '亲切', '礼貌', '温暖', '自然', '随意', '对方', '本人', '先生', '女士']);
+    const TECH_USER_PREFIX_RE = /(?:多|单|新|老|普通|系统|管理员|本地|当前|注册|匿名|终端|目标|所有|全部|每个|其他|外部|内部|测试|访客|默认|根)$/;
+    const TECH_USER_SUFFIX_RE = /^(?:名|目录|组|权限|态|端|账户|账号|体验|界面|中心|手册|协议|反馈|群体|画像|信息|列表|数据|ID|id|数|量|级|侧|层|池|表|键|空间|密码)/;
+    function cleanCallName(candidate) {
+        if (typeof candidate !== 'string') return '';
+        let name = candidate.trim().replace(/^[「『“"《【'‘(\[]+|[」』”"》】'’)\]]+$/g, '').trim();
+        name = name.replace(/(?:就好|就行|即可|吧|呀|哦|啊|呢|了)$/, '').trim();
+        if (!name || name.length > 16 || NON_CALL_NAMES.has(name)) return '';
+        if (/^[\d\p{P}\p{S}\s_]+$/u.test(name)) return '';
+        return name;
+    }
+    function extractCallNameFromText(rawText) {
+        if (typeof rawText !== 'string' || !rawText.trim()) return '';
+        const text = rawText.trim();
+        // 1. Quoted forms (highest precision, e.g. 称呼「亲爱的宝贝」 / 叫我“云”)
+        const quoted = text.match(/(?:称呼(?:用户|我|他|她)?(?:为)?|叫(?:我|用户|他|她)|希望被(?:称呼为|称为|叫作?|唤作?)|喜欢被(?:称呼为|称为|叫作?)|偏好称呼(?:为)?|怎么称呼)\s*[「『“"《【'‘]([^「『“”"《》【】'’\n，。；,;、]{1,16})[」』”"》】'’]/u);
+        if (quoted) {
+            const name = cleanCallName(quoted[1]);
+            if (name) return name;
+        }
+        // 2. Unquoted explicit preference (e.g. 以后叫我云 / 用户要求叫我宝贝 / 称呼用户为：云)
+        const unquoted = text.match(/(?:以后|平时|请|希望|要求|改为|改叫|想让(?:我|你|助手|AI)?)?(?:称呼(?:用户|我)(?:为)?|叫(?:我|用户)|叫作|唤作|偏好称呼(?:为)?)\s*[:：]?\s*([^\s「『“”"《》【】'’\n，。；,;、()（）]{1,12})/u);
+        if (unquoted) {
+            const name = cleanCallName(unquoted[1]);
+            if (name) return name;
+        }
+        return '';
+    }
+    function resolveRememberedCallName() {
+        const items = Array.isArray(core.memory?.items) ? core.memory.items : [];
+        let bestMemoryName = '';
+        let bestMemoryTime = -1;
+        for (const item of items) {
+            if (!item || typeof item.text !== 'string') continue;
+            const life = item.lifecycle || {};
+            if (life.mutedAt || life.invalidAt || life.archivedAt) continue;
+            const found = extractCallNameFromText(item.text);
+            if (!found) continue;
+            const ts = Date.parse(item.updatedAt || item.createdAt || '') || 0;
+            if (ts >= bestMemoryTime) {
+                bestMemoryTime = ts;
+                bestMemoryName = found;
+            }
+        }
+        let portraitName = '';
+        const portrait = core.memory?.portrait;
+        const portraitTime = Date.parse(portrait?.updatedAt || '') || 0;
+        if (Array.isArray(portrait?.bullets)) {
+            for (const bullet of portrait.bullets) {
+                const found = extractCallNameFromText(bullet);
+                if (found) { portraitName = found; break; }
+            }
+        }
+        const preferred = cleanCallName(core.state?.preferredCallName || '');
+        let chosen = '';
+        if (bestMemoryName && portraitName) {
+            chosen = bestMemoryTime > portraitTime ? bestMemoryName : portraitName;
+        } else {
+            chosen = bestMemoryName || portraitName || preferred;
+        }
+        if (chosen) core.state.rememberedCallName = chosen;
+        else if (items.length || portrait) core.state.rememberedCallName = '';
+        return chosen || cleanCallName(core.state?.rememberedCallName || '');
+    }
+    function personalizeMemoryText(rawText, callName = resolveRememberedCallName()) {
+        if (typeof rawText !== 'string' || !rawText || !callName) return String(rawText ?? '');
+        return rawText.replace(/用户/g, (match, offset, full) => {
+            const before = full.slice(Math.max(0, offset - 4), offset);
+            const after = full.slice(offset + match.length, offset + match.length + 4);
+            if (TECH_USER_PREFIX_RE.test(before) || TECH_USER_SUFFIX_RE.test(after)) return match;
+            const nextChar = after[0] || '';
+            const needsSpace = /[\u4e00-\u9fff]$/.test(callName) && /^[A-Za-z0-9]/.test(nextChar);
+            return needsSpace ? `${callName} ` : callName;
+        });
+    }
+    core.extractCallNameFromText = extractCallNameFromText;
+    core.resolveRememberedCallName = resolveRememberedCallName;
+    core.personalizeMemoryText = personalizeMemoryText;
     function memoryHealthText(status) {
         if (!status) return '正在检查记忆健康…';
         if (status.pendingCleanup?.length) return '还有删除未清理完，请重试清理。';
@@ -128,12 +262,17 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
             return false;
         }
     }
+    function isKnownMemoryKind(kind) {
+        return Boolean(core.memoryKinds[kind] || kind === 'manual');
+    }
     function memoryActionAllowed(action) {
         const global = core.memory.status?.capabilities;
         const selected = core.memory.selected;
         if (!selected || selected.stale || !['ready', 'recovering', 'degraded'].includes(core.memory.status?.state)
             || core.memory.activeOperation || core.memory.unresolvedMarker)
             return false;
+        if (selected.kind === 'manual')
+            return ['correct', 'mute', 'delete'].includes(action);
         if (action === 'correct' && selected.kind === 'entity')
             return false;
         const globalKey = action === 'delete' ? 'deleteWorldItem' : action;
@@ -338,6 +477,10 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         core.memory.hasMore = false;
         core.memory.query = '';
         core.memory.kind = 'all'; core.memory.totalCount = null;
+        core.memory.filter = 'all'; core.memory.tag = '';
+        core.memory.allTags = []; core.memory.pinnedCount = 0; core.memory.mutedCount = 0;
+        core.memory.portrait = null; core.memory.batchMode = false;
+        core.memory.selectedKeys?.clear?.();
         core.memory.selected = null;
         core.memory.sources = [];
         core.memory.mode = 'detail';
@@ -379,6 +522,10 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         try {
             const params = new URLSearchParams({ kind, limit: '20', includeSources:'true' });
             if(core.memory.weekFilter){params.set('from',core.memory.weekFilter.from);params.set('to',core.memory.weekFilter.to);}
+            if (core.memory.filter && core.memory.filter !== 'all')
+                params.set('filter', core.memory.filter);
+            if (core.memory.tag)
+                params.set('tag', core.memory.tag);
             if (query)
                 params.set('query', query);
             if (after)
@@ -390,16 +537,20 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
                 || page.searchScope !== 'account_snapshot' || typeof page.hasMore !== 'boolean'
                 || (page.hasMore && (typeof page.nextCursor !== 'string' || !page.nextCursor))
                 || (more && core.memory.revision !== page.worldRevision)
-                || page.items.some((item) => !core.memoryKinds[item?.kind] || kind !== 'all' && item.kind !== kind || typeof item.id !== 'string'))
+                || page.items.some((item) => !isKnownMemoryKind(item?.kind) || kind !== 'all' && item.kind !== kind || typeof item.id !== 'string'))
                 throw { code: 'MEMORY_REVISION_CHANGED' };
             core.memory.items = more ? [...core.memory.items, ...page.items] : page.items;
             core.memory.revision = page.worldRevision;
             core.memory.cursor = page.nextCursor ?? null;
             core.memory.hasMore = page.hasMore;
-            if (kind === 'all') core.memory.totalCount = Number.isSafeInteger(page.totalCount) ? page.totalCount : null;
+            if (Array.isArray(page.allTags)) core.memory.allTags = page.allTags;
+            if (Number.isSafeInteger(page.pinnedCount)) core.memory.pinnedCount = page.pinnedCount;
+            if (Number.isSafeInteger(page.mutedCount)) core.memory.mutedCount = page.mutedCount;
+            if (kind === 'all' && (!core.memory.filter || core.memory.filter === 'all') && !core.memory.tag && !query)
+                core.memory.totalCount = Number.isSafeInteger(page.totalCount) ? page.totalCount : null;
             effects.renderMemoryItems();
-            effects.memoryStatus(core.memory.items.length ? `已读取${kind === 'all' ? '全部类型记忆' : core.memoryKinds[kind]}。${core.memory.hasMore ? '可继续读取更多。' : ''}`
-                : query ? '这一类记忆中没有匹配的内容。'
+            effects.memoryStatus(core.memory.items.length ? (core.memory.hasMore ? '已读取部分记忆，可继续读取更多。' : '')
+                : query || core.memory.tag || (core.memory.filter && core.memory.filter !== 'all') ? '没有符合当前筛选条件的记忆。'
                     : core.memory.status?.pendingBoundaryCount > 0
                         ? '还没有记住内容，有一些资料正在等待处理。'
                         : '当前账户的这一类记忆为空。');
@@ -418,7 +569,7 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
     }
     async function openMemoryDetail(kind, id) {
         const token = core.memoryIdentity();
-        if (!core.memoryViewCurrent(token) || !core.memoryKinds[kind] || !core.memoryPathId(id))
+        if (!core.memoryViewCurrent(token) || !isKnownMemoryKind(kind) || !core.memoryPathId(id))
             return;
         const selectedGeneration = ++core.memory.selectedGeneration;
         core.memory.selected = null;
@@ -509,6 +660,63 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         if (!core.memoryViewCurrent(token) || !selected || !['correct', 'mute', 'delete'].includes(operation)
             || !core.memoryActionAllowed(operation))
             return;
+        if (selected.kind === 'manual') {
+            if (operation === 'correct') {
+                const textValue = effects.memoryCommandText();
+                if (!textValue || textValue.length > 2000)
+                    return effects.detailError('记忆内容须为 1–2000 个字符。');
+                effects.setMemoryConfirmBusy(true);
+                try {
+                    const updated = await core.patchMemoryItem('manual', selected.id, { text: textValue });
+                    if (core.memoryViewCurrent(token)) {
+                        core.memory.selected = { ...selected, item: updated.item };
+                        effects.paintMemoryDetail({ item: updated.item, worldRevision: 0 });
+                        core.memory.mode = 'detail';
+                        effects.renderMemoryMode();
+                        void core.loadMemoryPage();
+                    }
+                } catch (error) {
+                    if (core.memoryViewCurrent(token)) effects.detailError(core.memoryFailure(error));
+                } finally {
+                    if (core.memoryViewCurrent(token)) effects.setMemoryConfirmBusy(false);
+                }
+                return;
+            }
+            if (operation === 'mute') {
+                effects.setMemoryConfirmBusy(true);
+                try {
+                    const nextMuted = !selected.item?.lifecycle?.mutedAt;
+                    const updated = await core.patchMemoryItem('manual', selected.id, { muted: nextMuted });
+                    if (core.memoryViewCurrent(token)) {
+                        core.memory.selected = { ...selected, item: updated.item };
+                        effects.paintMemoryDetail({ item: updated.item, worldRevision: 0 });
+                        core.memory.mode = 'detail';
+                        effects.renderMemoryMode();
+                        void core.loadMemoryPage();
+                    }
+                } catch (error) {
+                    if (core.memoryViewCurrent(token)) effects.detailError(core.memoryFailure(error));
+                } finally {
+                    if (core.memoryViewCurrent(token)) effects.setMemoryConfirmBusy(false);
+                }
+                return;
+            }
+            if (operation === 'delete') {
+                effects.setMemoryConfirmBusy(true);
+                try {
+                    await core.deleteManualMemory(selected.id);
+                    if (core.memoryViewCurrent(token)) {
+                        core.closeMemoryDetail();
+                        void core.loadMemoryPage();
+                    }
+                } catch (error) {
+                    if (core.memoryViewCurrent(token)) effects.detailError(core.memoryFailure(error));
+                } finally {
+                    if (core.memoryViewCurrent(token)) effects.setMemoryConfirmBusy(false);
+                }
+                return;
+            }
+        }
         if (operation === 'delete' && core.memory.forgetPreview?.worldRevision !== selected.worldRevision)
             return effects.detailError('请先读取遗忘范围，再确认忘掉。');
         const selectedGeneration = core.memory.selectedGeneration;
@@ -536,7 +744,7 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         effects.detailStatus('正在提交并等待处理结果…');
         const path = `/items/${selected.kind}/${core.memoryPathId(selected.id)}/${operation}`;
         const body = { requestId, expectedWorldRevision: selected.worldRevision, ...(operation === 'correct' ? { text: textValue } : {}),
-            ...(operation === 'delete' ? { deleteConversationSnippets: core.memory.deleteConversationSnippets === true,
+            ...(operation === 'delete' ? { deleteConversationSnippets: core.memory.deleteConversationSnippets === true, confirmedPreview: true,
                 ...(typeof core.memory.forgetPreview?.forgetScope === 'string' ? { forgetScope: core.memory.forgetPreview.forgetScope } : {}) } : {}) };
         try {
             const result = await core.submitMemoryCommand(selected, operation, body);
@@ -751,6 +959,40 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         core.memory.kind = kind;
         core.memory.query = query;
     }
+    function setMemoryViewFilter(filter, tag = '') {
+        core.memory.filter = filter || 'all';
+        core.memory.tag = tag || '';
+    }
+    async function addManualMemory({ text, tags = [], pinned = false }) {
+        return core.memoryRequest('/manual', { method: 'POST', body: { text, tags, pinned } });
+    }
+    async function patchMemoryItem(kind, id, patch) {
+        return core.memoryRequest(`/items/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch });
+    }
+    async function deleteManualMemory(id) {
+        return core.memoryRequest(`/manual/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    }
+    async function batchDeleteMemories(items, deleteConversationSnippets = false) {
+        return core.memoryRequest('/batch-delete', { method: 'POST', body: { items, deleteConversationSnippets } });
+    }
+    async function loadMemoryPortrait() {
+        const result = await core.memoryRequest('/portrait');
+        core.memory.portrait = result?.portrait ?? null;
+        return core.memory.portrait;
+    }
+    async function refreshMemoryPortrait() {
+        const result = await core.memoryRequest('/portrait', { method: 'POST', body: { action: 'refresh' } });
+        core.memory.portrait = result?.portrait ?? null;
+        return core.memory.portrait;
+    }
+    async function saveMemoryPortrait(bullets) {
+        const result = await core.memoryRequest('/portrait', { method: 'POST', body: { action: 'save', bullets } });
+        core.memory.portrait = result?.portrait ?? null;
+        return core.memory.portrait;
+    }
+    async function scanSmartCleanMemories() {
+        return core.memoryRequest('/smart-clean', { method: 'POST', body: {} });
+    }
     async function openDigestMemoryDetail(target,mode){
         core.memory.activityContext=true;core.memory.viewGeneration++;
         if(!await core.refreshMemoryStatus()){core.memory.activityContext=false;return;}
@@ -765,6 +1007,13 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         if (mode !== 'delete') return;
         const selected = core.memory.selected, generation = core.memory.selectedGeneration, token = core.memoryIdentity();
         if (!selected) return;
+        if (selected.kind === 'manual') {
+            core.memory.forgetPreview = { worldRevision: 0, itemCount: 1, evidenceCount: 0, items: [{ kind: 'manual', id: selected.id, text: selected.item?.text ?? '' }] };
+            core.memory.forgetPreviewError = '';
+            core.memory.forgetPreviewLoading = false;
+            effects.renderMemoryMode();
+            return;
+        }
         const hostId = core.state.hostId;
         const current = () => core.memoryViewCurrent(token) && core.state.hostId === hostId
             && core.memory.selectedGeneration === generation && core.memory.mode === 'delete'
@@ -817,7 +1066,7 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
             core.memory.drafts.set(`${core.memory.selected.kind}|${core.memory.selected.id}`, text);
     }
     function forgetItemSummary(item) {
-        const label = { entity: '人物与事物', relationship: '关系', event: '经历', cognition: '理解',
+        const label = { manual: '手动记录', entity: '人物与事物', relationship: '关系', event: '经历', cognition: '理解',
             person: '人物', evaluation: '评价', decision: '决定', preference: '偏好',
             commitment: '交互承诺', recommendation: '交互建议', agreement: '共同约定',
             interaction_context: '对话记忆副本', preceding_ai_context: '记忆前文副本' }[item.itemType ?? item.kind] ?? core.memoryKinds[item.kind];
@@ -829,5 +1078,5 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         core.memory.receiptNotice = { message, requestId, action };
         effects.paintMemoryReceipt(message, requestId, action);
     }
-    return { memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
+    return { maskMemorySecrets, memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryViewFilter, addManualMemory, patchMemoryItem, deleteManualMemory, batchDeleteMemories, loadMemoryPortrait, refreshMemoryPortrait, saveMemoryPortrait, scanSmartCleanMemories, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
 };

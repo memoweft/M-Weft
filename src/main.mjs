@@ -35,7 +35,7 @@ import { stageCloudVaultRestore, reconcileCloudVaultRestore, finishCloudVaultRes
 import { privateNetworkOnPower } from './personal-cloud-backup/upload-conditions.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 import { createBackupManager } from './personal-backup/index.mjs';
-import { windowIcon, trayIcon } from './app-icons.mjs';
+import { resolveWindowIcon, applyWindowsAppDetails, trayIcon } from './app-icons.mjs';
 import { normalizeApiBaseUrl } from './stage2-config.ts';
 import { discoverOpenAICompatibleModels, verifyOpenAICompatibleModel } from './openai-compatible-client.ts';
 import { resolveModelSaveCredential } from './model-save-policy.ts';
@@ -77,6 +77,7 @@ import {
   migrateLegacyRoutes,
   officialCredentialRef,
   projectOfficialProviderConfig,
+  reconcileProviderImageInputs,
   repairOfficialLocalRouteLimits,
   verifyLegacyRouteMigration,
 } from './dsh-settings-migration.ts';
@@ -2152,7 +2153,7 @@ async function bootstrap() {
   const initialWindowPalette = nativeWindowPalette();
   win = new BrowserWindow({
     width: 1200, height: 800, minWidth: 760, minHeight: 520,
-    title: 'WeftMate', icon: windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI), show: false, backgroundColor: initialWindowPalette.background,
+    title: 'WeftMate', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialWindowPalette.background,
     ...(process.platform === 'win32' ? {
       titleBarStyle: 'hidden',
       titleBarOverlay: { color: initialWindowPalette.background, symbolColor: initialWindowPalette.symbols, height: TITLE_BAR_OVERLAY_HEIGHT },
@@ -2167,6 +2168,7 @@ async function bootstrap() {
       webSecurity: true,
     },
   });
+  applyWindowsAppDetails(win, packageInfo.desktopAppId ?? packageInfo.build?.appId ?? 'com.memoweft.weftmate');
   trackUserInterfaceReady(win);
   // DSH owns the document body, but its browser title must not replace the
   // product name in the native frame/taskbar. This only changes Electron's
@@ -2236,12 +2238,23 @@ async function bootstrap() {
     const sessions = await listSharedSessionsForReferenceGuard();
     assertAuthoritativeSessionsIdle(sessions);
   }
+  function currentModelProfiles() {
+    return settingsMod.listModelProfiles().profiles.map((profile) => {
+      const meta = personalAccessService?.profileDisplayMetadata?.(profile.id);
+      if (!meta) return profile;
+      return {
+        ...profile,
+        ...(meta.name ? { name: meta.name } : {}),
+        ...(meta.deepThinking && !profile.deepThinking ? { deepThinking: meta.deepThinking } : {}),
+      };
+    });
+  }
   async function resolveKnownSession(sessionId, sessionSnapshot = null) {
     const sessions = sessionSnapshot ?? { items: [await stageOneGateway(`/sessions/${encodeURIComponent(sessionId)}`)] };
     if (!Array.isArray(sessions.items) || !sessions.items.some((item) => item?.sessionId === sessionId)) throw new Error('unknown session');
     const selected = await stageOneGateway(`/sessions/${encodeURIComponent(sessionId)}/models`);
     const chosen = resolveSafeSessionBinding({ provider: selected?.current?.provider,
-      profiles: settingsMod.listModelProfiles().profiles, providerForProfile: (profile) => routeForProfile(profile.id).provider,
+      profiles: currentModelProfiles(), providerForProfile: (profile) => routeForProfile(profile.id).provider,
       priorBinding: settingsMod.sessionModelBinding(sessionId), legacyCompatibilityProfileId: verifiedLegacyCompatibilityProfile()?.id ?? null });
     const profile = chosen.profile;
     if (!profile || !hasProfileCredential(profile)) throw new Error('session model profile is unavailable');
@@ -2846,16 +2859,25 @@ async function bootstrap() {
       ...syntheticBrowserFixtureSettings(process.env, userDataDir) });
   if (personalBrowserReader && desktopRequested) {
     const { DesktopBrowser } = await import('./personal-browser/desktop.mjs');
-    personalBrowserReader = new DesktopBrowser({ WebContentsView, session,
-      fallbackReader: personalBrowserReader, getParent: () => personalDesktop?.window,
+    const desktopAppId = packageInfo.desktopAppId ?? packageInfo.build?.appId ?? 'com.memoweft.weftmate';
+    personalBrowserReader = new DesktopBrowser({
+      WebContentsView,
+      BrowserWindow,
+      nativeTheme,
+      getIcon: () => resolveWindowIcon(nativeImage),
+      applyWindowDetails: (win) => applyWindowsAppDetails(win, desktopAppId),
+      session,
+      fallbackReader: personalBrowserReader,
+      getParent: () => personalDesktop?.window,
       resolveScope: (ownerId, id, allowDeleting) => personalAccessService.browserScope(ownerId, id, allowDeleting),
-      ...syntheticBrowserFixtureSettings(process.env, userDataDir) });
+      ...syntheticBrowserFixtureSettings(process.env, userDataDir),
+    });
   }
   const accessBackend = accessPort === null ? null : createPersonalAccessBackend({
     currentOrigin: () => runtimeOrigin,
     getRuntimeId: () => webRuntime?.currentPersonalRuntimeId() ?? null,
     referenceScan: () => sessionReferenceScan,
-    profiles: () => settingsMod.listModelProfiles().profiles,
+    profiles: currentModelProfiles,
     hasCredential: hasProfileCredential,
     credentialForProfile: credentialForModelProfile,
     reasoningSettings: async () => {const snapshot=await createOfficialDshSettingsClient({origin:runtimeOrigin}).describeSettings();return {...snapshot.baseProviders,...snapshot.userProviders};},
@@ -2887,6 +2909,10 @@ async function bootstrap() {
       reasoningChunks: 0, assistantMessages: 0, toolSaveObserved: false }),
     naturalLanguageDesktopReady: () => personalAccessService !== null && personalHostMode,
     naturalLanguageDesktopVerified: () => personalAccessService?.hasVerifiedPersonalTool?.() === true,
+    onQuestionDiagnostic: (info) => {
+      if (!info || typeof info !== 'object') return;
+      hostLog.write('host.event', { source: 'dsh', stage: String(info.stage ?? 'unknown'), sessionId: typeof info.sessionId === 'string' ? info.sessionId : undefined, code: typeof info.code === 'string' ? info.code : undefined, count: Number.isSafeInteger(info.count) ? info.count : undefined, readyCount: Number.isSafeInteger(info.readyCount) ? info.readyCount : undefined });
+    },
   });
 
   const accountModelGateReasons = new Set(['idle', 'host_command_pending', 'session_state_busy',
@@ -2967,9 +2993,15 @@ async function bootstrap() {
           : sourceProfile ? credentialForModelProfile(sourceProfile) : null;
         if (!secret) throw Object.assign(new Error('model credential unavailable'),
           { code: 'ACCOUNT_MODEL_SECRET_REQUIRED', definite: true });
-        const projections = await Promise.all(batch.map(async item => ({ route: routeForProfile(item.profileId).provider,
-          displayName: item.name, baseURL: item.baseUrl, ...(item.interfaceType === 'anthropic' ? { api: 'anthropic-messages' } : {}),
-          models: [{ ...modelReasoning(item), id: item.modelId, name: item.name, ...await readModelCapacity({ ...item, apiKey: secret }) }] })));
+        const projections = await Promise.all(batch.map(async item => {
+          const capacity = await readModelCapacity({ ...item, apiKey: secret });
+          const supportsVision = item.vision === true || capacity.vision === true;
+          return { route: routeForProfile(item.profileId).provider,
+            displayName: item.name, baseURL: item.baseUrl, ...(item.interfaceType === 'anthropic' ? { api: 'anthropic-messages' } : {}),
+            models: [{ ...modelReasoning(item), id: item.modelId, name: item.name,
+              contextWindow: capacity.contextWindow, maxTokens: capacity.maxTokens,
+              ...(supportsVision ? { input: ['text', 'image'] } : {}) }] };
+        }));
         const previousActive = settingsMod.listModelProfiles().activeId;
         const routeBefore = await createOfficialDshSettingsClient({ origin: runtimeOrigin }).describeSettings();
         let addedOfficialRoute = false;
@@ -3037,7 +3069,8 @@ async function bootstrap() {
         const installed = snapshot.userProviders[route.provider]?.models?.[0];
         const projection = { route: route.provider, displayName: target.name, baseURL: target.baseUrl, ...(target.interfaceType === 'anthropic' ? { api: 'anthropic-messages' } : {}),
           models: [{ ...modelReasoning(target), id: target.modelId, name: target.name, ...modelCapacityFor({ ...target,
-            contextWindow: installed?.contextWindow, maxTokens: installed?.maxTokens }) }] };
+            contextWindow: installed?.contextWindow, maxTokens: installed?.maxTokens }),
+            ...(Array.isArray(installed?.input) && installed.input.length ? { input: installed.input } : {}) }] };
         const exact = isDeepStrictEqual(snapshot.userProviders[route.provider],
           projectOfficialProviderConfig(projection)) && profile?.baseUrl === target.baseUrl &&
           profile.model === target.modelId && profile.modelTier === target.modelTier && profile.interfaceType === target.interfaceType &&
@@ -3045,6 +3078,17 @@ async function bootstrap() {
         const clean = !Object.hasOwn(snapshot.userProviders, route.provider) && !profile &&
           !configStoreMod.getCredential(ref);
         return { applied: exact, clean };
+      });
+    },
+    async syncVisionCapabilities({ models = [] } = {}) {
+      const entries = (Array.isArray(models) ? models : [])
+        .filter(item => item && item.vision === true && typeof item.profileId === 'string' && item.profileId && typeof item.modelId === 'string' && item.modelId)
+        .map(item => ({ route: routeForProfile(item.profileId).provider, modelId: item.modelId, vision: true }));
+      if (!entries.length) return 0;
+      return enqueueRouteMutation(async () => {
+        if (!runtimeOrigin || isQuitting) return 0;
+        const client = createOfficialDshSettingsClient({ origin: runtimeOrigin });
+        return reconcileProviderImageInputs(client, entries);
       });
     },
     async check({ ownerId, input }) {
@@ -3144,23 +3188,26 @@ async function bootstrap() {
         },
       });
       if (accessPort !== null) {
-        desktopUpdates = await createDesktopUpdates({ getWindow: () => win, mobileUiDir, desktopConfig: installedDesktopConfig,
-          onAppInstall: () => { hostExitReason = 'update-restart'; },
-          beforeAppInstall: async () => {
-            if (personalBackupManager) await personalBackupManager.request('before-upgrade');
-            if (app.isPackaged) await prepareAppRollback({ configFile: installedDesktopConfig.file, nextVersion: updateState().version, appData: desktopControlAppData,
-              installer: preparedInstallerPath(),
-              installerSha256: preparedInstallerHash(),
-              cacheDirectory: join(process.env.LOCALAPPDATA || app.getPath('appData'), packageInfo.name + '-updater') });
-          }, isIdle: async () => {
-          if (!runtimeOrigin) return !activeModelProfile();
-          try { assertAuthoritativeSessionsIdle(await listSharedSessionsForReferenceGuard()); return true; }
-          catch { return false; }
-        } });
         const [{ createPersonalAccessService }, { relayFromEnvironment }, { cloudIdentityFromEnvironment }] = await personalServiceModules;
         const relayConfig = relayFromEnvironment();
         const cloudConfig = cloudIdentityFromEnvironment();
-        const relayNetwork = cloudConfig || relayConfig ? await createDesktopRelayNetwork({ session, net }) : null;
+        const [updatesResult, relayNetwork] = await Promise.all([
+          createDesktopUpdates({ getWindow: () => win, mobileUiDir, desktopConfig: installedDesktopConfig,
+            onAppInstall: () => { hostExitReason = 'update-restart'; },
+            beforeAppInstall: async () => {
+              if (personalBackupManager) await personalBackupManager.request('before-upgrade');
+              if (app.isPackaged) await prepareAppRollback({ configFile: installedDesktopConfig.file, nextVersion: updateState().version, appData: desktopControlAppData,
+                installer: preparedInstallerPath(),
+                installerSha256: preparedInstallerHash(),
+                cacheDirectory: join(process.env.LOCALAPPDATA || app.getPath('appData'), packageInfo.name + '-updater') });
+            }, isIdle: async () => {
+            if (!runtimeOrigin) return !activeModelProfile();
+            try { assertAuthoritativeSessionsIdle(await listSharedSessionsForReferenceGuard()); return true; }
+            catch { return false; }
+          } }),
+          cloudConfig || relayConfig ? createDesktopRelayNetwork({ session, net }) : Promise.resolve(null),
+        ]);
+        desktopUpdates = updatesResult;
         if (cloudConfig) {
           cloudConfig.fetcher = relayNetwork.fetch;
           cloudConfig.accountKeys = createAccountKeys(desktopAuthStorage(join(userDataDir, 'desktop-auth.enc'), safeStorage).accountKeyVault);
@@ -3283,6 +3330,9 @@ async function bootstrap() {
         hostLog.write('host.startup', { phase: 'personal-access-start' });
         const started = await personalAccessService.start();
         hostLog.write('host.startup', { phase: 'personal-access-ready' });
+        if (typeof personalAccessService.listVisionModelRoutes === 'function' && typeof accountModelManager?.syncVisionCapabilities === 'function') {
+          void accountModelManager.syncVisionCapabilities({ models: personalAccessService.listVisionModelRoutes() }).catch(() => {});
+        }
         personalAccessOrigin = assertLoopbackOrigin(started.origin);
         writeHostState();
         console.log(`[weftmate] ✓ personal-access listening origin=${personalAccessOrigin}`);
@@ -3411,7 +3461,7 @@ function setupTray() {
   tray.setToolTip('WeftMate');
   nativeTheme.on('updated', () => {
     if (tray && !tray.isDestroyed()) tray.setImage(nativeImage.createFromPath(trayIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI)));
-    if (win && !win.isDestroyed()) win.setIcon(windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI));
+    if (win && !win.isDestroyed()) win.setIcon(resolveWindowIcon(nativeImage));
   });
   refreshTrayMenu();
   tray.on('click', showWindow); // Windows 习惯:左键点托盘图标唤起窗口

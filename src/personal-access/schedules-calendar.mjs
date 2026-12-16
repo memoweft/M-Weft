@@ -4,7 +4,7 @@ export function scheduleContent(prompt) {
     const value = JSON.parse(prompt);
     if (value?.weftmate === 1 && ['reminder', 'task'].includes(value.kind) && typeof value.text === 'string' && value.text.trim()) {
       if (value.repeat !== undefined && (!['daily', 'weekly', 'monthly', 'interval'].includes(value.repeat?.kind) ||
-          (value.repeat.kind === 'interval' ? !Number.isSafeInteger(value.repeat.seconds) || value.repeat.seconds < 300 : !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value.repeat.time)) ||
+          (value.repeat.kind === 'interval' ? !Number.isSafeInteger(value.repeat.seconds) || value.repeat.seconds < 60 : !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value.repeat.time)) ||
           value.repeat.kind === 'weekly' && (!Number.isInteger(value.repeat.weekday) || value.repeat.weekday < 0 || value.repeat.weekday > 6) ||
           value.repeat.kind === 'monthly' && (!Number.isInteger(value.repeat.day) || value.repeat.day < 1 || value.repeat.day > 31))) throw failure('INVALID_REQUEST');
       return { kind: value.kind, text: value.text.trim(), repeat: value.repeat ?? null };

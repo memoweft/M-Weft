@@ -18,43 +18,43 @@ export async function verifyFailureGroup(page, capture) {
       renderFailureGroup();
       list.querySelector('.execution-block').open=true;
       await new Promise(resolve=>setTimeout(resolve,0));
-      const group=list.querySelector('.execution-step-group');group.open=false;
-      globalThis.savedFailureGroup=group;globalThis.savedFailureStep=list.querySelector('[data-step="read-b"]');
+      const completedStep=list.querySelector('[data-step="read-a"]');completedStep.open=false;
+      globalThis.savedCompletedStep=completedStep;globalThis.savedFailureStep=list.querySelector('[data-step="read-b"]');
     });
     const before=await page.evaluate(()=>{
-      const summary=savedFailureGroup.querySelector('summary');summary.focus();renderFailureGroup({waiting:'正在读取… 2 秒'});
-      return {closed:!savedFailureGroup.open,focus:document.activeElement===summary,same:savedFailureGroup===document.querySelector('#failure-group-probe .execution-step-group')};
+      const summary=savedCompletedStep.querySelector('summary');summary.focus();renderFailureGroup({waiting:'正在读取… 2 秒'});
+      return {closed:!savedCompletedStep.open,focus:document.activeElement===summary,same:savedCompletedStep===document.querySelector('#failure-group-probe [data-step="read-a"]')};
     });
-    assert.deepEqual(before,{closed:true,focus:true,same:true},'ordinary polling retains a collapsed group and its focused summary');
+    assert.deepEqual(before,{closed:true,focus:true,same:true},'ordinary polling retains a collapsed step and its focused summary');
     await page.evaluate(()=>{
       failureGroupEvents.push({seq:3,at:'2026-10-26T01:00:01Z',type:'step.completed',data:{taskId:'turn-41',stepId:'read-b',toolName:'read',arguments:{path:'synthetic-b.txt'},state:'failed',detailRef:{seq:3}}});
       renderFailureGroup();
     });
-    assert.equal(await page.evaluate(()=>savedFailureStep.dataset.state),'failed','the failed attempt keeps its actual result while the round continues');
+    assert.equal(await page.evaluate(()=>document.querySelector('#failure-group-probe [data-step="read-b"]')),null,'recoverable failed tool attempt is hidden while the round continues');
     await page.evaluate(()=>{
       failureGroupEvents.push({seq:4,at:'2026-10-26T01:00:02Z',type:'turn.ended',data:{turn:41,reason:'error'}});
       renderFailureGroup();
+      globalThis.savedFailureStep=document.querySelector('#failure-group-probe [data-step="read-b"]');
     });
     await page.waitForFunction(()=>document.querySelector('#failure-group-probe [data-step="read-b"] .step-detail-content')?.textContent.includes('合成工具的失败详情'));
     await capture?.('terminal-failure-group');
     const failed=await page.evaluate(()=>({
       process:document.querySelector('#failure-group-probe .execution-block').open,
-      group:savedFailureGroup.open,step:savedFailureStep.open,
-      sameGroup:savedFailureGroup===document.querySelector('#failure-group-probe .execution-step-group'),
+      step:savedFailureStep.open,
       sameStep:savedFailureStep===document.querySelector('#failure-group-probe [data-step="read-b"]')
     }));
-    assert.deepEqual(failed,{process:true,group:true,step:true,sameGroup:true,sameStep:true},'a new terminal failure opens its existing same-tool group');
-    assert.equal(await page.locator('#failure-group-probe [data-step="read-b"] .step-detail-content').isVisible(),true,'the failed tool detail is visible through every disclosure level');
+    assert.deepEqual(failed,{process:true,step:true,sameStep:true},'a new terminal failure opens the failed step automatically');
+    assert.equal(await page.locator('#failure-group-probe [data-step="read-b"] .step-detail-content').isVisible(),true,'the failed tool detail is visible cleanly in the flat timeline');
     const after=await page.evaluate(async()=>{
-      savedFailureGroup.open=false;savedFailureStep.open=false;
+      savedFailureStep.open=false;
       await new Promise(resolve=>setTimeout(resolve,0));
-      const summary=savedFailureGroup.querySelector('summary');summary.focus();
+      const summary=savedFailureStep.querySelector('summary');summary.focus();
       renderFailureGroup();renderFailureGroup({waiting:'正在读取… 3 秒'});
       await new Promise(resolve=>setTimeout(resolve,0));
-      return {groupClosed:!savedFailureGroup.open,stepClosed:!savedFailureStep.open,focus:document.activeElement===summary,
-        sameGroup:savedFailureGroup===document.querySelector('#failure-group-probe .execution-step-group')};
+      return {stepClosed:!savedFailureStep.open,focus:document.activeElement===summary,
+        sameStep:savedFailureStep===document.querySelector('#failure-group-probe [data-step="read-b"]')};
     });
-    assert.deepEqual(after,{groupClosed:true,stepClosed:true,focus:true,sameGroup:true},'polling an unchanged failure preserves deliberate collapse and keyboard focus');
+    assert.deepEqual(after,{stepClosed:true,focus:true,sameStep:true},'polling an unchanged failure preserves deliberate collapse and keyboard focus');
     await capture?.('terminal-failure-collapsed-poll');
   } finally {
     await page.evaluate(preference=>{

@@ -18,12 +18,14 @@
 import { parseOfficialDshLoopbackUrl } from './dsh-settings-migration.ts'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { dirname, join, isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { artifactContentType, validArtifactFileName } from './personal-artifacts/index.mjs'
+import { resolveWindowsSystemProxyEnv } from './windows-system-proxy.mjs'
 
 /** 官方 web profile 的 bundle 层（dsh --profile 组装顺序 = 本列表顺序 + cordis.patch.yml）。 */
 export const DEFAULT_PROFILE_BUNDLES: readonly string[] = [
@@ -505,14 +507,27 @@ async function writePersonalRemotePreset(homeDir: string, profileName: string): 
     .replace('    completionDelivery: quiet', '    completionDelivery: wakeup')
     .replace('    backgroundMode: continuable', '    backgroundMode: one-shot')
   const previousSearchComposition = previousWebComposition.replace('    search: false', '    search: true')
-  const contextAwareComposition = previousSearchComposition.replace(
+  const previousSkillComposition = previousSearchComposition.replace(
     `- name: ../../profiles/${profileName}/plugins/weftmate-personal-desktop-preset.mjs`,
     `- id: skill-filesystem\n  name: '@deepseek-ai/dsh-skill-filesystem'\n- id: tool-skill\n  name: '@deepseek-ai/dsh-tool-skill'\n- id: command-goal\n  name: '@deepseek-ai/dsh-command-goal'\n- id: tool-office\n  name: '@deepseek-ai/dsh-tool-office'\n- name: ../../profiles/${profileName}/plugins/weftmate-personal-desktop-preset.mjs`,
   )
+  const contextAwareComposition = previousSkillComposition
+    .replace(
+      `    includeRuntimeContext: true\n- name: '@deepseek-ai/dsh-tool-pwsh'`,
+      `    includeRuntimeContext: true\n- id: agent-instructions\n  name: '@deepseek-ai/dsh-agent-instructions'\n  config:\n    maxBytes: 65536\n- id: time-context\n  name: '@deepseek-ai/dsh-time-context'\n- name: '@deepseek-ai/dsh-tool-pwsh'`,
+    )
+    .replace(
+      `- name: '@deepseek-ai/dsh-tool-subagent-control'\n- name: '@deepseek-ai/dsh-tool-subagent'\n  config:\n    provider: spawn\n    toolName: subagent\n    backgroundMode: one-shot\n    toolFilter:\n      deny: [browser]`,
+      `- id: delegation\n  name: cordis:group\n  group: true\n  isolate:\n    workflowEngine: true\n  config:\n    - id: tool-subagent-control\n      name: '@deepseek-ai/dsh-tool-subagent-control'\n      config:\n        interrupt: false\n    - id: tool-subagent\n      name: '@deepseek-ai/dsh-tool-subagent'\n      config:\n        provider: spawn\n        toolName: subagent\n        backgroundMode: one-shot\n        modelSelection: true\n        modelDiscovery: true\n        toolFilter:\n          deny: [browser]\n    - id: tool-subagent-fork\n      name: '@deepseek-ai/dsh-tool-subagent'\n      config:\n        provider: fork\n        toolName: subagent_fork\n        toolFilter:\n          deny: [browser]\n    - id: workflow-ptc\n      name: '@deepseek-ai/dsh-workflow-ptc'\n      config:\n        provider: spawn\n    - id: tool-workflow\n      name: '@deepseek-ai/dsh-tool-workflow'`,
+    )
+    .replace(
+      `- id: tool-office\n  name: '@deepseek-ai/dsh-tool-office'`,
+      `- id: present\n  name: '@deepseek-ai/dsh-tool-present'\n- id: tool-office\n  name: '@deepseek-ai/dsh-tool-office'`,
+    )
   await mkdir(presetDir, { recursive: true })
   const existingComposition = (await readFile(composition, 'utf8').catch(() => '')).replace(/\r\n/g, '\n')
   const existingMetadata = await readFile(metadata, 'utf8').catch(() => '')
-  if ((existingComposition && existingComposition !== contextAwareComposition && existingComposition !== previousSearchComposition && existingComposition !== previousWebComposition && existingComposition !== previousContextAwareComposition && existingComposition !== `${compositionText}${PRESET_COMPACTION}` && existingComposition !== compositionText &&
+  if ((existingComposition && existingComposition !== contextAwareComposition && existingComposition !== previousSkillComposition && existingComposition !== previousSearchComposition && existingComposition !== previousWebComposition && existingComposition !== previousContextAwareComposition && existingComposition !== `${compositionText}${PRESET_COMPACTION}` && existingComposition !== compositionText &&
       existingComposition !== previousM1Composition && existingComposition !== `${previousM1Composition}${PRESET_COMPACTION}` &&
       existingComposition !== previousNativeComposition && existingComposition !== `${previousNativeComposition}${PRESET_COMPACTION}` &&
       existingComposition !== boundedCompositionText &&
@@ -695,8 +710,12 @@ export interface DshWebRuntimeOptions {
     { id: string, action: 'register_file', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId: string, filePath: string, sha256: string } |
     { id: string, action: 'browse', sessionId: string, turn: number, callId: string,
-      messageHash: string, receiptId: string, browserAction: 'open' | 'read' | 'follow' | 'search',
-      url?: string, snapshotId?: string, segmentIndex?: number, linkId?: string, query?: string } |
+      messageHash: string, receiptId: string,
+      browserAction: 'open' | 'read' | 'follow' | 'search' | 'snapshot' | 'click' | 'type' | 'press' | 'scroll' | 'wait' | 'upload' | 'screenshot',
+      url?: string, snapshotId?: string, segmentIndex?: number, linkId?: string, query?: string,
+      ref?: string, selector?: string, text?: string, index?: number, value?: string,
+      clear?: boolean, pressEnter?: boolean, key?: string, direction?: 'up' | 'down' | 'top' | 'bottom',
+      amount?: number, ms?: number, filePaths?: string[] } |
     { id: string, action: 'write_document', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId?: string, fileName: string, content: string,
       sourceSnapshotIds?: string[] } |
@@ -1058,6 +1077,79 @@ function taskkillProcessTree(pid: number): Promise<void> {
   })
 }
 
+/** Append common local Python/uv locations and bundled WeftMate Python as fallback on Windows without overriding existing PATH. */
+export function augmentWindowsToolPath(
+  env: NodeJS.ProcessEnv,
+  {
+    platform = process.platform,
+    home = homedir(),
+    localAppData = env.LOCALAPPDATA || process.env.LOCALAPPDATA || '',
+    resourcesPath = typeof (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath === 'string'
+      ? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath! : '',
+  }: { platform?: string, home?: string, localAppData?: string, resourcesPath?: string } = {},
+): void {
+  if (platform !== 'win32') return
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'Path'
+  const currentEntries = (env[pathKey] ?? '').split(';').map((item) => item.trim()).filter(Boolean)
+  const seen = new Set(currentEntries.map((item) => item.replace(/[\\/]+$/, '').toLowerCase()))
+  const additions: string[] = []
+  const addIfExists = (dir: string, requiredFile?: string): void => {
+    if (!dir) return
+    const normalized = dir.replace(/[\\/]+$/, '').toLowerCase()
+    if (seen.has(normalized)) return
+    if (requiredFile ? !existsSync(join(dir, requiredFile)) : !existsSync(dir)) return
+    seen.add(normalized)
+    additions.push(dir)
+  }
+
+  // 1. User-installed uv (~/.local/bin)
+  if (home) addIfExists(join(home, '.local', 'bin'), 'uv.exe')
+
+  // 2. Standard Windows Python installations (newest version first, e.g. Python313 -> Python312 -> Python311)
+  const pyRoots: string[] = []
+  if (localAppData) {
+    const programsPython = join(localAppData, 'Programs', 'Python')
+    try {
+      if (existsSync(programsPython)) {
+        const dirs = readdirSync(programsPython, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && /^Python3\d+$/i.test(entry.name))
+          .map((entry) => entry.name)
+          .sort((a, b) => Number(b.slice(7)) - Number(a.slice(7)))
+        for (const name of dirs) pyRoots.push(join(programsPython, name))
+      }
+    } catch { /* ignore inaccessible directory */ }
+  }
+  for (const name of ['Python313', 'Python312', 'Python311', 'Python310']) pyRoots.push(`C:\\${name}`)
+  for (const root of pyRoots) {
+    if (existsSync(join(root, 'python.exe'))) {
+      addIfExists(root, 'python.exe')
+      addIfExists(join(root, 'Scripts'))
+    }
+  }
+
+  // 3. Fallback: WeftMate's own bundled memory-runtime Python so fresh PCs without system Python still work
+  if (resourcesPath) {
+    try {
+      let memoryRoot = join(resourcesPath, 'memory-runtime')
+      const descriptor = join(resourcesPath, 'runtime-components.json')
+      if (existsSync(descriptor)) {
+        const manifest = JSON.parse(readFileSync(descriptor, 'utf8')) as { schemaVersion?: number, components?: Record<string, string> }
+        const version = manifest.components?.['memory-runtime']
+        if (manifest.schemaVersion === 1 && typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)) {
+          memoryRoot = join(dirname(resourcesPath) + '.components', 'memory', version.slice(0, 16))
+        }
+      }
+      const bundledPyDir = join(memoryRoot, 'python')
+      addIfExists(bundledPyDir, 'python.exe')
+      addIfExists(join(bundledPyDir, 'Scripts'))
+    } catch { /* optional bundled runtime */ }
+  }
+
+  if (additions.length) {
+    env[pathKey] = [...currentEntries, ...additions].join(';')
+  }
+}
+
 export class DshWebRuntime {
   private readonly opts: {
     homeDir: string
@@ -1405,6 +1497,10 @@ export class DshWebRuntime {
     // 官方 session-telemetry 行默认 DISABLED；桌面壳再显式关掉整行（隐私默认关，官方开关语义）。
     env.DSH_TELEMETRY_DISABLED = '1'
     if (this.opts.nodeElectron) env.ELECTRON_RUN_AS_NODE = '1'
+    augmentWindowsToolPath(env)
+    // Inherit Windows Internet Settings proxy when no explicit proxy env vars
+    // are set, matching official desktop apps while keeping loopback direct.
+    Object.assign(env, resolveWindowsSystemProxyEnv(env))
     // Main 逐步切到 credentialRequestHandler 前，保持老调用方的可运行性；一旦安全 IPC
     // 接缝已给出，即使 legacy callback 仍存在也不得把其任何值带进 child 环境。
     return !secureBridge
@@ -1841,13 +1937,31 @@ export class DshWebRuntime {
       if (typeof row.receiptId !== 'string' || typeof row.filePath !== 'string' || !isAbsolute(row.filePath) ||
           typeof row.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.sha256)) return
     } else if (nativeBrowser) {
-      if (typeof row.receiptId !== 'string' || !['open', 'read', 'follow', 'search'].includes(row.browserAction as string) ||
-          (row.browserAction === 'open' && typeof row.url !== 'string') ||
-          (row.browserAction === 'search' && (typeof row.query !== 'string' || !row.query.trim() || row.query.length > 2048)) ||
-          (['read', 'follow'].includes(row.browserAction as string) && typeof row.snapshotId !== 'string') ||
-          (row.browserAction === 'follow' && typeof row.linkId !== 'string') ||
+      const actionName = row.browserAction as string
+      if (typeof row.receiptId !== 'string' || !['open', 'read', 'follow', 'search', 'snapshot', 'click', 'type', 'press', 'scroll', 'wait', 'upload', 'screenshot'].includes(actionName) ||
+          (actionName === 'open' && typeof row.url !== 'string') ||
+          (row.url !== undefined && (typeof row.url !== 'string' || row.url.length > 4096)) ||
+          (actionName === 'search' && (typeof row.query !== 'string' || !row.query.trim() || row.query.length > 2048)) ||
+          (['read', 'follow'].includes(actionName) && typeof row.snapshotId !== 'string') ||
+          (actionName === 'follow' && typeof row.linkId !== 'string') ||
           (row.query !== undefined && (typeof row.query !== 'string' || !row.query.trim())) ||
-          (row.segmentIndex !== undefined && (!Number.isSafeInteger(row.segmentIndex) || (row.segmentIndex as number) < 0))) return
+          (row.segmentIndex !== undefined && (!Number.isSafeInteger(row.segmentIndex) || (row.segmentIndex as number) < 0)) ||
+          (row.ref !== undefined && (typeof row.ref !== 'string' || row.ref.length > 64)) ||
+          (row.selector !== undefined && (typeof row.selector !== 'string' || row.selector.length > 512)) ||
+          (row.text !== undefined && (typeof row.text !== 'string' || row.text.length > 512)) ||
+          (row.index !== undefined && (!Number.isSafeInteger(row.index) || (row.index as number) < 0 || (row.index as number) > 200)) ||
+          (actionName === 'type' && typeof row.value !== 'string') ||
+          (row.value !== undefined && (typeof row.value !== 'string' || row.value.length > 100_000)) ||
+          (row.clear !== undefined && typeof row.clear !== 'boolean') ||
+          (row.pressEnter !== undefined && typeof row.pressEnter !== 'boolean') ||
+          (actionName === 'press' && (typeof row.key !== 'string' || !row.key.trim() || row.key.length > 64)) ||
+          (row.key !== undefined && (typeof row.key !== 'string' || row.key.length > 64)) ||
+          (row.direction !== undefined && !['up', 'down', 'top', 'bottom'].includes(row.direction as string)) ||
+          (row.amount !== undefined && (!Number.isFinite(row.amount) || (row.amount as number) < 0 || (row.amount as number) > 10_000)) ||
+          (row.ms !== undefined && (!Number.isFinite(row.ms) || (row.ms as number) < 0 || (row.ms as number) > 15_000)) ||
+          (actionName === 'upload' && (!Array.isArray(row.filePaths) || row.filePaths.length < 1 || row.filePaths.length > 10 ||
+            row.filePaths.some((p) => typeof p !== 'string' || !isAbsolute(p) || p.length > 1024))) ||
+          (row.filePaths !== undefined && actionName !== 'upload')) return
     } else if (writeDocument) {
       const fileName = row.fileName
       if (!validArtifactFileName(fileName) ||
@@ -1916,9 +2030,10 @@ export class DshWebRuntime {
       if (!this.closed && !this.closedChildren.has(child) && !this.invalidatedPersonalChildren.has(child) && this.child === child) respond(value)
     }
     entry.timer = setTimeout(() => settle({ ok: false, error: 'PERSONAL_TOOL_TIMEOUT' }),
-      connectorCall || nativeBrowser || listProject || readProject || browserOpen || browserFollow || browserSegment ||
-        writeDocument && Array.isArray(row.sourceSnapshotIds) &&
-        row.sourceSnapshotIds.length > 0 ? 20_000 : 12_000)
+      nativeBrowser ? 30_000
+        : connectorCall || listProject || readProject || browserOpen || browserFollow || browserSegment ||
+          writeDocument && Array.isArray(row.sourceSnapshotIds) &&
+          row.sourceSnapshotIds.length > 0 ? 20_000 : 12_000)
     entry.timer.unref?.()
     const identity = { id: row.id, sessionId: row.sessionId, turn: row.turn as number,
       callId: row.callId as string, messageHash: row.messageHash as string,
@@ -1933,12 +2048,24 @@ export class DshWebRuntime {
         filePath: row.filePath as string, sha256: row.sha256 as string }
       : nativeBrowser
       ? { ...identity, action: 'browse' as const, receiptId: row.receiptId as string,
-        browserAction: row.browserAction as 'open' | 'read' | 'follow' | 'search',
+        browserAction: row.browserAction as 'open' | 'read' | 'follow' | 'search' | 'snapshot' | 'click' | 'type' | 'press' | 'scroll' | 'wait' | 'upload' | 'screenshot',
         ...(row.url === undefined ? {} : { url: row.url as string }),
         ...(row.snapshotId === undefined ? {} : { snapshotId: row.snapshotId as string }),
         ...(row.linkId === undefined ? {} : { linkId: row.linkId as string }),
         ...(row.query === undefined ? {} : { query: row.query as string }),
-        ...(row.segmentIndex === undefined ? {} : { segmentIndex: row.segmentIndex as number }) }
+        ...(row.segmentIndex === undefined ? {} : { segmentIndex: row.segmentIndex as number }),
+        ...(row.ref === undefined ? {} : { ref: row.ref as string }),
+        ...(row.selector === undefined ? {} : { selector: row.selector as string }),
+        ...(row.text === undefined ? {} : { text: row.text as string }),
+        ...(row.index === undefined ? {} : { index: row.index as number }),
+        ...(row.value === undefined ? {} : { value: row.value as string }),
+        ...(row.clear === undefined ? {} : { clear: row.clear as boolean }),
+        ...(row.pressEnter === undefined ? {} : { pressEnter: row.pressEnter as boolean }),
+        ...(row.key === undefined ? {} : { key: row.key as string }),
+        ...(row.direction === undefined ? {} : { direction: row.direction as 'up' | 'down' | 'top' | 'bottom' }),
+        ...(row.amount === undefined ? {} : { amount: row.amount as number }),
+        ...(row.ms === undefined ? {} : { ms: row.ms as number }),
+        ...(Array.isArray(row.filePaths) ? { filePaths: [...row.filePaths] as string[] } : {}) }
       : toolApproval
       ? { ...identity, action: row.action as 'register_approval' | 'read_approval' | 'resolve_approval', runtimeId: runtimeId!,
         rootCallId: row.rootCallId as string, receiptId: row.receiptId as string, toolName: row.toolName as string,
@@ -1988,6 +2115,7 @@ export class DshWebRuntime {
           }
           settle({ ok: true, command: { mode: value.mode, allowedCategories: value.allowedCategories,
             ...(['chat','work'].includes(value.conversationMode as string) ? { conversationMode: value.conversationMode, workHostId: value.workHostId } : {}),
+            ...(['seamless','ask'].includes(value.workSwitchMode as string) ? { workSwitchMode: value.workSwitchMode } : {}),
             ...(value.permissionRules ? { permissionRules: value.permissionRules } : {}),
             ...(Array.isArray(value.connectorTools) ? { connectorTools: value.connectorTools } : {}),
             ...(value.projectPermissionRules ? { projectPermissionRules: value.projectPermissionRules } : {}),
@@ -2002,7 +2130,7 @@ export class DshWebRuntime {
           // their recovery path and original metadata for native evidence reads.
           const fields = nativeFile ? ['taskId', 'artifactId', 'fileName', 'contentType', 'size', 'sha256', 'state', 'reasonCode']
             : row.browserAction === 'search' ? ['sources']
-            : ['snapshotId', 'url', 'title', 'capturedAt', 'capturedFragment', 'requestedSectionComplete', 'text', 'links', 'outline', 'segmentIndex', 'segmentCount', 'truncated', 'captureTruncated', 'httpStatus', 'query', 'excerpts', 'sourcePath', 'previewTruncated']
+            : ['snapshotId', 'url', 'title', 'capturedAt', 'capturedFragment', 'requestedSectionComplete', 'text', 'links', 'outline', 'segmentIndex', 'segmentCount', 'truncated', 'captureTruncated', 'httpStatus', 'query', 'excerpts', 'sourcePath', 'previewTruncated', 'needsLogin', 'elements', 'actionSummary', 'scrollY', 'scrollHeight', 'viewportHeight', 'textTruncated', 'matched', 'uploadedFiles', 'imagePath', 'imageWidth', 'imageHeight']
           settle({ ok: true, command: Object.fromEntries(fields.filter(key => value[key] !== undefined).map(key => [key, value[key]])) })
           return
         }
@@ -2254,10 +2382,12 @@ export class DshWebRuntime {
     const row = message as Record<string, unknown>
     if (row.protocol !== 'weftmate.personal-schedules.v1' || typeof row.id !== 'string' ||
         !/^schedule-[0-9a-f-]{36}$/.test(row.id) || typeof row.sessionId !== 'string' ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(row.sessionId) || !['context', 'execute', 'health_query', 'schedule_list','schedule_manage'].includes(String(row.action))) return
+        !/^[A-Za-z0-9_-]{1,128}$/.test(row.sessionId) || !['context', 'execute', 'adopt_session', 'health_query', 'schedule_list','schedule_manage'].includes(String(row.action))) return
     if (this.closed || this.child !== child || this.closedChildren.has(child) || !this.opts.personalScheduleHandler) return
     const respond = (value: object) => { if (child.connected && this.child === child) child.send({ protocol: row.protocol, id: row.id, ...value }) }
     const input = { action: row.action as string, sessionId: row.sessionId,
+      ...(typeof row.originSessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(row.originSessionId) ? { originSessionId: row.originSessionId } : {}),
+      ...(typeof row.title === 'string' ? { title: row.title.slice(0, 120) } : {}),
       ...(typeof row.text === 'string' ? { text: row.text } : {}),
       ...(typeof row.deliveryId === 'string' ? { deliveryId: row.deliveryId } : {}),
       ...(row.action === 'schedule_manage' ? {operation:row.operation,targetSessionId:row.targetSessionId,scheduleId:row.scheduleId} : {}),

@@ -34,7 +34,7 @@ export function desktopFeatureSource({ modelEditor = false } = {}) {
 export function desktopHtml() {
   const context = { document: { body: { innerHTML: '' } } };
   runInNewContext(desktopScript('components/markup.js') + '\n;\n' + desktopScript('layout.js'), context);
-  return html().replace(/<body>\s*<\/body>/, `<body>${context.document.body.innerHTML}</body>`);
+  return html().replace(/<body>[\s\S]*?<\/body>/, `<body>${context.document.body.innerHTML}</body>`);
 }
 
 /** Give fake DOMs the production parents; assertions remain based on names/roles. */

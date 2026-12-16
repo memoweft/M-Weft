@@ -89,16 +89,44 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             if (JSON.stringify(previousLive.get(event.seq)) !== JSON.stringify(message)) accepted.push(message);
         }
         const terminal = [...core.state.historyEvents.values()].filter(e => ['turn.started', 'turn.ended'].includes(e.type)).sort((a, b) => a.seq - b.seq).at(-1);
+        let sessionStatusSynced = false, clearedRunning = false;
         if (terminal) {
             core.state.turnStatus = terminal.type === 'turn.started' ? 'running' : ['completed', 'aborted', 'error', 'blocked'].includes(terminal.data?.reason) ? terminal.data.reason : 'unknown';
             core.state.turnEndReasonKind = core.state.turnStatus === 'error' && terminal.data?.endReasonKind === 'max-tokens' ? 'max-tokens' : null;
             core.state.turnEndError = core.state.turnStatus === 'error' && typeof terminal.data?.errorDetail === 'string' && terminal.data.errorDetail.trim() ? terminal.data.errorDetail.trim() : null;
+            if (sessionId && terminal.type === 'turn.ended') {
+                const snapshot = Date.parse(core.state.sessionSnapshotAt);
+                const terminalAt = Date.parse(terminal.at);
+                const boundaryIsNewer = !Number.isFinite(snapshot) || (Number.isFinite(terminalAt) && terminalAt >= snapshot);
+                if (boundaryIsNewer) {
+                    for (const row of core.state.sessions || []) {
+                        if (row.sessionId !== sessionId) continue;
+                        if (row.running === true) {
+                            clearedRunning = true;
+                            row.running = false;
+                            delete row.processing;
+                            sessionStatusSynced = true;
+                        }
+                    }
+                    for (const chat of core.state.chats || []) {
+                        if (chat.activeSessionId !== sessionId) continue;
+                        if (chat.running === true) {
+                            chat.running = false;
+                            delete chat.processing;
+                            sessionStatusSynced = true;
+                        }
+                    }
+                }
+            }
         }
         core.observeOptimistic?.(accepted);
         const removedLive=[...previousLive.keys()].some(seq=>!core.state.historyEvents.has(seq));
         if(accepted.length||removedLive)effects.paintHistoryMessages(accepted);
-        if(accepted.some(event=>!event.data?.live)||removedLive||accepted.some(event=>!previousLive.has(event.seq)))effects.updateAvailability();
-        if (accepted.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type)))
+        if(sessionStatusSynced)effects.renderSessions?.();
+        if(clearedRunning)void core.refreshSessions?.().catch(() => {});
+        if(accepted.some(event=>!event.data?.live)||removedLive||accepted.some(event=>!previousLive.has(event.seq))||sessionStatusSynced)effects.updateAvailability();
+        if (accepted.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type) ||
+            ['step.started', 'step.completed'].includes(event.type) && event.data?.toolName === 'exit_plan_mode'))
             void Promise.all([core.refreshConversationApprovals(), core.refreshConversationQuestions()]).catch(() => {});
         if (core.state.personalCapabilities?.replyStreaming===1 && accepted.some(event => !event.data?.live && /^(user\.|turn\.|task\.|step\.|tool\.|approval\.|question\.|artifact\.)/.test(event.type))) void core.refreshConversationFacts?.();
         return accepted.length>0||removedLive;
@@ -134,18 +162,37 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             return core.state.historyInFlight.promise;
         const stillCurrent = () => core.state.activeChatSource === 'desktop' && core.state.historyGeneration === generation && core.state.ownerId === ownerId &&
             core.state.selectedSessionId === sessionId && !!core.state.csrfToken;
+        const waitEligible = waitForChange && !reset && core.canWaitForReply?.() && !core.state.submitting && !core.state.unresolvedSubmission;
+        const controller = waitEligible ? new AbortController() : null;
+        if (controller) core.historyWaitAbort = controller;
         const run = async () => {
             let changed = false;
             try {
                 const maxPages = reset ? 10 : 5;
                 for (let pageNo = 0; pageNo < maxPages; pageNo++) {
                     const cursor = core.state.afterSeq;
-                    const page = await core.accessApi(`/sessions/${encodeURIComponent(sessionId)}/events?${reset && pageNo === 0 ? '' : `afterSeq=${cursor}&`}limit=100`);
-                    if (!stillCurrent())
+                    const useWait = controller && pageNo === 0;
+                    const waitParams = useWait ? `&waitMs=${core.replyWaitMilliseconds()}&waitSeq=${Math.max(cursor, core.state.liveMessageSeq ?? -1)}` : '';
+                    const page = await core.accessApi(`/sessions/${encodeURIComponent(sessionId)}/events?${reset && pageNo === 0 ? '' : `afterSeq=${cursor}&`}limit=100${waitParams}`,
+                        useWait ? { signal: controller.signal } : undefined);
+                    if (!stillCurrent() || controller?.signal.aborted)
                         return core.historyReadResult('cancelled');
                     if (!Array.isArray(page.events) || !Number.isSafeInteger(page.nextSeq) || page.nextSeq < cursor)
                         throw { code: 'REQUEST_FAILED' };
                     core.state.historyHasMore = page.hasMore === true;
+                    if (page.telemetry && typeof page.telemetry === 'object') {
+                        core.state.sessionTelemetry ||= {};
+                        core.state.sessionTelemetry[sessionId] = page.telemetry;
+                    }
+                    if (Array.isArray(page.subagents)) {
+                        core.state.sessionSubagents ||= {};
+                        if (JSON.stringify(core.state.sessionSubagents[sessionId] || []) !== JSON.stringify(page.subagents)) {
+                            core.state.sessionSubagents[sessionId] = page.subagents;
+                            changed = true;
+                        }
+                    } else if (reset && core.state.sessionSubagents?.[sessionId]?.length) {
+                        core.state.sessionSubagents[sessionId] = [];
+                    }
                     if (reset && pageNo === 0) {
                         core.state.nextBeforeSeq = page.nextBeforeSeq;
                         core.state.hasOlder = page.hasOlder === true;
@@ -165,10 +212,11 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                         effects.historyNotice('历史仍在补读，当前只显示已读取的一部分。');
                 }
                 if (!reset) nativeResetAttempted = false;
-                return core.historyReadResult(changed ? 'changed' : 'unchanged');
+                return core.historyReadResult(changed ? 'changed' : 'unchanged',
+                    controller && !core.state.historyHasMore ? { immediateRenew: true } : undefined);
             }
             catch (error) {
-                if (!stillCurrent())
+                if (!stillCurrent() || controller?.signal.aborted || error?.code === 'ABORTED' || error?.name === 'AbortError')
                     return core.historyReadResult('cancelled');
                 if (error.code === 'CURSOR_RESET_REQUIRED' || error.status === 409) {
                     if (!nativeResetAttempted) {nativeResetAttempted=true;await core.refreshHistory(true,true);}
@@ -187,6 +235,7 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             return await promise;
         }
         finally {
+            if (controller && core.historyWaitAbort === controller) core.historyWaitAbort = null;
             if (stillCurrent() && reset) effects.finishHistoryLoading?.();
             if (core.state.historyInFlight?.promise === promise)
                 core.state.historyInFlight = null;

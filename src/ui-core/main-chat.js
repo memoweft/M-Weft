@@ -103,6 +103,15 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
         core.state.sessions = (sessions.sessions || []).map(row => ({ ...row, ...bySession.get(row.sessionId) }));
         if (selected && !core.state.sessions.some(row => row.sessionId === selected.sessionId)) core.state.sessions.push(selected);
         core.state.sessionGroups = sessions.groups || [];
+        if (core.state.activeChatSource === 'desktop' && !core.state.newConversation && !core.state.approvalModeLoading && !core.state.approvalModeSaving) {
+            const activeSession = core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId);
+            const activeChat = core.state.chats.find(row => row.chatId === core.state.selectedChatId);
+            const serverMode = activeSession?.approvalMode ?? activeChat?.approvalMode;
+            if (serverMode && core.approvalModes?.some(row => row[0] === serverMode) && core.currentApprovalMode !== serverMode) {
+                core.currentApprovalMode = serverMode;
+                effects.renderApprovalMode?.();
+            }
+        }
         await core.refreshSessionProjects(); effects.renderSessions();
         // A sidebar refresh updates the current row without restarting the phone's selected conversation.
         if (environment.mobileState) effects.renderSharedConversation();
@@ -164,7 +173,8 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
             await readPage({}, 'tail');
             if (generation !== selectionGeneration || identity !== core.state.identityGeneration) return;
             effects.restoreMainChatDraft?.(drafts.get(logical.chatId) || '');
-            effects.scrollToLatest(); await core.refreshConversationTasks(); return;
+            effects.scrollToLatest(); await core.refreshConversationTasks();
+            void core.refreshApprovalMode?.(id); return;
         }
         core.state.workTimeline = null;
         if(!creating)core.state.sideCreating=null;
@@ -177,13 +187,18 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 const resolved = await core.accessApi(`/sessions/${encodeURIComponent(id)}/chat`);
                 const chat = (await core.readChat(resolved.chatId)).chat;
                 if (generation !== selectionGeneration || identity !== core.state.identityGeneration) return;
-                core.state.chats.push(chat);
+                (core.state.chats ||= []).push(chat);
             }
             if (environment.mobileState) await effects.selectNativeSideSession(id, empty, () => generation === selectionGeneration && identity === core.state.identityGeneration);
             else await core.selectNativeSession(id, !empty, { restore });
             if (generation !== selectionGeneration || identity !== core.state.identityGeneration) return;
             const chat = core.state.chats?.find(row => row.activeSessionId === id);
             core.state.selectedChatId = chat?.chatId || null;
+            const sessionModel = chat?.selectedModelProfileId || chat?.modelProfileId;
+            if (sessionModel && core.state.models.some(model => model.id === sessionModel) && core.state.modelProfileId !== sessionModel) {
+                core.state.modelProfileId = sessionModel;
+                effects.paintModels?.();
+            }
             if (!creating) effects.restoreMainChatDraft?.(drafts.get(chat?.chatId || id) || '');
             effects.renderChatOrigin?.(chat);
         } finally {
@@ -280,24 +295,56 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     const page = await core.readChatChanges(chatId, sideWaitCursor, 200,
                         {ms:core.replyWaitMilliseconds(), liveRevision:sideWaitRevision, signal:controller.signal});
                     if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
-                    const liveChanged = page.liveRevision !== sideWaitRevision;
-                    sideWaitCursor = page.nextCursor; sideWaitRevision = page.liveRevision;
+                    const nextCursor = page.nextCursor, nextRevision = page.liveRevision;
+                    const liveChanged = nextRevision !== sideWaitRevision;
                     core.acceptAccountChanges?.(page.accountChanges);
                     const upserts = page.upserts || [];
                     let changed = false;
-                    if (page.removals?.length || upserts.some(event => !event.data?.live || /^turn\./.test(event.type))) {
+                    if (Array.isArray(page.subagents)) {
+                        core.state.sessionSubagents ||= {};
+                        const sid = core.state.selectedSessionId;
+                        if (sid && JSON.stringify(core.state.sessionSubagents[sid] || []) !== JSON.stringify(page.subagents)) {
+                            core.state.sessionSubagents[sid] = page.subagents;
+                            changed = true;
+                        }
+                    }
+                    const hasUnconfirmedAccepted = core.optimisticMessages?.().some(row =>
+                        row.sessionId === core.state.selectedSessionId && row.status === 'accepted');
+                    const liveCleared = liveChanged && !(page.liveEvents?.length);
+                    const serverHigh = Number.isSafeInteger(page.latestNativeSeq) ? page.latestNativeSeq : null;
+                    const behindServer = serverHigh !== null && serverHigh > (core.state.afterSeq ?? -1);
+                    const runningTimeout = page.waitOutcome === 'timeout' &&
+                        (core.state.turnStatus === 'running' || core.conversationRunning?.(core.state.selectedSessionId) === true);
+                    const needsNativeSync = !!(page.removals?.length ||
+                        upserts.some(event => !event.data?.live || /^turn\./.test(event.type)) ||
+                        liveCleared ||
+                        behindServer ||
+                        runningTimeout ||
+                        (hasUnconfirmedAccepted && ['changed', 'timeout', 'snapshot'].includes(page.waitOutcome)));
+                    if (needsNativeSync) {
+                        // Never share an older in-flight native read started before these new events committed.
+                        if (core.state.historyInFlight?.generation === core.state.historyGeneration) {
+                            await core.state.historyInFlight.promise;
+                            if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
+                        }
                         const history = await legacy.refreshHistory(false, true);
+                        if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
                         if (['failed','reset','cancelled'].includes(history?.kind)) return history;
-                        changed = history?.kind === 'changed' || !!(upserts.length || page.removals?.length);
+                        changed = changed || history?.kind === 'changed' || !!(upserts.length || page.removals?.length);
                     } else if (upserts.length || liveChanged && page.liveEvents !== undefined) {
                         const live = (page.liveEvents ?? upserts).filter(event =>
                             (event.sourceRef?.sessionId ?? event.sessionId ?? core.state.selectedSessionId) === core.state.selectedSessionId)
                             .map(event => ({...event, seq:event.sourceRef?.seq ?? event.seq}));
-                        changed = core.appendHistory([], live);
+                        changed = core.appendHistory([], live) || changed;
                     }
+                    const stillBehind = serverHigh !== null && serverHigh > (core.state.afterSeq ?? -1);
+                    if (!stillBehind) {
+                        sideWaitCursor = nextCursor; sideWaitRevision = nextRevision;
+                    }
+                    if (changed) effects.updateAvailability?.();
                     resetAttempted = false;
                     return core.historyReadResult(changed ? 'changed' : 'unchanged',
-                        {immediateRenew:['timeout','changed'].includes(page.waitOutcome)});
+                        {immediateRenew:stillBehind || ['timeout','changed'].includes(page.waitOutcome) || page.waitOutcome==='snapshot' && (changed || liveChanged || page.hasMore===true)});
                 })().catch(error => failedRead(error, token)).finally(() => {
                     if (core.historyWaitAbort === controller) core.historyWaitAbort = null;
                     sideWaitRead = null;
@@ -305,6 +352,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 return sideWaitRead;
             }
             if (sideWaitRead) { core.historyWaitAbort?.abort(); await sideWaitRead; }
+            if (reset) { sideWaitCursor = null; sideWaitRevision = 0; }
             return legacy.refreshHistory(reset, true);
         }
         if (!supports('chatTimeline')) return core.historyReadResult('cancelled');
@@ -344,15 +392,20 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                 else notify();
             }
             core.acceptAccountChanges?.(page.accountChanges);
+            if (page.upserts?.some(event => ['approval.requested', 'approval.resolved', 'question.asked', 'question.answered'].includes(event.type) ||
+                ['step.started', 'step.completed'].includes(event.type) && event.data?.toolName === 'exit_plan_mode')) {
+                void Promise.all([core.refreshConversationApprovals?.(), core.refreshConversationQuestions?.()]).catch(() => {});
+            }
             if (page.upserts?.length || page.removals?.length) void core.refreshConversationFacts?.();
-            if (page.upserts?.length || page.removals?.length) {
+            if (page.upserts?.length || page.removals?.length || (page.waitOutcome === 'timeout' && timelineChat().running)) {
                 const main = core.state.workTimeline ? await core.readChat(core.state.selectedChatId) : await core.readMainChat();
                 if (token === scope()) { const changed = JSON.stringify(timelineChat()) !== JSON.stringify(main.chat);
                     if (core.state.workTimeline) core.state.workTimeline = main.chat; else installMain(main.chat); if (changed) notify(); }
             }
             resetAttempted = false;
-            return outcome = core.historyReadResult(before !== JSON.stringify(historyWindow.ordered()) ? 'changed' : 'unchanged',
-                {immediateRenew:waiting && ['timeout','changed'].includes(page.waitOutcome)});
+            const logicalChanged = before !== JSON.stringify(historyWindow.ordered());
+            return outcome = core.historyReadResult(logicalChanged ? 'changed' : 'unchanged',
+                {immediateRenew:waiting && (['timeout','changed'].includes(page.waitOutcome) || page.waitOutcome==='snapshot' && (logicalChanged || page.hasMore===true))});
         } catch (error) { return outcome = await failedRead(error, token); }
         finally { core.mainChatRefreshing = false; core.historyWaitAbort = null; release(outcome); }
     }

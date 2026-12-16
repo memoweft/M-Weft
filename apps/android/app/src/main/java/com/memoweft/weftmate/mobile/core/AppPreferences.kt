@@ -70,4 +70,49 @@ class AppPreferences(context: Context) {
     fun setClonedVoiceId(id: String) {
         app.edit().putString("cloned_voice_id", id.trim()).apply()
     }
+
+    fun voiceApiBaseUrl(): String = app.getString("voice_api_base_url", "").orEmpty()
+
+    fun setVoiceApiBaseUrl(url: String) {
+        app.edit().putString("voice_api_base_url", url.trim()).apply()
+    }
+
+    fun voiceSttApiEnabled(): Boolean = app.getBoolean("voice_stt_api_enabled", false)
+
+    fun setVoiceSttApiEnabled(enabled: Boolean) {
+        app.edit().putBoolean("voice_stt_api_enabled", enabled).apply()
+    }
+
+    fun voiceSttApiModel(): String = app.getString("voice_stt_api_model", "").orEmpty()
+
+    fun setVoiceSttApiModel(model: String) {
+        app.edit().putString("voice_stt_api_model", model.trim()).apply()
+    }
+
+    fun voiceTtsApiEnabled(): Boolean = app.getBoolean("voice_tts_api_enabled", false)
+
+    fun setVoiceTtsApiEnabled(enabled: Boolean) {
+        app.edit().putBoolean("voice_tts_api_enabled", enabled).apply()
+    }
+
+    fun voiceTtsApiModel(): String = app.getString("voice_tts_api_model", "").orEmpty()
+
+    fun setVoiceTtsApiModel(model: String) {
+        app.edit().putString("voice_tts_api_model", model.trim()).apply()
+    }
+
+    fun voiceTtsApiVoice(): String = app.getString("voice_tts_api_voice", "").orEmpty()
+
+    fun setVoiceTtsApiVoice(voice: String) {
+        app.edit().putString("voice_tts_api_voice", voice.trim()).apply()
+    }
+
+    fun edgeVoiceId(): String {
+        val saved = app.getString("edge_voice_id", EDGE_VOICE_SPEAKERS.first().id).orEmpty()
+        return normalizeEdgeVoiceKey(saved)
+    }
+
+    fun setEdgeVoiceId(id: String) {
+        app.edit().putString("edge_voice_id", id.trim()).apply()
+    }
 }

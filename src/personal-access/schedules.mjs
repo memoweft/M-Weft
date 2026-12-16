@@ -14,9 +14,54 @@ export function createScheduleOperations(context) {
     if (!row || row.origin !== 'personal-remote' || row.deleting) throw failure('SESSION_UNAVAILABLE', 404);
     return row;
   };
+  async function adoptSession(ownerId, targetSessionId, originSessionId, title = null) {
+    const existing = context.accountState(ownerId).sessions[targetSessionId];
+    if (existing) {
+      if (existing.origin !== 'personal-remote' || existing.deleting) throw failure('SESSION_UNAVAILABLE', 404);
+      return existing;
+    }
+    const origin = session(ownerId, originSessionId);
+    const modelProfileId = origin.modelProfileId ?? context.accountState(ownerId).defaultModelProfileId ?? null;
+    if (modelProfileId) {
+      if (typeof context.backend?.adoptSession === 'function') {
+        await context.backend.adoptSession({ ownerId, sessionId: targetSessionId, modelProfileId, title }).catch(() => {});
+      } else if (typeof context.backend?.selectSessionModel === 'function') {
+        await context.backend.selectSessionModel({ ownerId, sessionId: targetSessionId, modelProfileId }).catch(() => {});
+      }
+    }
+    await context.serial(() => context.mutate(ownerId, next => {
+      if (next.sessions[targetSessionId]) return;
+      const latestOrigin = next.sessions[originSessionId];
+      if (!latestOrigin || latestOrigin.origin !== 'personal-remote' || latestOrigin.deleting) throw failure('SESSION_UNAVAILABLE', 404);
+      const project = latestOrigin.projectId ? next.projects?.[latestOrigin.projectId] : null;
+      next.sessions[targetSessionId] = {
+        ownerId,
+        origin: 'personal-remote',
+        attachedAt: new Date(context.timestamp()).toISOString(),
+        parentSessionId: originSessionId,
+        ...(latestOrigin.mode ? { mode: latestOrigin.mode } : {}),
+        ...(latestOrigin.workHostId ? { workHostId: latestOrigin.workHostId } : {}),
+        ...(modelProfileId ? { modelProfileId } : {}),
+        ...(project && modelProfileId ? { projectId: latestOrigin.projectId, projectRevision: latestOrigin.projectRevision ?? project.revision ?? 1 } : {}),
+        approvalMode: latestOrigin.approvalMode ?? next.defaultApprovalMode ?? 'auto',
+        ...(typeof title === 'string' && title.trim() ? { title: title.trim().slice(0, 80) } : {}),
+      };
+    }));
+    return context.accountState(ownerId).sessions[targetSessionId];
+  }
   async function handleRuntime(input) {
-    const ownerId = context.sessionOperations.ownerForSession(input.sessionId)?.ownerId;
+    const authSessionId = input.originSessionId ?? input.sessionId;
+    const ownerId = context.sessionOperations.ownerForSession(input.sessionId)?.ownerId
+      ?? (input.originSessionId ? context.sessionOperations.ownerForSession(input.originSessionId)?.ownerId : null);
     if (!ownerId || !context.hostOwner(ownerId)) throw failure('SESSION_UNAVAILABLE', 404);
+    if (input.action === 'adopt_session') {
+      if (!input.originSessionId || input.originSessionId === input.sessionId) return { adopted: true };
+      await adoptSession(ownerId, input.sessionId, input.originSessionId, input.title ?? null);
+      return { adopted: true };
+    }
+    if (input.action === 'execute' && input.originSessionId && input.originSessionId !== input.sessionId) {
+      await adoptSession(ownerId, input.sessionId, input.originSessionId, input.title ?? null);
+    }
     const row = session(ownerId, input.sessionId);
     if(input.action==='health_query' || input.action==='schedule_list' || input.action==='schedule_manage') {
       const source=Object.values(context.accountState(ownerId).commands).find(c=>c.sessionId===input.sessionId&&c.receiptId===input.sourceReceiptId&&c.state==='accepted_by_dsh');
@@ -45,11 +90,11 @@ export function createScheduleOperations(context) {
       if (existing) return existing.commandId;
       // The durable user authorization is the original conversation; revocation
       // and the current conversation approval mode still go through normal dispatch.
-      const source = Object.values(next.commands).filter(c => c.kind === 'session.message' && c.sessionId === input.sessionId &&
+      const source = Object.values(next.commands).filter(c => c.kind === 'session.message' && c.sessionId === authSessionId &&
         c.state === 'accepted_by_dsh' && c.receiptId === input.sourceReceiptId && !c.requestId.startsWith('scheduled-')).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
       const authorization = next.scheduleAuthorizations?.[input.sourceReceiptId];
       const device = authorization && next.devices[authorization.sourceDeviceId];
-      if (!source && (!authorization || authorization.sessionId !== input.sessionId || !device || device.revoked || device.authEpoch !== authorization.sourceAuthEpoch)) throw failure('TOOL_SOURCE_UNAVAILABLE', 403);
+      if (!source && (!authorization || authorization.sessionId !== authSessionId || !device || device.revoked || device.authEpoch !== authorization.sourceAuthEpoch)) throw failure('TOOL_SOURCE_UNAVAILABLE', 403);
       const origin = source ?? authorization;
       const currentSession = next.sessions[input.sessionId], project = currentSession.projectId ? next.projects?.[currentSession.projectId] : null;
       if (currentSession.projectId && (!project || project.revoked)) throw failure('PROJECT_UNAVAILABLE',409);

@@ -37,7 +37,10 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             select: async item => item.serviceId === 'legacy' ? core.selectModelProfile(item.profileId) : core.selectServiceModel(item),
             refresh: () => core.refreshModelServices(true),
             add: () => { ui.openSettings('models'); ui.openModelServiceEditor?.(); },
-            thinking: () => core.thinkingView(), toggleThinking: value => core.setDeepThinking(value), toast: ui.toast,
+            thinking: () => core.thinkingView(),
+            toggleThinking: value => core.setDeepThinking(value),
+            compactSlider: !globalThis.WeftPhoneUnify?.isPhone(),
+            toast: ui.toast,
         });
     }
     function updateModelPicker() { getModelPicker().update(); }
@@ -185,6 +188,14 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             try { void input.audioCtx?.close(); } catch { /* ignore */ }
             resetVoiceButton();
             if (options.transcribe) {
+                let voicedChunks = 0;
+                for (const chunk of input.chunks || []) {
+                    let sumSq = 0;
+                    for (let i = 0; i < chunk.length; i += 1) sumSq += chunk[i] * chunk[i];
+                    const rms = chunk.length ? Math.sqrt(sumSq / chunk.length) : 0;
+                    if (rms >= 0.012) voicedChunks += 1;
+                }
+                if (voicedChunks < 2) { ui.toast('没有录到清晰语音，请再试一次'); return; }
                 const audioBase64 = encodePcm16MonoWavBase64(input.chunks, input.sampleRate);
                 if (!audioBase64) { ui.toast('没有录到声音，请再试一次'); return; }
                 const transcribing = { kind: 'sensevoice-transcribing', aborted: false };
@@ -517,7 +528,8 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             }).catch(() => {});
         };
         core.state.liveRefreshTimer = setInterval(() => {
-            if (document.visibilityState === 'visible' && core.foreground() && core.historyReadAllowed() && core.state.currentView === 'assistant' && !ui.byId('conversation-pane').hidden && (core.state.personalCapabilities?.replyStreaming===1 && (core.mainReplyActive?.() || core.state.turnStatus==='running' || (core.state.selectedChatId||core.state.selectedSessionId)&&Date.now()-lastLiveRead>=core.polling.idle) || core.state.unresolvedSubmission ||
+            const hasPendingSubmission = core.state.unresolvedSubmission || core.optimisticMessages().some(row => row.status === 'sending');
+            if (document.visibilityState === 'visible' && core.foreground() && (core.historyReadAllowed() || hasPendingSubmission) && core.state.currentView === 'assistant' && !ui.byId('conversation-pane').hidden && (core.state.personalCapabilities?.replyStreaming===1 && (core.mainReplyActive?.() || core.state.turnStatus==='running' || (core.state.selectedChatId||core.state.selectedSessionId)&&Date.now()-lastLiveRead>=core.polling.idle) || core.state.unresolvedSubmission ||
                 core.state.submitting || core.conversationRunning(core.state.selectedSessionId) ||
                 core.optimisticMessages().some(row => ['sending', 'accepted'].includes(row.status))))
                 readLive();
@@ -609,8 +621,9 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         if (wasMemory && view!=='memory') ui.closeSyncedMemory?.();
         for (const name of ui.views)
             ui.byId(`${name}-view`).hidden = name !== view && !(['account', 'memory'].includes(view) && name === 'assistant');
+        const fromLoading = !ui.motionView || ui.motionView === 'loading';
         const retainedWorkspace=view==='assistant'&&['account','memory'].includes(ui.motionView);
-        if (ui.motionView !== view&&!retainedWorkspace) globalThis.WeftMotion?.enter(ui.byId(`${view}-view`), view === 'account' || view === 'memory' ? 'enter-fade' : 'view-enter');
+        if (ui.motionView !== view&&!retainedWorkspace&&!(fromLoading && view === 'assistant')) globalThis.WeftMotion?.enter(ui.byId(`${view}-view`), view === 'account' || view === 'memory' ? 'enter-fade' : 'view-enter');
         ui.motionView = view;
         document.body.classList.toggle('assistant-active', ['assistant', 'account', 'memory'].includes(view));
         if (view === 'account') {
@@ -643,7 +656,11 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             mode: core.currentConversationMode?.() || 'chat', computerId: core.currentExecutionComputer?.() || core.state.hostId,
             projectId: project?.projectId || null, workDir: workspaceFolderPath };
     }
+    function mountBootWormhole() {
+        globalThis.WeftBootPortal?.mount();
+    }
     function mountShell() {
+        mountBootWormhole();
         ui.byId('account-menu-trigger').setAttribute('aria-label', '账户菜单');
         const menu = ui.byId('account-menu');
         menu.setAttribute('aria-label', '账户选项'); menu.setAttribute('role', 'region');
@@ -675,8 +692,10 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         help.addEventListener('click', openHelp);
         help.addEventListener('keydown', event => { if (event.key === 'ArrowRight') { event.preventDefault(); openHelp(); } });
         new MutationObserver(() => { if (menu.hidden) { accountHelp?.close(false); accountHelp = null; } }).observe(menu, {attributes:true,attributeFilter:['hidden']});
-        // Memory moves into the fixed navigation; devices stay in settings.
+        // Memory moves into the fixed navigation; devices stay in settings; help submenu replaces the legacy help button.
         ui.byId('rail-devices').hidden = true;
+        const legacyHelp = ui.byId('rail-help');
+        if (legacyHelp) legacyHelp.hidden = true;
         const logout = add('退出登录', 'logout', () => {
             const token = core.accountToken(), dialog = ui.element('dialog', 'dialog confirm-dialog'); dialog.setAttribute('aria-label', '退出登录');
             const body = ui.element('div', 'dialog-body'); body.append(ui.element('h2', '', '退出当前设备？'), ui.element('p', '', '退出后需要重新登录。电脑上的对话与文件会保留。'));
@@ -690,12 +709,13 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             const footer = ui.element('div', 'dialog-footer'); footer.append(cancel, confirm); dialog.append(body, footer);
             dialog.onclose = () => { dialog.remove(); ui.byId('account-menu-trigger').focus(); }; document.body.append(dialog); dialog.showModal(); cancel.focus();
         });
+        logout.classList.add('account-logout');
         const login = add('登录以使用远程访问', 'account', () => core.startCloudJourney());
         ui.byId('account-menu-trigger').addEventListener('click', async () => {
             accountHelp?.close(false); accountHelp = null;
             const authenticated = core.state.cloudAuth?.mode === 'authenticated' || core.state.device?.authKind !== 'desktop';
             logout.hidden = !authenticated; login.hidden = authenticated;
-            name.textContent = core.profileName();
+            name.textContent = core.resolveRememberedCallName?.() || core.profileName();
             email.textContent = WeftUiCore.accountLabel(core.state.account || {},core.state.cloudAuth?.mode === 'authenticated' ? core.state.cloudAuth.email : '');
             usage.replaceChildren(WeftControls.skeleton({rows:1,compact:true}));
             const token = core.accountToken();
@@ -732,7 +752,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             stop: core.stopCurrentTurn, isAssistant: () => core.state.currentView === 'assistant', openSearch: () => ui.openSearch?.(), openShortcuts: () => ui.openShortcuts?.(), resources: core.loadConversationResources, openResource: ui.openConversationResource });
         if (window.WeftDesktop)
             setInterval(() => {
-                if (core.state.currentView === 'assistant' && core.state.turnStatus === 'running')
+                if (core.state.currentView === 'assistant' && (core.state.turnStatus === 'running' || core.mainReplyActive?.()))
                     ui.renderTurnStatus();
             }, 1000);
         ui.byId('open-notepad').addEventListener('click', async () => {

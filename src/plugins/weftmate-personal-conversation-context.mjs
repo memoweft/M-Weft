@@ -92,7 +92,7 @@ export function contextIdentity(payload) {
       typeof user.id !== 'string' || !RECEIPT.test(user.id) ||
       typeof content !== 'string' || (!content.trim() &&
         !user.content.some((part) => part?.type === 'image')) ||
-      Buffer.byteLength(content, 'utf8') > 16_384) return null;
+      Buffer.byteLength(content, 'utf8') > 256 * 1024) return null;
   return { sessionId: session.id, turn: payload.turn, step: 1, receiptId,
     messageHash: createHash('sha256').update(content, 'utf8').digest('hex') };
 }
@@ -116,8 +116,15 @@ export function apply(ctx) {
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');
     const messages=decision.messages.filter(message=>sourceKind(message?.source)!=='weftmate-daily-digest');
     if(typeof result?.recentContextText==='string'&&result.recentContextText.trim()&&result.recentContextText.length<=3600){
-      const background=createUserMessage({content:[{type:'text',text:result.recentContextText}],source:{kind:'weftmate-daily-digest'}});
-      const userIndex=messages.findIndex(message=>message.source?.kind==='user'&&message.source.rpcId===identity.receiptId);messages.splice(userIndex<0?0:userIndex,0,background);
+      const existingEvents=typeof session?.snapshotEvents==='function'?session.snapshotEvents():(session?.events??[]);
+      const visibleMessages=typeof session?.deriveMessages==='function'
+        ?session.deriveMessages()
+        :existingEvents.filter(event=>event?.type==='user/message').map(event=>event.data);
+      const lastDigest=visibleMessages.findLast(message=>sourceKind(message?.source)==='weftmate-daily-digest');
+      if(!lastDigest||textOf(lastDigest)!==result.recentContextText){
+        const background=createUserMessage({content:[{type:'text',text:result.recentContextText}],source:{kind:'weftmate-daily-digest'}});
+        const userIndex=messages.findIndex(message=>message.source?.kind==='user'&&message.source.rpcId===identity.receiptId);messages.splice(userIndex<0?0:userIndex,0,background);
+      }
     }
     decision.messages=messages;
     if (result?.state === 'none'||migrated) return decision;

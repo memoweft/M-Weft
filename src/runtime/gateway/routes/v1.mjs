@@ -35,7 +35,7 @@ function promptContent(value) {
   if (!Array.isArray(value) || value.length < 1 || value.length > 5) throw new TypeError('invalid prompt content')
   const images = value.filter((part) => part?.type === 'image')
   if (images.length > 4 || value.some((part) => part?.type === 'text'
-    ? typeof part.text !== 'string' || part.text.length > 32_000
+    ? typeof part.text !== 'string' || part.text.length > 65_536
     : part?.type === 'image' ? !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(part.mediaType) ||
       typeof part.data !== 'string' || part.data.length > 7_000_000 ||
       (part.name !== undefined && (typeof part.name !== 'string' || part.name.length > 120))
@@ -44,7 +44,7 @@ function promptContent(value) {
   return value
 }
 
-export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, nativeSpeech, diagnostics: diagnosticsDeps } = {}) {
+export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, nativeSpeech, applyReasoning, diagnostics: diagnosticsDeps } = {}) {
   if (client === undefined) throw new TypeError('supported DSH client is required')
   const sessions = createDshSessionAdapter(client, { readLog, lifecycle })
   const agents = createDshAgentAdapter(sessions)
@@ -64,18 +64,28 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
   function ensureQuestionPump() {
     if (questionPump) return questionPump.ready
     const controller = new AbortController(), connection = questions.beginConnection()
-    let resolveReady, rejectReady, first = true
+    let resolveReady, rejectReady, settled = false
     const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject })
+    const markReady = () => { if (!settled) { settled = true; resolveReady() } }
+    const markFailed = (error) => { if (!settled) { settled = true; rejectReady(error) } }
     const owned = { controller, connection, ready }
     questionPump = owned
     void (async () => {
       try {
-        for await (const frame of agents.openMux(controller.signal)) {
+        const stream = agents.openMux(controller.signal)
+        const hasBaseline = typeof stream?.baselineReady?.then === 'function'
+        if (hasBaseline) void stream.baselineReady.then(markReady, markFailed)
+        for await (const frame of stream) {
           questions.observe(frame, connection)
-          if (first) { first = false; resolveReady() }
+          if (!hasBaseline) markReady()
         }
-        if (first) rejectReady(new Error('native question stream unavailable'))
-      } catch (error) { if (first) rejectReady(error) }
+        markFailed(new Error('native question stream unavailable'))
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error('[weftmate] question pump closed:', error?.code ?? error?.message ?? 'unknown')
+        }
+        markFailed(error)
+      }
       finally {
         questions.connectionLost(connection)
         if (questionPump === owned) questionPump = null
@@ -242,7 +252,7 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
         return writeJson(res, 200, { questions: await questions.list(sessionId) })
       }
       if (questionMatch && req.method === 'POST' && questionMatch[2]) {
-        const sessionId = questionMatch[1], questionRpcId = questionMatch[2], payload = await readJson(req)
+        const sessionId = questionMatch[1], questionRpcId = questionMatch[2], payload = await readJson(req, 128 * 1024)
         if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
             Object.keys(payload).join(',') !== 'answer') throw new TypeError('invalid question response body')
         const item = await sessions.describe(sessionId)
@@ -325,6 +335,16 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
           if (requestUrl.searchParams.has('waitMs')) {
             const ms = Number(requestUrl.searchParams.get('waitMs')), seq = Number(requestUrl.searchParams.get('waitSeq'));
             if (!Number.isInteger(ms) || ms < 1 || ms > 30000 || !Number.isInteger(seq) || seq < -1) throw new TypeError('invalid history wait');
+            if (requestUrl.searchParams.get('waitOnly') === '1' && readLog?.waitForChange) {
+              await readLog.waitForChange(sessionId, seq, ms, controller.signal, {
+                onRead: operation.read, onWaiting: operation.park,
+              });
+              operation.park();
+              if (res.destroyed || controller.signal.aborted) return;
+              if (closing || readLog?.closed || !await operation.resume())
+                return writeJson(res, 503, { error: { code: 'SERVICE_CLOSING' } });
+              return writeJson(res, 200, { waited: true, liveSeq: readLog.liveSeq?.(sessionId) ?? seq });
+            }
             // Query/validate the native session with this request's watermark.
             const snapshot = await sessions.historyPage(sessionId, { limit: 1 });
             if (closing || readLog?.closed) return writeJson(res, 503, { error: { code: 'SERVICE_CLOSING' } });
@@ -374,6 +394,48 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
       if (action === 'messages' && req.method === 'POST') {
         record(sessionId); const payload = await readJson(req, 14 * 1024 * 1024)
         const content = promptContent(payload.content)
+        if (typeof client?.events?.mux === 'function') await ensureQuestionPump().catch(() => {})
+        if (typeof payload.deepThinking === 'boolean') {
+          let syncedViaRpc = false
+          await sessions.withLifecycle(sessionId, async () => {
+            const view = await models.sessionModels(sessionId)
+            const currentSelection = view?.current ?? view?.selected
+            const provider = currentSelection?.provider
+            const model = currentSelection?.model
+            if (!provider || !model) return
+            const group = Array.isArray(view?.groups) ? view.groups.find((item) => item?.id === provider) : null
+            const entry = Array.isArray(group?.models) ? group.models.find((item) => item?.id === model) : null
+            const rawEfforts = entry?.reasoning?.efforts
+            const efforts = Array.isArray(rawEfforts)
+              ? rawEfforts.map((row) => (typeof row === 'string' ? row : row?.id)).filter(Boolean)
+              : []
+            if (!efforts.length) return
+            const currentEffort = currentSelection?.reasoningEffort
+            if (payload.deepThinking) {
+              const requested = ['low', 'medium', 'high', 'xhigh'].includes(payload.thinkingEffort) ? payload.thinkingEffort : 'high'
+              const fallbackOrder = requested === 'xhigh' ? ['xhigh', 'high', 'medium', 'low']
+                : requested === 'low' ? ['low', 'medium', 'high']
+                : requested === 'medium' ? ['medium', 'high', 'low']
+                : ['high', 'medium', 'low']
+              const target = fallbackOrder.find(level => efforts.includes(level))
+              if (target && currentEffort !== target) {
+                await models.selectSessionModel(sessionId, { provider, model, reasoningEffort: target })
+              }
+              syncedViaRpc = true
+            } else {
+              const target = efforts.includes('off') ? 'off' : undefined
+              if (currentEffort && currentEffort !== 'off') {
+                await models.selectSessionModel(sessionId, target
+                  ? { provider, model, reasoningEffort: target }
+                  : { provider, model })
+              }
+              syncedViaRpc = true
+            }
+          }).catch(() => {})
+          if (!syncedViaRpc && typeof applyReasoning === 'function') {
+            await applyReasoning(sessionId, payload.deepThinking, payload.thinkingEffort).catch(() => {})
+          }
+        }
         let result
         try { result = await sessions.send(sessionId, content, payload.mode ?? 'queue') }
         catch (error) {

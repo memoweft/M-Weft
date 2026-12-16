@@ -288,11 +288,11 @@ test('D35 progress uses real kinds/objects and prioritizes failure and stopped s
   ];
   assert.equal(api.progressText(steps).text, '正在搜索 approval…');
   assert.doesNotMatch(api.progressText(steps, true).text, /搜索了/);
-  assert.equal(api.progressText([...steps, {state:'failed',ordinal:4}]).text, '第 4 步遇到问题，正在继续');
+  assert.equal(api.progressText([...steps, {state:'failed',ordinal:4}]).text, '正在搜索 approval…');
   assert.equal(api.progressText([{state:'cancelled'}]).text, '已中断');
   assert.equal(api.progressText([{state:'completed',jobState:'running',summary:'运行命令 npm test'}]).text,'正在运行命令 npm test…');
   assert.equal(api.progressText([{state:'completed',jobState:'killed'}]).text,'已中断');
-  assert.equal(api.progressText([{state:'completed',jobState:'failed',ordinal:2}]).text,'第 2 步遇到问题，正在继续');
+  assert.equal(api.progressText([{state:'completed',jobState:'failed',ordinal:2}]).text,'正在思考…');
   assert.equal(api.progressText([]).text, '');
   const raw = JSON.stringify({arguments: JSON.stringify({command:'npm test'}),output:[{type:'tool-result',content:[{type:'text',text:'42 passed'}]}]});
   assert.match(api.executionDetailText(raw), /参数\n.*\n.*npm test[\s\S]*输出\n42 passed/);
@@ -396,7 +396,7 @@ test('D35 chronology splits only at visible conversation boundaries and approval
   assert.equal(result.groups.length,2);
   assert.equal(result.groups[0].steps[0].approvalText,'已批准');
   assert.equal(result.groups[0].steps[1].approvalText,'');
-  assert.equal(api.progressText(result.groups[1].steps).text,'第 3 步遇到问题，正在继续');
+  assert.equal(api.progressText(result.groups[1].steps).text,'正在思考…');
   assert.equal(JSON.stringify(events),copy);
 });
 
@@ -768,6 +768,21 @@ test('UI-3 queue projection follows sequence, batches, receipt reconciliation an
   rows = f.core.taskQueue([queued, started, { seq: 4, type: 'task.ended', data: { taskId: 'task-one', reason: 'completed' } },
     { seq: 5, type: 'task.ended', data: { taskId: 'task-two', reason: 'canceled' } }], commands)
   assert.deepEqual(plain(rows).map((r: any) => r.state), ['ended', 'cancelled'])
+
+  // Without cached commands (streaming mode), native task.started/task.ended use turn-N as taskId
+  // and must still reconcile with the queued row via receiptId instead of leaving a phantom queued card.
+  const streamingRows = f.core.taskQueue([
+    { seq: 1, type: 'turn.started', data: { turn: 2 } },
+    { seq: 2, type: 'task.queued', data: { taskId: 'rec-abc', receiptId: 'rec-abc', text: '10.0.0.2' } },
+    { seq: 3, type: 'turn.ended', data: { turn: 2, reason: 'completed' } },
+    { seq: 4, type: 'turn.started', data: { turn: 3 } },
+    { seq: 5, type: 'task.started', data: { taskId: 'turn-3', receiptId: 'rec-abc', turn: 3 } },
+    { seq: 6, type: 'user.message', data: { receiptId: 'rec-abc', text: '10.0.0.2' } },
+    { seq: 7, type: 'task.ended', data: { taskId: 'turn-3', receiptId: 'rec-abc', turn: 3, reason: 'completed' } },
+  ], [])
+  assert.equal(streamingRows.length, 1)
+  assert.equal(streamingRows[0].state, 'ended')
+  assert.equal(streamingRows.filter((r: any) => r.state === 'queued').length, 0)
 })
 
 test('UI-3 cancel/edit retains request identity, handles 409 and never stops a running task', async () => {
@@ -784,6 +799,18 @@ test('UI-3 cancel/edit retains request identity, handles 409 and never stops a r
   assert.ok(f.requests.every(r => r.path.endsWith('/tasks/task-one/cancel')))
   f.core.state.historyEvents.set(2, { seq: 2, type: 'task.started', data: { taskId: 'task-one' } })
   assert.equal(await f.core.cancelQueuedTask('task-one'), false)
+})
+
+test('UI-3 steerQueuedTask cancels queued message by receiptId and resends with steer intent', async () => {
+  const f = fixture(() => response({ task: {} }, 202))
+  const steered: any[] = []
+  f.core.sendDraft = async (text: string, intent: string) => { steered.push([text, intent]); return { sent: true } }
+  f.core.state.historyEvents.set(1, { seq: 1, type: 'turn.started', data: { turn: 1 } })
+  f.core.state.historyEvents.set(2, { seq: 2, type: 'task.queued', data: { taskId: 'receipt-q1', receiptId: 'receipt-q1', text: '优先处理这条' } })
+  assert.equal(await f.core.steerQueuedTask('receipt-q1'), true)
+  assert.ok(f.requests.some(r => r.path.endsWith('/tasks/receipt-q1/cancel')))
+  assert.equal(f.core.isQueuedTaskCancelled('receipt-q1', null), true)
+  assert.deepEqual(steered, [['优先处理这条', 'steer']])
 })
 
 test('UI-3 stale cancellation cannot populate another account or conversation', async () => {

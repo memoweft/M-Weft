@@ -142,7 +142,7 @@ test('answer validation preserves native single, multi and free-text semantics a
     ...defaultQuestions,
     { id: 'multiple', question: '需要哪些内容？', options: [{ label: 'A' }, { label: 'B' }], multiSelect: true },
     { id: 'free', question: '补充说明' },
-    { id: 'plan', question: '这个计划如何？', detail: '仅处理合成资料', options: [{ label: '继续' }, { label: '修改' }], intent: { kind: 'plan-review', approve: '继续' } },
+    { id: 'plan', question: '这个计划如何？', detail: '仅处理合成资料', options: [{ label: '继续' }, { label: '修改' }], intent: { kind: 'plan-review', approve: '继续', callId: 'call-plan-review-1' } },
   ]
   const f = await fixture(questions)
   try {

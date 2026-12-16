@@ -172,6 +172,8 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         paintPerformance(system.metrics);
         paintDiagnosticExport(system);
         paintModelSettings(settings,catalog);
+        const refreshBtn = ui.byId('system-refresh');
+        if (refreshBtn) refreshBtn.dataset.loading = 'false';
         ui.byId('system-notice').textContent = system.queue?.backgroundPending
             ? `${system.queue.backgroundPending} 项后台请求排队中` : '';
     }
@@ -180,14 +182,24 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         catalog={...catalog,models:catalog.models.map(model=>{const found=services.flatMap(s=>s.models).find(row=>row.profileId===model.id||row.profileIds?.includes(model.id));return found?{...model,name:found.name}:model;})};
         const select = ui.byId('background-model-select');
         const currentId = settings.currentChatModelProfileId ?? core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId)?.modelProfileId;
-        const currentName = catalog.models.find(row => row.id === currentId)?.name;
-        ui.byId('background-current-model').textContent = currentName ? `当前主模型：${currentName}` : '当前主模型：最近聊天的模型（尚无可用记录）';
+        const currentModel = catalog.models.find(row => row.id === currentId);
+        const currentName = currentModel?.name;
+        const bgModel = settings.backgroundModelProfileId ? catalog.models.find(row => row.id === settings.backgroundModelProfileId) : null;
+        const sharedSelfHosted = Boolean(currentModel && bgModel && currentModel.id !== bgModel.id &&
+            currentModel.model !== bgModel.model && currentModel.selfHostedEndpointId &&
+            currentModel.selfHostedEndpointId === bgModel.selfHostedEndpointId);
+        ui.byId('background-current-model').textContent = currentName
+            ? (sharedSelfHosted
+                ? `当前主模型：${currentName} · 后台模型与主模型共用同一自建服务，对话期间会自动沿用已加载模型，避免反复切模型。`
+                : `当前主模型：${currentName}`)
+            : '当前主模型：最近聊天的模型（尚无可用记录）';
         select.replaceChildren(new Option(currentName ? `跟随主模型（当前：${currentName}）` : '跟随主模型（最近聊天的模型）', ''));
         const defaults = ui.byId('default-model-select');
         defaults.replaceChildren(new Option('沿用对话选择', ''));
         for (const model of catalog.models.filter(model => model.configured)) defaults.append(new Option(model.name, model.id));
         defaults.value = settings.defaultModelProfileId ?? '';
         defaults.disabled = false;
+        defaults.dispatchEvent(new Event('weft:sync'));
         core.state.allModels = catalog.models;
         ui.renderAccountModels();
         for (const model of catalog.models.filter(model => model.configured))
@@ -197,19 +209,30 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         }
         select.value = settings.backgroundModelProfileId ?? '';
         select.disabled = false;
+        select.dispatchEvent(new Event('weft:sync'));
     }
     function paintPerformance(metrics) {
-        const section = ui.byId('system-metrics'); section.replaceChildren(ui.element('h3', '', '运行表现'));
-        for (const [id, name, help] of [['startup', '启动用时', '本次打开程序到界面就绪'],
-            ['firstToken', '回复首字', '最近 20 次回复的中位时间，包含等待与思考'], ['memory', '当前内存', '程序各进程正在使用的内存']]) {
+        const section = ui.byId('system-metrics');
+        section.replaceChildren(ui.element('h3', '', '运行表现'));
+        const grid = ui.element('div', 'system-metrics-grid');
+        for (const [id, name, help] of [['startup', '启动用时', '打开程序到界面就绪'],
+            ['firstToken', '回复首字', '最近 20 次中位耗时'], ['memory', '当前内存', '程序各进程内存占用']]) {
             const metric = metrics?.[id], value = metric?.value;
             const formatted = typeof value !== 'number' ? '—' : id === 'memory' ? `${Math.round(value / 1024 ** 2)} MB` : `${(value / 1000).toFixed(1)} 秒`;
-            const row = ui.element('div', 'system-metric'); row.dataset.metric = id;
-            const text = ui.element('div'); text.append(ui.element('strong', '', name), ui.element('small', 'muted', help));
-            const figure = ui.element('div', 'system-metric-value'); figure.append(ui.element('strong', '', formatted),
-                ui.element('small', 'muted', metric?.reference || '尚未记录'));
-            row.append(text, figure); section.append(row);
+            const refText = metric?.reference || '尚未记录';
+            const tone = typeof value !== 'number' ? 'muted' : /偏慢|偏高|超过/.test(refText) ? 'warn' : 'ok';
+            const shortBadge = refText.split('·')[0].trim();
+            const card = ui.element('div', 'system-metric'); card.dataset.metric = id; card.dataset.tone = tone;
+            const head = ui.element('div', 'system-metric-head');
+            const badge = ui.element('span', 'system-metric-pill', shortBadge); badge.dataset.tone = tone; badge.title = refText;
+            head.append(ui.element('span', 'system-metric-name', name), badge);
+            const figure = ui.element('div', 'system-metric-value');
+            figure.append(ui.element('strong', '', formatted));
+            const sub = ui.element('small', 'muted system-metric-help', refText.includes('·') ? refText : help);
+            card.append(head, figure, sub);
+            grid.append(card);
         }
+        section.append(grid);
     }
     function paintDiagnosticExport(system) {
         const section = ui.byId('system-diagnostic-export');
@@ -245,12 +268,18 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         return panel?.hidden === false && ui.byId('settings-dialog')?.open;
     }
     function systemLoading() {
-        records()?.paint(null);
-        ui.byId('system-notice').replaceChildren(WeftControls.skeleton({rows:1,compact:true,tag:'span'}));
-        ui.byId('system-services').replaceChildren();
+        const refreshBtn = ui.byId('system-refresh');
+        if (refreshBtn) refreshBtn.dataset.loading = 'true';
+        const services = ui.byId('system-services');
+        if (!services.children.length) {
+            records()?.paint(null);
+            ui.byId('system-notice').textContent = '正在读取本机服务状态…';
+        }
         ui.byId('background-model-select').disabled = true;
     }
     function systemNotice(message) {
+        const refreshBtn = ui.byId('system-refresh');
+        if (refreshBtn) refreshBtn.dataset.loading = 'false';
         records()?.paint({state:"error"});
         ui.byId('system-notice').textContent = message;
     }
@@ -319,6 +348,7 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
                 if (core.accountCurrent(token)) {
                     core.state.modelSettings={...core.state.modelSettings,backgroundModelProfileId:select.value||null};
                     ui.byId('background-model-notice').textContent = '后台模型已保存';
+                    void core.refreshModelSettings?.().catch(() => {});
                 }
             }
             catch {
@@ -336,7 +366,7 @@ globalThis.WeftUiComponents.factories.settings = (core, ui) => {
         document.addEventListener('change', async event => {
             if (event.target.id !== 'default-model-select') return;
             const token = core.accountToken(),previous=core.state.modelSettings?.defaultModelProfileId??''; event.target.disabled = true;
-            try { await core.saveDefaultModel(event.target.value || null); if (core.accountCurrent(token)) ui.byId('background-model-notice').textContent = '对话默认模型已保存'; }
+            try { await core.saveDefaultModel(event.target.value || null); if (core.accountCurrent(token)) { core.state.modelSettings={...core.state.modelSettings,defaultModelProfileId:event.target.value||null}; ui.byId('background-model-notice').textContent = '对话默认模型已保存'; void core.refreshModelSettings?.().catch(() => {}); } }
             catch { if (core.accountCurrent(token)) {event.target.value=previous;event.target.dispatchEvent(new Event('weft:sync'));ui.byId('background-model-notice').textContent = '保存失败，已恢复原来的默认模型。请重试。';} }
             finally { if (core.accountCurrent(token)) event.target.disabled = false; }
         });

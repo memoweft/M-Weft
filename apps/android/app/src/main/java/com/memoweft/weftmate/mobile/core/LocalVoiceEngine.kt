@@ -46,6 +46,7 @@ enum class VoiceCallPhase {
 }
 
 enum class VoiceTtsMode(val key: String) {
+    Api("api"),
     Cloned("cloned"),
     Online("online"),
     Offline("offline"),
@@ -53,7 +54,9 @@ enum class VoiceTtsMode(val key: String) {
 
     companion object {
         fun fromKey(key: String?): VoiceTtsMode = when (key) {
+            Api.key -> Api
             Cloned.key -> Cloned
+            Offline.key -> Offline
             else -> Online
         }
     }
@@ -61,6 +64,12 @@ enum class VoiceTtsMode(val key: String) {
 
 sealed interface PreparedSpeechClip {
     val text: String
+
+    data class ApiAudio(
+        override val text: String,
+        val audioBytes: ByteArray,
+        val suffix: String = ".mp3",
+    ) : PreparedSpeechClip
 
     data class ClonedWav(
         override val text: String,
@@ -120,6 +129,7 @@ class LocalVoiceEngine(
 
     private val speakingFlag = AtomicBoolean(false)
     private val speakGeneration = AtomicInteger(0)
+    @Volatile private var postSpeechCooldownUntilMs: Long = 0L
     private val activeTrack = AtomicReference<AudioTrack?>(null)
     private val activePlayer = AtomicReference<MediaPlayer?>(null)
     private val downloadCancelled = AtomicBoolean(false)
@@ -358,6 +368,7 @@ class LocalVoiceEngine(
 
     @SuppressLint("MissingPermission")
     fun startVoiceBarRecording(
+        requireLocalAsr: Boolean = true,
         onAmplitude: (Float) -> Unit,
         onPartialText: (String) -> Unit,
         onError: (String) -> Unit,
@@ -367,12 +378,14 @@ class LocalVoiceEngine(
         recordingFlag.set(true)
 
         captureJob = scope.launch(Dispatchers.IO) {
-            if (!ensureAsrReady()) {
+            if (requireLocalAsr && !ensureAsrReady()) {
                 recordingFlag.set(false)
                 withContext(Dispatchers.Main) {
-                    onError("离线语音模型未加载，请确认已安装完整语音包。")
+                    onError("离线语音模型尚未准备就绪，请下载离线语音包或开启语音识别 API。")
                 }
                 return@launch
+            } else if (!requireLocalAsr && recognizerObj == null && isBundledAvailable()) {
+                ensureAsrReady()
             }
             val sampleRate = 16_000
             val minBuf = AudioRecord.getMinBufferSize(
@@ -425,7 +438,7 @@ class LocalVoiceEngine(
                         }
 
                         val now = System.currentTimeMillis()
-                        if (now - lastPartialAt >= 680L && totalSamples - lastPartialSize >= 4_000) {
+                        if (recognizerObj != null && now - lastPartialAt >= 680L && totalSamples - lastPartialSize >= 4_000) {
                             lastPartialAt = now
                             lastPartialSize = totalSamples
                             val snapshot = synchronized(pcmLock) { currentPcmBuffer.toFloatArray() }
@@ -443,7 +456,9 @@ class LocalVoiceEngine(
         }
     }
 
-    suspend fun finishVoiceBarRecording(): String = withContext(Dispatchers.IO) {
+    suspend fun finishVoiceBarRecording(
+        remoteTranscriber: (suspend (ByteArray) -> String?)? = null,
+    ): String = withContext(Dispatchers.IO) {
         recordingFlag.set(false)
         captureJob?.join()
         captureJob = null
@@ -453,7 +468,16 @@ class LocalVoiceEngine(
             arr
         }
         if (samples.size < 2_400) return@withContext ""
-        decodeSamples(samples)
+        val stats = evaluateSpeechActivity(samples)
+        if (!stats.hasSpeech) return@withContext ""
+        val wavBytes = if (remoteTranscriber != null) encodePcm16ToWav(floatToPcm16(samples), 16_000) else null
+        val rawText = if (remoteTranscriber != null && wavBytes != null) {
+            runCatching { remoteTranscriber(wavBytes) }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: if (recognizerObj != null) decodeSamples(samples) else ""
+        } else {
+            decodeSamples(samples)
+        }
+        filterPhantomFillerTranscript(rawText, stats, isContinuousCall = false)
     }
 
     fun cancelVoiceBarRecording() {
@@ -466,6 +490,7 @@ class LocalVoiceEngine(
     @SuppressLint("MissingPermission")
     fun startVoiceCallListening(
         shouldListen: () -> Boolean,
+        remoteTranscriber: (suspend (ByteArray) -> String?)? = null,
         onAmplitude: (Float) -> Unit,
         onLivePartial: (String) -> Unit,
         onUtteranceFinal: (String) -> Unit,
@@ -475,16 +500,22 @@ class LocalVoiceEngine(
         recordingFlag.set(true)
 
         captureJob = scope.launch(Dispatchers.IO) {
-            val asrOk = ensureAsrReady()
-            val vadOk = ensureVadReady()
-            if (!asrOk || !vadOk) {
+            val useRemote = remoteTranscriber != null
+            val asrOk = if (useRemote) {
+                if (isBundledAvailable()) ensureAsrReady()
+                true
+            } else {
+                ensureAsrReady()
+            }
+            val vadOk = if (isBundledAvailable()) ensureVadReady() else false
+            if (!asrOk || (!useRemote && !vadOk)) {
                 recordingFlag.set(false)
                 withContext(Dispatchers.Main) {
-                    onError("本地语音模型尚未准备就绪。")
+                    onError("语音模型尚未准备就绪，请开启识别 API 或下载离线语音包。")
                 }
                 return@launch
             }
-            val vad = vadObj ?: return@launch
+            val vad = if (vadOk) vadObj else null
             val sampleRate = 16_000
             val windowSize = 512
             val minBuf = AudioRecord.getMinBufferSize(
@@ -508,16 +539,37 @@ class LocalVoiceEngine(
                 return@launch
             }
 
-            val acceptMethod = vad.javaClass.getMethod("acceptWaveform", FloatArray::class.java)
-            val emptyMethod = vad.javaClass.getMethod("empty")
-            val frontMethod = vad.javaClass.getMethod("front")
-            val popMethod = vad.javaClass.getMethod("pop")
-            val isSpeechMethod = vad.javaClass.getMethod("isSpeechDetected")
-            val resetMethod = vad.javaClass.getMethod("reset")
-            runCatching { resetMethod.invoke(vad) }
+            val acceptMethod = vad?.javaClass?.getMethod("acceptWaveform", FloatArray::class.java)
+            val emptyMethod = vad?.javaClass?.getMethod("empty")
+            val frontMethod = vad?.javaClass?.getMethod("front")
+            val popMethod = vad?.javaClass?.getMethod("pop")
+            val isSpeechMethod = vad?.javaClass?.getMethod("isSpeechDetected")
+            val resetMethod = vad?.javaClass?.getMethod("reset")
+            if (vad != null) runCatching { resetMethod?.invoke(vad) }
 
             val activeSpeechBuf = ArrayList<Float>(16_000 * 10)
+            val preRollFrames = ArrayDeque<FloatArray>(6)
+            var energySpeechActive = false
+            var energyOnsetCount = 0
+            var energyLastVoiceMs = 0L
             var lastPartialAt = 0L
+
+            suspend fun emitSegment(segSamples: FloatArray) {
+                if (segSamples.size < 4_800) return
+                val stats = evaluateSpeechActivity(segSamples, sampleRate)
+                if (!stats.hasSpeech) return
+                val rawText = if (useRemote) {
+                    val wav = encodePcm16ToWav(floatToPcm16(segSamples), sampleRate)
+                    runCatching { remoteTranscriber!!(wav) }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: if (recognizerObj != null) decodeSamples(segSamples) else ""
+                } else {
+                    decodeSamples(segSamples)
+                }
+                val clean = filterPhantomFillerTranscript(rawText, stats, isContinuousCall = true)
+                if (clean.isNotBlank() && shouldListen()) {
+                    withContext(Dispatchers.Main) { onUtteranceFinal(clean) }
+                }
+            }
 
             try {
                 recorder.startRecording()
@@ -526,10 +578,14 @@ class LocalVoiceEngine(
                     val read = recorder.read(shortBuf, 0, shortBuf.size)
                     if (read <= 0) continue
 
-                    if (!shouldListen()) {
-                        if (activeSpeechBuf.isNotEmpty()) {
+                    val inCooldown = System.currentTimeMillis() < postSpeechCooldownUntilMs
+                    if (!shouldListen() || inCooldown) {
+                        if (activeSpeechBuf.isNotEmpty() || energySpeechActive) {
                             activeSpeechBuf.clear()
-                            runCatching { resetMethod.invoke(vad) }
+                            energySpeechActive = false
+                            energyOnsetCount = 0
+                            preRollFrames.clear()
+                            if (vad != null) runCatching { resetMethod?.invoke(vad) }
                         }
                         continue
                     }
@@ -545,31 +601,64 @@ class LocalVoiceEngine(
                     val normalized = (rms * 7f).coerceIn(0f, 1f)
                     withContext(Dispatchers.Main) { onAmplitude(normalized) }
 
-                    acceptMethod.invoke(vad, chunk)
-                    val speechNow = (isSpeechMethod.invoke(vad) as? Boolean) == true
-                    if (speechNow) {
-                        if (activeSpeechBuf.size < sampleRate * 30) {
-                            for (i in 0 until read) activeSpeechBuf.add(chunk[i])
-                        }
-                        val now = System.currentTimeMillis()
-                        if (now - lastPartialAt >= 700L && activeSpeechBuf.size >= 6_400) {
-                            lastPartialAt = now
-                            val partial = decodeSamples(activeSpeechBuf.toFloatArray())
-                            if (partial.isNotBlank() && shouldListen()) {
-                                withContext(Dispatchers.Main) { onLivePartial(partial) }
+                    if (vad != null && acceptMethod != null) {
+                        acceptMethod.invoke(vad, chunk)
+                        val speechNow = (isSpeechMethod?.invoke(vad) as? Boolean) == true
+                        if (speechNow) {
+                            if (activeSpeechBuf.size < sampleRate * 30) {
+                                for (i in 0 until read) activeSpeechBuf.add(chunk[i])
+                            }
+                            val now = System.currentTimeMillis()
+                            if (recognizerObj != null && now - lastPartialAt >= 700L && activeSpeechBuf.size >= 6_400) {
+                                lastPartialAt = now
+                                val partial = decodeSamples(activeSpeechBuf.toFloatArray())
+                                if (partial.isNotBlank() && shouldListen()) {
+                                    withContext(Dispatchers.Main) { onLivePartial(partial) }
+                                }
                             }
                         }
-                    }
-
-                    while ((emptyMethod.invoke(vad) as? Boolean) == false) {
-                        val segment = frontMethod.invoke(vad)
-                        popMethod.invoke(vad)
-                        activeSpeechBuf.clear()
-                        val segSamples = segment.javaClass.getMethod("getSamples").invoke(segment) as? FloatArray
-                        if (segSamples != null && segSamples.size >= 3_200) {
-                            val text = decodeSamples(segSamples)
-                            if (text.isNotBlank()) {
-                                withContext(Dispatchers.Main) { onUtteranceFinal(text) }
+                        while ((emptyMethod?.invoke(vad) as? Boolean) == false) {
+                            val segment = frontMethod?.invoke(vad)
+                            popMethod?.invoke(vad)
+                            activeSpeechBuf.clear()
+                            val segSamples = segment?.javaClass?.getMethod("getSamples")?.invoke(segment) as? FloatArray
+                            if (segSamples != null) {
+                                emitSegment(segSamples)
+                            }
+                        }
+                    } else {
+                        // Built-in RMS energy VAD so API STT works cleanly without local Silero weights
+                        val now = System.currentTimeMillis()
+                        if (!energySpeechActive) {
+                            if (preRollFrames.size >= 6) preRollFrames.removeFirst()
+                            preRollFrames.addLast(chunk)
+                            if (rms >= 0.022f) {
+                                energyOnsetCount++
+                                if (energyOnsetCount >= 3) {
+                                    energySpeechActive = true
+                                    energyLastVoiceMs = now
+                                    activeSpeechBuf.clear()
+                                    for (pf in preRollFrames) {
+                                        for (s in pf) activeSpeechBuf.add(s)
+                                    }
+                                    preRollFrames.clear()
+                                }
+                            } else {
+                                energyOnsetCount = 0
+                            }
+                        } else {
+                            if (activeSpeechBuf.size < sampleRate * 24) {
+                                for (i in 0 until read) activeSpeechBuf.add(chunk[i])
+                            }
+                            if (rms >= 0.015f) {
+                                energyLastVoiceMs = now
+                            }
+                            if (now - energyLastVoiceMs >= 620L || activeSpeechBuf.size >= sampleRate * 24) {
+                                val seg = activeSpeechBuf.toFloatArray()
+                                activeSpeechBuf.clear()
+                                energySpeechActive = false
+                                energyOnsetCount = 0
+                                emitSegment(seg)
                             }
                         }
                     }
@@ -686,16 +775,38 @@ class LocalVoiceEngine(
         ttsMode: VoiceTtsMode = VoiceTtsMode.Online,
         preferOnline: Boolean = true,
         edgeVoiceShortName: String = EDGE_VOICE_SPEAKERS.first().id,
+        voiceApiUrl: String = "",
+        voiceApiKey: String = "",
+        voiceTtsModel: String = "",
+        voiceTtsVoice: String = "",
         voiceCloneUrl: String = "",
         voiceCloneToken: String = "",
         clonedVoiceId: String = "",
         offlineSpeakerId: Int = 3,
-        speed: Float = 1.05f,
+        speed: Float = 1.0f,
         generation: Int = speakGeneration.get(),
     ): PreparedSpeechClip? = withContext(Dispatchers.IO) {
         val clean = stripMarkdownForSpeech(text)
         if (clean.isBlank()) return@withContext null
         if (generation != speakGeneration.get()) return@withContext null
+
+        if (ttsMode == VoiceTtsMode.Api && voiceApiUrl.isNotBlank() && (voiceTtsModel.isNotBlank() || voiceTtsVoice.isNotBlank())) {
+            val apiResult = runCatching {
+                VoiceApiClient.synthesizeSpeech(
+                    rawBaseUrl = voiceApiUrl,
+                    apiKey = voiceApiKey,
+                    model = voiceTtsModel,
+                    voice = voiceTtsVoice,
+                    text = clean,
+                    speed = speed,
+                    isCancelled = { generation != speakGeneration.get() },
+                )
+            }.getOrNull()
+            if (apiResult != null && apiResult.first.size > 44 && generation == speakGeneration.get()) {
+                return@withContext PreparedSpeechClip.ApiAudio(clean, apiResult.first, apiResult.second)
+            }
+            if (generation != speakGeneration.get()) return@withContext null
+        }
 
         if (ttsMode == VoiceTtsMode.Cloned && voiceCloneUrl.isNotBlank() && clonedVoiceId.isNotBlank()) {
             val wav = runCatching {
@@ -732,6 +843,7 @@ class LocalVoiceEngine(
         onAmplitude: (Float) -> Unit = {},
         onProgress: (Float) -> Unit = {},
     ): Boolean = when (clip) {
+        is PreparedSpeechClip.ApiAudio -> playTempAudioBytes(clip.audioBytes, clip.suffix, generation, onAmplitude, onProgress)
         is PreparedSpeechClip.ClonedWav -> playTempAudioBytes(clip.wavBytes, ".wav", generation, onAmplitude, onProgress)
         is PreparedSpeechClip.EdgeMp3 -> playTempAudioBytes(clip.mp3Bytes, ".mp3", generation, onAmplitude, onProgress)
         is PreparedSpeechClip.OfflinePcm -> playPcm16Samples(clip.pcm16, clip.sampleRate, generation, onAmplitude, onProgress)
@@ -832,6 +944,7 @@ class LocalVoiceEngine(
             tempFile?.delete()
             if (generation == speakGeneration.get()) {
                 speakingFlag.set(false)
+                postSpeechCooldownUntilMs = System.currentTimeMillis() + 450L
             }
         }
     }
@@ -926,6 +1039,7 @@ class LocalVoiceEngine(
             }
             if (generation == speakGeneration.get()) {
                 speakingFlag.set(false)
+                postSpeechCooldownUntilMs = System.currentTimeMillis() + 450L
             }
         }
     }
@@ -953,8 +1067,10 @@ class LocalVoiceEngine(
     fun stopSpeaking() {
         speakGeneration.incrementAndGet()
         speakingFlag.set(false)
+        postSpeechCooldownUntilMs = 0L
         EdgeTtsClient.cancelActive()
         VoiceCloneClient.cancelActive()
+        VoiceApiClient.cancelActive()
         val mp = activePlayer.getAndSet(null)
         if (mp != null) {
             runCatching { if (mp.isPlaying) mp.stop() }
@@ -1039,9 +1155,9 @@ class LocalVoiceEngine(
         val sileroCls = Class.forName("com.k2fsa.sherpa.onnx.SileroVadModelConfig")
         val silero = sileroCls.getDeclaredConstructor().newInstance()
         sileroCls.getMethod("setModel", String::class.java).invoke(silero, modelPath)
-        sileroCls.getMethod("setThreshold", Float::class.javaPrimitiveType).invoke(silero, 0.45f)
-        sileroCls.getMethod("setMinSilenceDuration", Float::class.javaPrimitiveType).invoke(silero, 0.45f)
-        sileroCls.getMethod("setMinSpeechDuration", Float::class.javaPrimitiveType).invoke(silero, 0.20f)
+        sileroCls.getMethod("setThreshold", Float::class.javaPrimitiveType).invoke(silero, 0.62f)
+        sileroCls.getMethod("setMinSilenceDuration", Float::class.javaPrimitiveType).invoke(silero, 0.55f)
+        sileroCls.getMethod("setMinSpeechDuration", Float::class.javaPrimitiveType).invoke(silero, 0.32f)
         sileroCls.getMethod("setWindowSize", Int::class.javaPrimitiveType).invoke(silero, 512)
         sileroCls.getMethod("setMaxSpeechDuration", Float::class.javaPrimitiveType).invoke(silero, 30.0f)
 
@@ -1123,6 +1239,67 @@ internal fun floatToPcm16(samples: FloatArray): ShortArray {
         out[i] = (clamped * 32767.0f).toInt().coerceIn(-32768, 32767).toShort()
     }
     return out
+}
+
+internal data class SpeechActivityStats(
+    val durationSec: Float,
+    val voicedFrames: Int,
+    val p90Rms: Float,
+    val hasSpeech: Boolean,
+)
+
+private val PHANTOM_FILLERS = setOf(
+    "嗯", "嗯嗯", "呃", "呃呃", "啊", "啊啊", "哦", "噢", "唔", "诶", "哎", "哼", "哈",
+    "字幕", "谢谢观看", "感谢观看", "thankyou", "thanksforwatching", "um", "uh", "hmm",
+)
+
+internal fun evaluateSpeechActivity(samples: FloatArray, sampleRate: Int = 16_000): SpeechActivityStats {
+    if (samples.isEmpty() || sampleRate <= 0) return SpeechActivityStats(0f, 0, 0f, false)
+    val durationSec = samples.size.toFloat() / sampleRate.toFloat()
+    val frameSize = (sampleRate / 50).coerceAtLeast(160) // 20ms frame
+    val rmsList = ArrayList<Float>((samples.size / frameSize).coerceAtLeast(1))
+    var voicedFrames = 0
+    var pos = 0
+    while (pos < samples.size) {
+        val end = minOf(samples.size, pos + frameSize)
+        val count = end - pos
+        var sumSq = 0.0
+        for (i in pos until end) {
+            val v = samples[i].toDouble()
+            sumSq += v * v
+        }
+        val rms = kotlin.math.sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
+        rmsList += rms
+        if (rms >= 0.015f) voicedFrames++
+        pos = end
+    }
+    rmsList.sort()
+    val p90Rms = if (rmsList.isNotEmpty()) {
+        rmsList[minOf(rmsList.lastIndex, (rmsList.size * 0.9f).toInt())]
+    } else 0f
+    return SpeechActivityStats(
+        durationSec = durationSec,
+        voicedFrames = voicedFrames,
+        p90Rms = p90Rms,
+        hasSpeech = voicedFrames >= 6 && p90Rms >= 0.015f,
+    )
+}
+
+internal fun filterPhantomFillerTranscript(
+    rawText: String,
+    stats: SpeechActivityStats,
+    isContinuousCall: Boolean,
+): String {
+    val clean = cleanAsrOutput(rawText)
+    if (clean.isBlank()) return ""
+    val core = clean.replace(Regex("[\\p{P}\\p{S}\\s]+"), "").lowercase()
+    if (core.isEmpty()) return ""
+    if (core in PHANTOM_FILLERS) {
+        val minDur = if (isContinuousCall) 1.25f else 0.55f
+        val minRms = if (isContinuousCall) 0.04f else 0.022f
+        if (stats.durationSec < minDur || stats.p90Rms < minRms) return ""
+    }
+    return clean
 }
 
 internal fun cleanAsrOutput(raw: String): String =

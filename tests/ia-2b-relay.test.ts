@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import { zstdCompressSync } from 'node:zlib';
 import { randomUUID, createHash } from 'node:crypto';
 import { createPersonalAccessService } from '../src/personal-access/index.mjs';
-import { nativeRelayState, prepareNativeHandoff, installNativeHandoff } from '../src/runtime/dsh-adapter/chat-handoff.mjs';
+import { nativeRelayState, prepareNativeHandoff, installNativeHandoff, pendingNativeHandoffMessage, HANDOFF_RECORD_TYPE } from '../src/runtime/dsh-adapter/chat-handoff.mjs';
+import { repairMemoryErasureArtifact } from '../src/runtime/dsh-adapter/memory-erasure.mjs';
 
 async function retainedHandoff(events: any[], nodes: number[]) {
   const session = { id: 'fixture-source', events, surface: { nodes }, requestHeader: () => ({ config: { provider: 'fixture', model: 'fixture' } }) };
@@ -116,4 +119,69 @@ test('native handoff uses durable route and surface ordering, carries todos, exc
   const target: any = { status: 'idle', inbox: { hasPending: false }, session: { events: [], append(type,data) { this.events.push({ type,data }); } } };
   await installNativeHandoff(ctx, target, handoff, value => value); await installNativeHandoff(ctx, target, handoff, value => value);
   assert.equal(target.session.events.length, 1);
+  assert.equal(target.session.events[0].type, HANDOFF_RECORD_TYPE);
+  assert.equal(pendingNativeHandoffMessage(target.session)?.source?.kind, 'weftmate-chat-handoff');
+  target.session.events.push({ type: 'user/message', data: { source: { kind: 'weftmate-chat-handoff' }, content: [{ type: 'text', text: handoff.text }] } });
+  assert.equal(pendingNativeHandoffMessage(target.session), null);
+});
+
+test('handoff plugin record preserves DSH v4 protected system head and legacy pre-system handoff auto-repairs on cold resume', async (t) => {
+  const vendor = (pkg: string) => pathToFileURL(join(process.cwd(), 'vendor/dsh-runtime/node_modules/@deepseek-ai', pkg, 'lib/index.js')).href;
+  const [{ Context }, { default: Sessions, appendPluginRecord }, JsonlPersistence] = await Promise.all([
+    import(vendor('cordis')), import(vendor('dsh-session')), import(vendor('dsh-session-persistence-jsonl')),
+  ]);
+  const root = await mkdtemp(join(tmpdir(), 'weftmate-handoff-v4-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // 1) New handoff installed via appendPluginRecord before Turn 1 system/message stays valid on cold reopen.
+  const ctx1 = new Context();
+  const sessionsFiber = await ctx1.plugin(Sessions);
+  await ctx1.plugin(JsonlPersistence, { root });
+  const s1 = await ctx1.sessions.create('session-handoff-fresh', { cwd: root });
+  await installNativeHandoff(ctx1 as any, { status: 'idle', inbox: { hasPending: false }, session: s1 },
+    { text: 'handoff summary', sourceRefs: [{ sessionId: 'src-1', seq: 1 }], throughSeq: 1, sourceSessionId: 'src-1' },
+    (value: any) => ({ role: 'user', id: randomUUID(), ...value }), appendPluginRecord);
+  const pending = pendingNativeHandoffMessage(s1);
+  assert.ok(pending && pending.source.kind === 'weftmate-chat-handoff');
+  s1.append('turn/start', { turn: 1 });
+  s1.append('step/start', { turn: 1, step: 1 });
+  s1.append('system/message', { turn: 1, step: 1, message: { role: 'system', id: randomUUID(), source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'sys' }] } }, { surfaceOp: 'append' });
+  s1.append('user/message', { role: 'user', id: randomUUID(), ...pending }, { surfaceOp: 'append' });
+  assert.equal(pendingNativeHandoffMessage(s1), null);
+  await ctx1.sessions.flush(s1);
+  const writeHandle = await ctx1.sessionPersistence.create(s1.header);
+  await writeHandle.append(s1.snapshotEvents());
+  await writeHandle.close();
+  await sessionsFiber.dispose();
+  const reopened = await ctx1.sessionPersistence.open('session-handoff-fresh', { readOnly: true });
+  const reopenedEvents = (await reopened.read()).events;
+  assert.equal(reopenedEvents[0].type, HANDOFF_RECORD_TYPE);
+  assert.equal(reopenedEvents[0].ignorable, true);
+  await reopened.close();
+
+  // 2) Legacy corrupted v4 log with user/message (weftmate-chat-handoff) before system/message fails raw open, then auto-repairs and opens cleanly.
+  const legacyId = 'session-handoff-legacy';
+  const header = { type: 'session', version: 4, id: legacyId, createdAt: Date.now(), cwd: root, isSeeded: false, delegationDepth: 0, agentPreset: 'personal-remote' };
+  const location = ctx1.sessionPersistence.locate(header);
+  await mkdir(join(location.path, '..'), { recursive: true });
+  const now = Date.now();
+  const rows = [
+    header,
+    { seq: 0, time: now, type: 'user/message', surfaceOp: 'append', data: { role: 'user', id: randomUUID(), source: { kind: 'weftmate-chat-handoff', sourceSessionId: 'src-1', throughSeq: 1, sourceRefs: [] }, content: [{ type: 'text', text: 'legacy handoff' }] } },
+    { seq: 1, time: now, type: 'turn/start', data: { turn: 1 } },
+    { seq: 2, time: now, type: 'step/start', data: { turn: 1, step: 1 } },
+    { seq: 3, time: now, type: 'system/message', surfaceOp: 'append', data: { turn: 1, step: 1, message: { role: 'system', id: randomUUID(), source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'sys' }] } } },
+  ];
+  const headerFrame = zstdCompressSync(Buffer.from(`${JSON.stringify(rows[0])}\n`));
+  const bodyFrame = zstdCompressSync(Buffer.from(`${rows.slice(1).map(r => JSON.stringify(r)).join('\n')}\n`));
+  await writeFile(location.path, Buffer.concat([headerFrame, bodyFrame]));
+  await assert.rejects(() => ctx1.sessionPersistence.open(legacyId, { readOnly: true }), /protected first surface head/);
+  const repair = await repairMemoryErasureArtifact(ctx1.sessionPersistence, legacyId);
+  assert.equal(repair.repaired, 1);
+  const fixed = await ctx1.sessionPersistence.open(legacyId, { readOnly: true });
+  const fixedEvents = (await fixed.read()).events;
+  assert.equal(fixedEvents[0].type, HANDOFF_RECORD_TYPE);
+  assert.equal(fixedEvents[0].ignorable, true);
+  assert.equal(fixedEvents[3].type, 'system/message');
+  await fixed.close();
 });

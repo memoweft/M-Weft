@@ -6,6 +6,7 @@ import { modelRouteFingerprint } from './model-route-fingerprint.mjs'
 import { reasoningCapability, modelReasoning } from './model-reasoning.mjs'
 import { anthropicCompletionBody, openAIAnthropicResponse } from './anthropic-compatible-client.mjs';
 import { queryServiceCatalog } from './model-service-catalog.mjs';
+import { selfHostedEndpointId } from './background-model-selection.mjs';
 import path from 'node:path'
 import { mkdir, rm, cp, access } from 'node:fs/promises'
 import { sessionWorkspace } from './personal-access/session-workspace.mjs'
@@ -30,7 +31,8 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
   desktopTask = null, taskStop = null, toolResultProof = null, replyEvidence = null,
   sessionWorkspaceRoot = null,
   naturalLanguageDesktopReady = () => false,
-  naturalLanguageDesktopVerified = () => false, inferenceVerified = () => false }) {
+  naturalLanguageDesktopVerified = () => false, inferenceVerified = () => false,
+  onQuestionDiagnostic = null }) {
   const requireRuntime = () => { if (!currentOrigin()) fail('RUNTIME_UNAVAILABLE') }
   const captureQuestionRuntime = () => {
     const runtimeId = getRuntimeId(), origin = currentOrigin();
@@ -166,6 +168,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
         openAICompatibleEndpoint(profile.baseUrl, 'chat/completions').href, profile.model) }
       catch { return null } })(),
       modelTier: profile.modelTier ?? 'auto', sourceKind: modelTierFor(profile),
+      ...(selfHostedEndpointId(profile.baseUrl) ? { selfHostedEndpointId: selfHostedEndpointId(profile.baseUrl) } : {}),
       location: modelTierFor(profile) === 'cloud' ? 'cloud' : ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(profile.baseUrl).hostname) ? 'computer' : 'lan' })) };
       return reasoningSettings && currentOrigin() ? Promise.resolve().then(reasoningSettings).then(project, () => project()) : project();
     },
@@ -240,14 +243,19 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       } else fail('INVALID_COMMAND')
       return { ok: true }
     },
-    async createSession({ sessionId, modelProfileId, ownerId, project, title, workspaceChatId }) {
+    async createSession({ sessionId, modelProfileId, ownerId, project, title, workspaceChatId, deepThinking }) {
       requireRuntime()
       if (typeof sessionId !== 'string' || !idPattern.test(sessionId)) fail('SESSION_UNAVAILABLE')
       const preset = presetForOwner(ownerId)
       return sessionQueue(sessionId, async () => {
         requireModelAllowed(ownerId, modelProfileId, 'new')
         const profile = modelProfile(modelProfileId)
-        await requireCatalogRoute(profile)
+        const nativeModel = await requireCatalogRoute(profile)
+        let initialReasoningEffort = profile.reasoningEffort && profile.reasoningEffort !== 'off' ? profile.reasoningEffort : undefined
+        if (deepThinking === true && (reasoningCapability(profile).supported || nativeModel?.reasoning?.efforts?.some(row => row.id === 'high'))) {
+          if (prepareModelReasoning) await prepareModelReasoning(profile).catch(() => false)
+          initialReasoningEffort = 'high'
+        }
         const cwd = project?.rootPath ?? (sessionWorkspaceRoot
           ? sessionWorkspace(sessionWorkspaceRoot, ownerId ?? 'fixture', workspaceChatId ?? sessionId) : undefined)
         if (cwd && !project) await mkdir(cwd, { recursive: true, mode: 0o700 })
@@ -263,7 +271,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
         const route = routeForProfile(profile.id)
         await gateway(`/sessions/${encodeURIComponent(sessionId)}/models`, { method: 'PUT',
           body: JSON.stringify({ provider: route.provider, model: profile.model,
-            ...(profile.reasoningEffort && profile.reasoningEffort !== 'off' ? { reasoningEffort: profile.reasoningEffort } : {}) }) })
+            ...(initialReasoningEffort ? { reasoningEffort: initialReasoningEffort } : {}) }) })
         if (title) await gateway(`/sessions/${encodeURIComponent(sessionId)}/rename`, { method: 'POST', body: JSON.stringify({ title }) })
         return { sessionId }
       })
@@ -286,6 +294,22 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
           body: JSON.stringify({ provider: route.provider, model: profile.model }) });
         bindSession(sessionId, profile.id);
         return { modelProfileId: profile.id };
+      });
+    },
+    async adoptSession({ sessionId, ownerId, modelProfileId, title }) {
+      requireRuntime();
+      return sessionQueue(sessionId, async () => {
+        await requireSessionRecord(sessionId, ownerId);
+        requireModelAllowed(ownerId, modelProfileId, 'new');
+        const profile = modelProfile(modelProfileId);
+        await requireCatalogRoute(profile);
+        bindSession(sessionId, profile.id);
+        await gateway(`/sessions/${encodeURIComponent(sessionId)}/resume`, { method: 'POST', body: '{}' });
+        const route = routeForProfile(profile.id);
+        await gateway(`/sessions/${encodeURIComponent(sessionId)}/models`, { method: 'PUT',
+          body: JSON.stringify({ provider: route.provider, model: profile.model }) });
+        if (title) await gateway(`/sessions/${encodeURIComponent(sessionId)}/rename`, { method: 'POST', body: JSON.stringify({ title }) }).catch(() => {});
+        return { sessionId, modelProfileId: profile.id };
       });
     },
     async renameSession({ sessionId, ownerId, title }) {
@@ -394,11 +418,11 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       if (!response.ok) fail('BACKEND_UNAVAILABLE')
     },
     /** Errors before the prompt carry `beforeSend`: nothing reached the model. */
-    async sendMessage({ sessionId, text, mode = 'queue', ownerId, attachments = [], deepThinking, modelProfileId }) {
+    async sendMessage({ sessionId, text, mode = 'queue', ownerId, attachments = [], deepThinking, thinkingEffort, modelProfileId }) {
       const beforeSend = (error) => { throw Object.assign(error, { beforeSend: true }) }
       try {
         requireRuntime()
-        if (typeof text !== 'string' || (!text.trim() && attachments.length === 0) || text.length > 32_000 ||
+        if (typeof text !== 'string' || (!text.trim() && attachments.length === 0) || text.length > 65_536 ||
             !['queue', 'steer'].includes(mode) || !Array.isArray(attachments) || attachments.length > 4 ||
             attachments.some((item) => typeof item?.data !== 'string' || typeof item?.name !== 'string' ||
               !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(item?.contentType))) fail('INVALID_COMMAND')
@@ -423,7 +447,9 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
             data: item.data, name: item.name })),
         ] : text
         const result = await gateway(`/sessions/${encodeURIComponent(sessionId)}/messages`, { method: 'POST',
-          body: JSON.stringify({ content, mode }) })
+          body: JSON.stringify({ content, mode,
+            ...(typeof deepThinking === 'boolean' ? { deepThinking } : {}),
+            ...(typeof thinkingEffort === 'string' ? { thinkingEffort } : {}) }) })
         return { accepted: result?.accepted === true,
           ...(result?.rejected === true && result?.errorCode === 'IMAGE_REJECTED'
             ? { rejected: true, errorCode: 'IMAGE_REJECTED',
@@ -502,8 +528,11 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       const page = await gateway(`/sessions/${encodeURIComponent(sessionId)}/questions`);
       requireQuestionRuntime(runtime);
       if (!Array.isArray(page?.questions)) fail('BACKEND_UNAVAILABLE');
+      const notReady = page.questions.filter(row => row && row.sourceReady !== true).length;
+      if (notReady > 0) onQuestionDiagnostic?.({ stage: 'list_not_ready', sessionId, count: page.questions.length, readyCount: page.questions.length - notReady });
       return { runtimeId: runtime.runtimeId, questions: page.questions };
     },
+    onQuestionDiagnostic,
     async respondUserQuestion({ ownerId, runtimeId, sessionId, questionRpcId, answer, modelProfileId }) {
       const runtime = captureQuestionRuntime();
       if (runtimeId !== runtime.runtimeId) fail('RUNTIME_UNAVAILABLE');
@@ -574,7 +603,7 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
     },
     async waitForEvents({sessionId,seq,timeoutMs,signal}) {
       requireRuntime();if(!idPattern.test(sessionId)||!Number.isInteger(seq)||seq< -1)fail('INVALID_COMMAND');
-      return gateway(`/sessions/${encodeURIComponent(sessionId)}/history?limit=1&waitMs=${timeoutMs}&waitSeq=${seq}`,{signal});
+      return gateway(`/sessions/${encodeURIComponent(sessionId)}/history?limit=1&waitMs=${timeoutMs}&waitSeq=${seq}&waitOnly=1`,{signal});
     },
     async readEvents({ sessionId, afterSeq, beforeSeq, limit = 50 }) {
       requireRuntime()

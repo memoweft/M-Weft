@@ -39,7 +39,7 @@ const { InProcessApiClient, toFetchHandler } = await import('@deepseek-ai/dsh-ho
 
 export const name = 'weftmate-host'
 // Keep the legacy dependency list; the Typert distribution has no apiProxy package.
-export const inject = ['webServer', 'apiProxy', 'agents', 'sessions', 'sessionPersistence', 'agentPresets']
+export const inject = ['webServer', 'apiProxy', 'agents', 'sessions', 'sessionPersistence', 'agentPresets', 'llm']
 if (!InProcessApiClient) inject.splice(1, 1, 'typertGateway')
 
 export function apply(ctx) {
@@ -53,10 +53,39 @@ export function apply(ctx) {
     ? new InProcessApiClient(toFetchHandler(apiProxy))
     : createTypertAdapterClient(ctx);
   mountNativeSpeech(ctx, { dshHome: process.env.DSH_HOME });
+  const applyReasoning = async (sessionId, deepThinking, thinkingEffort) => {
+    if (typeof deepThinking !== 'boolean') return;
+    const agent = ctx.get('agents')?.get(sessionId);
+    if (!agent || typeof agent.model?.current !== 'function' || typeof agent.model?.select !== 'function') return;
+    const current = agent.model.current();
+    if (!current?.provider || !current?.model) return;
+    let efforts = [];
+    try {
+      const info = await ctx.get('llm')?.resolveModel?.(current.provider, current.model);
+      efforts = Array.isArray(info?.reasoning?.efforts)
+        ? info.reasoning.efforts.map(row => typeof row === 'string' ? row : row?.id).filter(Boolean)
+        : [];
+    } catch { return; }
+    if (deepThinking) {
+      const requested = ['low', 'medium', 'high', 'xhigh'].includes(thinkingEffort) ? thinkingEffort : 'high';
+      const fallbackOrder = requested === 'xhigh' ? ['xhigh', 'high', 'medium', 'low']
+        : requested === 'low' ? ['low', 'medium', 'high']
+        : requested === 'medium' ? ['medium', 'high', 'low']
+        : ['high', 'medium', 'low'];
+      const target = fallbackOrder.find(level => efforts.includes(level));
+      if (target) agent.model.select({ provider: current.provider, model: current.model, reasoningEffort: target });
+    } else if (efforts.length) {
+      const target = efforts.includes('off') ? 'off' : undefined;
+      agent.model.select(target
+        ? { provider: current.provider, model: current.model, reasoningEffort: target }
+        : { provider: current.provider, model: current.model });
+    }
+  };
   const gatewayV1 = createGatewayV1({
     client,
     nativeCommands:createNativeCommands({client,lifecycle,getAgent:id=>ctx.get('agents')?.get(id),getCommands:()=>ctx.get('commands'),getTools:async agent=>{const assembled=await ctx.get('systemPrompt')?.assemble({scope:agent});const catalog=agent?.[Symbol.for('weftmate.catalogTools')];return Array.isArray(catalog)&&catalog.length?catalog.filter(tool=>tool.name!=='load_tools'):(assembled?.tools ?? []);}}),
     nativeSpeech: createNativeSpeech({ getSpeech: () => ctx.get('speechToText') }),
+    applyReasoning,
     readLog,
     lifecycle,
     // P1-05 diagnostics deps：pin 由打包/启动方注入（env），不自行推断。

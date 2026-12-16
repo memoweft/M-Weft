@@ -40,6 +40,30 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
     const mountedCategories = new Map();
     const mountAttempts=new Map();
     let searchObserver,searchFrame,searchTimer,searchHit;
+    const SUBTITLES = {
+        general: '管理开机启动、系统菜单集成、后台托盘与语言偏好。',
+        appearance: '自定义浅色与深色主题、强调色、字号排版与界面视觉质感。',
+        notifications: '配置桌面提醒声音、勿扰时段与每周记忆小结。',
+        reviewHealth: '管理每日回顾摘要、健康数据保留策略与 AI 解读开关。',
+        models: '管理本机、局域网与云端模型服务，设定对话主模型与后台模型。',
+        assistant: '配置深入思考显示、联网核对、回复详细程度与补全建议。',
+        voice: '配置语音识别（STT）与语音合成（TTS）API 模型，或选择内置高表现力女声。',
+        personalization: '告诉助手如何称呼你、你的偏好背景与期望的沟通语气。',
+        memory: '查看和修正助手记住的长期偏好、事实与经历来源。',
+        approvals: '设定新建对话的默认审批策略与各类工具操作的安全边界。',
+        connectors: '管理已安装的工具连接器、MCP 服务与扩展技能。',
+        schedules: '查看、暂停或清理周期性提醒与定时自动化任务。',
+        account: '编辑个人资料昵称与头像，管理 WeftMate 远程访问账号。',
+        devices: '查看当前账号下的电脑与移动设备，扫码配对或管理同步状态。',
+        usage: '统计各模型的 Token 消耗、缓存命中率与月度费用预算。',
+        data: '查看各类本地数据空间占用，一键清理缓存或导出完整存档。',
+        archived: '浏览、搜索、恢复或彻底删除已归档的历史对话。',
+        resources: '管理已授权的工作目录与公共网页阅读资料。',
+        executionRecords: '审计工具调用、文件读写与权限审批的历史执行轨迹。',
+        system: '检查本机宿主服务健康状态、运行耗时指标并导出诊断包。',
+        backups: '配置本机自动备份计划、保留份数或从历史快照恢复。',
+        about: '查看当前版本信息、检查软件更新与阅读服务条款。',
+    };
     const node = (tag, className, text) => ui.element(tag, className, text);
     function locateSetting(panel) {
         searchObserver?.disconnect();cancelAnimationFrame(searchFrame);clearTimeout(searchTimer);searchHit?.removeAttribute('data-search-hit');
@@ -96,6 +120,12 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         if (cloudNotice) cloudNotice.hidden = core.state.cloudAuth.mode !== 'authenticated' || !['account', 'devices'].includes(id);
         for (const [key, panel] of panels) { panel.hidden = key !== id; panel.inert = key !== id; }
         ui.byId('settings-title').textContent = category.name;
+        const subtitleEl = ui.byId('settings-subtitle');
+        if (subtitleEl) {
+            const sub = SUBTITLES[id] || '';
+            subtitleEl.textContent = sub;
+            subtitleEl.hidden = !sub;
+        }
         if(moveFocus)ui.byId('settings-title').focus({preventScroll:true});
         picker.value = id; picker.dispatchEvent(new Event('weft:sync'));
         for (const button of navigation.querySelectorAll('button')) {
@@ -121,7 +151,17 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
     function renderSettingsNavigation() {
         navigation.replaceChildren(); picker.replaceChildren();
         let group;
-        const matches=registry.list({desktop:!!globalThis.weftmateDesktop,query:search.value});
+        const rawMatches = registry.list({desktop:!!globalThis.weftmateDesktop,query:search.value});
+        const queryActive = !!search.value.trim();
+        // Memory already has a top-level entry in the main sidebar; omit its 1-button stub from default Settings nav unless searched.
+        const matches = rawMatches.filter(item => queryActive || item.id !== 'memory');
+        const voiceIdx = matches.findIndex(item => item.id === 'voice');
+        const assistantIdx = matches.findIndex(item => item.id === 'assistant');
+        if (voiceIdx >= 0 && assistantIdx >= 0 && voiceIdx !== assistantIdx + 1) {
+            const [voiceItem] = matches.splice(voiceIdx, 1);
+            const targetIdx = matches.findIndex(item => item.id === 'assistant');
+            matches.splice(targetIdx + 1, 0, voiceItem);
+        }
         for (const category of matches) {
             if (group !== category.group) { group = category.group; navigation.append(node('h2', 'settings-nav-group', group)); }
             const button = node('button', 'settings-nav-item', category.name); button.type = 'button'; button.dataset.category = category.id;
@@ -303,7 +343,10 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         const title = node('h1', '', '常规'); title.id = 'settings-title'; title.tabIndex = -1;
         const close = node('button', 'icon-close'); close.type = 'button'; close.setAttribute('aria-label', '关闭设置'); close.append(globalThis.WeftIcons.create('deny', 24));
         const back=node('button','icon-button settings-list-back');back.type='button';back.setAttribute('aria-label','返回设置');back.append(WeftIcons.create('chevron',18));back.onclick=showSettingsList;
-        head.append(back,title, close);
+        const titleGroup = node('div', 'settings-head-titles');
+        const subtitle = node('p', 'settings-head-subtitle muted', ''); subtitle.id = 'settings-subtitle'; subtitle.hidden = true;
+        titleGroup.append(title, subtitle);
+        head.append(back, titleGroup, close);
         picker = node('select', 'settings-category-picker'); picker.setAttribute('aria-label', '设置分类');
         content = node('div', 'settings-content');
         // The capability browser owns selection and DOM; its action runs first.
@@ -352,7 +395,9 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         const identityCopy = node('div','settings-account-identity-copy');
         const accountName = ui.byId('account-name'), accountRow = accountName.closest('.account-row');
         const avatar = accountSection.querySelector('.avatar-preview');
-        identityCopy.append(accountName,node('span','muted','本机账户 · 对话和记忆保存在这台电脑'));
+        const identitySubtitle = node('span','muted','本机账户 · 对话和记忆保存在这台电脑');
+        identitySubtitle.id = 'account-identity-subtitle';
+        identityCopy.append(accountName, identitySubtitle);
         identity.append(avatar,identityCopy); accountRow.replaceWith(identity);
         move('account', ui.byId('cloud-account'));
         move('devices', ui.byId('devices-heading').closest('section'));
@@ -412,33 +457,36 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         }
         const language=node('select');language.setAttribute('aria-label','语言');language.dataset.searchable='true';language.dataset.checkSelection='true';language.append(new Option('简体中文','zh-CN'));
         panels.get('general').append(WeftSettingsControls.row('语言','目前提供简体中文。',language));WeftSettingsControls.select(language);
-        panels.get('appearance').replaceChildren(node('p', 'muted', '保存到这台设备。'));
+        panels.get('appearance').replaceChildren();
         WeftDesktopAppearanceControls.mount(panels.get('appearance'), { get: WeftDesktop.getAppearance, set: WeftDesktop.setAppearance, toast: ui.toast });
         ui.byId('conversation-pane').after(ui.byId('memory-view'));
         const memoryLink=node('button','button secondary','打开记忆');memoryLink.type='button';memoryLink.onclick=()=>core.openMemory();
         panels.get('memory').append(WeftSettingsControls.row('记忆','查看记住的事、原话与来源，纠正或忘掉内容。',memoryLink));
 
         const updates = node('section', 'settings-updates'); updates.id = 'settings-updates'; panels.get('about').append(updates);
+        const aboutLinks = node('section', 'settings-about-links');
         for (const [label,action] of [['更新内容',()=>ui.openReleases()],['帮助与小技巧',()=>ui.openHelp()]]) {
             const link=node('button','button secondary',label);link.type='button';link.onclick=()=>{ui.byId('account-back').click();action();};
-            panels.get('about').append(globalThis.WeftSettingsControls.row(label,'在应用内阅读。',link));
+            aboutLinks.append(globalThis.WeftSettingsControls.row(label,'在应用内阅读。',link));
         }
         const appVersion = node('span', 'settings-value');
         appVersion.append(WeftControls.skeleton({rows:1,compact:true}));
-        const product=node('header','settings-product'),productCopy=node('div');
+        const product=node('header','settings-product'),productCopy=node('div','settings-product-copy');
+        const brandTile=node('span','settings-brand-tile'); brandTile.setAttribute('aria-hidden','true'); brandTile.append(node('span','wm-brand'));
         productCopy.append(node('h2','','WeftMate'),appVersion,node('p','muted','对话、工作与记忆，在你的电脑上。'));
-        product.append(WeftIcons.create('desktop',32),productCopy);panels.get('about').prepend(product);
+        product.append(brandTile,productCopy);panels.get('about').prepend(product);
         if(globalThis.weftmateDesktop)void globalThis.weftmateDesktop.settings().then(settings=>{appVersion.textContent='Windows · '+settings.version;}).catch(()=>{appVersion.textContent='Windows · 版本暂时无法读取';});
         else appVersion.textContent='远程网页';
         const version = node('span', 'settings-value'); version.id = 'settings-host-version'; version.append(WeftControls.skeleton({rows:1,compact:true}));
-        panels.get('about').append(globalThis.WeftSettingsControls.row('宿主版本', '来自当前连接的宿主。', version));
+        aboutLinks.append(globalThis.WeftSettingsControls.row('宿主版本', '来自当前连接的宿主。', version));
         const feedback = node('a', 'button secondary', '反馈问题'); feedback.href = 'https://github.com/memoweft/weftmate/issues'; feedback.target = '_blank'; feedback.rel = 'noopener noreferrer';
-        panels.get('about').append(globalThis.WeftSettingsControls.row('帮助与反馈', '描述问题时请勿包含密码或私人对话。', feedback));
+        aboutLinks.append(globalThis.WeftSettingsControls.row('帮助与反馈', '描述问题时请勿包含密码或私人对话。', feedback));
         for (const [name, kind] of [['服务条款', 'terms'], ['隐私政策', 'privacy']]) {
             const button = node('button', 'button secondary', '阅读' + name); button.type = 'button';
             button.addEventListener('click', () => { void ui.openLegal(kind); });
-            panels.get('about').append(globalThis.WeftSettingsControls.row(name, '在应用内阅读。', button));
+            aboutLinks.append(globalThis.WeftSettingsControls.row(name, '在应用内阅读。', button));
         }
+        panels.get('about').append(aboutLinks);
         for (const original of originals) if (original.parentNode === account) original.hidden = true;
         account.append(content); main.append(head, strip, picker); if (cloudNotice) main.append(cloudNotice); main.append(account); dialog.append(sidebar, main); document.body.append(dialog);
         registry = globalThis.WeftUiCore.settingsRegistry({

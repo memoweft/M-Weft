@@ -134,16 +134,26 @@ globalThis.WeftUiCore.factories.questions = (core, effects, environment) => {
                         entry.authoritative = false;
                         entry.notice = '这批问题暂时无法核对，已填写内容保留。请重新核对。';
                     }
+                let planReviewSettled = false;
                 for (const [id, row] of rows) {
                     await core.readApprovalTask(row, context);
                     if (!core.approvalContextCurrent(context) || core.conversationQuestions.reads.get(key)?.generation !== generation)
                         return false;
-                    const entry = core.mergeQuestion(core.conversationQuestions.entries.get(id), row);
+                    const previous = core.conversationQuestions.entries.get(id);
+                    const entry = core.mergeQuestion(previous, row);
                     core.conversationQuestions.entries.set(id, entry);
                     if (entry.authoritative && row.status !== 'pending')
                         core.clearQuestionMarker(context, id);
+                    const isPlanReview = row.questions?.some(question => question?.intent?.kind === 'plan-review');
+                    const wasSettled = !!(previous?.row?.answerAcceptedAt || previous?.row?.status === 'resolved');
+                    const nowSettled = !!(row.answerAcceptedAt || (row.status === 'resolved' && row.outcome === 'answered'));
+                    if (isPlanReview && !wasSettled && nowSettled) planReviewSettled = true;
                 }
                 effects.renderConversationQuestions();
+                if (planReviewSettled && core.currentApprovalMode === 'plan' && core.approvalContextCurrent(context)) {
+                    void core.refreshApprovalMode?.(context.sessionId);
+                    void core.refreshSessions?.();
+                }
                 return true;
             }
             catch (error) {
@@ -228,6 +238,16 @@ globalThis.WeftUiCore.factories.questions = (core, effects, environment) => {
             if (core.state.personalCapabilities?.sessionStatus === 1 && core.approvalContextCurrent(context)) void core.refreshSessions?.();
             effects.renderConversationQuestions();
             await core.refreshConversationQuestions(context, true);
+            const isPlanReview = original.questions?.some(question => question?.intent?.kind === 'plan-review');
+            if (isPlanReview && core.approvalContextCurrent(context)) {
+                void core.refreshApprovalMode?.(original.sessionId);
+                setTimeout(() => {
+                    if (core.approvalContextCurrent(context) && core.currentApprovalMode === 'plan') {
+                        void core.refreshApprovalMode?.(original.sessionId);
+                        void core.refreshSessions?.();
+                    }
+                }, 250);
+            }
         }
         catch (error) {
             if (!core.approvalContextCurrent(context) || core.conversationQuestions.operations.get(id) !== operation)

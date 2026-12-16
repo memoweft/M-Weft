@@ -25,6 +25,7 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
         ui.byId('approval-mode-label').textContent = core.approvalModes.find(row => row[0] === currentMode)?.[1].replace('（推荐）', '') ?? '审批模式';
         trigger.title = core.approvalModes.find(row => row[0] === currentMode)?.[2] ?? '选择新对话的审批模式';
         trigger.classList.toggle('is-warning', currentMode === 'allow-all');
+        trigger.classList.toggle('is-plan', currentMode === 'plan');
         const plan = ui.byId('plan-mode-toggle');
         if (plan) {
             const active = currentMode === 'plan';
@@ -33,7 +34,11 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             plan.title = active ? '当前为先出计划模式，点击退出并恢复原权限模式' : '开启先出计划模式：先给方案，你确认后再执行';
         }
         const shield = trigger.querySelector('.approval-shield');
-        if (shield) shield.toggleAttribute('hidden', currentMode !== 'allow-all' && !globalThis.matchMedia?.('(max-width:640px)').matches);
+        if (shield) {
+            const use = shield.querySelector('use');
+            if (use) use.setAttribute('href', `/personal/v1/ui/icons.svg#${currentMode === 'plan' ? 'plan' : 'approval'}`);
+            shield.toggleAttribute('hidden', currentMode !== 'allow-all' && currentMode !== 'plan' && !globalThis.matchMedia?.('(max-width:640px)').matches);
+        }
         menu.replaceChildren();
         core.approvalModes.forEach(([mode, label, description], index) => {
             const button = ui.element('button', 'approval-mode-option');
@@ -43,13 +48,57 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             button.setAttribute('aria-checked', String(mode === currentMode));
             const copy = ui.element('span', 'approval-mode-copy');
             copy.append(ui.element('strong', '', label), ui.element('span', 'muted', description));
+            const tail = ui.element('span', 'approval-mode-tail');
             const check = ui.element('span', 'approval-mode-check');
             if (mode === currentMode)
-                check.append(window.WeftIcons.create('allow', 16));
-            button.append(check, copy, ui.element('kbd', '', String(index + 1)));
+                check.append(window.WeftIcons.create('allow', 15));
+            tail.append(ui.element('kbd', '', String(index + 1)), check);
+            button.append(copy, tail);
             button.addEventListener('click', () => { void core.saveApprovalMode(mode); });
             menu.append(button);
         });
+        if (core.supportsWorkModes?.() && typeof core.saveWorkSwitchMode === 'function') {
+            const switchMode = core.state.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
+            menu.append(ui.element('div', 'approval-mode-divider'));
+            const block = ui.element('div', 'approval-work-switch-block');
+            block.append(ui.element('div', 'approval-mode-section', '对话转工作方式'));
+            const segRow = ui.element('div', 'approval-work-switch-seg');
+            const options = [
+                ['seamless', '无感切换', '需要操作电脑或读完整附件时，直接在当前对话执行'],
+                ['ask', '选择切换', '需要操作电脑时先弹窗确认，选文件夹并交接到工作'],
+            ];
+            const desc = ui.element('p', 'approval-work-switch-desc muted', options.find(row => row[0] === switchMode)?.[2] || '');
+            for (const [mode, label, description] of options) {
+                const button = ui.element('button', 'approval-work-switch-btn');
+                button.type = 'button';
+                button.dataset.workSwitchMode = mode;
+                button.setAttribute('role', 'menuitemradio');
+                button.setAttribute('aria-checked', String(mode === switchMode));
+                button.textContent = label;
+                button.title = description;
+                button.addEventListener('mouseenter', () => { desc.textContent = description; });
+                button.addEventListener('focus', () => { desc.textContent = description; });
+                button.addEventListener('click', async () => {
+                    if (core.state.workSwitchMode === mode) { ui.closeApprovalMenu(); return; }
+                    button.disabled = true;
+                    try {
+                        await core.saveWorkSwitchMode(mode);
+                        ui.toast?.(mode === 'seamless' ? '已切为无感切换' : '已切为选择切换');
+                        ui.closeApprovalMenu();
+                    } catch {
+                        ui.toast?.('切换方式未保存，请重试。');
+                    } finally {
+                        if (button.isConnected) button.disabled = false;
+                    }
+                });
+                segRow.append(button);
+            }
+            segRow.addEventListener('mouseleave', () => {
+                desc.textContent = options.find(row => row[0] === switchMode)?.[2] || '';
+            });
+            block.append(segRow, desc);
+            menu.append(block);
+        }
     }
     function acceptApprovalRisk(mode) {
         return mode !== 'allow-all' || globalThis.WeftDialogs.allowAll();
@@ -246,8 +295,12 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             menu.hidden = !opening;
             if (opening) globalThis.WeftPopover?.position(menu, ui.byId('approval-mode-trigger'));
             ui.byId('approval-mode-trigger').setAttribute('aria-expanded', String(opening));
-            if (opening)
+            if (opening) {
                 menu.querySelector('[aria-checked="true"]')?.focus();
+                if (core.state.workSwitchMode === undefined && typeof core.readPermissionRules === 'function') {
+                    void core.readPermissionRules().catch(() => {});
+                }
+            }
         });
         ui.byId('plan-mode-toggle')?.addEventListener('click', () => {
             const currentMode = core.state.newConversation ? core.state.newConversationApprovalMode : core.currentApprovalMode;

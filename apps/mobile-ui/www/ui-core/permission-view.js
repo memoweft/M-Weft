@@ -20,6 +20,39 @@
       if (!project) rules = { ...saved.rules };
       body.append(node('p','muted',project ? '未单独设置的操作沿用通用设置。' : '选择助手动手前是否询问你。未调整的操作继续沿用现在的做法。'));
       if (!project) {
+        if (typeof core.saveWorkSwitchMode === 'function') {
+          const switchSelect = node('select');
+          switchSelect.id = 'work-switch-mode';
+          switchSelect.setAttribute('aria-label', '对话转工作方式');
+          for (const [value, label] of [['seamless', '无感切换'], ['ask', '选择切换']]) {
+            const option = node('option', '', label);
+            option.value = value;
+            switchSelect.append(option);
+          }
+          switchSelect.value = saved.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
+          body.append(WeftSettingsControls.row(
+            '对话转工作方式',
+            '无感切换：聊天中需要读大文件或操作电脑时直接在当前对话执行；选择切换：先弹窗让你确认并选文件夹再交接。',
+            switchSelect,
+          ));
+          switchSelect.addEventListener('change', async () => {
+            const mode = switchSelect.value === 'seamless' ? 'seamless' : 'ask';
+            switchSelect.disabled = true;
+            switchSelect.dispatchEvent(new Event('weft:sync'));
+            try {
+              const next = await core.saveWorkSwitchMode(mode);
+              if (current()) { saved = next; toast('已保存'); }
+            } catch {
+              if (current()) {
+                switchSelect.value = saved.workSwitchMode === 'seamless' ? 'seamless' : 'ask';
+                toast('保存未完成，请重试。');
+              }
+            } finally {
+              if (current()) { switchSelect.disabled = false; switchSelect.dispatchEvent(new Event('weft:sync')); }
+            }
+          });
+          decorateSelect(switchSelect, '对话转工作方式');
+        }
         const toggle=node('input');toggle.type='checkbox';toggle.id='second-opinion-enabled';toggle.checked=saved.secondOpinionEnabled!==false;
         WeftSettingsControls.toggle(toggle);
         body.append(WeftSettingsControls.row('动手前多看一眼','涉及删除、覆盖、发送等操作时，请另一个模型核对你的要求。仍由你批准。',toggle));
@@ -47,7 +80,9 @@
         decorateSelect(select,type.label);
       }
       if (!project) {
-        const reset=node('button','button secondary small','恢复默认');reset.type='button';reset.onclick=async()=>{reset.disabled=true;try{saved=await core.savePermissionRules(Object.fromEntries(Object.keys(rules).filter(type=>saved.types.some(row=>row.id===type)).map(type=>[type,null])));if(current()){draw();toast('已恢复默认');}}catch{if(current()){reset.disabled=false;toast('恢复未完成，请重试。');}}};body.append(reset);
+        const footer=node('div','permission-actions');
+        const reset=node('button','button secondary small','恢复默认');reset.type='button';reset.onclick=async()=>{reset.disabled=true;try{saved=await core.savePermissionRules(Object.fromEntries(Object.keys(rules).filter(type=>saved.types.some(row=>row.id===type)).map(type=>[type,null])));if(current()){draw();toast('已恢复默认');}}catch{if(current()){reset.disabled=false;toast('恢复未完成，请重试。');}}};
+        footer.append(reset);body.append(footer);
       }
     }
     void load();
@@ -78,10 +113,32 @@
         if(!current()||request!==body.recordRequest)return;
         if(!loaded){types=settings.types;for(const item of types){const option=node('option','',item.label);option.value=item.id;type.append(option);}for(const item of page.projects){const option=node('option','',item.name);option.value=item.projectId;project.append(option);}for(const select of [type,project,time])decorateSelect(select,select.getAttribute('aria-label'));loaded=true;}
         if(!append)list.replaceChildren();
-        for(const row of page.items){const button=node('button','record-row');button.type='button';const icon=node('span','record-icon');icon.append(WeftIcons.create(row.result==='blocked'||row.result==='rejected'?'deny':'tool',20));
+        const friendlyTool = {
+          exit_plan_mode: '退出计划模式',
+          enter_plan_mode: '进入计划模式',
+          ask_user_question: '发起确认提问',
+          web_fetch: '读取网页',
+          web_search: '联网搜索',
+          read_file: '读取文件',
+          write_file: '写入文件',
+          edit_file: '编辑文件',
+          pwsh: 'PowerShell',
+          bash: '终端命令',
+        };
+        const formatSummary = raw => {
+          const clean = String(raw || '').replace(/\s*·\s*$/, '').trim();
+          if (!clean) return '';
+          const direct = friendlyTool[clean];
+          if (direct) return direct;
+          return clean.replace(/^([a-z0-9_]+)\s*·\s*/i, (m, slug) => `${friendlyTool[slug.toLowerCase()] || slug} · `);
+        };
+        for(const row of page.items){const button=node('button','record-row');button.type='button';const icon=node('span','record-icon');icon.append(WeftIcons.create(row.result==='blocked'||row.result==='rejected'?'deny':'tool',18));
           const copy=node('span','record-copy'), head=node('strong','',row.types.map(id=>types.find(t=>t.id===id)?.label??id).join(' · ')||'电脑操作');
-          copy.append(head,node('span','record-summary',row.summary),node('small','muted',[row.conversationName,row.projectName,core.dateText(row.at)].filter(Boolean).join(' · ')));
-          const status=node('span','record-result',results[row.result]??row.result);if(['blocked','rejected'].includes(row.result))status.classList.add('record-warning');
+          const rawSummary=(row.summary||'').replace(/\s*·\s*$/,'').trim();
+          const summaryEl=node('span','record-summary',formatSummary(rawSummary));
+          if(rawSummary) summaryEl.title=rawSummary;
+          copy.append(head,summaryEl,node('small','muted',[row.conversationName,row.projectName,core.dateText(row.at)].filter(Boolean).join(' · ')));
+          const status=node('span','record-result',results[row.result]??row.result);status.dataset.result=row.result||'';if(['blocked','rejected'].includes(row.result))status.classList.add('record-warning');
           if(row.executionState==='failed')status.append(node('small','',' · 执行失败'));
           button.append(icon,copy,status);button.onclick=()=>openConversation?.(row);list.append(button);
         }

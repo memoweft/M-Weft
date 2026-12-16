@@ -47,7 +47,7 @@ details[data-motion="unfold"]:not(.motion-details)::details-content { display:gr
 details[data-motion="unfold"]:not(.motion-details)[open]::details-content { grid-template-rows:1fr;content-visibility:visible }
 :is(html[data-reduced-motion],body.calm) details[data-motion="unfold"]::details-content { transition:none!important }
 [data-motion="text-shimmer"] {
-  background:linear-gradient(100deg,var(--ink-muted,var(--muted)) 20%,var(--ink) 45%,var(--ink-muted,var(--muted)) 70%) 100% 0 / 220% 100%;
+  background:linear-gradient(100deg,color-mix(in srgb,var(--ink) 62%,var(--ink-secondary,var(--secondary))) 22%,var(--ink) 48%,color-mix(in srgb,var(--ink) 62%,var(--ink-secondary,var(--secondary))) 74%) 100% 0 / 220% 100%;
   background-clip:text;color:transparent;
   animation:m-shimmer var(--dur-5) var(--ease-linear) infinite;
 }

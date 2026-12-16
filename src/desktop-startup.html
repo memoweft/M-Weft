@@ -10,16 +10,28 @@
   <script src="desktop-startup.js" defer></script>
 </head>
 <body>
-  <header>WeftMate</header>
-  <main>
-    <div id="preparing" role="status" aria-live="polite">
-      <h1>准备中</h1>
-      <p>正在安全读取本机设置，准备好后会自动打开。</p>
-    </div>
-    <div id="failed" role="alert" hidden>
-      <h1>暂时无法打开</h1>
-      <p>本机密钥未能安全读取。请退出后重新打开 WeftMate；原有数据已保留。</p>
-    </div>
+  <header class="startup-dragbar" aria-hidden="true"></header>
+  <main class="startup-stage">
+    <canvas id="wormhole-canvas" class="wm-weft-canvas" aria-hidden="true"></canvas>
+    <section id="preparing" class="wm-editorial-sig" role="status" aria-live="polite" aria-label="WeftMate">
+      <div class="wm-editorial-lockup">
+        <span class="wm-editorial-name">WeftMate</span>
+        <span class="wm-editorial-sep" aria-hidden="true"></span>
+        <span class="wm-editorial-cn">织语</span>
+      </div>
+      <div class="wm-editorial-thread" aria-hidden="true"><span class="wm-editorial-thread-beam"></span></div>
+    </section>
+    <section id="failed" class="startup-card startup-failed" role="alert" hidden>
+      <div class="startup-failed-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 8v5"/>
+          <circle cx="12" cy="16.5" r=".8" fill="currentColor" stroke="none"/>
+        </svg>
+      </div>
+      <h1 class="startup-title">暂时无法打开</h1>
+      <p class="startup-subtitle">本机密钥未能安全读取。请退出后重新打开 WeftMate；你的对话与原有数据均已安全保留。</p>
+    </section>
   </main>
 </body>
 </html>

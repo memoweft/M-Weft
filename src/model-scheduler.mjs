@@ -7,6 +7,14 @@ import { pipeline } from 'node:stream/promises';
 import { openAICompatibleEndpoint } from './openai-compatible-client.ts';
 import { usageResponse } from './personal-access/usage-response.mjs';
 import { anthropicCompletionBody, openAIAnthropicResponse } from './anthropic-compatible-client.mjs';
+import { enhanceMemoryFormationRequest, sanitizeConsolidateCompletionBody } from './personal-memory/quality-filter.mjs';
+import {
+  clearNonSwitcherOrigin,
+  isLoopbackHost,
+  isNonSwitcherOrigin,
+  isSelfHostedModelUrl,
+  noteNonSwitcherOrigin,
+} from './background-model-selection.mjs';
 
 const suggestionBusy = () => Object.assign(new Error('MODEL_SUGGESTION_BUSY'), { code: 'MODEL_SUGGESTION_BUSY' });
 
@@ -121,7 +129,9 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
     const baseUrl = profile?.baseUrl ?? destination.baseUrl;
     if (!baseUrl) return null;
     const endpoint = new URL(baseUrl);
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) return null;
+    if (!isSelfHostedModelUrl(endpoint.href)) return null;
+    const loopback = isLoopbackHost(endpoint.hostname);
+    if (!loopback && isNonSwitcherOrigin(endpoint.origin)) return null;
     endpoint.pathname = endpoint.pathname.replace(/\/?(?:v1\/?)?$/, '/props');
     endpoint.search = ''; endpoint.hash = '';
     let slots;
@@ -130,8 +140,22 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
       const timeout = AbortSignal.timeout(2000);
       const response = await fetchImpl(endpoint, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: key ? { authorization: `Bearer ${key}` } : {} });
-      if (response.ok) slots = (await response.json()).total_slots;
-    } catch { /* Unknown capacity does not establish a single-slot service. */ }
+      if (response.ok) {
+        const contentType = response.headers?.get?.('content-type') ?? '';
+        let payload;
+        if (!/^text\/html\b/i.test(contentType)) {
+          try { payload = await response.json(); } catch { payload = null; }
+        }
+        slots = payload?.total_slots;
+        if (Number.isInteger(slots)) clearNonSwitcherOrigin(endpoint.origin);
+        else if (!loopback) noteNonSwitcherOrigin(endpoint.origin);
+      } else if (!loopback && [404, 405, 501].includes(response.status)) {
+        noteNonSwitcherOrigin(endpoint.origin);
+      }
+    } catch (error) {
+      if (!loopback && !signal?.aborted && error?.name === 'TimeoutError') noteNonSwitcherOrigin(endpoint.origin);
+      /* Unknown capacity does not establish a single-slot service. */
+    }
     if (slots !== 1) return slots === undefined ? queues.get(endpoint.href) ?? null : null;
     const identity = endpoint.href;
     if (!queues.has(identity)) queues.set(identity, createInferenceQueue({ isIdle }));
@@ -287,10 +311,15 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
         // responses keep queued work alive without changing the final status/body.
         selectedQueue = await queueFor({ profileId: profile.id });
       }
-      let body, originalInput;
+      let body, originalInput, isMemoryConsolidate = false;
       if (request.method === 'POST') {
         const parts = []; for await (const part of request) parts.push(part);
         originalInput = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        if (operation === 'chat/completions') {
+          const enhanced = enhanceMemoryFormationRequest(originalInput);
+          originalInput = enhanced.payload;
+          isMemoryConsolidate = enhanced.isConsolidate;
+        }
         body = JSON.stringify({ ...originalInput, model: canonicalProviderModelId(profile.baseUrl, profile.model) });
       }
       let endpoint = operation === 'props'
@@ -349,7 +378,12 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
           response.writeHead(completed.status, { 'content-type': completed.contentType ?? 'application/json',
             'x-modelswitcher-model': profile.model });
           await onBackgroundResult?.({ ...backgroundScope, failed: completed.status >= 400 && completed.status !== 402, unavailable: completed.status === 404 });
-          response.end(Buffer.from(completed.bytes));
+          if (isMemoryConsolidate && originalInput?.stream !== true && completed.status === 200 && (completed.contentType ?? '').includes('json')) {
+            const cleaned = sanitizeConsolidateCompletionBody(Buffer.from(completed.bytes).toString('utf8'));
+            response.end(Buffer.from(cleaned, 'utf8'));
+          } else {
+            response.end(Buffer.from(completed.bytes));
+          }
         } finally { clearInterval(heartbeat); }
         return;
       }
@@ -362,10 +396,14 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
         upstream = await providerRequest(controller.signal);
         if (usageTicket) upstream = await usageResponse(upstream, usage => finishUsage({ ...usageTicket, usage, source: 'openai' }));
       } catch (error) { if (usageTicket) await finishUsage({ ...usageTicket, usage: null }); throw error; }
-      response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json',
+      const upstreamContentType = upstream.headers.get('content-type') ?? 'application/json';
+      response.writeHead(upstream.status, { 'content-type': upstreamContentType,
         'x-modelswitcher-model': profile.model });
       if (backgroundScope) await onBackgroundResult?.({ ...backgroundScope, failed: !upstream.ok && upstream.status !== 402, unavailable: upstream.status === 404 });
-      if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
+      if (isMemoryConsolidate && originalInput?.stream !== true && upstream.status === 200 && upstreamContentType.includes('json')) {
+        const cleaned = sanitizeConsolidateCompletionBody(await upstream.text());
+        response.end(Buffer.from(cleaned, 'utf8'));
+      } else if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
       else response.end();
     } catch (error) {
       if (backgroundScope) await onBackgroundResult?.({ ...backgroundScope, failed: true, aborted: controller.signal.aborted || error?.code === 'IMPORT_CANCELLED' || error?.message === 'MODEL_BACKGROUND_CHANGED' });
@@ -393,9 +431,9 @@ export async function createModelScheduler({ isIdle, profileFor, backgroundRoute
       const profile = profileFor(state.profileId);
       const result = { phase: state.phase, ...(state.phase === 'queued' ? { ahead: state.ahead } : {}),
         modelName: profile?.name ?? null };
-      if (state.phase === 'waiting' && profile?.baseUrl) {
+      if (state.phase === 'waiting' && profile?.baseUrl && isSelfHostedModelUrl(profile.baseUrl)) {
         const endpoint = new URL(profile.baseUrl.replace(/\/?v1\/?$/, '/switch/status'));
-        if (['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) {
+        if (isLoopbackHost(endpoint.hostname) || !isNonSwitcherOrigin(endpoint.origin)) {
           try {
             const key = credentialFor(profile);
             const response = await fetchImpl(endpoint, { signal: AbortSignal.timeout(1000),

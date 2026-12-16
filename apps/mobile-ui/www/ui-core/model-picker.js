@@ -1,19 +1,228 @@
 /* The same model menu is used by the desktop, remote web and phone library. */
 (() => {
     const node = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text) el.textContent = text; return el; };
-    const icon = name => globalThis.WeftIcons?.create(name, 18) || node('span');
+    const icon = (name, size = 18) => globalThis.WeftIcons?.create(name, size) || node('span');
     const key = (service, model) => `${service.serviceId}/${model.modelId}`;
-    function mount({ trigger, popup, view, select, refresh, add, thinking, toggleThinking, toast = () => {} }) {
-        let all = false, query = '', busy = false, revision = 0;
+    const EFFORT_STEPS = [
+        { id: 'off', label: '关闭', hint: '直接回答' },
+        { id: 'low', label: '低', hint: '轻度思考' },
+        { id: 'medium', label: '中', hint: '均衡推理' },
+        { id: 'high', label: '高', hint: '深度推理' },
+        { id: 'xhigh', label: '极高', hint: '全力推演' },
+    ];
+    const effortMeta = (effort, enabled) => {
+        const id = enabled === false ? 'off' : (EFFORT_STEPS.some(s => s.id === effort) ? effort : (enabled ? 'high' : 'off'));
+        const index = EFFORT_STEPS.findIndex(s => s.id === id);
+        return { ...EFFORT_STEPS[index < 0 ? 0 : index], index: index < 0 ? 0 : index };
+    };
+    function mount({ trigger, popup, view, select, refresh, add, thinking, toggleThinking, compactSlider = false, toast = () => {} }) {
+        let all = false, query = '', busy = false, revision = 0, mode = 'slider';
         popup.classList.add('wm-model-menu'); popup.setAttribute('role', 'menu'); popup.setAttribute('aria-label', '选择模型');
         trigger.classList.add('wm-model-trigger'); trigger.setAttribute('aria-haspopup', 'menu');
-        function close(focus = false) { revision++; globalThis.WeftPopover?.hide(popup); popup.hidden = true; trigger.setAttribute('aria-expanded', 'false'); if (focus) trigger.focus(); }
+        function syncTriggerEffort() {
+            if (!compactSlider) return;
+            const deep = thinking?.();
+            let tag = trigger.querySelector('.wm-model-effort-tag');
+            if (!deep?.supported) {
+                tag?.remove();
+                trigger.classList.remove('has-effort', 'is-thinking-on');
+                return;
+            }
+            const meta = effortMeta(deep.effort, deep.enabled);
+            if (!tag) {
+                tag = node('span', 'wm-model-effort-tag');
+                trigger.append(tag);
+            }
+            tag.textContent = meta.label;
+            tag.dataset.effort = meta.id;
+            trigger.classList.add('has-effort');
+            trigger.classList.toggle('is-thinking-on', meta.id !== 'off');
+        }
+        function close(focus = false) {
+            revision++;
+            globalThis.WeftPopover?.hide(popup);
+            popup.hidden = true;
+            popup.classList.remove('wm-model-menu-compact');
+            trigger.setAttribute('aria-expanded', 'false');
+            if (focus) trigger.focus();
+        }
+        function renderCompactSlider(modelName, deep) {
+            popup.classList.add('wm-model-menu-compact');
+            popup.setAttribute('aria-label', '思考等级与模型切换');
+            const meta = effortMeta(deep.effort, deep.enabled);
+            const card = node('div', 'wm-effort-panel');
+
+            const head = node('button', 'wm-effort-head');
+            head.type = 'button';
+            head.setAttribute('aria-label', `切换模型，当前：${modelName}`);
+            const modelLead = node('span', 'wm-effort-model-lead');
+            const modelText = node('span', 'wm-effort-model-name', modelName);
+            globalThis.WeftModelLabel?.(modelText, modelName);
+            modelLead.append(icon('model', 14), modelText);
+            const switchHint = node('span', 'wm-effort-switch');
+            switchHint.append(node('span', '', '切换'), icon('right', 13));
+            head.append(modelLead, switchHint);
+            head.addEventListener('click', (event) => {
+                event.stopPropagation();
+                mode = 'models';
+                render();
+                popup.querySelector('[aria-checked="true"], button:not(:disabled)')?.focus();
+            });
+
+            const divider = node('div', 'wm-effort-divider');
+
+            const metaRow = node('div', 'wm-effort-meta');
+            const metaTitle = node('span', 'wm-effort-meta-title', '思考强度');
+            const levelEl = node('span', `wm-effort-level${meta.id === 'off' ? ' is-off' : ''}`, `${meta.label} · ${meta.hint}`);
+            metaRow.append(metaTitle, levelEl);
+
+            const slider = node('div', 'wm-effort-segmented');
+            slider.setAttribute('role', 'slider');
+            slider.setAttribute('tabindex', '0');
+            slider.setAttribute('aria-label', '思考等级');
+            slider.setAttribute('aria-valuemin', '0');
+            slider.setAttribute('aria-valuemax', String(EFFORT_STEPS.length - 1));
+            slider.setAttribute('aria-valuenow', String(meta.index));
+            slider.setAttribute('aria-valuetext', meta.label);
+            if (deep.busy) slider.setAttribute('aria-disabled', 'true');
+
+            const indicator = node('div', 'wm-effort-indicator');
+            slider.append(indicator);
+
+            const segEls = EFFORT_STEPS.map((step, idx) => {
+                const seg = node('span', `wm-effort-seg${idx === meta.index ? ' is-active' : ''}`, step.label);
+                seg.dataset.step = String(idx);
+                slider.append(seg);
+                return seg;
+            });
+
+            const gauge = node('div', 'wm-effort-gauge');
+            const gaugeFill = node('div', 'wm-effort-gauge-fill');
+            gauge.append(gaugeFill);
+
+            const paintSlider = (idx) => {
+                const clamped = Math.max(0, Math.min(EFFORT_STEPS.length - 1, idx));
+                const step = EFFORT_STEPS[clamped];
+                const ratio = clamped / (EFFORT_STEPS.length - 1);
+                slider.style.setProperty('--effort-idx', String(clamped));
+                gauge.style.setProperty('--effort-ratio', String(ratio));
+                slider.dataset.index = String(clamped);
+                slider.classList.toggle('is-off', clamped === 0);
+                gauge.classList.toggle('is-off', clamped === 0);
+                head.classList.toggle('is-thinking-on', clamped > 0);
+                levelEl.textContent = `${step.label} · ${step.hint}`;
+                levelEl.classList.toggle('is-off', clamped === 0);
+                slider.setAttribute('aria-valuenow', String(clamped));
+                slider.setAttribute('aria-valuetext', step.label);
+                segEls.forEach((seg, i) => {
+                    seg.classList.toggle('is-active', i === clamped);
+                });
+            };
+            paintSlider(meta.index);
+
+            let activeIdx = meta.index;
+            let dragging = false;
+            const commitIndex = async (idx) => {
+                const clamped = Math.max(0, Math.min(EFFORT_STEPS.length - 1, idx));
+                const target = EFFORT_STEPS[clamped];
+                activeIdx = clamped;
+                paintSlider(clamped);
+                const latest = thinking?.();
+                const currentId = effortMeta(latest?.effort, latest?.enabled).id;
+                if (target.id === currentId || latest?.busy) return;
+                try {
+                    await toggleThinking(target.id);
+                } catch {
+                    toast('思考等级暂时没保存，请重试。');
+                }
+                syncTriggerEffort();
+                if (!popup.hidden && mode === 'slider') render();
+            };
+            const indexFromClientX = (clientX) => {
+                const rect = slider.getBoundingClientRect();
+                if (!rect.width) return activeIdx;
+                const pad = 3;
+                const inner = Math.max(1, rect.width - pad * 2);
+                const pos = Math.max(0, Math.min(inner - 0.001, clientX - (rect.left + pad)));
+                return Math.floor((pos / inner) * EFFORT_STEPS.length);
+            };
+            slider.addEventListener('pointerdown', (event) => {
+                if (deep.busy) return;
+                event.preventDefault();
+                event.stopPropagation();
+                dragging = true;
+                slider.setPointerCapture?.(event.pointerId);
+                activeIdx = indexFromClientX(event.clientX);
+                paintSlider(activeIdx);
+            });
+            slider.addEventListener('pointermove', (event) => {
+                if (!dragging) return;
+                activeIdx = indexFromClientX(event.clientX);
+                paintSlider(activeIdx);
+            });
+            const endDrag = (event) => {
+                if (!dragging) return;
+                dragging = false;
+                slider.releasePointerCapture?.(event.pointerId);
+                const idx = indexFromClientX(event.clientX);
+                void commitIndex(idx);
+            };
+            slider.addEventListener('pointerup', endDrag);
+            slider.addEventListener('pointercancel', endDrag);
+            slider.addEventListener('click', (event) => {
+                event.stopPropagation();
+            });
+            slider.addEventListener('keydown', (event) => {
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+                    event.preventDefault(); event.stopPropagation();
+                    void commitIndex(activeIdx - 1);
+                } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+                    event.preventDefault(); event.stopPropagation();
+                    void commitIndex(activeIdx + 1);
+                } else if (event.key === 'Home') {
+                    event.preventDefault(); event.stopPropagation();
+                    void commitIndex(0);
+                } else if (event.key === 'End') {
+                    event.preventDefault(); event.stopPropagation();
+                    void commitIndex(EFFORT_STEPS.length - 1);
+                }
+            });
+
+            card.append(head, divider, metaRow, slider, gauge);
+            popup.append(card);
+            globalThis.WeftPopover?.position(popup, trigger);
+        }
         function render() {
             const state = view(), services = (state.services || []).filter(service => service.models?.some(model => model.enabled !== false));
             const current = state.selected || {}, rows = services.flatMap(service => service.models.filter(model => model.enabled !== false).map(model => ({ service, model })));
             const recent = state.recent || [], chosen = rows.find(row => row.service.serviceId === current.serviceId && row.model.modelId === current.modelId);
-            trigger.setAttribute('aria-label', `模型：${chosen?.model.name || state.modelName || '尚未选择'}`);
+            const currentModelName = chosen?.model.name || state.modelName || '尚未选择';
+            const deep = thinking?.();
+            const meta = deep?.supported ? effortMeta(deep.effort, deep.enabled) : null;
+            trigger.setAttribute('aria-label', meta ? `模型：${currentModelName}，思考等级：${meta.label}` : `模型：${currentModelName}`);
+            syncTriggerEffort();
             popup.replaceChildren();
+            if (compactSlider && deep?.supported === true && mode === 'slider') {
+                renderCompactSlider(currentModelName, deep);
+                return;
+            }
+            popup.classList.remove('wm-model-menu-compact');
+            popup.setAttribute('aria-label', '选择模型');
+            if (compactSlider && deep?.supported === true) {
+                const back = node('button', 'wm-model-back');
+                back.type = 'button';
+                const backLead = node('span', 'wm-model-back-lead');
+                backLead.append(icon('back', 14), node('span', '', '返回'));
+                const backBadge = node('span', `wm-model-back-badge${meta.id !== 'off' ? ' is-on' : ''}`, `思考 · ${meta.label}`);
+                back.append(backLead, backBadge);
+                back.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    mode = 'slider';
+                    render();
+                    popup.querySelector('.wm-effort-segmented')?.focus();
+                });
+                popup.append(back);
+            }
             if (all) {
                 const search = node('input', 'wm-model-search'); search.type = 'search'; search.placeholder = '搜索全部模型'; search.setAttribute('aria-label', '搜索全部模型'); search.value = query;
                 search.addEventListener('input', () => { query = search.value; render(); const next = popup.querySelector('input'); next?.focus(); }); popup.append(search);
@@ -55,13 +264,12 @@
             popup.append(list);
             if (!all && rows.length > 12) {
                 const more = node('button', 'wm-model-item', `全部模型（${rows.length}）`); more.type = 'button'; more.setAttribute('role', 'menuitem');
-                more.addEventListener('click', () => { all = true; render(); popup.querySelector('input')?.focus(); }); popup.append(more);
+                more.addEventListener('click', (event) => { event.stopPropagation(); all = true; render(); popup.querySelector('input')?.focus(); }); popup.append(more);
             }
-            const deep = thinking?.();
-            if (deep?.supported === true) {
+            if (!compactSlider && deep?.supported === true) {
                 const toggle = node('button', 'wm-model-item wm-model-thinking'); toggle.type = 'button'; toggle.setAttribute('role', 'menuitemcheckbox'); toggle.setAttribute('aria-checked', String(deep.enabled === true)); toggle.disabled = busy || deep.busy;
                 toggle.append(node('span', '', '深度思考')); const sw = node('span', 'wm-model-switch'); sw.setAttribute('aria-hidden', 'true'); toggle.append(sw);
-                toggle.addEventListener('click', async () => { toggle.disabled = true; try { await toggleThinking(!deep.enabled); } catch { toast('深度思考暂时没保存，请重试。'); } if (!popup.hidden) render(); }); popup.append(toggle);
+                toggle.addEventListener('click', async (event) => { event.stopPropagation(); toggle.disabled = true; try { await toggleThinking(!deep.enabled); } catch { toast('深度思考暂时没保存，请重试。'); } if (!popup.hidden) render(); }); popup.append(toggle);
             }
             const footer = node('button', 'wm-model-item wm-model-add'); footer.type = 'button'; footer.setAttribute('role', 'menuitem'); footer.append(icon('plus'), node('span', '', '添加模型服务…'));
             footer.addEventListener('click', () => { close(); add(); }); popup.append(footer);
@@ -70,21 +278,31 @@
         async function open() {
             if (trigger.disabled) return;
             if (!popup.hidden) return close(true);
-            all = false; query = ''; revision++; popup.hidden = false; trigger.setAttribute('aria-expanded', 'true'); render();
-            popup.querySelector('[aria-checked="true"]')?.focus();
-            if (!popup.contains(document.activeElement)) popup.querySelector('button:not(:disabled)')?.focus();
-            const attempt = revision; Promise.resolve(refresh?.()).then(() => { if (attempt === revision && !popup.hidden) { const focused = document.activeElement; const id = focused?.dataset?.modelId; render(); const target = [...popup.querySelectorAll('button')].find(el => el.dataset.modelId === id); target?.focus(); } }).catch(() => {});
+            all = false; query = ''; revision++;
+            mode = compactSlider && thinking?.()?.supported === true ? 'slider' : 'models';
+            popup.hidden = false; trigger.setAttribute('aria-expanded', 'true'); render();
+            if (mode === 'slider') {
+                popup.querySelector('.wm-effort-segmented')?.focus();
+            } else {
+                popup.querySelector('[aria-checked="true"]')?.focus();
+                if (!popup.contains(document.activeElement)) popup.querySelector('button:not(:disabled)')?.focus();
+            }
+            const attempt = revision; Promise.resolve(refresh?.()).then(() => { if (attempt === revision && !popup.hidden) { const focused = document.activeElement; const id = focused?.dataset?.modelId; render(); if (mode === 'models') { const target = [...popup.querySelectorAll('button')].find(el => el.dataset.modelId === id); target?.focus(); } } }).catch(() => {});
         }
         popup.addEventListener('keydown', event => {
             if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
+            if (mode === 'slider') return;
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || event.target.tagName === 'INPUT') return;
             const items = [...popup.querySelectorAll('button:not(:disabled)')]; if (!items.length) return;
             event.preventDefault(); event.stopPropagation(); const index = items.indexOf(document.activeElement);
             items[event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
         });
-        const outside = event => { if (!popup.hidden && !popup.contains(event.target) && !trigger.contains(event.target)) close(); };
+        const outside = event => {
+            const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+            if (!popup.hidden && !path.includes(popup) && !popup.contains(event.target) && !path.includes(trigger) && !trigger.contains(event.target)) close();
+        };
         document.addEventListener('click', outside);
-        return { open, close, render, dispose() { close(); document.removeEventListener('click', outside); }, update() { const state = view(); const current = (state.services || []).flatMap(s => (s.models || []).map(m => ({s,m}))).find(({s,m}) => s.serviceId === state.selected?.serviceId && m.modelId === state.selected?.modelId); trigger.setAttribute('aria-label', `模型：${current?.m.name || state.modelName || '尚未选择'}`); if (!popup.hidden) render(); } };
+        return { open, close, render, dispose() { close(); document.removeEventListener('click', outside); }, update() { const state = view(); const current = (state.services || []).flatMap(s => (s.models || []).map(m => ({s,m}))).find(({s,m}) => s.serviceId === state.selected?.serviceId && m.modelId === state.selected?.modelId); const deep = thinking?.(); const meta = deep?.supported ? effortMeta(deep.effort, deep.enabled) : null; const name = current?.m.name || state.modelName || '尚未选择'; trigger.setAttribute('aria-label', meta ? `模型：${name}，思考等级：${meta.label}` : `模型：${name}`); syncTriggerEffort(); if (!popup.hidden) render(); } };
     }
-    globalThis.WeftModelPicker = { mount };
+    globalThis.WeftModelPicker = { mount, EFFORT_STEPS };
 })();

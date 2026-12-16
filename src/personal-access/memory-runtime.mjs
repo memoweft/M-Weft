@@ -26,6 +26,26 @@ export async function handlePersonalMemoryTool(manager, ownerId, tool, { session
     return (await handlePersonalMemoryHttp({ manager, ownerId, pathname,
       url: new URL(pathname, 'http://memory'), request: { method: 'POST' }, readJson: async () => ({}) })).body;
   }
+  if (tool.name === 'memory_remember') {
+    if (Object.keys(args).some(key => !['text', 'tags', 'pinned'].includes(key)) ||
+        typeof args.text !== 'string' || !args.text.trim() || args.text.length > 2000 ||
+        (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.some(t => typeof t !== 'string'))) ||
+        (args.pinned !== undefined && typeof args.pinned !== 'boolean')) {
+      throw failure('MEMORY_REQUEST_INVALID');
+    }
+    if (memoryPolicy?.ingest === false) {
+      return { state: 'withheld', reasonCode: 'INGEST_DISABLED', message: '这段对话未开启记忆保存，这次没有写入长期记忆。' };
+    }
+    if (!manager?.curated || typeof manager.curated.addManual !== 'function') {
+      return { state: 'unavailable', message: '记忆库暂不可用，这次还没记住，请稍后再试。' };
+    }
+    const item = await manager.curated.addManual(ownerId, {
+      text: args.text.trim(),
+      tags: Array.isArray(args.tags) ? args.tags : [],
+      pinned: args.pinned === true,
+    });
+    return { state: 'applied', item, message: '已记住这条信息，后续换窗口也能查到。' };
+  }
   if (tool.name === 'memory_query') {
     if (Object.keys(args).some(key => key !== 'query') || typeof args.query !== 'string' ||
         !args.query.trim() || args.query.length > 500) throw failure('MEMORY_REQUEST_INVALID');
@@ -39,6 +59,25 @@ export async function handlePersonalMemoryTool(manager, ownerId, tool, { session
       ...(recalled.model_context_dependencies ? { model_context_dependencies: recalled.model_context_dependencies } : {}) };
   }
   const correct = tool.name === 'memory_correct';
+  if (args.kind === 'manual' && typeof args.id === 'string' && /^manual-[A-Za-z0-9._:-]{1,128}$/.test(args.id) &&
+      manager?.curated && ['memory_correct', 'memory_forget'].includes(tool.name)) {
+    if (!correct) {
+      if (memoryPolicy?.recall !== true) return { state: 'withheld',
+        message: '这段对话没开记忆，这次没有删除；你可以到记忆页选择要删除的内容。' };
+      const removed = await manager.curated.deleteManual(ownerId, args.id);
+      return removed?.deleted
+        ? { state: 'applied', deleted: true, message: '已忘掉这条记忆。' }
+        : { state: 'not_found', message: '没找到这条记忆。' };
+    }
+    if (typeof args.text !== 'string' || !args.text.trim() || args.text.length > 2000) throw failure('MEMORY_REQUEST_INVALID');
+    try {
+      const updated = await manager.curated.updateManual(ownerId, args.id, { text: args.text.trim() });
+      return { state: 'applied', item: updated, message: '已按你刚才的说法更新记忆。' };
+    } catch (error) {
+      if (error?.code === 'NOT_FOUND') return { state: 'not_found', message: '没找到这条记忆。' };
+      throw error;
+    }
+  }
   if (manager.mutateFromTool && ['memory_correct', 'memory_forget'].includes(tool.name)) {
     const byQuery = typeof args.query === 'string' && args.query.trim() && args.query.length <= 500;
     const byId = ['cognition', 'relationship', 'event', ...(correct ? [] : ['entity', 'evidence'])].includes(args.kind) &&

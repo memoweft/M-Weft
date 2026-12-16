@@ -85,6 +85,18 @@ try {
   assert.equal(await guest("document.querySelector('#draft').value+':'+scrollY"), '保留网页草稿:300');
   await page.evaluate(() => WeftPanels.update({ ...WeftPanels.context, workDir: 'synthetic-workspace' }));
   assert.deepEqual(await application.evaluate(() => [...browserTest.browser.tabs.values()].map(tab => ({ id: tab.id, wcId: tab.view.webContents.id }))), original);
+  // Detach into standalone AI-controllable window, verify same WebContents + Agent control + clean re-dock!
+  await panel.getByRole('button', { name: '独立窗口打开', exact: true }).click();
+  await panel.getByText('已在独立窗口中打开', { exact: true }).waitFor();
+  assert.deepEqual(await application.evaluate(() => [...browserTest.browser.tabs.values()].map(tab => ({ id: tab.id, wcId: tab.view.webContents.id }))), original);
+  assert.equal(await guest("document.querySelector('#draft').value+':'+scrollY"), '保留网页草稿:300');
+  const detachedCapture = await application.evaluate(async (_electron, url) => browserTest.agent(browserTest.a, url), base + '/b');
+  assert.match(detachedCapture.text, /第二页/);
+  assert.equal(await application.evaluate(() => browserTest.browser.tabs.size), 1);
+  assert.equal(await application.evaluate(() => [...browserTest.browser.tabs.values()][0].detached), true);
+  await panel.getByRole('button', { name: '收回侧栏', exact: true }).first().click();
+  await waitHost(() => [...browserTest.browser.tabs.values()].every(tab => !tab.detached));
+  assert.deepEqual(await application.evaluate(() => [...browserTest.browser.tabs.values()].map(tab => ({ id: tab.id, wcId: tab.view.webContents.id }))), original);
   const before = await panel.boundingBox();
   await panel.getByRole('separator', { name: '调整预览宽度' }).press('ArrowLeft');
   await page.waitForFunction(width => document.querySelector('.timeline-preview').getBoundingClientRect().width > width, before.width);

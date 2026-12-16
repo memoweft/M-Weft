@@ -62,7 +62,7 @@ globalThis.WeftUiCore.factories.modelServices = (core, effects, environment) => 
             core.state.modelServices = Array.isArray(payload.services) ? payload.services : [];
             core.state.modelServicesCanManage = payload.canManage === true;
             retryAt = 0;
-            effects.renderAccountModels?.(); effects.updateModelPicker?.();
+            effects.renderAccountModels?.(); effects.updateModelPicker?.(); effects.updateAvailability?.();
             return payload;
         })(); reading = {identity,promise:work};
         try { return await work; }
@@ -89,13 +89,17 @@ globalThis.WeftUiCore.factories.modelServices = (core, effects, environment) => 
                 sessionId=chat?.chat?.activeSessionId||chat?.chat?.sessionId;
             }
             const result = await core.accessApi(`/model-services/${encodeURIComponent(serviceId)}/select`, {method:'POST',protectedWrite:true,
-                body:{modelId,requestId:environment.crypto.randomUUID(),...(sessionId ? {sessionId} : {}),...(environment.chatScope ? {preference:'conversation'} : {})}, timeoutMs:60000});
+                body:{modelId,requestId:environment.crypto.randomUUID(),...(sessionId ? {sessionId} : {}),...(environment.chatScope ? {preference:'conversation'} : {})}, timeoutMs:30000});
             if (identity !== scope()) return false;
             if (!result.profileId) throw {code:'MODEL_UNAVAILABLE'};
             retryAt = 0;
             if (result.models) core.state.models = result.models.filter(m => m.configured);
             await core.refreshModels(); if (identity !== scope()) return false;
-            core.state.modelProfileId = result.profileId;
+            if (sessionId) {
+                for (const row of core.state.sessions || []) if (row.sessionId === sessionId) row.selectedModelProfileId = result.profileId;
+                for (const chat of core.state.chats || []) if (chat.activeSessionId === sessionId) chat.selectedModelProfileId = result.profileId;
+            }
+            if (!sessionId || core.state.selectedSessionId === sessionId) core.state.modelProfileId = result.profileId;
             if (!environment.chatScope) core.state.modelSettings = {...core.state.modelSettings,defaultModelProfileId:result.profileId};
             if (result.service) core.state.modelServices = core.state.modelServices.map(s => s.serviceId === serviceId ? result.service : s);
             try { let recent = JSON.parse(environment.storage.getItem(recentKey()) || '[]'); const key = `${serviceId}/${modelId}`; environment.storage.setItem(recentKey(), JSON.stringify([key,...recent.filter(k => k !== key)].slice(0,20))); } catch {}

@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { memoryItemsFormedInWindow } from './world-projection.mjs';
+import { manualItemView } from './curated.mjs';
 const KINDS = new Set(['cognition', 'entity', 'relationship', 'event']);
+const ALL_EDITABLE_KINDS = new Set(['manual', 'cognition', 'entity', 'relationship', 'event']);
 const CONTEXT_KINDS = new Set(['interaction_commitment', 'interaction_context', 'evidence_context']);
 const FORGET_SCOPE = /^forget-scope-v1:[a-f0-9]{64}$/;
 const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -126,6 +129,108 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     if (url.search) throw failure('INVALID_REQUEST');
     return { status: 200, body: await manager.status(ownerId) };
   }
+  if (method === 'GET' && path === '/personal/v1/memory/portrait') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    if (typeof manager.generatePortrait !== 'function') throw failure('MEMORY_UNAVAILABLE', 503);
+    return { status: 200, body: { portrait: await manager.generatePortrait(ownerId, { force: false }) } };
+  }
+  if (method === 'POST' && path === '/personal/v1/memory/portrait') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    if (!manager.curated || typeof manager.generatePortrait !== 'function') throw failure('MEMORY_UNAVAILABLE', 503);
+    const body = await readJson(request, 16 * 1024);
+    keys(body, ['action', 'bullets'], ['action']);
+    if (body.action === 'refresh') {
+      return { status: 200, body: { portrait: await manager.generatePortrait(ownerId, { force: true }) } };
+    }
+    if (body.action === 'save') {
+      if (!Array.isArray(body.bullets)) throw failure('INVALID_REQUEST');
+      const portrait = await manager.curated.savePortrait(ownerId, { bullets: body.bullets, manual: true });
+      return { status: 200, body: { portrait } };
+    }
+    throw failure('INVALID_REQUEST');
+  }
+  if (method === 'POST' && path === '/personal/v1/memory/smart-clean') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    if (typeof manager.smartCleanScan !== 'function') throw failure('MEMORY_UNAVAILABLE', 503);
+    await readJson(request, 4 * 1024).catch(() => ({}));
+    return { status: 200, body: await manager.smartCleanScan(ownerId) };
+  }
+  if (method === 'POST' && path === '/personal/v1/memory/manual') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    if (!manager.curated) throw failure('MEMORY_UNAVAILABLE', 503);
+    const body = await readJson(request, 16 * 1024);
+    keys(body, ['text', 'tags', 'pinned'], ['text']);
+    if (body.pinned !== undefined && typeof body.pinned !== 'boolean') throw failure('INVALID_REQUEST');
+    if (body.tags !== undefined && !Array.isArray(body.tags)) throw failure('INVALID_REQUEST');
+    const item = await manager.curated.addManual(ownerId, {
+      text: body.text,
+      tags: body.tags ?? [],
+      pinned: body.pinned === true,
+    });
+    return { status: 201, body: { item } };
+  }
+  const manualDeleteMatch = /^\/personal\/v1\/memory\/manual\/([A-Za-z0-9._:-]+)$/.exec(path);
+  if (method === 'DELETE' && manualDeleteMatch) {
+    if (url.search || !ITEM_ID.test(manualDeleteMatch[1])) throw failure('INVALID_REQUEST');
+    if (!manager.curated) throw failure('MEMORY_UNAVAILABLE', 503);
+    const res = await manager.curated.deleteManual(ownerId, manualDeleteMatch[1]);
+    if (!res.deleted) throw failure('NOT_FOUND', 404);
+    return { status: 200, body: { deleted: true, id: manualDeleteMatch[1] } };
+  }
+  if (method === 'POST' && path === '/personal/v1/memory/batch-delete') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    const body = await readJson(request, 64 * 1024);
+    keys(body, ['items', 'deleteConversationSnippets'], ['items']);
+    if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) throw failure('INVALID_REQUEST');
+    const deleteSnippets = body.deleteConversationSnippets === true;
+    const deleted = [];
+    const failed = [];
+    for (const target of body.items) {
+      if (!record(target) || !ALL_EDITABLE_KINDS.has(target.kind) || typeof target.id !== 'string' || !ITEM_ID.test(target.id)) {
+        failed.push({ kind: target?.kind ?? 'unknown', id: target?.id ?? '', reasonCode: 'INVALID_REQUEST' });
+        continue;
+      }
+      if (target.kind === 'manual') {
+        if (!manager.curated) { failed.push({ ...target, reasonCode: 'MEMORY_UNAVAILABLE' }); continue; }
+        const res = await manager.curated.deleteManual(ownerId, target.id);
+        if (res.deleted) deleted.push({ kind: 'manual', id: target.id });
+        else failed.push({ kind: 'manual', id: target.id, reasonCode: 'NOT_FOUND' });
+        continue;
+      }
+      try {
+        const preview = await ownerQuery(manager, ownerId, 'preview_forget', {
+          target_kind: target.kind,
+          target_id: target.id,
+        });
+        const requestId = `batch-${randomUUID()}`;
+        const result = await manager.submitCommand(ownerId, {
+          requestId,
+          expectedWorldRevision: preview.world_revision,
+          operation: 'delete_world_item',
+          targetKind: target.kind,
+          targetId: target.id,
+          deleteConversationSnippets: deleteSnippets,
+          payload: {
+            ...(deleteSnippets ? { delete_conversation_snippets: true } : {}),
+            ...(typeof preview.forget_scope === 'string' ? { forget_scope: preview.forget_scope } : {}),
+          },
+        });
+        const receipt = publicReceipt({ ...result, operation: 'delete_world_item' }, requestId);
+        if (['applied', 'no_change'].includes(receipt.state)) {
+          deleted.push({ kind: target.kind, id: target.id });
+        } else {
+          failed.push({ kind: target.kind, id: target.id, reasonCode: receipt.reasonCode ?? 'MEMORY_COMMAND_REJECTED' });
+        }
+      } catch (cause) {
+        if (cause?.code === 'NOT_FOUND' || cause?.code === 'world_item_not_found') {
+          deleted.push({ kind: target.kind, id: target.id });
+        } else {
+          failed.push({ kind: target.kind, id: target.id, reasonCode: cause?.code ?? 'MEMORY_UNAVAILABLE' });
+        }
+      }
+    }
+    return { status: 200, body: { deleted, failed } };
+  }
   const previewMatch = /^\/personal\/v1\/memory\/(?:items\/(entity|relationship|event|cognition)|(?<evidence>evidence))\/([^/]+)\/forget-preview$/.exec(path);
   if (method === 'GET' && previewMatch) {
     if (url.search || !ITEM_ID.test(previewMatch[3])) throw failure('INVALID_REQUEST');
@@ -135,43 +240,102 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     return { status: 200, body: forgetPreviewView(result) };
   }
   if (method === 'GET' && path === '/personal/v1/memory/items') {
-    if ([...url.searchParams.keys()].some((key) => !['kind', 'query', 'limit', 'after', 'includeSources','from','to'].includes(key))) {
+    if ([...url.searchParams.keys()].some((key) => !['kind', 'query', 'limit', 'after', 'includeSources', 'from', 'to', 'filter', 'tag'].includes(key))) {
       throw failure('INVALID_REQUEST');
     }
     const kind = url.searchParams.get('kind') ?? 'cognition';
+    const filter = url.searchParams.get('filter') ?? 'all';
+    const rawTag = url.searchParams.get('tag') ?? '';
+    const tagKey = rawTag.replace(/^#+/, '').trim().normalize('NFKC').toLocaleLowerCase();
     const rawQuery = url.searchParams.get('query') ?? '';
     const query = rawQuery.normalize('NFKC').trim().toLocaleLowerCase();
     const from=url.searchParams.get('from'),to=url.searchParams.get('to');
     if((from||to)&&(!from||!to||!Number.isFinite(Date.parse(from))||!Number.isFinite(Date.parse(to))||Date.parse(from)>=Date.parse(to)))throw failure('INVALID_REQUEST');
-    const cursorQuery=from?JSON.stringify([query,from,to]):query;
+    const cursorQuery = from || filter !== 'all' || tagKey
+      ? JSON.stringify([query, from ?? null, to ?? null, filter, tagKey])
+      : query;
     const limit = Number(url.searchParams.get('limit') ?? '50');
-    if (!(KINDS.has(kind) || kind === 'all') || rawQuery.length > 120 || !Number.isInteger(limit) || limit < 1 || limit > 50 || url.searchParams.has('includeSources') && url.searchParams.get('includeSources') !== 'true') {
+    if (!(KINDS.has(kind) || kind === 'all' || kind === 'manual') ||
+        !['all', 'pinned', 'muted'].includes(filter) ||
+        rawTag.length > 32 ||
+        rawQuery.length > 120 || !Number.isInteger(limit) || limit < 1 || limit > 50 || url.searchParams.has('includeSources') && url.searchParams.get('includeSources') !== 'true') {
       throw failure('INVALID_REQUEST');
     }
-    const snapshots = await Promise.all([...(kind === 'all' ? KINDS : [kind])].map(object_kind => manager.query(ownerId, 'query_world', {operation:'list',object_kind,include_history:true})));
-    const result = {world_revision:snapshots[0]?.world_revision,items:snapshots.flatMap(snapshot => snapshot.items ?? [])};
-    if (snapshots.some(snapshot => !Array.isArray(snapshot.items) || snapshot.world_revision !== result.world_revision)) throw failure('MEMORY_REVISION_CHANGED',409);
-    if (!record(result) || !safeNumber(result.world_revision) || !Array.isArray(result.items) ||
-        result.items.length > MAX_SNAPSHOT_ITEMS ||
-        Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_SNAPSHOT_BYTES) {
-      throw failure('MEMORY_SEARCH_LIMIT', 413);
+    const store = manager.curated ? await manager.curated.read(ownerId) : null;
+    let result = { world_revision: 0, items: [] };
+    if (kind !== 'manual') {
+      const snapshots = await Promise.all([...(kind === 'all' ? KINDS : [kind])].map(object_kind => manager.query(ownerId, 'query_world', {operation:'list',object_kind,include_history:true})));
+      result = {world_revision:snapshots[0]?.world_revision,items:snapshots.flatMap(snapshot => snapshot.items ?? [])};
+      if (snapshots.some(snapshot => !Array.isArray(snapshot.items) || snapshot.world_revision !== result.world_revision)) throw failure('MEMORY_REVISION_CHANGED',409);
+      if (!record(result) || !safeNumber(result.world_revision) || !Array.isArray(result.items) ||
+          result.items.length > MAX_SNAPSHOT_ITEMS ||
+          Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_SNAPSHOT_BYTES) {
+        throw failure('MEMORY_SEARCH_LIMIT', 413);
+      }
     }
-    const candidates=from?memoryItemsFormedInWindow(result.items,from,to):result.items;
-    const items = candidates.filter((item) => {
+    const candidates = from ? memoryItemsFormedInWindow(result.items, from, to) : result.items;
+    const autoEntries = candidates.map(raw => {
+      const base = itemView(raw);
+      const view = store ? manager.curated.applyOverlayToAutoItem(base, store) : base;
+      const ann = store?.annotations?.[`${raw.object_kind}:${raw.item_id}`];
+      const fullText = ann?.editedText ?? raw?.value?.content ?? raw?.value?.canonical_name ?? '';
+      return { raw, view, fullText };
+    });
+    const manualEntries = (store && (kind === 'all' || kind === 'manual') && !from)
+      ? store.manualItems.map(row => {
+        const view = manualItemView(row);
+        return { raw: null, view, fullText: row.text };
+      })
+      : [];
+    const allEntries = [...manualEntries, ...autoEntries];
+    const tagMap = new Map();
+    let pinnedCount = 0;
+    let mutedCount = 0;
+    for (const entry of allEntries) {
+      if (entry.view.pinned) pinnedCount++;
+      if (entry.view.lifecycle?.mutedAt) mutedCount++;
+      for (const tag of entry.view.tags ?? []) {
+        const key = tag.normalize('NFKC').toLocaleLowerCase();
+        const existing = tagMap.get(key);
+        if (existing) existing.count++;
+        else tagMap.set(key, { name: tag, count: 1 });
+      }
+    }
+    const filteredEntries = allEntries.filter(({ view, fullText }) => {
+      if (filter === 'pinned' && !view.pinned) return false;
+      if (filter === 'muted' && !view.lifecycle?.mutedAt) return false;
+      if (tagKey && !(view.tags ?? []).some(t => t.normalize('NFKC').toLocaleLowerCase() === tagKey)) return false;
       if (!query) return true;
-      const fullText = item?.value?.content ?? item?.value?.canonical_name;
-      return typeof fullText === 'string' && fullText.normalize('NFKC').toLocaleLowerCase().includes(query);
-    }).map(itemView);
-    if (kind === 'all') items.sort((a,b) => b.updatedAt.localeCompare(a.updatedAt) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+      const textHit = typeof fullText === 'string' && fullText.normalize('NFKC').toLocaleLowerCase().includes(query);
+      const tagHit = (view.tags ?? []).some(t => t.normalize('NFKC').toLocaleLowerCase().includes(query));
+      return textHit || tagHit;
+    });
+    const items = filteredEntries.map(entry => entry.view);
+    if (kind === 'all' || kind === 'manual') {
+      items.sort((a, b) =>
+        (Number(b.pinned === true) - Number(a.pinned === true)) ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        a.kind.localeCompare(b.kind) ||
+        a.id.localeCompare(b.id));
+    }
     const offset = cursor(url.searchParams.get('after'), ownerId, kind, cursorQuery, result.world_revision);
     if (offset > items.length) throw failure('INVALID_REQUEST');
     const page = items.slice(offset, offset + limit);
     if (url.searchParams.get('includeSources') === 'true') {
       let jobs;
-      const pageEvidenceIds = [...new Set(page.flatMap(item => (result.items.find(value => value.object_kind === item.kind && value.item_id === item.id)?.provenance ?? []).map(source => source.evidence_id)))];
-      try { jobs = await manager.query(ownerId,'query_jobs',{operation:'list',evidence_ids:pageEvidenceIds,projection:'evidence_sessions'}); } catch { /* Older Core versions may lack the job ledger. */ }
-      if (jobs && jobs.world_revision !== result.world_revision) throw failure('MEMORY_REVISION_CHANGED',409);
+      const pageEvidenceIds = [...new Set(page
+        .filter(item => item.kind !== 'manual')
+        .flatMap(item => (result.items.find(value => value.object_kind === item.kind && value.item_id === item.id)?.provenance ?? []).map(source => source.evidence_id)))];
+      if (pageEvidenceIds.length) {
+        try { jobs = await manager.query(ownerId,'query_jobs',{operation:'list',evidence_ids:pageEvidenceIds,projection:'evidence_sessions'}); } catch { /* Older Core versions may lack the job ledger. */ }
+        if (jobs && jobs.world_revision !== result.world_revision) throw failure('MEMORY_REVISION_CHANGED',409);
+      }
       for (const item of page) {
+        if (item.kind === 'manual') {
+          item.sourceEvidenceIds = [];
+          item.sourceConversationIds = [];
+          continue;
+        }
         const raw = result.items.find(value => value.object_kind === item.kind && value.item_id === item.id);
         const evidence = new Set((raw?.provenance ?? []).filter(source => !['evidence_deleted','evidence_missing','evidence_subject_mismatch'].includes(source.currentness_state)).map(source => source.evidence_id));
         item.sourceEvidenceIds=[...evidence];
@@ -181,8 +345,11 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     const hasMore = offset + page.length < items.length;
     const nextCursor = hasMore ? Buffer.from(JSON.stringify({ ownerId, kind, query:cursorQuery,
       worldRevision: result.world_revision, offset: offset + page.length })).toString('base64url') : null;
+    const allTags = [...tagMap.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     return { status: 200, body: { items: page, worldRevision: result.world_revision,
-      nextCursor, hasMore, searchScope: 'account_snapshot', totalCount:from?items.length:result.items.length } };
+      nextCursor, hasMore, searchScope: 'account_snapshot',
+      totalCount: (from || filter !== 'all' || tagKey) ? items.length : allEntries.length,
+      ...(store ? { allTags, pinnedCount, mutedCount, manualCount: manualEntries.length } : {}) } };
   }
   if (method === 'GET' && path === '/personal/v1/memory/export') {
     keys(Object.fromEntries(url.searchParams), ['format']);
@@ -213,19 +380,96 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     // Check again after the final read: an export is one coherent World revision.
     const final = await manager.query(ownerId, 'query_world', { operation: 'revision' });
     if (final.world_revision !== revision) throw failure('MEMORY_REVISION_CHANGED', 409);
-    const bundle = { schemaVersion: 1, worldRevision: revision, exportedAt: new Date().toISOString(), items: exported };
+    const exportStore = manager.curated ? await manager.curated.read(ownerId) : null;
+    const allExported = exportStore
+      ? [
+        ...exportStore.manualItems.map(row => ({ ...manualItemView(row), value: { content: row.text }, sources: [] })),
+        ...exported.map(item => {
+          const overlaid = manager.curated.applyOverlayToAutoItem(item, exportStore);
+          return { ...overlaid, value: { ...item.value, content: overlaid.text }, sources: item.sources };
+        }),
+      ]
+      : exported;
+    const bundle = { schemaVersion: 1, worldRevision: revision, exportedAt: new Date().toISOString(), items: allExported };
     const content = format === 'json' ? JSON.stringify(bundle, null, 2) :
-      ['# 我的记忆', '', `导出时间：${bundle.exportedAt}`, '', ...exported.flatMap(item => [
-        `## ${item.kind} · ${item.id}`, '', item.value.content ?? item.value.canonical_name ?? item.text, '',
+      ['# 我的记忆', '', `导出时间：${bundle.exportedAt}`, '', ...allExported.flatMap(item => [
+        `## ${item.kind} · ${item.id}${item.pinned ? '（置顶）' : ''}`, '', item.text || item.value?.content || item.value?.canonical_name || '', '',
+        ...(item.tags?.length ? [`标签：${item.tags.map(t => `#${t}`).join(' ')}`, ''] : []),
         ...item.sources.map(source => `- 来源摘要：${source.summary ?? '当前不可读'}（${source.recordedAt ?? '时间未记录'}）`), '',
       ])].join('\n');
     return { status: 200, body: { format, filename: `weftmate-memory.${format === 'json' ? 'json' : 'md'}`,
       contentType: format === 'json' ? 'application/json' : 'text/markdown', content, worldRevision: revision } };
   }
-  const itemMatch = /^\/personal\/v1\/memory\/items\/(cognition|entity|relationship|event)\/([A-Za-z0-9._:-]+)(?:\/(sources|correct|mute))?$/.exec(path);
+  const itemMatch = /^\/personal\/v1\/memory\/items\/(manual|cognition|entity|relationship|event)\/([A-Za-z0-9._:-]+)(?:\/(sources|correct|mute))?$/.exec(path);
   if (itemMatch) {
     const [, kind, id, action] = itemMatch;
     if (!ITEM_ID.test(id) || url.search) throw failure('INVALID_REQUEST');
+    if (method === 'PATCH' && !action) {
+      if (!manager.curated) throw failure('MEMORY_UNAVAILABLE', 503);
+      const body = await readJson(request, 16 * 1024);
+      keys(body, ['text', 'tags', 'pinned', 'muted']);
+      if (Object.keys(body).length === 0) throw failure('INVALID_REQUEST');
+      if (body.pinned !== undefined && typeof body.pinned !== 'boolean') throw failure('INVALID_REQUEST');
+      if (body.muted !== undefined && typeof body.muted !== 'boolean') throw failure('INVALID_REQUEST');
+      if (body.tags !== undefined && !Array.isArray(body.tags)) throw failure('INVALID_REQUEST');
+      if (kind === 'manual') {
+        const item = await manager.curated.updateManual(ownerId, id, body);
+        return { status: 200, body: { item, worldRevision: 0 } };
+      }
+      const result = await ownerQuery(manager, ownerId, 'query_world', {
+        operation: 'get', object_kind: kind, item_id: id, include_history: true,
+      });
+      if (!record(result) || !safeNumber(result.world_revision)) throw failure('MEMORY_RESPONSE_INVALID', 503);
+      const base = itemView(result.item);
+      const beforeStore = await manager.curated.read(ownerId);
+      const existingAnn = beforeStore.annotations?.[`${kind}:${id}`];
+      const willBePinned = typeof body.pinned === 'boolean' ? body.pinned : existingAnn?.pinned === true;
+      const effectiveText = body.text !== undefined ? body.text : (existingAnn?.editedText ?? base.text);
+      await manager.curated.annotateAuto(ownerId, kind, id, {
+        ...(typeof body.pinned === 'boolean' ? { pinned: body.pinned } : {}),
+        ...(body.tags !== undefined ? { tags: body.tags } : {}),
+        ...(typeof body.muted === 'boolean' ? { muted: body.muted } : {}),
+        ...(body.text !== undefined ? { editedText: body.text } : {}),
+        ...(willBePinned ? { pinnedText: effectiveText } : {}),
+      });
+      const afterStore = await manager.curated.read(ownerId);
+      return {
+        status: 200,
+        body: {
+          item: manager.curated.applyOverlayToAutoItem(base, afterStore),
+          worldRevision: result.world_revision,
+        },
+      };
+    }
+    if (kind === 'manual') {
+      if (!manager.curated) throw failure('MEMORY_UNAVAILABLE', 503);
+      if (method === 'GET' && !action) {
+        const store = await manager.curated.read(ownerId);
+        const found = store.manualItems.find(row => row.id === id);
+        if (!found) throw failure('NOT_FOUND', 404);
+        return {
+          status: 200,
+          body: {
+            item: manualItemView(found),
+            worldRevision: 0,
+            availableActions: {
+              correct: { available: true },
+              mute: { available: true },
+              delete: { available: true },
+            },
+          },
+        };
+      }
+      if (method === 'GET' && action === 'sources') {
+        return { status: 200, body: { sources: [], worldRevision: 0 } };
+      }
+      if (method === 'DELETE' && !action) {
+        const res = await manager.curated.deleteManual(ownerId, id);
+        if (!res.deleted) throw failure('NOT_FOUND', 404);
+        return { status: 200, body: { deleted: true, id } };
+      }
+      throw failure('METHOD_NOT_ALLOWED', 405);
+    }
     if (method === 'GET' && !action) {
       const status = await manager.status(ownerId);
       const result = await ownerQuery(manager, ownerId, 'query_world', {
@@ -235,7 +479,9 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
           Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_DETAIL_BYTES) {
         throw failure('MEMORY_RESPONSE_INVALID', 503);
       }
-      const item = itemView(result.item);
+      const baseItem = itemView(result.item);
+      const store = manager.curated ? await manager.curated.read(ownerId) : null;
+      const item = store ? manager.curated.applyOverlayToAutoItem(baseItem, store) : baseItem;
       const current = item.currentState === 'current';
       const noAction = (reasonCode) => ({ available: false, reasonCode });
       return { status: 200, body: { item, worldRevision: result.world_revision,
@@ -296,8 +542,9 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     }
     if (method === 'DELETE' && !action) {
       const body = await readJson(request, 12 * 1024);
-      keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope'], ['requestId', 'expectedWorldRevision']);
+      keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope', 'confirmedPreview'], ['requestId', 'expectedWorldRevision']);
       if (body.deleteConversationSnippets !== undefined && typeof body.deleteConversationSnippets !== 'boolean') throw failure('INVALID_REQUEST');
+      if (body.confirmedPreview !== undefined && typeof body.confirmedPreview !== 'boolean') throw failure('INVALID_REQUEST');
       return submit({ manager, ownerId, body, beforeSubmit, operation: 'delete_world_item', targetKind: kind,
         targetId: id, payload: { ...(body.deleteConversationSnippets === true ? { delete_conversation_snippets: true } : {}),
           ...(body.forgetScope !== undefined ? { forget_scope: checkedForgetScope(body.forgetScope) } : {}) } });
@@ -307,8 +554,9 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
   if (method === 'DELETE' && evidenceMatch) {
     if (url.search || !ITEM_ID.test(evidenceMatch[1])) throw failure('INVALID_REQUEST');
     const body = await readJson(request, 12 * 1024);
-    keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope'], ['requestId', 'expectedWorldRevision']);
+    keys(body, ['requestId', 'expectedWorldRevision', 'deleteConversationSnippets', 'forgetScope', 'confirmedPreview'], ['requestId', 'expectedWorldRevision']);
     if (body.deleteConversationSnippets !== undefined && typeof body.deleteConversationSnippets !== 'boolean') throw failure('INVALID_REQUEST');
+    if (body.confirmedPreview !== undefined && typeof body.confirmedPreview !== 'boolean') throw failure('INVALID_REQUEST');
     return submit({ manager, ownerId, body, operation: 'delete_evidence', targetKind: 'evidence',
       targetId: evidenceMatch[1], payload: { ...(body.deleteConversationSnippets === true ? { delete_conversation_snippets: true } : {}),
           ...(body.forgetScope !== undefined ? { forget_scope: checkedForgetScope(body.forgetScope) } : {}) } });
@@ -354,7 +602,7 @@ async function submit({ manager, ownerId, body, operation, targetKind, targetId,
     { operation: 'get', evidence_id: targetId });
   else await ownerQuery(manager, ownerId, 'query_world',
     { operation: 'get', object_kind: targetKind, item_id: targetId, include_history: true });
-  if (operation.startsWith('delete_')) {
+  if (operation.startsWith('delete_') && body.confirmedPreview !== true) {
     let completion;
     try { completion = await manager.checkForgetCompletion?.(ownerId, { targetKind, targetId, expectedWorldRevision: body.expectedWorldRevision }); }
     catch { /* Missing processing configuration/permission cannot prove completion. */ }

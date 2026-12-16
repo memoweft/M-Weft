@@ -94,11 +94,15 @@ export function createChatTimeline(context) {
     for (const event of page.events) put(index, segment, event);
     if (options.beforeSeq === undefined) {
       const events=context.publicLiveEvents?.(index.ownerId,segment.sessionId,page.liveEvents ?? []) ?? [];
-      if (JSON.stringify(index.live.get(segment.sessionId)?.events ?? []) !== JSON.stringify(events)) {
+      const nextSubagents = Array.isArray(page.subagents) ? page.subagents : [];
+      if (JSON.stringify(index.live.get(segment.sessionId)?.events ?? []) !== JSON.stringify(events) ||
+          JSON.stringify(index.subagents ?? []) !== JSON.stringify(nextSubagents)) {
         index.liveRevision++;
         wakeIndex(index);
       }
       index.live.set(segment.sessionId,{segment,events,seq:page.liveSeq??page.nextSeq});
+      index.subagents = nextSubagents;
+      if (page.telemetry && typeof page.telemetry === 'object') index.telemetry = page.telemetry;
     }
     return page;
   }
@@ -185,8 +189,12 @@ export function createChatTimeline(context) {
   function zone(index) { return context.usage?.settings(index.ownerId)?.timeZone ?? context.accountState(index.ownerId).chatIdentity.timeZone; }
   function info(index) {
     const chat = context.chats.requireChat(index.ownerId, index.chatId);
+    const activeHigh = index.segments.get(chat.activeSegmentId)?.high;
     return { contentRevision: index.contentRevision, chatRevision: chat.revision, unread: chat.unread === true,
-      indexState: index.error ? 'failed' : building(index) ? 'building' : 'ready', timeZone: zone(index) };
+      indexState: index.error ? 'failed' : building(index) ? 'building' : 'ready', timeZone: zone(index),
+      ...(Number.isSafeInteger(activeHigh) && activeHigh >= 0 ? { latestNativeSeq: activeHigh } : {}),
+      ...(index.telemetry ? { telemetry: index.telemetry } : {}),
+      ...(Array.isArray(index.subagents) && index.subagents.length ? { subagents: index.subagents } : {}) };
   }
   function dateOf(row, timeZone) {
     if (row.dateZone !== timeZone) { row.dateZone = timeZone; row.date = day(row.at, timeZone); }
@@ -244,7 +252,7 @@ export function createChatTimeline(context) {
         const result = await Promise.race([changed, timeout, cancelled,
           context.waitAccountChange(revision, controller.signal, ownerId).then(() => 'changed'),
           ...native.map(({ sessionId, seq }) => context.backend.waitForEvents({ sessionId, seq,
-            timeoutMs, signal: controller.signal }).then(() => 'changed'))]);
+            timeoutMs, signal: controller.signal }).then(() => 'changed', () => (closed || context.closingSignal?.aborted || controller.signal.aborted ? 'cancelled' : 'changed')))]);
         // Closing is a protocol result; client disconnect is cancellation.
         if (closed || context.closingSignal?.aborted) throw failure('SERVICE_CLOSING', 503);
         return signal?.aborted ? 'cancelled' : result;

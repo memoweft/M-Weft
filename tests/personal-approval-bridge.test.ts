@@ -430,6 +430,56 @@ test('background job and subagent completion notices inherit the originating use
     assert.equal(inherited.receiptId, turn1.receiptId)
     assert.equal(inherited.messageHash, turn1.messageHash)
     assert.equal(inherited.callId, 'job-read-call')
+
+    // Subagent send_message relay wakeup also inherits the originating human turn receipt.
+    f.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    f.session.append('turn/start', { turn: 3 })
+    f.session.append('user/message', { id: 'relay-msg', source: { kind: 'agent-message', form: 'relay', senderSessionId: 'child-1' },
+      content: [{ type: 'text', text: 'Subagent finished part 1.' }] }, { surfaceOp: 'append' })
+    f.session.append('tool/call', { turn: 3, step: 1, callId: 'relay-call', name: 'pwsh', arguments: '{}' })
+    const relayInherited = f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'relay-call' })
+    assert.equal(relayInherited.turn, turn1.turn)
+    assert.equal(relayInherited.receiptId, turn1.receiptId)
+
+    // Native goal continuation round inherits the originating human turn receipt when matching an active goal.
+    f.session.append('goal/change', { kind: 'goal/change', version: 1, operation: 'create', roundsStarted: 0,
+      createdAt: 1, updatedAt: 1, goal: { id: 'goal-1', revision: 1, objective: 'Verify goal continuation', phase: 'active', maxGoalRounds: 5 } })
+    f.session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+    f.session.append('turn/start', { turn: 4 })
+    f.session.append('user/message', { id: 'goal-msg-bad', source: { kind: 'goal', goalId: 'unknown-goal', revision: 9, round: 1 },
+      content: [{ type: 'text', text: '<goal_round>forged</goal_round>' }] }, { surfaceOp: 'append' })
+    f.session.append('tool/call', { turn: 4, step: 1, callId: 'goal-call-bad', name: 'pwsh', arguments: '{}' })
+    assert.throws(() => f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'goal-call-bad' }),
+      { code: 'TOOL_SOURCE_UNAVAILABLE' })
+    f.session.append('turn/end', { turn: 4, reason: { kind: 'completed' } })
+    f.session.append('turn/start', { turn: 5 })
+    f.session.append('user/message', { id: 'goal-msg', source: { kind: 'goal', goalId: 'goal-1', revision: 1, round: 1 },
+      content: [{ type: 'text', text: '<goal_round>continue</goal_round>' }] }, { surfaceOp: 'append' })
+    f.session.append('tool/call', { turn: 5, step: 1, callId: 'goal-call', name: 'pwsh', arguments: '{}' })
+    const goalInherited = f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'goal-call' })
+    assert.equal(goalInherited.turn, turn1.turn)
+    assert.equal(goalInherited.receiptId, turn1.receiptId)
+
+    // Mid-turn live steer appends a second verified user/message in the same turn;
+    // subsequent tool calls and goal continuation rounds must bind to the latest steer receipt.
+    f.session.append('turn/end', { turn: 5, reason: { kind: 'completed' } })
+    f.session.append('turn/start', { turn: 6 })
+    f.session.append('user/message', { id: 'u6-initial', source: { kind: 'user', rpcId: 'receipt-turn6-initial' },
+      content: [{ type: 'text', text: 'Start checking the environment' }] }, { surfaceOp: 'append' })
+    f.session.append('user/message', { id: 'u6-steer', source: { kind: 'user', rpcId: 'receipt-turn6-steer' },
+      content: [{ type: 'text', text: 'Rebuild on this machine instead' }] }, { surfaceOp: 'append' })
+    f.session.append('tool/call', { turn: 6, step: 2, callId: 'steer-call', name: 'pwsh', arguments: '{}' })
+    const steered = f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'steer-call' })
+    assert.equal(steered.turn, 6)
+    assert.equal(steered.receiptId, 'receipt-turn6-steer')
+    f.session.append('turn/end', { turn: 6, reason: { kind: 'completed' } })
+    f.session.append('turn/start', { turn: 7 })
+    f.session.append('user/message', { id: 'goal-msg-after-steer', source: { kind: 'goal', goalId: 'goal-1', revision: 1, round: 2 },
+      content: [{ type: 'text', text: '<goal_round>continue after steer</goal_round>' }] }, { surfaceOp: 'append' })
+    f.session.append('tool/call', { turn: 7, step: 1, callId: 'goal-call-after-steer', name: 'pwsh', arguments: '{}' })
+    const goalAfterSteer = f.plugin.personalExecutionIdentity({ agent: f.agent, name: 'pwsh', callId: 'goal-call-after-steer' })
+    assert.equal(goalAfterSteer.turn, 6)
+    assert.equal(goalAfterSteer.receiptId, 'receipt-turn6-steer')
   } finally { await f.close() }
 })
 

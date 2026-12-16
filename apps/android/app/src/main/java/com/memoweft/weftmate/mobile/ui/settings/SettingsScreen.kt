@@ -147,6 +147,19 @@ fun SettingsScreen(
                         ?: if (state.phoneServices.isNotEmpty()) "${state.phoneServices.size} 个手机服务" else "配置电脑与手机模型",
                     onClick = { state.openSettingsPage("models") },
                 )
+                HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
+                SettingsNavRow(
+                    iconRes = R.drawable.wm_mic,
+                    title = "语音与 API 模型",
+                    subtitle = when {
+                        state.isVoiceSttApiConfigured && state.isVoiceTtsApiConfigured ->
+                            "识别 ${state.voiceSttApiModel} · 合成 ${state.voiceTtsApiModel.ifBlank { state.voiceTtsApiVoice }}"
+                        state.isVoiceSttApiConfigured -> "API 识别：${state.voiceSttApiModel}"
+                        state.isVoiceTtsApiConfigured -> "API 合成：${state.voiceTtsApiModel.ifBlank { state.voiceTtsApiVoice }}"
+                        else -> "当前音色：${state.voiceSpeakerLabel}"
+                    },
+                    onClick = { state.openSettingsPage("voice") },
+                )
                 if (connected) {
                     HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
                     SettingsNavRow(

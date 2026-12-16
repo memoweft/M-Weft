@@ -148,11 +148,172 @@ function executionResultState(value) {
   return value.isError === true || code != null && code !== '' && Number.isFinite(Number(code)) && Number(code) !== 0 || states.includes('failed') ? 'failed' : null;
 }
 
+function extractMessageUsage(rawData) {
+  const u = rawData?.usage ?? rawData?.message?.usage
+  if (!u || typeof u !== 'object') return null
+  const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v)) : 0)
+  const inputTokens = num(u.inputTokens ?? u.prompt_tokens)
+  const outputTokens = num(u.outputTokens ?? u.completion_tokens)
+  const cacheReadTokens = num(u.cacheReadTokens ?? u.cachedTokens ?? u.prompt_tokens_details?.cached_tokens)
+  const rawTotal = num(u.totalTokens ?? u.total_tokens)
+  const totalTokens = rawTotal > 0 ? rawTotal : inputTokens + outputTokens + cacheReadTokens
+  if (totalTokens <= 0 && outputTokens <= 0 && inputTokens <= 0) return null
+  const promptTokens = rawTotal > 0 && Math.abs(inputTokens + cacheReadTokens + outputTokens - rawTotal) <= 4
+    ? inputTokens + cacheReadTokens
+    : Math.max(inputTokens, cacheReadTokens)
+  return { inputTokens, outputTokens, cacheReadTokens, promptTokens, totalTokens }
+}
+
+function isStreamTokenDelta(chunk) {
+  if (!chunk || typeof chunk !== 'object') return false
+  if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') return chunk.text !== ''
+  if (chunk.type === 'tool-call-delta') return chunk.argumentsDelta !== '' || chunk.name !== undefined
+  return false
+}
+
+function streamRecordFirstTokenTime(record) {
+  if (!record || typeof record !== 'object') return null
+  if (record.type === 'chunk') {
+    return isStreamTokenDelta(record.chunk) && Number.isFinite(record.time) ? Number(record.time) : null
+  }
+  if (!Number.isFinite(record.time0)) return null
+  if (record.type === 'tool-call-chunks' && record.name !== undefined) return Number(record.time0)
+  const fragments = record.type === 'tool-call-chunks' ? record.args : record.texts
+  if (!Array.isArray(fragments)) return null
+  const dt = Array.isArray(record.dt) ? record.dt : []
+  let time = Number(record.time0)
+  for (let i = 0; i < fragments.length; i++) {
+    if (i > 0 && Number.isFinite(dt[i - 1])) time += Number(dt[i - 1])
+    if (fragments[i] !== '') return time
+  }
+  return null
+}
+
+function streamFirstTokenTime(stream) {
+  if (!Array.isArray(stream)) return null
+  for (const record of stream) {
+    const t = streamRecordFirstTokenTime(record)
+    if (t !== null) return t
+  }
+  return null
+}
+
+function streamLastTokenTime(stream) {
+  if (!Array.isArray(stream)) return null
+  let latest = null
+  for (const record of stream) {
+    if (!record || typeof record !== 'object') continue
+    if (record.type === 'chunk' && Number.isFinite(record.time)) {
+      const t = Number(record.time)
+      if (latest === null || t > latest) latest = t
+    } else if (Number.isFinite(record.time0)) {
+      let t = Number(record.time0)
+      if (Array.isArray(record.dt)) {
+        for (const d of record.dt) if (Number.isFinite(d) && d >= 0) t += Number(d)
+      }
+      if (latest === null || t > latest) latest = t
+    }
+  }
+  return latest
+}
+
+export function summarizeSessionTelemetry(entries) {
+  if (!Array.isArray(entries) || !entries.length) return null
+  let turns = 0, stepStarts = 0, assistantSteps = 0
+  let totalTokens = 0, promptTokens = 0, cacheReadTokens = 0, outputTokens = 0
+  let decodeMs = 0, decodeTokens = 0
+  let fallbackDurationMs = 0, fallbackOutputTokens = 0
+  let openStep = null, lastStepStartMs = null
+  for (let i = 0; i < entries.length; i++) {
+    const event = entries[i]?.event ?? entries[i]
+    if (!event || typeof event !== 'object') continue
+    const timeMs = Number.isFinite(Number(event.time)) && Number(event.time) > 0
+      ? Number(event.time)
+      : typeof event.at === 'string' && Number.isFinite(Date.parse(event.at))
+        ? Date.parse(event.at) : null
+    if (event.type === 'turn/start') turns++
+    else if (event.type === 'step/start') {
+      stepStarts++
+      if (timeMs !== null) lastStepStartMs = timeMs
+      openStep = {
+        turn: event.data?.turn,
+        step: event.data?.step,
+        startTime: timeMs,
+        firstTokenTime: null,
+      }
+    } else if (event.type === 'request/header') {
+      if (timeMs !== null) lastStepStartMs = timeMs
+    } else if (event.type === 'assistant/attempt') {
+      if (openStep && openStep.firstTokenTime === null
+        && openStep.turn === event.data?.turn && openStep.step === event.data?.step) {
+        const first = streamFirstTokenTime(event.data?.stream)
+        if (first !== null) openStep.firstTokenTime = first
+      }
+    } else if (event.type === 'assistant/message') {
+      assistantSteps++
+      const usage = extractMessageUsage(event.data)
+      const sameOpenStep = openStep !== null
+        && (event.data?.turn === undefined || openStep.turn === event.data?.turn)
+        && (event.data?.step === undefined || openStep.step === event.data?.step)
+      const firstToken = (sameOpenStep ? openStep.firstTokenTime : null)
+        ?? streamFirstTokenTime(event.data?.stream)
+      const lastToken = streamLastTokenTime(event.data?.stream)
+      if (usage) {
+        totalTokens += usage.totalTokens
+        promptTokens += usage.promptTokens
+        cacheReadTokens += usage.cacheReadTokens
+        outputTokens += usage.outputTokens
+        if (usage.outputTokens > 0) {
+          // Match official @deepseek-ai/dsh-session-stats: decode speed = outputTokens / (endTime - firstTokenTime),
+          // excluding TTFT / prompt prefill / tool execution wait so multi-step turns reflect true generation speed.
+          const decodeEnd = timeMs !== null && firstToken !== null && timeMs > firstToken
+            ? timeMs
+            : lastToken !== null && firstToken !== null && lastToken > firstToken
+              ? lastToken
+              : null
+          if (firstToken !== null && decodeEnd !== null) {
+            decodeMs += Math.max(0, decodeEnd - firstToken)
+            decodeTokens += usage.outputTokens
+          } else if (timeMs !== null && lastStepStartMs !== null && timeMs > lastStepStartMs) {
+            fallbackDurationMs += (timeMs - lastStepStartMs)
+            fallbackOutputTokens += usage.outputTokens
+          }
+        }
+      }
+      openStep = null
+    } else if (event.type === 'step/end') {
+      openStep = null
+    }
+  }
+  const steps = stepStarts || assistantSteps
+  if (!turns && !steps && !totalTokens) return null
+  const cacheHitRate = promptTokens > 0 ? Math.min(100, Math.max(0, Math.round((cacheReadTokens / promptTokens) * 100))) : null
+  let tokensPerSecond = null
+  if (decodeMs >= 40 && decodeTokens > 0) {
+    const tps = Math.round((decodeTokens * 1000) / decodeMs)
+    if (tps > 0 && tps < 10000) tokensPerSecond = tps
+  } else if (fallbackDurationMs >= 40 && fallbackOutputTokens > 0) {
+    const tps = Math.round((fallbackOutputTokens * 1000) / fallbackDurationMs)
+    if (tps > 0 && tps < 10000) tokensPerSecond = tps
+  }
+  return {
+    turns,
+    steps,
+    totalTokens,
+    promptTokens,
+    cacheReadTokens,
+    outputTokens,
+    ...(cacheHitRate !== null ? { cacheHitRate } : {}),
+    ...(tokensPerSecond !== null ? { tokensPerSecond } : {}),
+  }
+}
+
 /** Stable public timeline; private reasoning and injected messages stay private. */
 export function projectHistoryEvent(raw, call = null, contextTurn = null, closingTurn = null, inbox = null, includeThinking = false) {
   const event = raw?.event ?? raw
   const seq = event?.seq
   if (!Number.isSafeInteger(seq) || seq < 0) return null
+  if (event?.surfaceOp && typeof event.surfaceOp === 'object' && event.surfaceOp.op === 'replace') return null
   const type = event?.type
   let projected = null
   if (type === 'user/message' && (event.data?.source?.kind === 'weftmate-reminder' || event.data?.source?.kind === 'plugin:weftmate-reminder' || event.data?.source?.plugin === 'weftmate-reminder')) {
@@ -170,15 +331,39 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
     const message = event.data?.message ?? event.data
     const data = messageText(message)
     const images = messageImages(message)
+    const usage = extractMessageUsage(event.data)
     const modelThinking = includeThinking && Array.isArray(message?.content) ? message.content.filter(part => part?.type === 'reasoning' && typeof part.text === 'string').map(part => part.text).join('') : '';
     if (data || images.length || modelThinking) projected = { seq, type: 'assistant.message', data: { ...(data ?? { text: '' }),
       ...(event.sourceEventSeqs?.length ? { streamSeq: event.sourceEventSeqs[0] } : {}),
       ...(modelThinking ? { modelThinking: safeHistoryText(modelThinking, Infinity).text } : {}),
+      ...(usage?.totalTokens > 0 ? { usageTokens: usage.totalTokens } : {}),
       ...(images.length ? { images } : {}),
       ...(Array.isArray(event.data?.memoryUsed) ? { memoryUsed: event.data.memoryUsed
         .filter(item => ['cognition', 'entity', 'relationship', 'event'].includes(item?.kind) &&
           typeof item.id === 'string' && /^[A-Za-z0-9._:-]{1,512}$/.test(item.id) && typeof item.summary === 'string')
         .map(item => ({ id: item.id, kind: item.kind, summary: safeHistoryText(item.summary.slice(0, 240)).text })) } : {}) } }
+  } else if (type === 'assistant/attempt' && event.data?.outcome?.kind !== 'committed') {
+    const stream = Array.isArray(event.data?.stream) ? event.data.stream : [];
+    let attemptText = '', attemptThinking = '';
+    for (const record of stream) {
+      if (!record || typeof record !== 'object') continue;
+      if (record.type === 'chunk') {
+        if (record.chunk?.type === 'text-delta' && typeof record.chunk.text === 'string') attemptText += record.chunk.text;
+        else if (includeThinking && record.chunk?.type === 'reasoning-delta' && typeof record.chunk.text === 'string') attemptThinking += record.chunk.text;
+      } else if (record.type === 'text-chunks' && Array.isArray(record.texts)) {
+        attemptText += record.texts.filter(item => typeof item === 'string').join('');
+      } else if (includeThinking && record.type === 'reasoning-chunks' && Array.isArray(record.texts)) {
+        attemptThinking += record.texts.filter(item => typeof item === 'string').join('');
+      }
+    }
+    if (attemptText || attemptThinking) {
+      projected = { seq, type: 'assistant.message', data: {
+        text: attemptText ? safeHistoryText(attemptText).text : '',
+        ...(attemptThinking ? { modelThinking: safeHistoryText(attemptThinking, Infinity).text } : {}),
+        attemptIncomplete: true,
+        ...(Number.isSafeInteger(event.data?.turn) && event.data.turn > 0 ? { turn: event.data.turn } : {}),
+      } };
+    }
   } else if (type === 'turn/start') {
     projected = { seq, type: 'turn.started', data: {
       ...(Number.isSafeInteger(event.data?.turn) && event.data.turn > 0 ? { turn: event.data.turn } : {}) } }
@@ -223,23 +408,23 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
       const asked = toolName === 'ask_user_question'
       const args = toolArguments(data.arguments ?? call?.data?.arguments)
       const output = part?.content?.filter(p => p.type === 'text').map(p => p.text).join('\n') ?? ''
-      const taskTool = ['subagent','pwsh','bash','shell','run_code'].includes(toolName)
+      const taskTool = ['subagent','spawn_agent','workflow','run_workflow','pwsh','bash','shell','run_code'].includes(toolName)
       const value = toolArguments(output), nativeValue = value?.value ?? value
-      const backgroundText = taskTool && /started background (?:subagent task|job) ([A-Za-z0-9._:-]+)/.exec(output)
+      const backgroundText = taskTool && /started background (?:subagent task|job|workflow) ([A-Za-z0-9._:-]+)/.exec(output)
       const childText = taskTool && /started subagent ([A-Za-z0-9._:-]+)/.exec(output)
       const background = backgroundText || (taskTool && nativeValue?.kind === 'background' && typeof nativeValue.jobId === 'string' ? [null,nativeValue.jobId] : null)
       const child = childText || (taskTool && nativeValue?.kind === 'continuable' && typeof nativeValue.subagentId === 'string' ? [null,nativeValue.subagentId] : null)
-      const subtask = toolName === 'subagent' || background || child || ['pwsh','bash','shell'].includes(toolName) && args.run_in_background === true
+      const subtask = ['subagent','spawn_agent','workflow','run_workflow'].includes(toolName) || background || child || ['pwsh','bash','shell'].includes(toolName) && args.run_in_background === true
       projected = { seq, type: asked ? type === 'tool/call' ? 'question.asked' : 'question.answered'
         : type === 'tool/call' ? 'step.started' : 'step.completed', data: {
         taskId, stepId, callId: stepId, toolName,
         summary: safeHistoryText(describeTool(toolName, data.arguments ?? call?.data?.arguments)).text,
         groupHint: toolName, detailRef: { seq },
-        ...(subtask ? { subtask: { name: safeHistoryText(String(args.description ?? args.command ?? '子任务').slice(0, 180)).text,
+        ...(subtask ? { subtask: { name: safeHistoryText(String(args.description ?? args.command ?? (['workflow','run_workflow'].includes(toolName) ? '工作流子任务' : '子任务')).slice(0, 180)).text,
           ...(background ? { id: background[1], background: true } : child ? { id: child[1], background: true } : {}) } } : {}),
         ...(Number.isSafeInteger(data.turn) ? { turn: data.turn } : {}),
         ...(type === 'tool/result' ? { state: executionResultState([data.result, data.value, data.message, part]) ?? (data.error ? 'failed' : 'completed') } : { state: 'running' }),
-        ...(type === 'tool/result' && !data.error && /^(edit|write)$/.test(toolName) ? {fileChanges: appliedFileChanges({isError:data.message?.isError || part?.isError,meta:data.meta},args)} : {}),
+        ...(type === 'tool/result' && !data.error && /^(edit|write|write_file|create_file|str_replace_editor|apply_patch)$/.test(toolName) ? {fileChanges: appliedFileChanges({isError:data.message?.isError || part?.isError,meta:data.meta},args,toolName)} : {}),
         ...(asked && type === 'tool/call' ? { questions: boundedTimelineValue(toolArguments(data.arguments).questions ?? []) } : {}),
       } }
     }
@@ -271,6 +456,13 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
     projected = { seq, type: 'task.ended', data: { taskId, turn: data.turn,
       reason: kind === 'max-tokens' ? 'error' : kind ?? 'unknown', nativeTurnEndSeq: closingTurn.seq,
       ...(kind === 'max-tokens' ? { endReasonKind: kind } : {}) } }
+  } else if ((type === 'compaction/start' || type === 'compaction/end') && Number.isSafeInteger(data.turn)) {
+    const cid = typeof data.compactionId === 'string' && data.compactionId ? `compaction-${data.compactionId}` : `compaction-turn-${data.turn}`;
+    projected = { seq, type: type === 'compaction/start' ? 'step.started' : 'step.completed', data: {
+      taskId, stepId: cid, callId: cid, toolName: 'compaction',
+      summary: '压缩对话上下文', groupHint: 'compaction', turn: data.turn, detailRef: { seq },
+      state: type === 'compaction/start' ? 'running' : (data.error ? 'failed' : 'completed'),
+    } };
   } else if (type === 'agent/inbox/spliced' && inbox?.tasks) {
     const tasks = inbox.tasks.filter(task => typeof task.receiptId === 'string').map(task => ({
       taskId: task.receiptId, receiptId: task.receiptId,
@@ -283,7 +475,7 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
     // unknown event types into this fixed DSH runtime's durable log.
     projected = { seq, type, data: boundedTimelineValue({ ...data, taskId }) }
   }
-  if (projected && ['task.started', 'task.ended'].includes(projected.type) && inbox?.receiptId) {
+  if (projected && (['task.started', 'task.ended'].includes(projected.type) || projected.data?.toolName === 'compaction') && inbox?.receiptId) {
     projected.data.receiptId = inbox.receiptId;
   }
   // Reasoning is bounded by the history page budget, separately from tool payloads.
@@ -382,17 +574,17 @@ function stableHistoryEnd(entries, cache) {
     const tail = entries.at(-1)?.event ?? entries.at(-1)
     // Surface/tool records are written inside an open native step. Bootstrap
     // logs may contain only messages, and need no lifecycle scan at all.
-    if (!['user/message','assistant/message','assistant/chunk','tool/call','tool/result'].includes(tail?.type)) {
+    if (!['user/message','assistant/message','assistant/chunk','tool/call','tool/result','compaction/start'].includes(tail?.type)) {
       for (let i = entries.length - 1; i >= 0; i--) {
         const event = entries[i]?.event ?? entries[i]
-        if (['step/start','step/end','turn/end'].includes(event.type)) { cache.marker = { type: event.type, index: i }; break }
+        if (['step/start','step/end','turn/end','compaction/start','compaction/end'].includes(event.type)) { cache.marker = { type: event.type, index: i }; break }
       }
     }
     cache.length = entries.length
   } else {
     for (let i = cache.length; i < entries.length; i++) {
       const event = entries[i]?.event ?? entries[i]
-      if (['step/start','step/end','turn/end'].includes(event.type)) cache.marker = { type: event.type, index: i }
+      if (['step/start','step/end','turn/end','compaction/start','compaction/end'].includes(event.type)) cache.marker = { type: event.type, index: i }
     }
     cache.length = entries.length
   }
@@ -407,18 +599,48 @@ function stableHistoryEnd(entries, cache) {
 export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
   if (!client?.sessions || !client?.events) throw new TypeError('supported DSH client is required')
   const owned = new Map()
+  const rebuiltProjCache = new Set()
+  const fetchNativeList = async () => {
+    const value = await Promise.resolve(client.sessions.list({})).then(result => unwrap(result, 'list'))
+    if (typeof lifecycle?.rebuildProjectionCache !== 'function') return value
+    const missing = (Array.isArray(value?.items) ? value.items : []).filter(item => {
+      const sid = sessionIdOf(item)
+      return sid && item?.origin !== 'subagent' && !item.projections && !item.agentPreset && !rebuiltProjCache.has(sid)
+    })
+    if (!missing.length) return value
+    for (const item of missing) {
+      const sid = sessionIdOf(item)
+      rebuiltProjCache.add(sid)
+      await lifecycle.rebuildProjectionCache(sid).catch(() => {})
+    }
+    return Promise.resolve(client.sessions.list({})).then(result => unwrap(result, 'list'))
+  }
   const listNative = () => readLog?.listSessions
-    ? readLog.listSessions(() => Promise.resolve(client.sessions.list({})).then(value => unwrap(value, 'list')))
-    : Promise.resolve(client.sessions.list({})).then(value => unwrap(value, 'list'));
+    ? readLog.listSessions(fetchNativeList)
+    : fetchNativeList();
   const ordinaryNative = async id => {
     const item = readLog?.sessionSummary
-      ? await readLog.sessionSummary(id,()=>Promise.resolve(client.sessions.list({})).then(value=>unwrap(value,'list')))
+      ? await readLog.sessionSummary(id, fetchNativeList)
       : (await listNative())?.items?.find(item=>sessionIdOf(item)===id);
     requireOrdinarySummary(item,id);return item;
   };
   // Lazy call metadata index. Each visited source range is indexed once, including
   // parallel calls whose completion is far away from its start. No full-log fold.
   const callIndexes = new Map()
+  const telemetryCache = new Map()
+  function cachedTelemetry(sessionId, entries) {
+    const length = entries.length
+    const first = entries[0]?.event ?? entries[0]
+    const lastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1
+    const cached = telemetryCache.get(sessionId)
+    if (cached && cached.length === length && cached.lastSeq === lastSeq && cached.first === first) {
+      return cached.value
+    }
+    const value = summarizeSessionTelemetry(entries)
+    telemetryCache.set(sessionId, { length, lastSeq, first, value })
+    if (telemetryCache.size > 120) telemetryCache.delete(telemetryCache.keys().next().value)
+    return value
+  }
   function callIndex(sessionId, entries) {
     let cache = callIndexes.get(sessionId)
     const first = entries[0]?.event ?? entries[0]
@@ -496,7 +718,11 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         const previous = entries[i]?.event ?? entries[i]
         if (Number.isSafeInteger(previous.data?.turn)) { contextTurn = previous.data.turn; break }
       }
-      const event = projectHistoryEvent(entries[index], raw.type === 'tool/result' ? relatedCall(entries, index, cache) : null, contextTurn, raw.type === 'step/end' ? resolveStepEnd(entries, index, cache) : null, ['agent/inbox/spliced', 'step/start', 'step/end'].includes(raw.type) ? indexInboxTimeline(entries, cache, index) : null, options.includeThinking === true)
+      const event = projectHistoryEvent(entries[index], raw.type === 'tool/result' ? relatedCall(entries, index, cache) : null, contextTurn, raw.type === 'step/end' ? resolveStepEnd(entries, index, cache) : null, ['agent/inbox/spliced', 'step/start', 'step/end', 'compaction/start', 'compaction/end'].includes(raw.type) ? indexInboxTimeline(entries, cache, index) : null, options.includeThinking === true)
+      if (event?.type === 'assistant.message' && event.data && event.data.streamSeq === undefined) {
+        const settled = readLog?.settledStreamSeq?.(sessionId, raw.seq)
+        if (Number.isSafeInteger(settled)) event.data.streamSeq = settled
+      }
       if (event?.data?.modelThinking) {
         const duration = thinkingDuration(entries, raw, index);
         if (duration !== undefined) event.data.thinkingMs = duration;
@@ -513,10 +739,20 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
   }
   readLog?.setProjector?.(projectedPage);
 
+  const sanitizeTitle = (value) => {
+    if (typeof value !== 'string' || !value.trim()) return '新对话';
+    const trimmed = value.trim();
+    if (/^\[(?:The following delimited|BEGIN REFERENCE FILE|Attached files retained)/i.test(trimmed)) {
+      const nameMatch = /"name"\s*:\s*"([^"]{1,80})"/.exec(trimmed);
+      return nameMatch?.[1] || '附件分析';
+    }
+    return trimmed;
+  };
+
   return {
     async describe(sessionId) {
       const item = await ordinaryNative(sessionId)
-      return { sessionId: sessionIdOf(item), title: typeof item.title === 'string' ? item.title : '新对话',
+      return { sessionId: sessionIdOf(item), title: sanitizeTitle(item.title),
         running: item.running === true, agentPreset: item.agentPreset,
         ...(contextUsage(item.projections?.values?.contextPressure) ? { contextUsage: contextUsage(item.projections.values.contextPressure) } : {}) }
     },
@@ -532,7 +768,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         .filter((item) => item?.origin !== 'subagent' && sessionIdOf(item) !== null)
         .map((item) => ({
           sessionId: sessionIdOf(item),
-          title: typeof item.title === 'string' ? item.title : '新对话',
+          title: sanitizeTitle(item.title),
           running: item.running === true,
           ...(contextUsage(item.projections?.values?.contextPressure) ? { contextUsage: contextUsage(item.projections.values.contextPressure) } : {}),
           ...(typeof (item.agentPreset ?? item.projections?.values?.agentPreset) === 'string' ? { agentPreset: item.agentPreset ?? item.projections.values.agentPreset } : {}),
@@ -577,9 +813,9 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
       // only an erased conversation needs its copy removed and its row reloaded.
       if (value.changed) {
         await readLog?.invalidate?.(sessionId)
-        await readLog?.refreshSession?.(sessionId, () => Promise.resolve(client.sessions.list({})).then(result => unwrap(result, 'list')))
+        await readLog?.refreshSession?.(sessionId, fetchNativeList)
       }
-      logs.delete(sessionId); callIndexes.delete(sessionId); owned.delete(sessionId)
+      logs.delete(sessionId); callIndexes.delete(sessionId); telemetryCache.delete(sessionId); owned.delete(sessionId)
       return value
     },
     storage(sessionId) { return lifecycle.storage(sessionId); },
@@ -589,7 +825,7 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
       await readLog?.invalidate?.(sessionId)
       const value = await lifecycle.remove(sessionId)
       await readLog?.invalidate?.(sessionId)
-      owned.delete(sessionId); logs.delete(sessionId); callIndexes.delete(sessionId)
+      owned.delete(sessionId); logs.delete(sessionId); callIndexes.delete(sessionId); telemetryCache.delete(sessionId)
       readLog?.removeSession?.(sessionId)
       return value
     },
@@ -633,11 +869,27 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         const page = await readLog.historyPage(sessionId, options, (entries, range) => projectedPage(sessionId, entries, range));
         if (page) {
           const entries = beforeSeq === undefined ? await logFor(sessionId) : [];
-          return { ...page, ...(beforeSeq === undefined ? { liveSeq: (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1, liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true) } : {}) };
+          const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
+          const telemetry = beforeSeq === undefined ? cachedTelemetry(sessionId, entries) : null;
+          const subagents = beforeSeq === undefined ? (readLog?.subagents?.(sessionId) ?? []) : [];
+          return { ...page, ...(beforeSeq === undefined ? {
+            liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
+            liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
+            ...(telemetry ? { telemetry } : {}),
+            ...(subagents.length ? { subagents } : {}),
+          } : {}) };
         }
       }
       const entries = await logFor(sessionId);
-      return { ...projectedPage(sessionId, entries, options), ...(beforeSeq === undefined ? { liveSeq: (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1, liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true) } : {}) };
+      const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1;
+      const telemetry = beforeSeq === undefined ? cachedTelemetry(sessionId, entries) : null;
+      const subagents = beforeSeq === undefined ? (readLog?.subagents?.(sessionId) ?? []) : [];
+      return { ...projectedPage(sessionId, entries, options), ...(beforeSeq === undefined ? {
+        liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(sessionId) ?? -1),
+        liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(sessionId) ?? null),
+        ...(telemetry ? { telemetry } : {}),
+        ...(subagents.length ? { subagents } : {}),
+      } : {}) };
     },
 
     async historyDetail(sessionId, seq, {outputOffset} = {}) {
@@ -654,6 +906,52 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
         return { seq, type: messageType, text: safeHistoryText(raw, Infinity).text,
           ...(messageType === 'user.message' ? { messageHash: createHash('sha256').update(raw, 'utf8').digest('hex'),
             receiptId: event.data?.source?.rpcId } : {}) };
+      }
+      if (event?.seq === seq && (event.type === 'compaction/start' || event.type === 'compaction/end')) {
+        const targetId = event.data?.compactionId;
+        const targetTurn = event.data?.turn;
+        let summaryEvent = null;
+        if (event.type === 'compaction/start') {
+          for (let i = index + 1; i < entries.length; i++) {
+            const candidate = entries[i]?.event ?? entries[i];
+            if (candidate.type === 'turn/end' || candidate.type === 'turn/start') break;
+            if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
+              summaryEvent = candidate;
+              break;
+            }
+          }
+        } else {
+          for (let i = index - 1; i >= 0; i--) {
+            const candidate = entries[i]?.event ?? entries[i];
+            if (candidate.type === 'turn/start' || candidate.type === 'turn/end') break;
+            if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
+              summaryEvent = candidate;
+              break;
+            }
+          }
+        }
+        const rawSummary = Array.isArray(summaryEvent?.data?.summary)
+          ? summaryEvent.data.summary.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n')
+          : '';
+        const summaryText = rawSummary.replace(/\n## Native continuation state\n[\s\S]*$/u, '').trim();
+        const errText = event.type === 'compaction/end' && typeof event.data?.error === 'string' && event.data.error.trim()
+          ? `上下文压缩未完成：${safeHistoryText(event.data.error, 4000).text}`
+          : '';
+        const compactionOutput = errText
+          || summaryText
+          || (event.type === 'compaction/start'
+            ? '正在自动压缩较早的对话上下文以释放窗口空间，完成后将继续执行当前回复。'
+            : '已完成历史对话上下文压缩。');
+        const offset = outputOffset ?? 0;
+        let end = Math.min(compactionOutput.length, offset + 64000);
+        if (end < compactionOutput.length && /[\uD800-\uDBFF]/.test(compactionOutput[end - 1]) && /[\uDC00-\uDFFF]/.test(compactionOutput[end])) end--;
+        return {
+          seq,
+          text: '',
+          output: compactionOutput.slice(offset, end),
+          nextOutputOffset: end < compactionOutput.length ? end : null,
+          ...(Number.isSafeInteger(targetTurn) ? { turn: targetTurn } : {}),
+        };
       }
       if (event?.seq !== seq || !['tool/call', 'tool/result', 'approval/asked', 'approval/decided'].includes(event.type))
         throw new DshAdapterError('session-not-found', 'history.detail')

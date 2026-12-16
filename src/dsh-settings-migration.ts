@@ -26,6 +26,7 @@ export interface OfficialModelProjection {
   name: string;
   contextWindow: number;
   maxTokens: number;
+  input?: readonly ('text' | 'image')[];
   reasoningEfforts?: Record<string, string | null>;
   compat?: { thinkingFormat?: string; supportsReasoningEffort?: boolean };
 }
@@ -159,6 +160,7 @@ export function projectOfficialProviderConfig(route: LegacyRouteProjection): Pro
       name: requireString(model.name, 'model.name'),
       contextWindow: finitePositiveInteger(model.contextWindow, 'model.contextWindow'),
       maxTokens: finitePositiveInteger(model.maxTokens, 'model.maxTokens'),
+      ...(Array.isArray(model.input) && model.input.length > 0 ? { input: [...model.input] } : {}),
       ...(model.reasoningEfforts ? { reasoningEfforts: structuredClone(model.reasoningEfforts) } : {}),
       ...(model.compat ? { compat: structuredClone(model.compat) } : {}),
     })),
@@ -457,4 +459,53 @@ export function verifyLegacyRouteMigration(
     }
   }
   return { ok: reasons.length === 0, reasons };
+}
+
+export interface ProviderImageInputEntry {
+  route: string;
+  modelId: string;
+  vision: boolean;
+}
+
+/**
+ * Live-reconcile image input declarations on owned official provider routes
+ * whose service directory advertises vision support. Preserves every other
+ * field and only mutates routes missing `image` in `model.input`.
+ */
+export async function reconcileProviderImageInputs(
+  client: OfficialDshSettingsClient,
+  entries: readonly ProviderImageInputEntry[],
+  maxAttempts = 3,
+): Promise<number> {
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 3) throw new TypeError('invalid retry budget');
+  const targets = entries.filter((entry) => entry && entry.vision === true && typeof entry.route === 'string' && entry.route.length > 0 && typeof entry.modelId === 'string' && entry.modelId.length > 0);
+  if (targets.length === 0) return 0;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const snapshot = await client.describeSettings();
+    if (!snapshot.writable || snapshot.applies !== 'live') return 0;
+    const ops: SettingsPathSetOperation[] = [];
+    const seen = new Set<string>();
+    for (const target of targets) {
+      if (seen.has(target.route)) continue;
+      const actual = snapshot.userProviders[target.route];
+      if (!isRecord(actual) || !Array.isArray(actual.models) || actual.models.length === 0) continue;
+      const idx = actual.models.findIndex((item) => isRecord(item) && item.id === target.modelId);
+      if (idx === -1) continue;
+      const model = actual.models[idx] as JsonRecord;
+      const currentInput = Array.isArray(model.input) ? model.input : [];
+      if (currentInput.includes('image')) continue;
+      const desired = structuredClone(actual) as unknown as ProviderConfig;
+      desired.models[idx] = { ...desired.models[idx], input: ['text', 'image'] };
+      ops.push({ op: 'set', path: ['providers', target.route], value: desired });
+      seen.add(target.route);
+    }
+    if (ops.length === 0) return 0;
+    try {
+      await client.mutateSettings(ops, snapshot.revision);
+      return ops.length;
+    } catch (error) {
+      if (!(error instanceof OfficialDshRpcError) || !['settings-conflict', 'settings/conflict'].includes(error.code ?? '') || attempt === maxAttempts) throw error;
+    }
+  }
+  return 0;
 }

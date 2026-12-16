@@ -193,3 +193,62 @@ test('FIX-24 abort during asynchronous provider admission completes before cance
   admit();await finishStarted;assert.equal(f.aborted,true);assert.equal(done,false);
   finish();await cancelling;assert.equal(done,true);assert.deepEqual((await work).suggestions,[]);
 });
+
+test('next-suggestions avoids VRAM swap when background model shares the same self-hosted GPU, while cloud background still applies',async()=>{
+  const used:string[]=[];
+  const f=fixture();
+  f.account.backgroundModelProfileId='bg';
+  f.context.backend.listModels=async()=>[
+    {id:'m',model:'occamy-chat',configured:true,selfHostedEndpointId:'fedcba9876543210'},
+    {id:'bg',model:'qwen-fast',configured:true,selfHostedEndpointId:'fedcba9876543210'},
+    {id:'cloud-bg',model:'deepseek-flash',configured:true,baseUrl:'https://api.deepseek.com/v1'}
+  ];
+  f.context.backend.modelCompletion=async(input:any)=>{
+    used.push(input.profileId);await input.onStart();
+    return Response.json({choices:[{message:{content:'{"suggestions":["继续写方法部分"]}'}}]});
+  };
+  const sameGpu=await f.run(body);
+  assert.deepEqual(sameGpu.suggestions,['继续写方法部分']);
+  assert.deepEqual(used,['m']);
+  f.account.backgroundModelProfileId='cloud-bg';
+  const cloudBg=await f.run({...body,requestId:'r-cloud'});
+  assert.deepEqual(cloudBg.suggestions,['继续写方法部分']);
+  assert.deepEqual(used,['m','cloud-bg']);
+});
+
+test('next-suggestions skips inline completion and long-session reply chips on self-hosted foreground models without independent background model', async () => {
+  const used: string[] = [];
+  const f = fixture();
+  f.account.personalization = { nextSuggestionsEnabled: true, inlineCompletionEnabled: true };
+  f.context.backend.listModels = async () => [
+    { id: 'm', model: 'qwen-selfhosted', configured: true, baseUrl: 'https://selfhosted.localdomain/v1' },
+    { id: 'cloud-bg', model: 'deepseek-flash', configured: true, baseUrl: 'https://api.deepseek.com/v1' },
+  ];
+  f.context.backend.modelCompletion = async (input: any) => {
+    used.push(`${input.profileId}:${input.body.stream ? 'completion' : 'replies'}`);
+    await input.onStart();
+    return Response.json({ choices: [{ message: { content: input.body.stream ? '保存成文件' : '{"suggestions":["继续推进"]}' } }] });
+  };
+  // Per-keystroke completion against self-hosted foreground is skipped to protect KV cache.
+  const compSkipped = await f.run({ kind: 'completion', draft: '请把', requestId: 'sh-comp' });
+  assert.equal(compSkipped.completion, '');
+  assert.deepEqual(used, []);
+  // Short 1-turn reply chips still work.
+  const shortReplies = await f.run({ kind: 'replies', requestId: 'sh-short' });
+  assert.deepEqual(shortReplies.suggestions, ['继续推进']);
+  assert.deepEqual(used, ['m:replies']);
+  // Once session has multi-turn context (>=12 events), skip reply chips on self-hosted foreground.
+  for (let i = 4; i <= 15; i++) {
+    f.events.splice(f.events.length - 1, 0, { seq: i, type: i % 2 === 0 ? 'user.message' : 'assistant.message', data: { text: `第 ${i} 条上下文` } });
+  }
+  const longReplies = await f.run({ kind: 'replies', requestId: 'sh-long' });
+  assert.deepEqual(longReplies.suggestions, []);
+  assert.deepEqual(used, ['m:replies']);
+  // Configuring an independent cloud background model re-enables both without touching self-hosted KV cache.
+  f.account.backgroundModelProfileId = 'cloud-bg';
+  const cloudComp = await f.run({ kind: 'completion', draft: '请把', requestId: 'cb-comp' });
+  assert.equal(cloudComp.completion, '保存成文件');
+  const cloudLong = await f.run({ kind: 'replies', requestId: 'cb-long' });
+  assert.deepEqual(cloudLong.suggestions, ['继续推进']);
+  assert.deepEqual(used, ['m:replies', 'cloud-bg:completion', 'cloud-bg:replies']);
+});

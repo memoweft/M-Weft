@@ -27,29 +27,38 @@ export function questionText(value) {
   return typeof value === 'string';
 }
 
+const MAX_QUESTION_BODY = 128 * 1024;
+const MAX_QUESTION_ANSWER_BODY = 64 * 1024;
+
 export function canonicalUserQuestions(value) {
   if (!Array.isArray(value) || value.length < 1) throw failure('INVALID_REQUEST');
-  if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_BODY) throw failure('BODY_TOO_LARGE', 413);
+  if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_QUESTION_BODY) throw failure('BODY_TOO_LARGE', 413);
   const questions = value.map(question => {
-    exactKeys(question, ['id', 'question', 'header', 'detail', 'options', 'multiSelect', 'intent'], ['id', 'question']);
-    if (!questionText(question.id) || !questionText(question.question) ||
+    if (!plainObject(question) || !questionText(question.id) || !questionText(question.question) ||
         ['header', 'detail'].some(key => question[key] !== undefined && !questionText(question[key])) ||
         question.multiSelect !== undefined && typeof question.multiSelect !== 'boolean') throw failure('INVALID_REQUEST');
     let options;
     if (question.options !== undefined) {
       if (!Array.isArray(question.options)) throw failure('INVALID_REQUEST');
       options = question.options.map(option => {
-        exactKeys(option, ['label', 'description'], ['label']);
-        if (!questionText(option.label) || option.description !== undefined && !questionText(option.description)) throw failure('INVALID_REQUEST');
+        if (!plainObject(option) || !questionText(option.label) ||
+            option.description !== undefined && !questionText(option.description)) throw failure('INVALID_REQUEST');
         return { label: option.label, ...(option.description !== undefined ? { description: option.description } : {}) };
       });
     }
     let intent;
     if (question.intent !== undefined) {
-      exactKeys(question.intent, ['kind', 'approve'], ['kind', 'approve']);
-      if (question.intent.kind !== 'plan-review' || !questionText(question.intent.approve) ||
-          question.detail === undefined || !options?.some(option => option.label === question.intent.approve)) throw failure('INVALID_REQUEST');
-      intent = { kind: 'plan-review', approve: question.intent.approve };
+      if (!plainObject(question.intent) || !questionText(question.intent.kind)) throw failure('INVALID_REQUEST');
+      // Preserve recognized plan-review metadata; gracefully degrade unrecognized
+      // DSH intent kinds (such as approval or future tags) to standard choice cards.
+      if (question.intent.kind === 'plan-review') {
+        if (!questionText(question.intent.approve) ||
+            (question.intent.callId !== undefined && !questionText(question.intent.callId)) ||
+            question.detail === undefined || !options?.some(option => option.label === question.intent.approve)) {
+          throw failure('INVALID_REQUEST');
+        }
+        intent = { kind: 'plan-review', approve: question.intent.approve };
+      }
     }
     return { id: question.id, question: question.question,
       ...(question.header !== undefined ? { header: question.header } : {}),
@@ -58,7 +67,7 @@ export function canonicalUserQuestions(value) {
       ...(question.multiSelect !== undefined ? { multiSelect: question.multiSelect } : {}),
       ...(intent !== undefined ? { intent } : {}) };
   });
-  if (Buffer.byteLength(JSON.stringify(questions), 'utf8') > MAX_BODY) throw failure('BODY_TOO_LARGE', 413);
+  if (Buffer.byteLength(JSON.stringify(questions), 'utf8') > MAX_QUESTION_BODY) throw failure('BODY_TOO_LARGE', 413);
   return questions;
 }
 
@@ -79,7 +88,7 @@ export function canonicalUserQuestionAnswer(value, questions) {
     return { id: answer.id, selected: [...answer.selected], ...(answer.custom !== undefined ? { custom: answer.custom } : {}) };
   });
   const answer = { answers };
-  if (Buffer.byteLength(JSON.stringify(answer), 'utf8') > MAX_BODY) throw failure('BODY_TOO_LARGE', 413);
+  if (Buffer.byteLength(JSON.stringify(answer), 'utf8') > MAX_QUESTION_ANSWER_BODY) throw failure('BODY_TOO_LARGE', 413);
   return answer;
 }
 

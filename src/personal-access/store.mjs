@@ -8,6 +8,7 @@ import { scheduledCommandSource } from './schedules-authorization.mjs';
 import { executionProject } from './work-and-chat.mjs';
 import { randomUUID } from 'node:crypto';
 import { open, rm } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { forgetPrivateFile, openPrivateFile, renamePrivateFile } from '../private-host-storage.mjs';
 import { canonicalAccountBaseUrl, digest, failure, plainObject, validId, validProjectName, validTime } from './common.mjs';
 import path from 'node:path';
@@ -88,7 +89,27 @@ async function durableWriteImpl(file, state, shouldCommit) {
   }
 }
 
-export function validateSingleStore(store) {
+function sessionCommandRefsMatch(nextSessions, prevSessions) {
+  if (!plainObject(nextSessions) || !plainObject(prevSessions)) return false;
+  const nextKeys = Object.keys(nextSessions);
+  const prevKeys = Object.keys(prevSessions);
+  if (nextKeys.length !== prevKeys.length) return false;
+  for (const key of nextKeys) {
+    if (!Object.hasOwn(prevSessions, key)) return false;
+    const a = nextSessions[key], b = prevSessions[key];
+    if (a === b) continue;
+    if (!plainObject(a) || !plainObject(b)) return false;
+    if (a.projectId !== b.projectId || a.projectRevision !== b.projectRevision ||
+        a.workspaceKind !== b.workspaceKind || a.conversationId !== b.conversationId ||
+        a.modelProfileId !== b.modelProfileId ||
+        a.modelSelection?.originalProfileId !== b.modelSelection?.originalProfileId) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function validateSingleStore(store, previous = null) {
   if (!plainObject(store)) throw failure('STORE_CORRUPT', 500);
   if (store.modelServices !== undefined && (!plainObject(store.modelServices) ||
     Object.entries(store.modelServices).some(([id, record]) => !validModelService(record, id)))) throw failure('STORE_CORRUPT', 500);
@@ -114,12 +135,15 @@ export function validateSingleStore(store) {
   }
   if (store.defaultApprovalMode !== undefined && !APPROVAL_MODES.includes(store.defaultApprovalMode)) throw failure('STORE_CORRUPT', 500);
   if (store.secondOpinionEnabled !== undefined && typeof store.secondOpinionEnabled !== 'boolean') throw failure('STORE_CORRUPT', 500);
+  if (store.workSwitchMode !== undefined && !['seamless', 'ask'].includes(store.workSwitchMode)) throw failure('STORE_CORRUPT', 500);
   for (const session of Object.values(store.sessions ?? {})) {
     if (!plainObject(session)) throw failure('STORE_CORRUPT', 500);
     try { validateMemorySettings(session); } catch { throw failure('STORE_CORRUPT', 500); }
     if (session.expiresAt !== undefined && session.expiresAt !== null && !Number.isFinite(Date.parse(session.expiresAt))) throw failure('STORE_CORRUPT', 500);
     if (session.deepThinking !== undefined && typeof session.deepThinking !== 'boolean') throw failure('STORE_CORRUPT', 500);
+    if (session.thinkingEffort !== undefined && !['off', 'low', 'medium', 'high', 'xhigh'].includes(session.thinkingEffort)) throw failure('STORE_CORRUPT', 500);
     if (session.approvalMode !== undefined && !APPROVAL_MODES.includes(session.approvalMode) ||
+        session.previousApprovalMode !== undefined && (!APPROVAL_MODES.includes(session.previousApprovalMode) || session.previousApprovalMode === 'plan') ||
         session.allowedApprovalCategories !== undefined && (!Array.isArray(session.allowedApprovalCategories) ||
           session.allowedApprovalCategories.some(x => ![...RISK_CATEGORIES,'read','network'].includes(x)))) throw failure('STORE_CORRUPT', 500);
   }
@@ -456,7 +480,30 @@ export function validateSingleStore(store) {
     throw failure('STORE_CORRUPT', 500);
   }
   const requestIds = new Set();
+  const previousCommands = previous?.commands;
+  const commandContextUnchanged = previous !== null && previous.hostId === store.hostId && previous.ownerId === store.ownerId &&
+    sessionCommandRefsMatch(store.sessions, previous.sessions) && isDeepStrictEqual(store.devices, previous.devices) &&
+    isDeepStrictEqual(store.projects, previous.projects) && isDeepStrictEqual(store.projectSources, previous.projectSources) &&
+    isDeepStrictEqual(store.browserSources, previous.browserSources) && isDeepStrictEqual(store.conversationBindings, previous.conversationBindings);
+  const changedCommandIds = new Set();
+  if (commandContextUnchanged && plainObject(previousCommands)) {
+    for (const [commandId, command] of Object.entries(store.commands)) {
+      if (!Object.hasOwn(previousCommands, commandId) || !isDeepStrictEqual(command, previousCommands[commandId])) {
+        changedCommandIds.add(commandId);
+      }
+    }
+    for (const commandId of Object.keys(previousCommands)) {
+      if (!Object.hasOwn(store.commands, commandId)) changedCommandIds.add(commandId);
+    }
+  }
   for (const [commandId, command] of Object.entries(store.commands)) {
+    if (commandContextUnchanged && plainObject(previousCommands) && !changedCommandIds.has(commandId) &&
+        !changedCommandIds.has(command.taskId) && !changedCommandIds.has(command.rootTaskId) &&
+        !changedCommandIds.has(command.toolSource?.sourceCommandId) && !command.taskControl?.stopRequests?.length) {
+      if (requestIds.has(command.requestId)) throw failure('STORE_CORRUPT', 500);
+      requestIds.add(command.requestId);
+      continue;
+    }
     if (command?.workContext !== undefined && (!plainObject(command.workContext) ||
         !validId(command.workContext.projectId) || !validId(command.workContext.hostId) ||
         !Number.isSafeInteger(command.workContext.projectRevision) || command.workContext.projectRevision < 1 || !validTime(command.workContext.at))) throw failure('STORE_CORRUPT', 500);
@@ -656,7 +703,7 @@ export function validateSingleStore(store) {
   }
 }
 
-export function validateStore(store) {
+export function validateStore(store, previous = null, changedOwnerId = undefined) {
   if (store?.onboarding !== undefined && (!plainObject(store.onboarding) ||
       !['welcome', 'account', 'model', 'memory', 'import', 'phone', 'first'].includes(store.onboarding.step) ||
       typeof store.onboarding.completed !== 'boolean' || typeof store.onboarding.started !== 'boolean' ||
@@ -686,7 +733,14 @@ export function validateStore(store) {
         ['version', 'hostId', 'ownerId'].some((key) => Object.hasOwn(account, key))) {
       throw failure('STORE_CORRUPT', 500);
     }
-    validateSingleStore({ version: SINGLE_ACCOUNT_VERSION, hostId: store.hostId, ownerId, ...account });
+    if (previous && changedOwnerId !== undefined && ownerId !== changedOwnerId && previous.accounts?.[ownerId] === account) {
+      // Untouched account reference already validated on the previous commit.
+    } else {
+      const previousSingle = previous?.accounts?.[ownerId]
+        ? { version: SINGLE_ACCOUNT_VERSION, hostId: previous.hostId, ownerId, ...previous.accounts[ownerId] }
+        : null;
+      validateSingleStore({ version: SINGLE_ACCOUNT_VERSION, hostId: store.hostId, ownerId, ...account }, previousSingle);
+    }
     if (account.account !== null) {
       if (usernames.has(account.account.usernameCanonical)) throw failure('STORE_CORRUPT', 500);
       usernames.add(account.account.usernameCanonical);

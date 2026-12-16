@@ -26,6 +26,7 @@ import {
   failure,
   id,
   initialBrowserUrls,
+  materializeTruncatedTextAttachments,
   modelProfileId,
   modelProjection,
   modelTextWithAttachments,
@@ -48,6 +49,7 @@ import {
   INTERNAL_ARTIFACT_KIND,
   MAX_ACCOUNTS,
   MAX_BODY,
+  MAX_MESSAGE_BODY,
   MAX_COMMANDS,
   MAX_LOCAL_TURNS,
   MAX_PAGE,
@@ -91,6 +93,8 @@ import { usageResponse } from './usage-response.mjs';
 import { chatForSession, protectMainSession } from './chat-identity.mjs';
 import { handleWorkspaceFiles } from './workspace-files.mjs';
 import { deviceDirectory } from './device-directory.mjs';
+import { EDGE_VOICE_SPEAKERS, synthesizeEdgeMp3 } from '../personal-voice/edge-tts.mjs';
+import { evaluateWavSpeechActivity, filterPhantomTranscript } from '../personal-voice/voice-api.mjs';
 
 export function createHttpHandler(context) {
   const directory = (ownerId, devices, currentId) => deviceDirectory(devices, currentId,
@@ -731,17 +735,37 @@ export function createHttpHandler(context) {
         const selectedProfileId = session.pendingModelProfileId ?? session.modelProfileId;
         const supported = context.modelVisible(ownerId, selectedProfileId) && context.visibleModels(ownerId, models).find(row => row.id === selectedProfileId)?.deepThinking?.supported === true;
         if (request.method === 'PATCH') {
-          const body = await context.readJson(request); exactKeys(body, ['enabled'], ['enabled']);
-          if (typeof body.enabled !== 'boolean' || body.enabled && !supported) throw failure('INVALID_REQUEST');
+          const body = await context.readJson(request); exactKeys(body, ['enabled', 'effort'], []);
+          const VALID_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh'];
+          let nextEnabled, nextEffort;
+          if (body.effort !== undefined) {
+            if (typeof body.effort !== 'string' || !VALID_EFFORTS.includes(body.effort)) throw failure('INVALID_REQUEST');
+            nextEffort = body.effort;
+            nextEnabled = nextEffort !== 'off';
+            if (body.enabled !== undefined && body.enabled !== nextEnabled) throw failure('INVALID_REQUEST');
+          } else {
+            if (typeof body.enabled !== 'boolean') throw failure('INVALID_REQUEST');
+            nextEnabled = body.enabled;
+            nextEffort = nextEnabled ? 'high' : 'off';
+          }
+          if (nextEnabled && !supported) throw failure('INVALID_REQUEST');
           await context.serial(() => context.mutate(ownerId, next => {
             context.authenticate(request, 'commands:write');
             const current = next.sessions[sessionId];
             if (!current || current.archived || current.deleting) throw failure('SESSION_UNAVAILABLE', 404);
-            current.deepThinking = body.enabled;
-            const chat = chatForSession(next, sessionId); if (chat) chat.deepThinking = body.enabled;
+            current.deepThinking = nextEnabled;
+            current.thinkingEffort = nextEffort;
+            const chat = chatForSession(next, sessionId);
+            if (chat) { chat.deepThinking = nextEnabled; chat.thinkingEffort = nextEffort; }
           }));
         }
-        return context.json(response, 200, { supported, enabled: supported && (chatForSession(context.accountState(ownerId), sessionId)?.deepThinking ?? context.accountState(ownerId).sessions[sessionId].deepThinking) === true });
+        const latestAccount = context.accountState(ownerId);
+        const latestChat = chatForSession(latestAccount, sessionId);
+        const latestSession = latestAccount.sessions[sessionId];
+        const enabled = supported && (latestChat?.deepThinking ?? latestSession.deepThinking) === true;
+        const storedEffort = latestChat?.thinkingEffort ?? latestSession.thinkingEffort;
+        const effort = !enabled ? 'off' : (['low', 'medium', 'high', 'xhigh'].includes(storedEffort) ? storedEffort : 'high');
+        return context.json(response, 200, { supported, enabled, effort });
       }
       if (pathname === '/personal/v1/execution-records' && request.method === 'GET') {
         context.authenticate(request, 'sessions:read');
@@ -759,23 +783,28 @@ export function createHttpHandler(context) {
         if (sessionId && account.sessions[sessionId]?.origin !== 'personal-remote') throw failure('SESSION_UNAVAILABLE', 404);
         if (request.method === 'PATCH') {
           const body = await context.readJson(request);
-          exactKeys(body, sessionId ? ['mode'] : ['mode', 'rules', 'secondOpinionEnabled', 'connector'], sessionId ? ['mode'] : []);
+          exactKeys(body, sessionId ? ['mode'] : ['mode', 'rules', 'secondOpinionEnabled', 'workSwitchMode', 'connector'], sessionId ? ['mode'] : []);
           if (body.connector !== undefined) {
             if (Object.keys(body).length !== 1) throw failure('INVALID_REQUEST');
             return context.json(response, 200, await connectorSettings(context, request, approvalAuth, body.connector));
           }
           if (body.secondOpinionEnabled !== undefined && typeof body.secondOpinionEnabled !== 'boolean') throw failure('INVALID_REQUEST');
+          if (body.workSwitchMode !== undefined && !['seamless', 'ask'].includes(body.workSwitchMode)) throw failure('INVALID_REQUEST');
           if (body.rules && Object.keys(body.rules).some(connectorToolKey) && approvalAuth.device.authKind !== 'desktop') throw failure('FORBIDDEN', 403);
           if (!Object.keys(body).length || body.mode !== undefined && !APPROVAL_MODES.includes(body.mode) || body.rules !== undefined && !validPermissionRules(body.rules, { patch: true })) throw failure('INVALID_REQUEST');
           await context.serial(() => context.mutate(ownerId, next => {
             context.authenticate(request, 'commands:write');
             if (sessionId) {
+              const currentMode = chatForSession(next, sessionId)?.approvalMode ?? next.sessions[sessionId].approvalMode ?? next.defaultApprovalMode ?? 'auto';
+              if (body.mode === 'plan' && currentMode !== 'plan') next.sessions[sessionId].previousApprovalMode = currentMode;
+              else if (body.mode !== 'plan') delete next.sessions[sessionId].previousApprovalMode;
               next.sessions[sessionId].approvalMode = body.mode;
               const chat = chatForSession(next, sessionId);
               if (chat) { chat.approvalMode = body.mode; chat.revision++; }
             }
             else {
               if (body.secondOpinionEnabled !== undefined) next.secondOpinionEnabled = body.secondOpinionEnabled;
+              if (body.workSwitchMode !== undefined) next.workSwitchMode = body.workSwitchMode;
               if (body.rules !== undefined) next.permissionRules = mergePermissionRules(next.permissionRules, body.rules);
               if (body.mode === undefined) return;
               for (const session of Object.values(next.sessions)) session.approvalMode ??= next.defaultApprovalMode ?? 'auto';
@@ -785,7 +814,7 @@ export function createHttpHandler(context) {
         }
         const saved = context.accountState(ownerId);
         return context.json(response, 200, { mode: sessionId ? chatForSession(saved, sessionId)?.approvalMode ?? saved.sessions[sessionId].approvalMode ?? saved.defaultApprovalMode ?? 'auto'
-          : saved.defaultApprovalMode ?? 'auto', ...(!sessionId ? { rules: saved.permissionRules ?? {}, types: PERMISSION_TYPES, secondOpinionEnabled: saved.secondOpinionEnabled !== false, ...await connectorSettings(context, request, approvalAuth) } : {}), ...(sessionId ? { allowedCategories: saved.sessions[sessionId].allowedApprovalCategories ?? [] } : {}) });
+          : saved.defaultApprovalMode ?? 'auto', ...(!sessionId ? { rules: saved.permissionRules ?? {}, types: PERMISSION_TYPES, secondOpinionEnabled: saved.secondOpinionEnabled !== false, workSwitchMode: saved.workSwitchMode ?? 'ask', ...await connectorSettings(context, request, approvalAuth) } : {}), ...(sessionId ? { allowedCategories: saved.sessions[sessionId].allowedApprovalCategories ?? [] } : {}) });
       }
       if (['/personal/v1/usage', '/personal/v1/settings/usage'].includes(pathname) && ['GET', 'PATCH'].includes(request.method)) {
         const settingsRoute = pathname.endsWith('/settings/usage');
@@ -1404,9 +1433,14 @@ export function createHttpHandler(context) {
           const chat = context.chats.requireChat(ownerId, chatMatch[1]);
           const segment = next.chatIdentity.segments[chat.activeSegmentId];
           if (segment && next.sessions[segment.sessionId]?.origin !== 'personal-remote') throw failure('SESSION_UNAVAILABLE', 404);
+          const currentMode = next.chatIdentity.chats[chat.chatId].approvalMode ?? (segment ? next.sessions[segment.sessionId]?.approvalMode : undefined) ?? next.defaultApprovalMode ?? 'auto';
           next.chatIdentity.chats[chat.chatId].approvalMode = body.approvalMode;
           next.chatIdentity.chats[chat.chatId].revision++;
-          if (segment) next.sessions[segment.sessionId].approvalMode = body.approvalMode;
+          if (segment) {
+            if (body.approvalMode === 'plan' && currentMode !== 'plan') next.sessions[segment.sessionId].previousApprovalMode = currentMode;
+            else if (body.approvalMode !== 'plan') delete next.sessions[segment.sessionId].previousApprovalMode;
+            next.sessions[segment.sessionId].approvalMode = body.approvalMode;
+          }
         }));
         return context.json(response, 200, { chat: await context.chats.view(ownerId, chatMatch[1]) });
       }
@@ -1509,6 +1543,8 @@ export function createHttpHandler(context) {
                 projectRevoked: state.projects?.[state.sessions[sessionId].projectId]?.revoked === true,
                 modelProfileId: state.sessions[sessionId].modelProfileId } : {}),
               deepThinking: (chatForSession(state,sessionId)?.deepThinking ?? state.sessions[sessionId].deepThinking) === true,
+              thinkingEffort: (chatForSession(state,sessionId)?.thinkingEffort ?? state.sessions[sessionId].thinkingEffort) ?? ((chatForSession(state,sessionId)?.deepThinking ?? state.sessions[sessionId].deepThinking) === true ? 'high' : 'off'),
+              approvalMode: chatForSession(state, sessionId)?.approvalMode ?? state.sessions[sessionId].approvalMode ?? state.defaultApprovalMode ?? 'auto',
               sendAvailable: state.sessions[sessionId].deleting !== true && state.sessions[sessionId].archived !== true && ((state.sessions[sessionId].origin === 'personal-remote' &&
                 isRemoteSession(described) &&
                 (!state.sessions[sessionId].projectId ||
@@ -1545,7 +1581,7 @@ export function createHttpHandler(context) {
         if (url.search) throw failure('INVALID_REQUEST');
         context.authenticate(request, request.method === 'POST' ? 'commands:write' : 'sessions:read');
         return context.json(response, request.method === 'POST' ? 201 : 200, request.method === 'POST'
-          ? await context.sessionOperations.messageBranches.create(ownerId, branchMatch[1], await context.readJson(request, 2048))
+          ? await context.sessionOperations.messageBranches.create(ownerId, branchMatch[1], await context.readJson(request, MAX_MESSAGE_BODY))
           : context.sessionOperations.messageBranches.versions(ownerId, branchMatch[1]));
       }
       const metadataMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/(metadata|fork)$/.exec(pathname);
@@ -1583,6 +1619,23 @@ export function createHttpHandler(context) {
       if (pathname === '/personal/v1/speech/status' && request.method === 'GET') {
         if (url.search) throw failure('INVALID_REQUEST');
         context.authenticate(request, 'sessions:read');
+        if (await context.voiceApi?.isSttConfigured(ownerId)) {
+          const cfg = await context.voiceApi.getPublicConfig(ownerId);
+          return context.json(response, 200, {
+            available: true,
+            providerId: 'voice-api',
+            providerName: cfg.sttModel,
+            location: 'remote-api',
+            phase: 'ready',
+            steps: [],
+            progress: null,
+            detail: null,
+            language: 'auto',
+            languages: ['auto', 'zh', 'en', 'yue', 'ja', 'ko'],
+            maxDurationSeconds: 120,
+            maxAudioBytes: 4 * 1024 * 1024,
+          });
+        }
         if (typeof context.backend.speechStatus !== 'function') {
           return context.json(response, 200, { available: false, phase: 'unavailable' });
         }
@@ -1608,15 +1661,110 @@ export function createHttpHandler(context) {
         if (url.search) throw failure('INVALID_REQUEST');
         context.authenticate(request, 'commands:write');
         const body = await context.readJson(request, SPEECH_REQUEST_BODY_LIMIT);
-        exactKeys(body, ['audioBase64', 'language', 'providerId'], ['audioBase64']);
+        exactKeys(body, ['audioBase64', 'language', 'providerId', 'continuous'], ['audioBase64']);
         if (typeof body.audioBase64 !== 'string' || !body.audioBase64.length) throw failure('INVALID_REQUEST');
         if (body.language !== undefined && (typeof body.language !== 'string' || !['auto', 'zh', 'en', 'yue', 'ja', 'ko'].includes(body.language))) throw failure('INVALID_REQUEST');
         if (body.providerId !== undefined && (typeof body.providerId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(body.providerId))) throw failure('INVALID_REQUEST');
-        if (typeof context.backend.speechTranscribe !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
-        const result = await context.callBackend(() => context.backend.speechTranscribe(body), SPEECH_TRANSCRIBE_TIMEOUT_MS);
+        if (body.continuous !== undefined && typeof body.continuous !== 'boolean') throw failure('INVALID_REQUEST');
+        const audioBuf = Buffer.from(body.audioBase64, 'base64');
+        const activity = evaluateWavSpeechActivity(audioBuf);
+        const remoteEnabled = await context.voiceApi?.isSttConfigured(ownerId);
+        if (!activity.hasSpeech && (remoteEnabled || body.continuous === true)) {
+          return context.json(response, 200, { text: '', providerId: 'vad-gate', durationSeconds: activity.durationSec });
+        }
+        let result = null;
+        if (remoteEnabled) {
+          try {
+            result = await context.voiceApi.transcribe(ownerId, { audioBuffer: audioBuf, language: body.language || 'auto' });
+          } catch (error) {
+            if (typeof context.backend.speechTranscribe !== 'function') throw error;
+          }
+        }
+        if (!result) {
+          if (typeof context.backend.speechTranscribe !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
+          const { continuous: _c, ...backendBody } = body;
+          result = await context.callBackend(() => context.backend.speechTranscribe(backendBody), SPEECH_TRANSCRIBE_TIMEOUT_MS);
+        }
+        const current = context.authenticate(request, 'commands:write');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        return context.json(response, 200, {
+          ...result,
+          text: filterPhantomTranscript(result?.text ?? '', { ...activity, continuous: body.continuous === true }),
+        });
+      }
+      if (pathname === '/personal/v1/voice/config' && request.method === 'GET') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'sessions:read');
+        if (!context.voiceApi) throw failure('BACKEND_UNAVAILABLE', 503);
+        return context.json(response, 200, await context.voiceApi.getPublicConfig(ownerId));
+      }
+      if (pathname === '/personal/v1/voice/config' && request.method === 'PUT') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'commands:write');
+        if (!context.voiceApi) throw failure('BACKEND_UNAVAILABLE', 503);
+        const body = await context.readJson(request);
+        exactKeys(body, ['baseUrl', 'reuseServiceId', 'apiKey', 'clearApiKey', 'sttEnabled', 'sttModel', 'ttsEnabled', 'ttsModel', 'ttsVoice']);
+        const saved = await context.voiceApi.updateConfig(ownerId, body);
+        const current = context.authenticate(request, 'commands:write');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        return context.json(response, 200, saved);
+      }
+      if (pathname === '/personal/v1/voice/discover' && request.method === 'POST') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'commands:write');
+        if (!context.voiceApi) throw failure('BACKEND_UNAVAILABLE', 503);
+        const body = await context.readJson(request);
+        exactKeys(body, ['baseUrl', 'reuseServiceId', 'apiKey', 'clearApiKey', 'saveDiscovered']);
+        const result = await context.voiceApi.discover(ownerId, body);
         const current = context.authenticate(request, 'commands:write');
         if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
         return context.json(response, 200, result);
+      }
+      if (pathname === '/personal/v1/voice/voices' && request.method === 'GET') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'sessions:read');
+        return context.json(response, 200, { voices: EDGE_VOICE_SPEAKERS });
+      }
+      if (pathname === '/personal/v1/voice/synthesize' && request.method === 'POST') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        context.authenticate(request, 'commands:write');
+        const body = await context.readJson(request, 64 * 1024);
+        exactKeys(body, ['text', 'voiceId', 'speed', 'useBuiltin'], ['text']);
+        if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 6000) throw failure('INVALID_REQUEST');
+        if (body.voiceId !== undefined && (typeof body.voiceId !== 'string' || !/^[A-Za-z0-9._:\u4e00-\u9fff-]{1,96}$/.test(body.voiceId))) throw failure('INVALID_REQUEST');
+        if (body.useBuiltin !== undefined && typeof body.useBuiltin !== 'boolean') throw failure('INVALID_REQUEST');
+        const speed = body.speed === undefined ? 1 : Number(body.speed);
+        if (!Number.isFinite(speed) || speed < 0.6 || speed > 1.6) throw failure('INVALID_REQUEST');
+        const controller = new AbortController();
+        const onClose = () => { if (!response.writableEnded) controller.abort(); };
+        request.on('close', onClose);
+        let audio = null;
+        let contentType = 'audio/mpeg';
+        let resolvedVoiceId = body.voiceId || EDGE_VOICE_SPEAKERS[0].id;
+        try {
+          if (body.useBuiltin !== true && await context.voiceApi?.isTtsConfigured(ownerId)) {
+            const remote = await context.voiceApi.synthesize(ownerId, { text: body.text, voiceId: body.voiceId, speed, signal: controller.signal }).catch(() => null);
+            if (remote?.audio?.length) {
+              audio = remote.audio;
+              contentType = remote.contentType || 'audio/mpeg';
+              resolvedVoiceId = remote.voiceId || resolvedVoiceId;
+            }
+          }
+          if (!audio) {
+            const synth = typeof context.voiceSynthesizer === 'function' ? context.voiceSynthesizer : synthesizeEdgeMp3;
+            audio = await synth({ text: body.text, voiceId: body.voiceId, speed, signal: controller.signal });
+          }
+        } finally {
+          request.off('close', onClose);
+        }
+        const current = context.authenticate(request, 'commands:write');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        if (!audio || !audio.length) throw failure('BACKEND_UNAVAILABLE', 503);
+        return context.json(response, 200, {
+          audioBase64: Buffer.from(audio).toString('base64'),
+          contentType,
+          voiceId: resolvedVoiceId,
+        });
       }
       const slashMatch=/^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/slash-commands$/.exec(pathname);
       if(slashMatch && ['GET','POST'].includes(request.method)) {
@@ -1626,7 +1774,7 @@ export function createHttpHandler(context) {
         if(!['personal-remote','shared-chat'].includes(session.origin)) throw failure('SESSION_READ_ONLY',409);
         const write=request.method==='POST',scope=write?'commands:write':'sessions:read';
         context.authenticate(request,scope);
-        const body=write?await context.readJson(request):{};
+        const body=write?await context.readJson(request, MAX_MESSAGE_BODY):{};
         if(write)exactKeys(body,['line'],['line']);
         if(write && (typeof body.line!=='string' || body.line.length>32000 || !/^\/[a-z][a-z0-9_-]*(?:\s|$)/.test(body.line))) throw failure('INVALID_REQUEST');
         const method=write?'executeSlashCommand':'listSlashCommands';
@@ -1657,7 +1805,7 @@ export function createHttpHandler(context) {
       if (request.method === 'POST' && questionMatch?.[2]) {
         if (url.search || !TOOL_RUNTIME_ID.test(questionMatch[2])) throw failure('INVALID_REQUEST');
         return context.json(response, 200, await context.answerUserQuestion(request, ownerId, deviceId, id(questionMatch[1]),
-          questionMatch[2], await context.readJson(request)));
+          questionMatch[2], await context.readJson(request, 64 * 1024)));
       }
       const approvalMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/approvals(?:\/([A-Za-z0-9_-]+))?$/.exec(pathname);
       if (request.method === 'GET' && approvalMatch && !approvalMatch[2]) {
@@ -1723,20 +1871,47 @@ export function createHttpHandler(context) {
       if (request.method === 'GET' && eventMatch) {
         const sessionId = id(eventMatch[1]);
         if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
-        if ([...url.searchParams.keys()].some(key => !['afterSeq', 'beforeSeq', 'limit'].includes(key)) ||
-            ['afterSeq', 'beforeSeq', 'limit'].some(key => url.searchParams.getAll(key).length > 1) ||
+        if ([...url.searchParams.keys()].some(key => !['afterSeq', 'beforeSeq', 'limit', 'waitMs', 'waitSeq'].includes(key)) ||
+            ['afterSeq', 'beforeSeq', 'limit', 'waitMs', 'waitSeq'].some(key => url.searchParams.getAll(key).length > 1) ||
             url.searchParams.has('afterSeq') && url.searchParams.has('beforeSeq')) throw failure('INVALID_REQUEST');
         const afterText = url.searchParams.get('afterSeq'), beforeText = url.searchParams.get('beforeSeq');
         const limitText = url.searchParams.get('limit') ?? '100';
+        const waitText = url.searchParams.get('waitMs'), waitSeqText = url.searchParams.get('waitSeq');
         if (afterText !== null && !/^-?\d+$/.test(afterText) || beforeText !== null && !/^\d+$/.test(beforeText) ||
-            !/^\d+$/.test(limitText)) throw failure('INVALID_REQUEST');
+            !/^\d+$/.test(limitText) ||
+            waitText !== null && (beforeText !== null || !/^\d+$/.test(waitText) || Number(waitText) < 1 || Number(waitText) > 30000 || !/^-?\d+$/.test(waitSeqText ?? '') || typeof context.backend.waitForEvents !== 'function') ||
+            waitText === null && waitSeqText !== null) throw failure('INVALID_REQUEST');
         const afterSeq = afterText === null ? undefined : Number(afterText),
           beforeSeq = beforeText === null ? undefined : Number(beforeText), limit = Number(limitText);
+        const waitMs = waitText === null ? undefined : Number(waitText);
+        const waitSeq = waitSeqText === null ? undefined : Number(waitSeqText);
         if (afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < -1) ||
             beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 0) ||
+            waitSeq !== undefined && (!Number.isSafeInteger(waitSeq) || waitSeq < -1) ||
             !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE) throw failure('INVALID_REQUEST');
-        const page = await context.callBackend(() => context.backend.readEvents({ sessionId,
+        let page = await context.callBackend(() => context.backend.readEvents({ sessionId,
           ...(afterSeq === undefined ? {} : { afterSeq }), ...(beforeSeq === undefined ? {} : { beforeSeq }), limit, ownerId }));
+        if (waitMs !== undefined && !response.destroyed && !context.closing && plainObject(page) &&
+            Array.isArray(page.events) && page.events.length === 0 && !page.hasMore &&
+            (page.liveSeq ?? page.nextSeq) <= waitSeq && !context.publicLiveEvents(ownerId, sessionId, page.liveEvents).length) {
+          const controller = new AbortController();
+          const abort = () => controller.abort();
+          response.on('close', abort);
+          context.closingSignal.addEventListener('abort', abort, { once: true });
+          try {
+            await context.backend.waitForEvents({ sessionId, seq: waitSeq, timeoutMs: waitMs, signal: controller.signal }).catch(() => {});
+          } finally {
+            response.off('close', abort);
+            context.closingSignal.removeEventListener('abort', abort);
+          }
+          if (response.destroyed || controller.signal.aborted) return;
+          if (context.closing) throw failure('SERVICE_CLOSING', 503);
+          const current = context.authenticate(request, 'sessions:read');
+          if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+          if (!Object.hasOwn(context.accountState(ownerId).sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+          page = await context.callBackend(() => context.backend.readEvents({ sessionId,
+            ...(afterSeq === undefined ? {} : { afterSeq }), limit, ownerId }));
+        }
         if (!plainObject(page) || !Array.isArray(page.events) || page.events.length > limit ||
             typeof page.hasMore !== 'boolean' || !Number.isSafeInteger(page.nextSeq)) {
           throw failure('BACKEND_UNAVAILABLE', 503);
@@ -1771,6 +1946,8 @@ export function createHttpHandler(context) {
           }); }),
           nextSeq: page.nextSeq, hasMore: page.hasMore,
           ...(Object.hasOwn(page, 'nextBeforeSeq') ? { nextBeforeSeq: page.nextBeforeSeq, hasOlder: page.hasOlder, latestSeq: page.latestSeq } : {}),
+          ...(plainObject(page.telemetry) ? { telemetry: page.telemetry } : {}),
+          ...(Array.isArray(page.subagents) && page.subagents.length ? { subagents: page.subagents } : {}),
         };
         // Attachment-backed message restoration can grow the adapter's text.
         // Keep the same directional page semantics after the public projection.
@@ -1819,7 +1996,8 @@ export function createHttpHandler(context) {
       if (request.method === 'POST' && ['stop', 'cancel'].includes(taskActionMatch?.[2])) {
         const queuedOnly = taskActionMatch[2] === 'cancel';
         if (url.search) throw failure('INVALID_REQUEST');
-        const taskId = id(taskActionMatch[1]);
+        const requestedTaskId = id(taskActionMatch[1]);
+        let taskId = requestedTaskId;
         const body = await context.readJson(request);
         exactKeys(body, ['requestId'], ['requestId']);
         if (typeof body.requestId !== 'string' || !REQUEST_ID.test(body.requestId)) throw failure('INVALID_REQUEST');
@@ -1827,6 +2005,11 @@ export function createHttpHandler(context) {
           const current = context.authenticate(request, 'commands:write');
           if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
           const account = context.accountState(ownerId);
+          if (queuedOnly && !account.commands[taskId]) {
+            const byReceipt = Object.values(account.commands).find(cmd =>
+              cmd?.kind === 'session.message' && cmd.rootTaskId === undefined && cmd.receiptId === requestedTaskId);
+            if (byReceipt?.commandId) taskId = byReceipt.commandId;
+          }
           const source = context.taskSource(account, taskId);
           const prior = Object.values(account.commands).flatMap(command => command.taskControl?.stopRequests ?? [])
             .find(entry => entry.requestId === body.requestId);
@@ -1960,7 +2143,7 @@ export function createHttpHandler(context) {
         const taskAction = taskActionMatch?.[2] === 'supplements' ? 'supplement'
           : taskActionMatch?.[2] === 'resume' ? 'resume' : null;
         const rootTaskId = taskAction ? id(taskActionMatch[1]) : null;
-        let body = await context.readJson(request);
+        let body = await context.readJson(request, MAX_MESSAGE_BODY);
         const waitForReceipt = body?.waitForReceipt === true;
         if (Object.hasOwn(body ?? {}, 'waitForReceipt')) {
           if (typeof body.waitForReceipt !== 'boolean' || !['session.create', 'session.side.create'].includes(body.kind)) throw failure('INVALID_REQUEST');
@@ -2082,8 +2265,10 @@ export function createHttpHandler(context) {
         } else if (payload.kind === 'session.message' && (payload.attachments || payload.originalAttachments)) {
           const staged = payload.attachments ? await context.sharedAttachmentStores.get(ownerId).resolve({
             sessionId: payload.sessionId, requestId: payload.requestId, attachments: payload.attachments }) : [];
+          const localPaths = await materializeTruncatedTextAttachments(context, ownerId, payload.sessionId,
+            staged, payload.originalAttachments, payload.attachmentMessageId);
           payload = canonicalCommand({ ...payload, modelInputHash: digest(modelTextWithAttachments(
-            payload.text, staged, payload.originalAttachments)) }, state.hostId, true);
+            payload.text, staged, payload.originalAttachments, localPaths)) }, state.hostId, true);
         }
         context.requireOpen();
         if (context.storageFault) throw failure('STORAGE_UNAVAILABLE', 503);

@@ -1,0 +1,297 @@
+/* Desktop voice read-aloud, inline Weft Silk Ribbon voice composer bar, and voice settings cards. */
+.voice-speak-action[data-speaking="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.composer-actions .voice-call-trigger {
+  color: var(--ink-secondary);
+  transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
+}
+.composer-actions .voice-call-trigger:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Voice Settings Cards */
+.voice-settings-intro { margin: 0 0 18px; }
+.voice-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  .voice-preset-grid { grid-template-columns: 1fr; }
+}
+.voice-preset-card {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+.voice-preset-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: color-mix(in srgb, var(--accent) 3%, var(--surface));
+}
+.voice-preset-card.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.voice-preset-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.voice-preset-title {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.voice-preset-title strong { font-size: 14px; font-weight: 600; color: var(--ink); }
+.voice-preset-tag {
+  padding: 1px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink-secondary); font-size: 11px; font-weight: 500; white-space: nowrap;
+}
+.voice-preset-card.is-selected .voice-preset-tag {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.voice-preset-desc { margin: 0; font-size: 12.5px; line-height: 1.5; }
+.voice-preview-btn { flex-shrink: 0; }
+
+/* ==========================================================================
+   Inline Animated Weft Silk Ribbon Voice Composer (Morphs #message-form in-place!)
+   ========================================================================== */
+#message-form.is-voice-live > :not(.inline-voice-bar) {
+  display: none !important;
+}
+#message-form.is-voice-live {
+  position: relative;
+  padding: 10px 14px 12px !important;
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent) !important;
+  background:
+    radial-gradient(120% 180% at 18% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 58%),
+    radial-gradient(100% 160% at 86% 100%, rgba(16, 185, 129, 0.09), transparent 56%),
+    var(--composer-surface) !important;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent),
+    0 12px 32px color-mix(in srgb, var(--accent) 14%, rgba(15, 23, 42, 0.08)) !important;
+  animation: inline-voice-morph 240ms cubic-bezier(.16, 1, .3, 1) both;
+}
+:root[data-theme="dark"] #message-form.is-voice-live {
+  background:
+    radial-gradient(120% 180% at 18% 0%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 58%),
+    radial-gradient(100% 160% at 86% 100%, rgba(45, 212, 191, 0.14), transparent 56%),
+    #1b1e28 !important;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 14px 38px rgba(0, 0, 0, 0.44) !important;
+}
+#message-form.is-voice-live[data-voice-phase="speaking"] {
+  border-color: rgba(20, 184, 166, 0.52) !important;
+  box-shadow:
+    0 0 0 3px rgba(20, 184, 166, 0.14),
+    0 12px 32px rgba(20, 184, 166, 0.16) !important;
+}
+#message-form.is-voice-live[data-voice-phase="thinking"],
+#message-form.is-voice-live[data-voice-phase="transcribing"] {
+  border-color: rgba(139, 92, 246, 0.5) !important;
+  box-shadow:
+    0 0 0 3px rgba(139, 92, 246, 0.14),
+    0 12px 32px rgba(139, 92, 246, 0.16) !important;
+}
+#message-form.is-voice-live[data-voice-phase="muted"] {
+  border-color: var(--line) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06) !important;
+}
+@keyframes inline-voice-morph {
+  from { opacity: 0.72; transform: translateY(4px) scale(0.992); }
+  to { opacity: 1; transform: none; }
+}
+
+.inline-voice-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.inline-voice-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.inline-voice-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.inline-voice-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+  animation: inline-voice-pulse 1.5s ease-in-out infinite;
+}
+.inline-voice-bar[data-phase="thinking"] .inline-voice-dot,
+.inline-voice-bar[data-phase="transcribing"] .inline-voice-dot {
+  background: #8b5cf6;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.24);
+}
+.inline-voice-bar[data-phase="speaking"] .inline-voice-dot {
+  background: #14b8a6;
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.24);
+}
+.inline-voice-bar[data-phase="muted"] .inline-voice-dot {
+  background: var(--ink-muted);
+  box-shadow: none;
+  animation: none;
+}
+@keyframes inline-voice-pulse {
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+.inline-voice-whisper {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inline-voice-speaker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 26px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
+}
+.inline-voice-speaker-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.inline-voice-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  min-width: 0;
+}
+.inline-voice-wave-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+.inline-voice-wave-btn:hover {
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
+}
+.inline-voice-canvas {
+  display: block;
+  width: 100%;
+  height: 44px;
+}
+
+.inline-voice-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.inline-voice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
+}
+.inline-voice-btn:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 20%, var(--line));
+}
+.inline-voice-mute.is-muted {
+  background: color-mix(in srgb, var(--danger, #dc2626) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 36%, transparent);
+  color: var(--danger, #dc2626);
+}
+.inline-voice-action {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
+.inline-voice-action:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.inline-voice-exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger, #dc2626) 12%, transparent);
+  color: var(--danger, #dc2626);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
+}
+.inline-voice-exit:hover {
+  background: var(--danger, #dc2626);
+  color: #ffffff;
+}
+
+.voice-api-card { padding: 8px 20px 14px; }
+.voice-api-reuse { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 7.5%, transparent); }
+.voice-api-reuse[hidden] { display: none; }
+.voice-api-reuse-label { font-size: 12.5px; color: var(--ink-muted); flex: none; }
+.voice-api-reuse-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.voice-reuse-chip { border-radius: 999px; font-size: 12px; }
+.voice-api-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 7.5%, transparent); }
+.voice-api-status { flex: 1 1 200px; font-size: 12.5px; }

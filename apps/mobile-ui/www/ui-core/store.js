@@ -16,7 +16,7 @@
                 phoneSending: false, phoneSendNotice: '', phoneDrafts: new Map(), desktopDraft: '',
                 refreshTimer: null, refreshing: false,
                 submitting: false, cancelSubmitting: false, lastSubmissionMs: 0,
-                historyEvents: new Map(), nextBeforeSeq: null, hasOlder: false, olderLoading: false, historyGeneration: 0, historyInFlight: null, historyHasMore: false, turnStatus: null, turnEndReasonKind: null,
+                historyEvents: new Map(), nextBeforeSeq: null, hasOlder: false, olderLoading: false, historyGeneration: 0, historyInFlight: null, historyHasMore: false, turnStatus: null, turnEndReasonKind: null, turnEndError: null,
                 identityGeneration: 0, accountViewGeneration: 0, currentView: null,
                 attachmentDrafts: new Map(), attachmentGroups: new Map(), attachmentAttempts: new Map(),
                 attachmentUpload: null, attachmentHasher: null, attachmentStatus: '',
@@ -26,6 +26,7 @@
                 profileFetchGeneration: 0, deviceFetchGeneration: 0, pendingDeviceFetchGeneration: 0, deviceEditing: null, deviceNotice: '', cachedDevices: [] };
             const memory = { viewGeneration: 0, entryGeneration: 0, queryGeneration: 0, selectedGeneration: 0, operationGeneration: 0,
                 status: null, items: [], revision: null, cursor: null, hasMore: false, query: '', kind: 'all', totalCount:null,
+                filter: 'all', tag: '', allTags: [], pinnedCount: 0, mutedCount: 0, portrait: null, batchMode: false, selectedKeys: new Set(),
                 selected: null, sources: [], mode: 'detail', drafts: new Map(), activeOperation: null,
                 unresolvedMarker: null, cleanupMarker: null, cleanupRetrying: false, receiptNotice: null };
             const conversationTasks = { ownerId: null, identity: -1, generation: 0, entries: new Map(), inFlight: null };

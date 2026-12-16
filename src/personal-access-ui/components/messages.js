@@ -206,10 +206,13 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
             if (originalImages.length)
                 ui.appendUnpreviewedOriginalImages(row, originalImages);
             if (event.type === 'assistant.message') {
+                const isInterim = event.data?.interim === true;
+                row.classList.toggle('is-interim-reply', isInterim);
                 if (event.data?.live && event.data.text) globalThis.WeftContent?.update(row.querySelector('.message-text'),event.data.text,{streaming:event.data.streaming===true});
                 appendMessageFiles(row,event.data.text);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core, row, event);
-                ui.appendReplyMemory(row, event);
+                if (!isInterim) ui.appendReplyMemory(row, event);
+                else row.querySelectorAll('.memory-remembered-pill, .reply-memory').forEach(node => node.remove());
             }
             const taskLabel = core.messageTaskLabel(event);
             if (event.type === 'user.message' && taskLabel) row.append(ui.element('small', 'message-task-label', taskLabel));
@@ -232,7 +235,7 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
                 globalThis.WeftMotion?.reveal(row.querySelector('.reply-memory'), '160ms');
             }
         }
-        const lastAssistant=[...list.querySelectorAll('.message.assistant')].at(-1);
+        const lastAssistant=[...list.querySelectorAll('.message.assistant:not(.is-interim-reply)')].at(-1);
         for (const row of list.querySelectorAll('.message.assistant')) row.classList.toggle('is-last-assistant', row === lastAssistant);
         if (targetList) return;
         ui.renderTimeline();
@@ -279,8 +282,57 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
         row.append(list);
         return images.length;
     }
+    const EXPLICIT_REMEMBER_RE = /(?:记住|记下|别忘|不要忘|帮我记|写进记忆|存进记忆|remember\b|don'?t forget|keep in mind)/iu;
+    const EXPLICIT_FORGET_RE = /(?:忘掉|别记|不要记|不再记|(?:删|清除).*记忆)/iu;
+    function precedingUserTextFor(event) {
+        const seq = Number(event?.sourceRef?.seq ?? event?.seq);
+        const sessionId = event?.sourceRef?.sessionId || core.state.selectedSessionId;
+        const pool = [];
+        if (typeof core.state.historyEvents?.values === 'function') {
+            for (const item of core.state.historyEvents.values()) pool.push(item);
+        }
+        if (Array.isArray(core.state.chatWindow?.events)) {
+            for (const item of core.state.chatWindow.events) pool.push(item);
+        }
+        let bestSeq = -Infinity;
+        let bestText = '';
+        for (const item of pool) {
+            if (item?.type !== 'user.message') continue;
+            const itemSession = item.sourceRef?.sessionId || core.state.selectedSessionId;
+            if (sessionId && itemSession && itemSession !== sessionId) continue;
+            const itemSeq = Number(item.sourceRef?.seq ?? item.seq);
+            if (Number.isFinite(seq) && Number.isFinite(itemSeq) && itemSeq >= seq) continue;
+            if (itemSeq > bestSeq && typeof item.data?.text === 'string') {
+                bestSeq = itemSeq;
+                bestText = item.data.text;
+            }
+        }
+        return bestText;
+    }
     function appendReplyMemory(row, event) {
-        // Kept for existing render adapters; memory references live in output and sources.
+        if (!row || !event || event.type !== 'assistant.message' || event.data?.live || event.data?.streaming === true) return;
+        const sessionId = event.sourceRef?.sessionId || core.state.selectedSessionId;
+        const session = core.state.sessions?.find(item => item.sessionId === sessionId);
+        if (session?.temporary || session?.memoryMode === 'off' || core.memory?.status?.state === 'disabled') {
+            row.querySelector('.memory-remembered-pill')?.remove();
+            return;
+        }
+        const userText = precedingUserTextFor(event);
+        const explicit = Boolean(userText && EXPLICIT_REMEMBER_RE.test(userText) && !EXPLICIT_FORGET_RE.test(userText));
+        const existing = row.querySelector('.memory-remembered-pill');
+        if (!explicit) { existing?.remove(); return; }
+        if (existing) return;
+        const pill = ui.element('div', 'memory-remembered-pill');
+        pill.setAttribute('role', 'status');
+        if (globalThis.WeftIcons) pill.append(WeftIcons.create('memory', 13));
+        pill.append(ui.element('span', '', '已记下，将整理进记忆'));
+        const link = ui.element('button', '', '查看记忆');
+        link.type = 'button';
+        link.addEventListener('click', () => { void core.openMemory?.(); });
+        pill.append(link);
+        const actions = row.querySelector('.message-actions');
+        if (actions) actions.before(pill);
+        else row.append(pill);
     }
 
     function renderTurnStatus() {

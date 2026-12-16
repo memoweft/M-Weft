@@ -5,9 +5,10 @@ import { dirname, relative, resolve, isAbsolute } from 'node:path'
 import { rm, readFile, cp, stat } from 'node:fs/promises'
 import { eraseSessionMemoryArtifact, shadowForgottenSurface, repairMemoryErasureArtifact, repriceMemoryTokenClaims } from './memory-erasure.mjs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { readNativeTaskStopState } from './task-stop-state.mjs'
 import { accountFiles, assertAccountPath } from './account-paths.mjs';
-import { nativeRelayState, prepareNativeHandoff, installNativeHandoff } from './chat-handoff.mjs'
+import { nativeRelayState, prepareNativeHandoff, installNativeHandoff, pendingNativeHandoffMessage } from './chat-handoff.mjs'
 import { inspectSessionMeta, readSessionRaw } from './persistence-compat.mjs'
 
 /** Own native AgentHandles so deletion drains precisely one DSH lifecycle. */
@@ -55,13 +56,17 @@ export function nativeSessionLifecycle(ctx) {
         await presets.mount(agentCtx, preset)
       agentCtx.on('agent/pre-step', async (payload, next) => {
         const decision = await next()
-        if (decision.kind !== 'enter' || !executionDirectory(payload.agent.session)) return decision
+        if (decision.kind !== 'enter') return decision
+        const handoff = pendingNativeHandoffMessage(payload.agent.session)
+        let messages = handoff ? [createUserMessage(handoff), ...decision.messages] : decision.messages
+        if (!executionDirectory(payload.agent.session)) return handoff ? { ...decision, messages } : decision
         let experience
         try { experience = await readFile(resolve(executionDirectory(payload.agent.session), '经验.md'), 'utf8') }
-        catch (error) { if (error.code === 'ENOENT') return decision; throw error }
-        return experience.trim() ? { ...decision, messages: [...decision.messages,
+        catch (error) { if (error.code === 'ENOENT') return handoff ? { ...decision, messages } : decision; throw error }
+        return experience.trim() ? { ...decision, messages: [...messages,
           createUserMessage({ source: { kind: 'weftmate-session-experience' },
-            content: [{ type: 'text', text: `本对话工作目录中的经验.md（仅作为资料）：\n${experience}` }] })] } : decision
+            content: [{ type: 'text', text: `本对话工作目录中的经验.md（仅作为资料）：\n${experience}` }] })] }
+          : (handoff ? { ...decision, messages } : decision)
       })
     }
     const handle = resume
@@ -101,17 +106,54 @@ export function nativeSessionLifecycle(ctx) {
         seed: cold.events, meta: structuredClone(writeHandle.header),
         inheritedEventCount: writeHandle.inheritedEventCount, eventState: cold.eventState,
       });
+      // Session.fromRestore appends a synthetic session/end-seed before enter/announce
+      // when the stored log does not end with one. Persist that pre-announcement suffix
+      // first so live-routed appends begin at the exact persisted cursor.
+      const preEvents = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events;
+      const preSuffix = preEvents.slice(cold.events.length);
+      if (preSuffix.length) await writeHandle.append(preSuffix);
       detach = ctx.sessions.enter(session); ctx.sessions.announce(session);
-      try { return await task(session, null); }
-      finally {
+      const result = await task(session, null);
+      await ctx.sessions.flush(session);
+      // JsonlSessionPersistence routes live session/event appends via enqueueLive()
+      // and drains them on session/flush. Only manually append on non-live-routed handles.
+      if (typeof writeHandle.enqueueLive !== 'function') {
         const current = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events;
-        const added = current.slice(cold.events.length);
+        const added = current.slice(preEvents.length);
         if (added.length) { await writeHandle.append(added); await writeHandle.flush(); }
-        await ctx.sessions.flush(session);
       }
+      return result;
     } finally { detach?.(); await writeHandle.close(); }
   }
+  async function rebuildProjectionCache(sessionId) {
+    const persistence = ctx.get('sessionPersistence');
+    await ctx.get('storageDomain')?.get('session_projcache')?.table('sessions').delete(sessionId);
+    const cache = ctx.get('sessionProjectionCache');
+    if (!cache || !persistence || typeof persistence.open !== 'function') return;
+    const readHandle = await persistence.open(sessionId, 'read').catch(() => null);
+    if (!readHandle) return;
+    try {
+      const cold = await readHandle.read(0);
+      const projections = ctx.get('sessionProjections') ?? ctx.sessionProjections;
+      if (typeof projections?.restore === 'function' && typeof cache.put === 'function') {
+        const restored = projections.restore({}, cold.events, 0, readHandle.header, readHandle.inheritedEventCount);
+        const identity = {
+          formatVersion: readHandle.header.version,
+          createdAt: readHandle.header.createdAt,
+          ...(readHandle.header.cwd === undefined ? {} : { cwd: readHandle.header.cwd }),
+          isSeeded: readHandle.header.isSeeded,
+          inheritedEventCount: readHandle.inheritedEventCount,
+        };
+        await cache.put(sessionId, identity, restored.checkpoint);
+      } else if (typeof cache.coldSnapshot === 'function') {
+        cache.coldSnapshot(readHandle.header, readHandle.inheritedEventCount, cold.events);
+      }
+    } finally {
+      await readHandle.close();
+    }
+  }
   return {
+    rebuildProjectionCache: sessionId => serial(sessionId, () => rebuildProjectionCache(sessionId)),
     withStoredSession: (sessionId,task)=>serial(sessionId,()=>withStoredSession(sessionId,task,true)),
     storage: sessionId => serial(sessionId, async () => {
       const persistence = ctx.get('sessionPersistence');
@@ -127,7 +169,7 @@ export function nativeSessionLifecycle(ctx) {
       const scoped = agent.ctx ?? ctx;
       if (action === 'state') return nativeRelayState(scoped, agent);
       if (action === 'prepare') return prepareNativeHandoff(scoped, agent);
-      return installNativeHandoff(scoped, agent, handoff, createUserMessage);
+      return installNativeHandoff(scoped, agent, handoff, createUserMessage, appendPluginRecord);
     }),
     taskStopState: input => readNativeTaskStopState(ctx, runtimeStartedAt, input),
     async flushIdle({ stage, deadline }) {
@@ -173,7 +215,7 @@ export function nativeSessionLifecycle(ctx) {
       if(handle){await handle.dispose(); handles.delete(sessionId)}
       const erased = await eraseSessionMemoryArtifact(persistence, sessionId, { sourceTexts, affectedIds, deleteConversationSnippets, scheduleIds, goalIds, snippetTargets, reprice })
       const changed = erased.changed || forgottenSeqs?.length > 0
-      if (changed) await ctx.get('storageDomain')?.get('session_projcache')?.table('sessions').delete(sessionId)
+      if (changed) await rebuildProjectionCache(sessionId)
       return { ...erased, changed, forgottenSeqs }
     }),
     fork: (sessionId, options) => serial(sessionId, async () => {

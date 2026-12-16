@@ -18,12 +18,13 @@ globalThis.WeftUiComponents.factories.tasks = (core, ui) => {
             if (row.notice) { const notice = ui.element('p', 'queued-task-notice', row.notice); notice.setAttribute('role', 'status'); card.append(notice); }
             if (row.state === 'queued') {
                 const actions = ui.element('div', 'conversation-task-actions');
-                for (const [action, label] of [['edit', '编辑后重新排'], ['cancel', '取消']]) {
+                for (const [action, label] of [['steer', '插队发送'], ['edit', '编辑后重新排'], ['cancel', '取消']]) {
                     const button = ui.element('button', 'button quiet small', label); button.type = 'button';
                     button.dataset.queueAction = action; button.disabled = row.busy;
                     button.addEventListener('click', async () => {
                         if (!core.conversationTaskCurrent(context)) return;
                         if (action === 'cancel') return core.cancelQueuedTask(row.taskId);
+                        if (action === 'steer') return core.steerQueuedTask(row.taskId);
                         if (ui.readMessageDraft().trim()) { ui.toast('请先发送或清空当前草稿，再编辑排队任务。'); return; }
                         const text = await core.editQueuedTask(row.taskId);
                         if (text === null || !core.conversationTaskCurrent(context)) return;

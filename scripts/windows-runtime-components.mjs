@@ -1,10 +1,37 @@
 import { mkdir, readdir, readFile, writeFile, lstat, rename, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { join, relative, toNamespacedPath } from 'node:path';
 import { createHash } from 'node:crypto';
 import { runtimeComponentRelative } from '../src/runtime-components.mjs';
 
+const require = createRequire(import.meta.url);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const nsisPath = value => toNamespacedPath(value).replaceAll('$', '$$');
+
+async function resolve7za() {
+  const { getPath7za } = require('app-builder-lib/out/toolsets/7zip');
+  return await getPath7za();
+}
+
+async function packComponentArchive(sevenZa, sourceDir, archivePath) {
+  if (existsSync(archivePath)) return;
+  const tmpPath = `${archivePath}.${process.pid}.tmp.7z`;
+  await mkdir(join(archivePath, '..'), { recursive: true });
+  await rm(tmpPath, { force: true });
+  const result = spawnSync(sevenZa, ['a', '-t7z', '-mx=5', '-mmt=on', '-bd', tmpPath, '*'], {
+    cwd: sourceDir,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 600_000,
+  });
+  if (result.error || result.status !== 0) {
+    await rm(tmpPath, { force: true });
+    throw Error(`Failed to archive runtime component: ${result.stderr || result.stdout || result.error}`);
+  }
+  await rename(tmpPath, archivePath);
+}
 
 async function inventory(root) {
   const files = [];
@@ -39,6 +66,8 @@ export async function prepareWindowsRuntimeComponents(context, out = join(contex
   await mkdir(root, { recursive: true });
   await mkdir(out, { recursive: true });
   await writeFile(join(root, '.weftmate-components'), owner);
+  const sevenZa = await resolve7za();
+  const archivesDir = join(out, 'archives');
   const commands = []; let bytes = 0;
   for (const name of ['dsh-runtime', 'memory-runtime']) {
     const source = join(resources, name), files = await inventory(source), version = digest(JSON.stringify(files));
@@ -50,6 +79,8 @@ export async function prepareWindowsRuntimeComponents(context, out = join(contex
       await rm(source, { recursive: true });
     } else await rename(source, destination);
     components[name] = version;
+    const archive = join(archivesDir, `${name}-${version}.7z`);
+    await packComponentArchive(sevenZa, destination, archive);
     const target = `$INSTDIR.components\\${component.replaceAll('/', '\\')}`;
     commands.push(`  System::Call '$PLUGINSDIR\\WeftInstaller.dll::ComponentReady(w "${target}", w "${version}") i.r0'`,
       '  ${If} $0 != 1',
@@ -58,9 +89,24 @@ export async function prepareWindowsRuntimeComponents(context, out = join(contex
       '      !insertmacro WeftFail 2 "COMPONENT_DIRECTORY_UNAVAILABLE: runtime version directory is unavailable"',
       '    ${EndIf}',
       '    ClearErrors',
-      `    SetOutPath "${target}"`,
-      `    File /r "${nsisPath(destination)}\\*.*"`,
+      '    ${IfNot} ${FileExists} "$PLUGINSDIR\\7za.exe"',
+      `      File /oname=$PLUGINSDIR\\7za.exe "${nsisPath(sevenZa)}"`,
+      '    ${EndIf}',
+      '    SetCompress off',
+      `    File /oname=$PLUGINSDIR\\weft-${name}.7z "${nsisPath(archive)}"`,
+      '    !ifdef COMPRESS',
+      '      SetCompress "${COMPRESS}"',
+      '    !else',
+      '      SetCompress auto',
+      '    !endif',
       '    ${If} ${Errors}',
+      `      Delete "$PLUGINSDIR\\weft-${name}.7z"`,
+      '      !insertmacro WeftFail 2 "COMPONENT_INSTALL_FAILED: runtime files could not be installed"',
+      '    ${EndIf}',
+      `    nsExec::Exec '"$PLUGINSDIR\\7za.exe" x -y -bd "-o${target}" "$PLUGINSDIR\\weft-${name}.7z"'`,
+      '    Pop $1',
+      `    Delete "$PLUGINSDIR\\weft-${name}.7z"`,
+      '    ${If} $1 != 0',
       '      !insertmacro WeftFail 2 "COMPONENT_INSTALL_FAILED: runtime files could not be installed"',
       '    ${EndIf}',
       `    System::Call '$PLUGINSDIR\\WeftInstaller.dll::CompleteComponent(w "${target}", w "${version}") i.r0'`,

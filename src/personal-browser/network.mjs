@@ -71,7 +71,9 @@ export function canonicalPublicUrl(input, syntheticFixture = null) {
 
 export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname, { all: true, verbatim: true }),
   dohResolver = (hostname, options) => resolveViaCloudflareDoh(hostname, options),
-  connect = (options) => net.connect(options), syntheticFixture = null, signal } = {}) {
+  connect = (options) => net.connect(options), syntheticFixture = null, signal,
+  allowInteractive = false, maxBytes = MAX_NETWORK_BYTES } = {}) {
+  const byteLimit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_NETWORK_BYTES;
   const sockets = new Set();
   const clients = new Set();
   const requests = new Set();
@@ -82,7 +84,7 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
   let closed = false;
   const observe = (length) => {
     bytes += length;
-    if (bytes > MAX_NETWORK_BYTES) {
+    if (bytes > byteLimit) {
       violation = 'BROWSER_NETWORK_LIMIT';
       closeSockets();
       return false;
@@ -131,9 +133,12 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
     if (!response.headersSent) response.writeHead(403, { 'content-type': 'text/plain', connection: 'close' });
     response.end('Blocked');
   };
+  const allowedMethods = allowInteractive
+    ? ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+    : ['GET', 'HEAD'];
   const handleHttp = async (incoming, outgoing) => {
     try {
-      if (closed || sockets.size + requests.size >= MAX_SOCKETS || !['GET', 'HEAD'].includes(incoming.method)) {
+      if (closed || sockets.size + requests.size >= MAX_SOCKETS || !allowedMethods.includes(incoming.method)) {
         return blocked(outgoing, 'BROWSER_NETWORK_LIMIT');
       }
       const target = new URL(canonicalPublicUrl(incoming.url, syntheticFixture));
@@ -147,7 +152,7 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
         port, method: incoming.method, path: `${target.pathname}${target.search}`, headers,
         agent: false, timeout: 10_000 },
       (response) => {
-        if (Number(response.headers['content-length']) > MAX_NETWORK_BYTES - bytes) {
+        if (Number(response.headers['content-length']) > byteLimit - bytes) {
           upstream.destroy(); return blocked(outgoing, 'BROWSER_NETWORK_LIMIT');
         }
         outgoing.writeHead(response.statusCode ?? 502, response.headers);
@@ -159,7 +164,12 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
       upstream.on('error', () => {
         if (!outgoing.writableEnded) blocked(outgoing, 'BROWSER_NETWORK_ERROR'); });
       outgoing.on('close', () => upstream.destroy());
-      upstream.end();
+      if (allowInteractive && !['GET', 'HEAD'].includes(incoming.method)) {
+        incoming.on('data', (chunk) => { if (!observe(chunk.length)) upstream.destroy(); });
+        incoming.pipe(upstream);
+      } else {
+        upstream.end();
+      }
     } catch (error) {
       blocked(outgoing, error?.code ?? 'BROWSER_NETWORK_ERROR'); }
   };

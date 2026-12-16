@@ -1,6 +1,6 @@
 import { createProfileWriteBarrier } from './write-barrier.mjs';
 import path from 'node:path';
-import { mkdir, readFile, lstat, cp, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, lstat, cp, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { snapshot, verify, prune, durableWrite, backupError } from './archive.mjs';
 import {createBackupCatalog} from './catalog.mjs';
@@ -48,6 +48,18 @@ export async function createBackupManager({ root, isIdle, requestRestart, clock 
     await snapshot({ root, directory: settings.directory, reason: 'before-upgrade', now: clock() });
   }
   await durableWrite(versionFile, { appVersion });
+  // Sweep orphaned .wmb.stage / .wmb.tmp remnants from interrupted backups without blocking startup.
+  void (async () => {
+    try {
+      const cutoff = clock() - 5 * 60_000;
+      for (const name of await readdir(settings.directory)) {
+        if (!/^\..*\.wmb\.(?:stage|tmp)$/.test(name)) continue;
+        const entry = path.join(settings.directory, name);
+        const info = await lstat(entry).catch(() => null);
+        if (info && info.mtimeMs < cutoff) await rm(entry, { recursive: true, force: true }).catch(() => {});
+      }
+    } catch {}
+  })();
   let restoredStartup = status?.restored === true && transaction?.state === 'awaiting-start' || !!restoreRequest && status?.restored === true;
   async function onlineSnapshot(reason, options = {}) {
     return snapshot({ root, directory: settings.directory, reason, now: clock(), ...options, withCapture: async (work, stage) => {

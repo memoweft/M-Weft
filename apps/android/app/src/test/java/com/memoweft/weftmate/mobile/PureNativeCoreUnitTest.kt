@@ -3,17 +3,23 @@ package com.memoweft.weftmate.mobile
 import com.memoweft.weftmate.mobile.core.AppearanceMode
 import com.memoweft.weftmate.mobile.core.ApprovalItem
 import com.memoweft.weftmate.mobile.core.ApprovalMode
+import com.memoweft.weftmate.mobile.core.EDGE_VOICE_SPEAKERS
 import com.memoweft.weftmate.mobile.core.EdgeTtsClient
 import com.memoweft.weftmate.mobile.core.HostTimelineBuffer
+import com.memoweft.weftmate.mobile.core.SpeechActivityStats
 import com.memoweft.weftmate.mobile.core.TimelineRow
+import com.memoweft.weftmate.mobile.core.VoiceApiClient
 import com.memoweft.weftmate.mobile.core.cleanAsrOutput
 import com.memoweft.weftmate.mobile.core.encodePcm16ToWav
+import com.memoweft.weftmate.mobile.core.evaluateSpeechActivity
 import com.memoweft.weftmate.mobile.core.extractCohesiveSpeechChunks
 import com.memoweft.weftmate.mobile.core.extractSpeakableSentences
+import com.memoweft.weftmate.mobile.core.filterPhantomFillerTranscript
 import com.memoweft.weftmate.mobile.core.floatToPcm16
 import com.memoweft.weftmate.mobile.core.formatDuration
 import com.memoweft.weftmate.mobile.core.friendlyError
 import com.memoweft.weftmate.mobile.core.isRemoteUpdateNewer
+import com.memoweft.weftmate.mobile.core.normalizeEdgeVoiceKey
 import com.memoweft.weftmate.mobile.core.parseAppUpdateManifest
 import com.memoweft.weftmate.mobile.core.parseHostApprovalRow
 import com.memoweft.weftmate.mobile.core.stripMarkdownForSpeech
@@ -252,5 +258,36 @@ class PureNativeCoreUnitTest {
         val ssml = EdgeTtsClient.buildSsml("A & B <test>", "zh-CN-XiaoxiaoNeural")
         assertTrue(ssml.contains("A &amp; B &lt;test&gt;"))
         assertTrue(ssml.contains("zh-CN-XiaoxiaoNeural"))
+    }
+
+    @Test
+    fun voiceApiUrlNormalizationExpressiveDefaultAndPhantomFillerFilterWork() {
+        assertEquals("https://example.com/v1", VoiceApiClient.normalizeBaseUrl("https://example.com"))
+        assertEquals("https://example.com/v1", VoiceApiClient.normalizeBaseUrl("https://example.com/v1/audio/speech"))
+        assertEquals("https://example.com/custom/v1", VoiceApiClient.normalizeBaseUrl("https://example.com/custom/v1/chat/completions"))
+
+        assertEquals("hsiaochen-warm", EDGE_VOICE_SPEAKERS.first().id)
+        assertEquals("zh-TW-HsiaoChenNeural", EDGE_VOICE_SPEAKERS.first().shortName)
+        assertEquals("hsiaochen-warm", normalizeEdgeVoiceKey("xiaochen-warm"))
+        assertEquals("hsiaochen-warm", normalizeEdgeVoiceKey("xiaoyi-soft"))
+        assertEquals("hsiaochen-warm", normalizeEdgeVoiceKey("xiaoshuang-sweet"))
+        assertEquals("xiaoxiao-warm", normalizeEdgeVoiceKey("zh-CN-XiaoxiaoMultilingualNeural"))
+
+        val silent = evaluateSpeechActivity(FloatArray(8_000) { 0f })
+        assertEquals(false, silent.hasSpeech)
+
+        val voiced = evaluateSpeechActivity(
+            FloatArray(9_600) { i ->
+                (0.15 * kotlin.math.sin(2.0 * Math.PI * 440.0 * i / 16_000.0)).toFloat()
+            },
+        )
+        assertEquals(true, voiced.hasSpeech)
+        assertTrue(voiced.voicedFrames >= 6)
+
+        val lowStats = SpeechActivityStats(durationSec = 0.5f, voicedFrames = 3, p90Rms = 0.012f, hasSpeech = false)
+        assertEquals("", filterPhantomFillerTranscript("嗯。", lowStats, isContinuousCall = false))
+        assertEquals("", filterPhantomFillerTranscript("呃", SpeechActivityStats(0.9f, 10, 0.03f, true), isContinuousCall = true))
+        assertEquals("打开微信", filterPhantomFillerTranscript("打开微信", lowStats, isContinuousCall = false))
+        assertEquals("嗯，继续推进", filterPhantomFillerTranscript("嗯，继续推进", lowStats, isContinuousCall = false))
     }
 }

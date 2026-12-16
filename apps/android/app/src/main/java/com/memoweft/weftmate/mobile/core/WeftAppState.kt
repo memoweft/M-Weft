@@ -107,8 +107,38 @@ class WeftAppState(
         private set
     val voicePreferOnlineTts: Boolean
         get() = voiceTtsMode != VoiceTtsMode.Offline
-    var edgeVoiceShortName by mutableStateOf(EDGE_VOICE_SPEAKERS.first().id)
+    var edgeVoiceShortName by mutableStateOf(prefs.edgeVoiceId())
         private set
+    var voiceApiBaseUrl by mutableStateOf(prefs.voiceApiBaseUrl())
+        private set
+    var voiceApiKey by mutableStateOf(phoneEngine.readVoiceApiKey())
+        private set
+    var voiceSttApiEnabled by mutableStateOf(prefs.voiceSttApiEnabled())
+        private set
+    var voiceSttApiModel by mutableStateOf(prefs.voiceSttApiModel())
+        private set
+    var voiceTtsApiEnabled by mutableStateOf(prefs.voiceTtsApiEnabled())
+        private set
+    var voiceTtsApiModel by mutableStateOf(prefs.voiceTtsApiModel())
+        private set
+    var voiceTtsApiVoice by mutableStateOf(prefs.voiceTtsApiVoice())
+        private set
+    var voiceApiBusy by mutableStateOf(false)
+        private set
+    var voiceApiStatusText by mutableStateOf("")
+        private set
+    var voiceApiDiscoveredModels by mutableStateOf<List<String>>(emptyList())
+        private set
+    var voiceApiSttCandidates by mutableStateOf<List<String>>(emptyList())
+        private set
+    var voiceApiTtsCandidates by mutableStateOf<List<String>>(emptyList())
+        private set
+    var voiceApiDiscoveredVoices by mutableStateOf<List<ClonedVoiceItem>>(emptyList())
+        private set
+    val isVoiceSttApiConfigured: Boolean
+        get() = voiceSttApiEnabled && voiceApiBaseUrl.isNotBlank() && voiceSttApiModel.isNotBlank()
+    val isVoiceTtsApiConfigured: Boolean
+        get() = voiceTtsApiEnabled && voiceApiBaseUrl.isNotBlank() && (voiceTtsApiModel.isNotBlank() || voiceTtsApiVoice.isNotBlank())
     var voiceCloneUrl by mutableStateOf(prefs.voiceCloneUrl(BuildConfig.DEFAULT_VOICE_CLONE_URL))
         private set
     var voiceCloneToken by mutableStateOf(prefs.voiceCloneToken(BuildConfig.DEFAULT_VOICE_CLONE_TOKEN))
@@ -132,11 +162,17 @@ class WeftAppState(
     var showVoiceImportDialog by mutableStateOf(false)
     val voiceSpeakerLabel: String
         get() = when (voiceTtsMode) {
+            VoiceTtsMode.Api -> if (isVoiceTtsApiConfigured) {
+                "API · ${voiceTtsApiVoice.ifBlank { voiceTtsApiModel }}"
+            } else {
+                EDGE_VOICE_SPEAKERS.firstOrNull { it.id == edgeVoiceShortName || it.shortName == edgeVoiceShortName }?.label
+                    ?: EDGE_VOICE_SPEAKERS.first().label
+            }
             VoiceTtsMode.Cloned -> clonedVoices.firstOrNull { it.id == selectedClonedVoiceId }?.name
                 ?: EDGE_VOICE_SPEAKERS.firstOrNull { it.id == edgeVoiceShortName }?.label
-                ?: "晓伊 · 灵动"
+                ?: EDGE_VOICE_SPEAKERS.first().label
             VoiceTtsMode.Online -> EDGE_VOICE_SPEAKERS.firstOrNull { it.id == edgeVoiceShortName || it.shortName == edgeVoiceShortName }?.label
-                ?: "晓伊 · 灵动"
+                ?: EDGE_VOICE_SPEAKERS.first().label
             VoiceTtsMode.Offline -> LOCAL_VOICE_SPEAKERS.firstOrNull { it.id == voiceSpeakerId }?.label ?: "温暖女声"
         }
     val voiceSpeakerShortLabel: String
@@ -1472,8 +1508,19 @@ class WeftAppState(
         }
     }
 
+    private fun buildRemoteTranscriberOrNull(): (suspend (ByteArray) -> String?)? {
+        if (!isVoiceSttApiConfigured) return null
+        val url = voiceApiBaseUrl
+        val key = voiceApiKey
+        val model = voiceSttApiModel
+        return { wav ->
+            VoiceApiClient.transcribeWav(url, key, model, wav, "auto").getOrNull()
+        }
+    }
+
     fun startVoiceBar() {
-        if (!voicePackInstalled && !localVoiceEngine.isVoicePackReady()) {
+        val useApiStt = isVoiceSttApiConfigured
+        if (!useApiStt && !voicePackInstalled && !localVoiceEngine.isVoicePackReady()) {
             pendingVoiceModeAfterDownload = "bar"
             voiceDownloadError = ""
             showVoiceDownloadDialog = true
@@ -1487,6 +1534,7 @@ class WeftAppState(
                 voiceBarTranscript = ""
                 voiceAmplitude = 0f
                 localVoiceEngine.startVoiceBarRecording(
+                    requireLocalAsr = !useApiStt,
                     onAmplitude = { amp -> if (voiceBarActive) voiceAmplitude = amp },
                     onPartialText = { txt -> if (voiceBarActive) voiceBarTranscript = txt },
                     onError = { msg ->
@@ -1524,8 +1572,9 @@ class WeftAppState(
             return
         }
         voiceBarBusy = true
+        val remoteTranscriber = buildRemoteTranscriberOrNull()
         scope.launch {
-            val finalText = runCatching { localVoiceEngine.finishVoiceBarRecording() }
+            val finalText = runCatching { localVoiceEngine.finishVoiceBarRecording(remoteTranscriber) }
                 .getOrDefault("")
                 .ifBlank { voiceBarTranscript.trim() }
             voiceBarActive = false
@@ -1556,7 +1605,8 @@ class WeftAppState(
     }
 
     fun startVoiceCall() {
-        if (!voicePackInstalled && !localVoiceEngine.isVoicePackReady()) {
+        val useApiStt = isVoiceSttApiConfigured
+        if (!useApiStt && !voicePackInstalled && !localVoiceEngine.isVoicePackReady()) {
             pendingVoiceModeAfterDownload = "call"
             voiceDownloadError = ""
             showVoiceDownloadDialog = true
@@ -1572,15 +1622,20 @@ class WeftAppState(
                 voiceCallAiSubtitle = ""
                 voiceAmplitude = 0f
                 scope.launch {
-                    val ready = coroutineScope {
-                        val a = async { localVoiceEngine.ensureAsrReady() }
-                        val v = async { localVoiceEngine.ensureVadReady() }
-                        a.await() && v.await()
+                    val ready = if (useApiStt) {
+                        if (localVoiceEngine.isBundledAvailable()) localVoiceEngine.ensureAsrReady()
+                        true
+                    } else {
+                        coroutineScope {
+                            val a = async { localVoiceEngine.ensureAsrReady() }
+                            val v = async { localVoiceEngine.ensureVadReady() }
+                            a.await() && v.await()
+                        }
                     }
                     if (!voiceCallActive) return@launch
                     if (!ready) {
                         voiceCallActive = false
-                        showNotice("离线语音模型未加载，请确认安装了完整语音包。")
+                        showNotice("离线语音模型未加载，请下载离线语音包或开启语音识别 API。")
                         return@launch
                     }
                     voiceCallPhase = VoiceCallPhase.Listening
@@ -1588,6 +1643,7 @@ class WeftAppState(
                         shouldListen = {
                             voiceCallActive && !voiceCallMuted && voiceCallPhase == VoiceCallPhase.Listening
                         },
+                        remoteTranscriber = buildRemoteTranscriberOrNull(),
                         onAmplitude = { amp ->
                             if (voiceCallActive && voiceCallPhase == VoiceCallPhase.Listening) {
                                 voiceAmplitude = amp
@@ -1640,6 +1696,8 @@ class WeftAppState(
         val gen = localVoiceEngine.nextSpeakGeneration()
         voiceReplyWatchJob = scope.launch {
             val prefetchQueue = Channel<Pair<String, Deferred<PreparedSpeechClip?>>>(capacity = 4)
+            var emittedAny = false
+            var playedAnyAudio = false
             try {
                 coroutineScope {
                     // Consumer: plays prefetched audio clips back-to-back with ~0ms gap and tracks real scroll progress
@@ -1672,6 +1730,7 @@ class WeftAppState(
                                     }
                                 },
                             )
+                            if (ok) playedAnyAudio = true
                             spokenCharsSoFar += chunkLen
                             if (!ok) break
                         }
@@ -1683,7 +1742,6 @@ class WeftAppState(
                         var pendingBuffer = ""
                         var activeRowId: String? = null
                         var sawReplyStart = false
-                        var emittedAny = false
                         val startedAt = System.currentTimeMillis()
 
                         while (isActive && voiceCallActive && gen == localVoiceEngine.currentSpeakGeneration()) {
@@ -1718,9 +1776,18 @@ class WeftAppState(
                                     for (chunk in chunks) {
                                         if (!voiceCallActive || gen != localVoiceEngine.currentSpeakGeneration()) break
                                         emittedAny = true
-                                        val activeMode = voiceTtsMode
+                                        val activeMode = when {
+                                            voiceTtsMode == VoiceTtsMode.Api && isVoiceTtsApiConfigured -> VoiceTtsMode.Api
+                                            voiceTtsMode == VoiceTtsMode.Cloned -> VoiceTtsMode.Cloned
+                                            isVoiceTtsApiConfigured && voiceTtsMode != VoiceTtsMode.Online && voiceTtsMode != VoiceTtsMode.Offline -> VoiceTtsMode.Api
+                                            else -> voiceTtsMode
+                                        }
                                         val preferOnline = voicePreferOnlineTts
                                         val edgeVoice = edgeVoiceShortName
+                                        val apiUrl = voiceApiBaseUrl
+                                        val apiKey = voiceApiKey
+                                        val apiTtsModel = voiceTtsApiModel
+                                        val apiTtsVoice = voiceTtsApiVoice
                                         val cloneUrl = voiceCloneUrl
                                         val cloneToken = voiceCloneToken
                                         val cloneId = selectedClonedVoiceId
@@ -1731,6 +1798,10 @@ class WeftAppState(
                                                 ttsMode = activeMode,
                                                 preferOnline = preferOnline,
                                                 edgeVoiceShortName = edgeVoice,
+                                                voiceApiUrl = apiUrl,
+                                                voiceApiKey = apiKey,
+                                                voiceTtsModel = apiTtsModel,
+                                                voiceTtsVoice = apiTtsVoice,
                                                 voiceCloneUrl = cloneUrl,
                                                 voiceCloneToken = cloneToken,
                                                 clonedVoiceId = cloneId,
@@ -1754,6 +1825,9 @@ class WeftAppState(
                         prefetchQueue.close()
                     }
                     playerJob.join()
+                }
+                if (emittedAny && !playedAnyAudio && voiceCallActive && gen == localVoiceEngine.currentSpeakGeneration()) {
+                    showNotice("语音播报暂不可用，请检查网络或切换音色")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1797,11 +1871,10 @@ class WeftAppState(
     }
 
     fun selectVoiceTtsMode(mode: VoiceTtsMode) {
-        val normalized = if (mode == VoiceTtsMode.Cloned) VoiceTtsMode.Cloned else VoiceTtsMode.Online
-        if (voiceTtsMode == normalized) return
-        voiceTtsMode = normalized
-        prefs.setVoiceTtsMode(normalized.key)
-        if (normalized == VoiceTtsMode.Cloned) {
+        if (voiceTtsMode == mode) return
+        voiceTtsMode = mode
+        prefs.setVoiceTtsMode(mode.key)
+        if (mode == VoiceTtsMode.Cloned) {
             refreshClonedVoices(silent = false)
         }
     }
@@ -1818,7 +1891,149 @@ class WeftAppState(
         voiceTtsMode = VoiceTtsMode.Online
         prefs.setVoiceTtsMode(VoiceTtsMode.Online.key)
         edgeVoiceShortName = option.id
+        prefs.setEdgeVoiceId(option.id)
         showNotice("语音音色：${option.label}")
+    }
+
+    fun reusePhoneServiceForVoiceApi(serviceId: String) {
+        val creds = phoneEngine.readServiceCredentials(resolvedPhoneScope(), serviceId)
+        if (creds == null) {
+            showNotice("未读取到该服务的配置")
+            return
+        }
+        val (url, key) = creds
+        voiceApiBaseUrl = url
+        voiceApiKey = key
+        prefs.setVoiceApiBaseUrl(url)
+        phoneEngine.saveVoiceApiKey(key)
+        discoverVoiceApiModels(url, key)
+    }
+
+    fun saveVoiceApiConfig(
+        baseUrl: String,
+        apiKey: String,
+        sttEnabled: Boolean,
+        sttModel: String,
+        ttsEnabled: Boolean,
+        ttsModel: String,
+        ttsVoice: String,
+    ) {
+        val normalized = if (baseUrl.trim().isEmpty()) "" else VoiceApiClient.normalizeBaseUrl(baseUrl)
+        if (baseUrl.trim().isNotEmpty() && normalized.isEmpty()) {
+            voiceApiStatusText = "地址格式无效，请输入 http(s)://... 服务地址"
+            showNotice(voiceApiStatusText)
+            return
+        }
+        voiceApiBaseUrl = normalized
+        voiceSttApiEnabled = sttEnabled
+        voiceSttApiModel = sttModel.trim()
+        voiceTtsApiEnabled = ttsEnabled
+        voiceTtsApiModel = ttsModel.trim()
+        voiceTtsApiVoice = ttsVoice.trim()
+        if (apiKey.isNotBlank()) {
+            voiceApiKey = apiKey.trim()
+            phoneEngine.saveVoiceApiKey(voiceApiKey)
+        }
+        prefs.setVoiceApiBaseUrl(voiceApiBaseUrl)
+        prefs.setVoiceSttApiEnabled(voiceSttApiEnabled)
+        prefs.setVoiceSttApiModel(voiceSttApiModel)
+        prefs.setVoiceTtsApiEnabled(voiceTtsApiEnabled)
+        prefs.setVoiceTtsApiModel(voiceTtsApiModel)
+        prefs.setVoiceTtsApiVoice(voiceTtsApiVoice)
+        if (isVoiceTtsApiConfigured) {
+            selectVoiceTtsMode(VoiceTtsMode.Api)
+        } else if (voiceTtsMode == VoiceTtsMode.Api) {
+            selectVoiceTtsMode(VoiceTtsMode.Online)
+        }
+        voiceApiStatusText = if (isVoiceSttApiConfigured || isVoiceTtsApiConfigured) "语音 API 配置已保存并生效" else "语音 API 配置已保存"
+        showNotice(voiceApiStatusText)
+    }
+
+    fun discoverVoiceApiModels(customUrl: String = voiceApiBaseUrl, customKey: String = voiceApiKey) {
+        if (voiceApiBusy) return
+        val targetUrl = customUrl.trim()
+        val targetKey = customKey.ifBlank { voiceApiKey }
+        voiceApiBusy = true
+        voiceApiStatusText = "正在拉取模型列表…"
+        scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) { VoiceApiClient.discover(targetUrl, targetKey) }
+                if (res.ok) {
+                    if (res.baseUrl.isNotBlank()) {
+                        voiceApiBaseUrl = res.baseUrl
+                        prefs.setVoiceApiBaseUrl(res.baseUrl)
+                    }
+                    voiceApiDiscoveredModels = res.allModels
+                    voiceApiSttCandidates = res.sttModels
+                    voiceApiTtsCandidates = res.ttsModels
+                    voiceApiDiscoveredVoices = res.voices
+                    if (voiceSttApiModel.isBlank() && res.sttModels.isNotEmpty()) {
+                        voiceSttApiModel = res.sttModels.first()
+                        prefs.setVoiceSttApiModel(voiceSttApiModel)
+                    }
+                    if (voiceTtsApiModel.isBlank() && res.ttsModels.isNotEmpty()) {
+                        voiceTtsApiModel = res.ttsModels.first()
+                        prefs.setVoiceTtsApiModel(voiceTtsApiModel)
+                    }
+                    if (voiceTtsApiVoice.isBlank() && res.voices.isNotEmpty()) {
+                        voiceTtsApiVoice = res.voices.first().id
+                        prefs.setVoiceTtsApiVoice(voiceTtsApiVoice)
+                    }
+                    voiceApiStatusText = "已获取 ${res.allModels.size} 个模型" +
+                        if (res.voices.isNotEmpty()) " · ${res.voices.size} 个音色" else ""
+                } else {
+                    voiceApiStatusText = res.error.ifBlank { "拉取模型失败" }
+                }
+            } finally {
+                voiceApiBusy = false
+            }
+        }
+    }
+
+    fun previewVoiceApiTts() {
+        if (!isVoiceTtsApiConfigured) {
+            showNotice("请先配置合成模型并开启“启用 API 语音合成”")
+            return
+        }
+        val gen = localVoiceEngine.nextSpeakGeneration()
+        val url = voiceApiBaseUrl
+        val key = voiceApiKey
+        val model = voiceTtsApiModel
+        val voice = voiceTtsApiVoice
+        scope.launch {
+            val clip = localVoiceEngine.prepareSpeechClip(
+                text = "你好呀，这是自定义语音 API 模型的试听效果，听起来还温柔自然吗？",
+                ttsMode = VoiceTtsMode.Api,
+                voiceApiUrl = url,
+                voiceApiKey = key,
+                voiceTtsModel = model,
+                voiceTtsVoice = voice,
+                generation = gen,
+            )
+            if (clip == null) {
+                showNotice("API 合成试听失败，请检查地址、模型与音色 ID")
+                return@launch
+            }
+            localVoiceEngine.playPreparedSpeechClip(clip, generation = gen)
+        }
+    }
+
+    fun previewEdgeVoice(voiceId: String) {
+        val option = EDGE_VOICE_SPEAKERS.firstOrNull { it.id == voiceId || it.shortName == voiceId } ?: return
+        val gen = localVoiceEngine.nextSpeakGeneration()
+        scope.launch {
+            val clip = localVoiceEngine.prepareSpeechClip(
+                text = "你好呀，我是${option.label.substringBefore(" · ")}，今天有什么想和我聊聊的吗？",
+                ttsMode = VoiceTtsMode.Online,
+                edgeVoiceShortName = option.id,
+                generation = gen,
+            )
+            if (clip != null) {
+                localVoiceEngine.playPreparedSpeechClip(clip, generation = gen)
+            } else {
+                showNotice("在线试听暂不可用，请检查网络")
+            }
+        }
     }
 
     fun selectClonedVoice(voiceId: String) {
@@ -2026,6 +2241,7 @@ class WeftAppState(
             val idx = EDGE_VOICE_SPEAKERS.indexOfFirst { it.id == edgeVoiceShortName || it.shortName == edgeVoiceShortName }
             val next = EDGE_VOICE_SPEAKERS[(idx + 1).coerceAtLeast(0) % EDGE_VOICE_SPEAKERS.size]
             edgeVoiceShortName = next.id
+            prefs.setEdgeVoiceId(next.id)
             voiceTtsMode = VoiceTtsMode.Online
             prefs.setVoiceTtsMode(VoiceTtsMode.Online.key)
             showNotice("语音音色：${next.label}")
@@ -2244,7 +2460,8 @@ class WeftAppState(
 
     fun loadSettingsPage(page: String) {
         val host = activeHost
-        if (page in setOf("appearance", "models") && host == null) return
+        if (page in setOf("appearance", "voice")) return
+        if (page == "models" && host == null) return
         if (host == null) return
         scope.launch {
             settingsLoading = true

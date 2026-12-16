@@ -12,9 +12,20 @@ export function fileChangeDetails(meta) {
     return {path:diff.path,oldText,newText,truncated:oldText!==diff.oldText || newText!==diff.newText};
   });
 }
-export function appliedFileChanges(part, args = {}) {
+export function appliedFileChanges(part, args = {}, toolName = '') {
   if (part?.isError) return [];
-  const unknown=()=>typeof args.file_path==='string' && args.file_path ? [{path:args.file_path,added:null,removed:null}] : [];
+  const argPath = [args.file_path, args.filePath, args.path].find(v => typeof v === 'string' && v);
+  const unknown = () => {
+    if (!argPath) return [];
+    if (/^(write|write_file|create_file)$/.test(toolName)) {
+      const content = typeof args.content === 'string' ? args.content : typeof args.file_text === 'string' ? args.file_text : null;
+      if (content !== null) {
+        const added = content.length ? content.replace(/\r\n/g, '\n').split('\n').length : 0;
+        return [{ path: argPath, added, removed: 0 }];
+      }
+    }
+    return [{ path: argPath, added: null, removed: null }];
+  };
   if (!Array.isArray(part?.meta?.diffs)) return unknown();
   const files = new Map();
   for (const diff of part.meta.diffs) {

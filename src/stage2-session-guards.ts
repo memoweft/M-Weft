@@ -55,19 +55,26 @@ export async function scanSharedSessionBindings<TProfile extends { id: string }>
   const listed = await input.listSessions();
   const items = (listed as { items?: unknown } | null)?.items;
   if (!Array.isArray(items)) throw new Error('session reference scan returned an invalid response');
+  const sessionIds = items
+    .map((item) => (item as { sessionId?: unknown } | null)?.sessionId)
+    .filter((id): id is string => typeof id === 'string');
   const recovered: Array<{ sessionId: string; profileId: string }> = [];
-  for (const item of items) {
-    const sessionId = (item as { sessionId?: unknown } | null)?.sessionId;
-    if (typeof sessionId !== 'string') continue;
-    try {
-      const selected = await input.readSelectedModel(sessionId) as { current?: { provider?: unknown } };
-      const chosen = resolveSafeSessionBinding({ provider: selected?.current?.provider, profiles: input.profiles,
-        providerForProfile: input.providerForProfile, priorBinding: input.priorBinding(sessionId),
-        legacyCompatibilityProfileId: input.legacyCompatibilityProfileId });
-      recovered.push({ sessionId, profileId: chosen.profile.id });
-    } catch {
-      // Skip unreadable/corrupted sessions (e.g. after power loss) instead of locking the whole app.
-    }
+  const concurrency = 8;
+  for (let offset = 0; offset < sessionIds.length; offset += concurrency) {
+    const batch = sessionIds.slice(offset, offset + concurrency);
+    const results = await Promise.all(batch.map(async (sessionId) => {
+      try {
+        const selected = await input.readSelectedModel(sessionId) as { current?: { provider?: unknown } };
+        const chosen = resolveSafeSessionBinding({ provider: selected?.current?.provider, profiles: input.profiles,
+          providerForProfile: input.providerForProfile, priorBinding: input.priorBinding(sessionId),
+          legacyCompatibilityProfileId: input.legacyCompatibilityProfileId });
+        return { sessionId, profileId: chosen.profile.id };
+      } catch {
+        // Skip unreadable/corrupted sessions (e.g. after power loss) instead of locking the whole app.
+        return null;
+      }
+    }));
+    for (const row of results) if (row) recovered.push(row);
   }
   // Avoid partially binding a root that contains one unknown session: a later retry starts from unchanged durable state.
   for (const value of recovered) input.bind(value.sessionId, value.profileId);

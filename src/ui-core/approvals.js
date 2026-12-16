@@ -97,9 +97,10 @@ globalThis.WeftUiCore.factories.approvals = (core, effects, environment) => {
         const current=()=>identity===core.state.identityGeneration&&history===core.state.historyGeneration&&core.state.newConversation&&!core.state.selectedSessionId;
         core.state.approvalModeLoading=true;effects.setApprovalModeBusy(true);effects.renderApprovalMode();
         try{const value=await core.accessApi('/settings/approvals');
+            if(value?.workSwitchMode==='seamless'||value?.workSwitchMode==='ask')core.state.workSwitchMode=value.workSwitchMode;
             if(current()&&core.state.newConversationApprovalMode===null&&core.approvalModes.some(row=>row[0]===value.mode)){
                 core.state.newConversationApprovalMode=value.mode;core.currentApprovalMode=value.mode;effects.renderApprovalMode();
-            }
+            }else if(current()&&(value?.workSwitchMode==='seamless'||value?.workSwitchMode==='ask')){effects.renderApprovalMode();}
         }catch{if(current())effects.historyNotice('默认审批模式暂时无法读取，仍可在菜单里选择。');}
         finally{if(current()){core.state.approvalModeLoading=false;effects.setApprovalModeBusy(false);}}
     }
@@ -131,6 +132,13 @@ globalThis.WeftUiCore.factories.approvals = (core, effects, environment) => {
         core.state.selectedSessionId = sessionId;
         core.state.newConversation = false;
         core.state.newConversationTemporary = false;
+        const selectedRow = core.state.sessions.find(item => item.sessionId === sessionId);
+        const selectedChat = core.state.chats?.find(item => item.activeSessionId === sessionId);
+        const sessionModel = selectedRow?.selectedModelProfileId || selectedChat?.selectedModelProfileId || selectedRow?.modelProfileId || selectedChat?.modelProfileId;
+        if (sessionModel && core.state.models.some(model => model.id === sessionModel) && core.state.modelProfileId !== sessionModel) {
+            core.state.modelProfileId = sessionModel;
+            effects.paintModels?.();
+        }
         void core.updateSession(sessionId, { unread: false }).catch(error => effects.historyNotice(core.failureMessage(error)));
         void core.refreshApprovalMode(sessionId);
         core.state.turnStatus = null;
@@ -417,6 +425,10 @@ globalThis.WeftUiCore.factories.approvals = (core, effects, environment) => {
             const settings = await core.readDefaultApprovalMode();
             if (!core.accountCurrent(token))
                 return;
+            if (settings?.workSwitchMode === 'seamless' || settings?.workSwitchMode === 'ask') {
+                core.state.workSwitchMode = settings.workSwitchMode;
+                effects.renderApprovalMode?.();
+            }
             effects.paintDefaultApproval(settings);
         }
         catch {

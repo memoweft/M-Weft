@@ -5,7 +5,7 @@ import packageInfo from '../package.json' with { type: 'json' };
 import { desktopLoginOptions, macFilePermissionHelp } from './mac-desktop.mjs';
 import { quoteWindowsLoginArgs, loginItemEnabled } from './desktop-autostart.mjs';
 /** Native shell for the same authenticated /personal/v1 client used remotely. */
-import { app, BrowserWindow, ipcMain, Notification, screen, shell, session, nativeTheme, safeStorage, dialog, clipboard, powerMonitor } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeImage, Notification, screen, shell, session, nativeTheme, safeStorage, dialog, clipboard, powerMonitor } from 'electron';
 import { createComputerUsageSampler } from './computer-usage-sampler.mjs';
 import { folderWarning } from './personal-projects/folder-choice.mjs';
 import { stat, realpath, readFile } from 'node:fs/promises';
@@ -17,7 +17,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createLatestFileWriter } from './latest-file-writer.mjs';
 import { join, basename } from 'node:path';
 import { validArtifactFileName } from './personal-artifacts/index.mjs';
-import { windowIcon, notificationIcon } from './app-icons.mjs';
+import { resolveWindowIcon, applyWindowsAppDetails, notificationIcon } from './app-icons.mjs';
 import { nativeEventNotification } from './personal-access/notification-content.mjs';
 import { createWindowsSendTo, windowsApprovalNotification, actOnWindowsApproval } from './windows-system-integration.mjs';
 import { nativeWindowRequest } from './personal-desktop-request.mjs';
@@ -42,24 +42,41 @@ export function desktopNotificationOptions(event, taskTitle) {
 }
 
 export function preparePersonalDesktopWindow() {
-  const stateFile = join(app.getPath('userData'), 'desktop-window.json');
+  const userDataDir = app.getPath('userData');
+  const stateFile = join(userDataDir, 'desktop-window.json');
+  const themeFile = join(userDataDir, 'desktop-theme.json');
   let saved = {};
   try { saved = JSON.parse(readFileSync(stateFile, 'utf8')); } catch { /* first launch */ }
+  let savedTheme = {};
+  try { savedTheme = JSON.parse(readFileSync(themeFile, 'utf8')); } catch { /* first launch */ }
+  const initialThemeSource = ['system', 'light', 'dark'].includes(savedTheme.themeSource)
+    ? savedTheme.themeSource
+    : (['system', 'light', 'dark'].includes(saved.themeSource) ? saved.themeSource : null);
+  // Apply saved theme source before BrowserWindow creation so Frame-0 native background,
+  // titlebar symbols, and startup prefers-color-scheme match Light/Dark seamlessly.
+  if (initialThemeSource) {
+    nativeTheme.themeSource = initialThemeSource;
+  }
   const desktopSession = session.fromPartition('persist:weftmate-desktop');
-  const tokenCss = readFileSync(new URL('./personal-access-ui/tokens.css', import.meta.url), 'utf8');
-  const tokenValues = name => [...tokenCss.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map(match => match[1]);
   const palette = () => {
-    const index = nativeTheme.shouldUseDarkColors ? 1 : 0;
-    return { color: tokenValues('--canvas')[index], symbolColor: tokenValues('--ink')[index], height: 44 };
+    const dark = nativeTheme.shouldUseDarkColors;
+    return {
+      color: '#00000000',
+      background: dark ? '#040711' : '#f2f6fc',
+      symbolColor: dark ? '#e8edf5' : '#171a21',
+      height: 44,
+    };
   };
   const bounds = restoreDesktopBounds(saved, screen.getAllDisplays());
+  const initialPalette = palette();
   const win = new BrowserWindow({
     ...bounds, minWidth: 480, minHeight: 520,
-    title: 'WeftMate', icon: windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI), show: false, backgroundColor: palette().color,
-    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: palette() } : {}),
+    title: 'WeftMate', icon: resolveWindowIcon(nativeImage), show: false, backgroundColor: initialPalette.background,
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: initialPalette.color, symbolColor: initialPalette.symbolColor, height: initialPalette.height } } : {}),
     webPreferences: { session: desktopSession, preload: join(import.meta.dirname, 'personal-desktop-preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
+  applyWindowsAppDetails(win, packageInfo.desktopAppId ?? packageInfo.build?.appId ?? 'com.memoweft.weftmate');
   attachWindowsTextMenu(win);
   const lifecycle = { stopped: false, maximizeOnShow: saved.maximized === true };
   const display = Number.isFinite(bounds.x) ? screen.getDisplayMatching(bounds) : null;
@@ -75,11 +92,12 @@ export function preparePersonalDesktopWindow() {
   });
   const close = () => { lifecycle.stopped = true; return restoreJob.cancel(); };
   win.once('closed', () => { void close().catch(() => {}); });
-  return { window: win, stateFile, saved, desktopSession, palette, restoreBounds, lifecycle, close };
+  return { window: win, stateFile, themeFile, saved, savedTheme, desktopSession, palette, restoreBounds, lifecycle, close };
 }
 
 export function createPersonalDesktop({ browserReader = null, computerUsageService, systemManager = null, dataManager = null, libraryDesktopToken = null, origin, setupGrant = null, isQuitting, startInTray = false, onStatus = () => {}, preparedWindow = preparePersonalDesktopWindow() }) {
-  const { window: win, stateFile, saved, desktopSession, palette, restoreBounds, lifecycle } = preparedWindow;
+  const { window: win, stateFile, themeFile = join(app.getPath('userData'), 'desktop-theme.json'), saved, savedTheme = {}, desktopSession, palette, restoreBounds, lifecycle } = preparedWindow;
+  const writeTheme = createLatestFileWriter(themeFile);
   let resolvedPalette = null;
 
   const uiUrl = new URL('/personal/v1/ui', origin).href;
@@ -112,6 +130,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     return response.json();
   };
   let browserOwner = null;
+  let browserOwnerProbe = null;
   handle('wm:desktop:browser', async (action, input) => {
     if (contentOrigin !== origin || !browserReader?.request) throw new Error('BROWSER_LOCAL_DESKTOP_REQUIRED');
     const { account } = await jsonLocal('/auth/me');
@@ -119,12 +138,34 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     browserOwner = account.ownerId;
     return browserReader.request(account.ownerId, action, input);
   });
-  const browserChanged = state => {
+  const sendBrowserState = state => {
     if (state.ownerId !== browserOwner || contentOrigin !== origin || win.isDestroyed()) return;
     const { ownerId, ...publicState } = state;
     win.webContents.send('wm:desktop:browser-state', publicState);
   };
+  const browserChanged = state => {
+    if (contentOrigin !== origin || win.isDestroyed()) return;
+    if (browserOwner) { sendBrowserState(state); return; }
+    browserOwnerProbe ||= jsonLocal('/auth/me').then(({ account }) => {
+      if (account?.ownerId) browserOwner = account.ownerId;
+    }).catch(() => {}).finally(() => { browserOwnerProbe = null; });
+    void browserOwnerProbe.then(() => sendBrowserState(state));
+  };
+  const sendBrowserScreenshot = shot => {
+    if (shot.ownerId !== browserOwner || contentOrigin !== origin || win.isDestroyed()) return;
+    const { ownerId, ...publicShot } = shot;
+    win.webContents.send('wm:desktop:browser-screenshot', publicShot);
+  };
+  const browserScreenshot = shot => {
+    if (contentOrigin !== origin || win.isDestroyed()) return;
+    if (browserOwner) { sendBrowserScreenshot(shot); return; }
+    browserOwnerProbe ||= jsonLocal('/auth/me').then(({ account }) => {
+      if (account?.ownerId) browserOwner = account.ownerId;
+    }).catch(() => {}).finally(() => { browserOwnerProbe = null; });
+    void browserOwnerProbe.then(() => sendBrowserScreenshot(shot));
+  };
   browserReader?.on?.('change', browserChanged);
+  browserReader?.on?.('screenshot', browserScreenshot);
   const hideBrowsers = () => browserReader?.hideAll?.();
   win.webContents.on('did-start-navigation', hideBrowsers);
   const diagnosticOwner = async () => {
@@ -381,12 +422,23 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     }
   };
   handle('wm:desktop:theme', ({ color, symbolColor, themeSource } = {}) => {
-    if (process.platform !== 'win32') return;
-    const colors = { color, symbolColor, height: 44 };
-    win.setTitleBarOverlay(colors);
-    resolvedPalette = colors;
-    if (['system', 'light', 'dark'].includes(themeSource) && nativeTheme.themeSource !== themeSource) {
-      nativeTheme.themeSource = themeSource;
+    if (['system', 'light', 'dark'].includes(themeSource)) {
+      if (nativeTheme.themeSource !== themeSource) nativeTheme.themeSource = themeSource;
+      if (savedTheme.themeSource !== themeSource) {
+        savedTheme.themeSource = themeSource;
+        void writeTheme(JSON.stringify({ themeSource })).catch(() => {});
+      }
+    }
+    if (!win.isDestroyed()) {
+      win.setBackgroundColor(palette().background);
+    }
+    if (process.platform === 'win32') {
+      // Keep the Windows caption overlay fully transparent (#00000000) so — □ × float cleanly
+      // over light/dark surfaces, right panels, dimmed Settings backdrops, and frosted Voice Call modals.
+      const overlayColor = color === '#00000000' || !color ? '#00000000' : color;
+      const colors = { color: overlayColor, symbolColor: symbolColor || palette().symbolColor, height: 44 };
+      win.setTitleBarOverlay(colors);
+      resolvedPalette = colors;
     }
     if (themeSource === 'system') publishSystemTheme();
   });
@@ -487,8 +539,9 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
   });
   const updatePalette = () => {
     if (!win.isDestroyed() && process.platform === 'win32') {
-      win.setTitleBarOverlay(resolvedPalette ?? palette());
-      win.setIcon(windowIcon(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI));
+      const next = resolvedPalette ?? palette();
+      win.setTitleBarOverlay({ color: next.color || '#00000000', symbolColor: next.symbolColor, height: 44 });
+      win.setIcon(resolveWindowIcon(nativeImage));
       publishSystemTheme();
     }
   };
@@ -669,6 +722,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     lifecycle.stopped = true; clearTimeout(timer);
     await preparedWindow.close();
     browserReader?.removeListener?.('change', browserChanged);
+    browserReader?.removeListener?.('screenshot', browserScreenshot);
     win.webContents.removeListener('did-start-navigation', hideBrowsers);
     await browserReader?.releaseAll?.();
     ipcMain.removeHandler('wm:desktop:browser');

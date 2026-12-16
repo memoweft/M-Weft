@@ -9,7 +9,7 @@ function timeline() {
     runInNewContext(readFileSync(file,'utf8'),context);
   return context;
 }
-test('#660 one process per turn contains thinking, interim prose and steps before the answer',()=>{
+test('#660 one turn segments thinking and steps chronologically around external interim prose before the final answer',()=>{
   const f=timeline(), events=[
     {seq:0,type:'turn.started',data:{turn:1}},
     {seq:1,type:'user.message',data:{text:'整理资料'}},
@@ -22,9 +22,16 @@ test('#660 one process per turn contains thinking, interim prose and steps befor
   ];
   const prepared=f.WeftTimeline.prepare(events), p=f.WeftUiCore.projectTimeline(prepared,[],true);
   assert.equal(p.groups.length,1);
-  assert.deepEqual(Array.from(p.cards.filter(e=>e.type==='assistant.message'),e=>e.data.text),['这是正式回答。']);
-  assert.equal(p.groups[0].steps.filter(s=>s.toolName==='__progress').length,2);
+  assert.deepEqual(Array.from(prepared.filter(e=>e.type==='assistant.message'),e=>[e.data.text,!!e.data.interim]),[
+    ['先核对资料。',true],
+    ['已经找到，接着整理。',true],
+    ['这是正式回答。',false],
+  ]);
+  assert.equal(p.groups[0].steps.filter(s=>s.toolName==='__progress').length,0);
   assert.equal(p.groups[0].steps.find(s=>s.toolName==='__thinking').summary,'思考过程');
+  const segments=f.WeftTimeline.segmentProcess({key:'p1',taskId:'turn-1',position:1.1,user:events[1],events:f.WeftUiCore.progressEvents(prepared,p.groups[0])},prepared);
+  assert.equal(segments.length,3);
+  assert.deepEqual(Array.from(segments,s=>s.interimSegment),[true,true,false]);
   assert.ok(f.WeftUiCore.progressPosition(prepared,p.groups[0],true)<6);
   assert.equal(f.WeftTimeline.prepare([{seq:1,type:'assistant.message',data:{text:''}}]).length,0);
 });
@@ -39,7 +46,7 @@ test('UI02b English public narration is not relabeled as hidden thinking in a Ch
     {seq:3,type:'step.completed',data:{taskId:'turn-1',stepId:'write',toolName:'write'}},
     {seq:4,type:'assistant.message',data:{text:'已经整理好了。'}}];
   const prepared=f.WeftTimeline.prepare(events);
-  assert.equal(prepared.some(e=>e.data?.toolName==='__progress' && /Now write/.test(e.data.progressText)),true);
+  assert.equal(prepared.some(e=>e.type==='assistant.message' && e.data?.interim===true && /Now write/.test(e.data.text)),true);
   assert.equal(prepared.some(e=>e.data?.modelThinking==='Now write the file.'),false);
 });
 test('#660 late tool completion stays above the final reply rather than swallowing it',()=>{
@@ -74,6 +81,7 @@ test('#660 receipt task events do not split commentary from the native turn step
     {seq:2,type:'assistant.message',data:{text:'先读取资料。'}},
     {seq:3,type:'step.completed',data:{taskId:'turn-1',stepId:'read',toolName:'read',state:'completed'}},
     {seq:4,type:'assistant.message',data:{text:'资料已经整理好了。'}},{seq:5,type:'turn.ended',data:{turn:1,reason:'completed'}}];
-  const p=f.WeftUiCore.projectTimeline(f.WeftTimeline.prepare(events),[],true);
-  assert.equal(p.groups.length,1);assert.equal(p.groups[0].steps.length,2);
+  const prepared=f.WeftTimeline.prepare(events), p=f.WeftUiCore.projectTimeline(prepared,[],true);
+  assert.equal(p.groups.length,1);assert.equal(p.groups[0].steps.length,1);
+  assert.deepEqual(Array.from(prepared.filter(e=>e.type==='assistant.message'),e=>[e.data.text,!!e.data.interim]),[['先读取资料。',true],['资料已经整理好了。',false]]);
 });

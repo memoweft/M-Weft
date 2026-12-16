@@ -51,8 +51,11 @@ globalThis.WeftUiCore.factories.resources = (core, effects, environment) => {
     }
     function timelineEventsForContext(context = core.conversationTaskContext()) {
         if (core.inLogicalTimeline?.()) return [...core.state.chatWindow.events.values()].filter(event => event.sourceRef?.kind === 'native' && event.sourceRef.sessionId === context.sessionId)
-            .map(event => ({...event,seq:event.sourceRef.seq,sessionId:event.sourceRef.sessionId}));
-        return context.source === 'phone' ? core.state.phoneHostEvents.get(context.conversationId) || [] : [...core.state.historyEvents.values()];
+            .map(event => ({...event,seq:event.sourceRef.seq,sessionId:event.sourceRef.sessionId}))
+            .sort((a, b) => a.seq - b.seq);
+        return context.source === 'phone'
+            ? core.state.phoneHostEvents.get(context.conversationId) || []
+            : [...core.state.historyEvents.values()].sort((a, b) => a.seq - b.seq);
     }
     async function loadConversationResources(legacy = false) {
         if (!legacy && core.loadMainResources) return core.loadMainResources();
@@ -138,30 +141,37 @@ globalThis.WeftUiCore.factories.resources = (core, effects, environment) => {
     }
     function updateFromCommand(command) {
         if (['accepted_by_dsh','observed'].includes(command?.state)) messageBodies.delete(`${core.state.ownerId}:${command.requestId}`);
+        let hasMarker = false;
+        if (command && typeof command.requestId === 'string') {
+            const marker = core.readMarkers().find((item) => item.requestId === command.requestId);
+            if (marker) {
+                hasMarker = true;
+                const pending = ['pending', 'dispatching'].includes(command.state);
+                const activeDesktop = command.kind === 'desktop.open_app' &&
+                    ['pending', 'dispatching', 'accepted_by_host', 'uncertain'].includes(command.state) &&
+                    !core.state.acknowledgedDesktop.has(command.commandId);
+                if (pending || activeDesktop || command.state === 'uncertain') {
+                    core.rememberMarker({ ...marker, commandId: command.commandId, sessionId: command.sessionId ?? marker.sessionId });
+                }
+                else {
+                    // Keep pending work until the later durable receipt can be observed after refresh or restart.
+                    core.forgetMarker(command.requestId);
+                }
+                const locked = command.kind !== 'desktop.open_app' && (pending || command.state === 'uncertain');
+                if (chatCommand(command.kind) && ['pending','dispatching','accepted_by_dsh','observed'].includes(command.state))
+                    core.trackRequestState(locked, command.requestId, false);
+                else core.operation(core.commandStatus(command), locked, command.requestId, command.state === 'uncertain');
+            }
+        }
+        // Release the session.create lock before handleOptimisticCreation chains session.message.
         const optimisticCreate = core.handleOptimisticCreation?.(command);
         core.reconcileOptimistic?.(command);
         core.finishAttachmentCommand(command);
-        if (!command || typeof command.requestId !== 'string')
-            return;
-        const marker = core.readMarkers().find((item) => item.requestId === command.requestId);
-        if (!marker)
-            return;
-        const pending = ['pending', 'dispatching'].includes(command.state);
-        const activeDesktop = command.kind === 'desktop.open_app' &&
-            ['pending', 'dispatching', 'accepted_by_host', 'uncertain'].includes(command.state) &&
-            !core.state.acknowledgedDesktop.has(command.commandId);
-        if (pending || activeDesktop || command.state === 'uncertain') {
-            core.rememberMarker({ ...marker, commandId: command.commandId, sessionId: command.sessionId ?? marker.sessionId });
+        if (hasMarker && command.kind === 'session.cancel' && command.state === 'accepted_by_dsh') {
+            core.historyWaitAbort?.abort();
+            void Promise.allSettled([core.refreshSessions?.(), core.refreshHistory?.(false)]);
         }
-        else {
-            // Keep pending work until the later durable receipt can be observed after refresh or restart.
-            core.forgetMarker(command.requestId);
-        }
-        const locked = command.kind !== 'desktop.open_app' && (pending || command.state === 'uncertain');
-        if (chatCommand(command.kind) && ['pending','dispatching','accepted_by_dsh','observed'].includes(command.state))
-            core.trackRequestState(locked, command.requestId, false);
-        else core.operation(core.commandStatus(command), locked, command.requestId, command.state === 'uncertain');
-        if (command.kind === 'session.create' && command.state === 'accepted_by_dsh' && command.sessionId && !core.creatingOptimisticSession && !optimisticCreate) {
+        if (hasMarker && command.kind === 'session.create' && command.state === 'accepted_by_dsh' && command.sessionId && !core.creatingOptimisticSession && !optimisticCreate) {
             void core.refreshSessions().then(() => core.selectSession(command.sessionId));
         }
     }
@@ -228,7 +238,7 @@ globalThis.WeftUiCore.factories.resources = (core, effects, environment) => {
             try {
                 const body = { requestId, kind, targetDeviceId: core.state.hostId, ...fields };
                 if (kind === 'session.message') messageBodies.set(`${core.state.ownerId}:${requestId}`, body);
-                const payload = await core.accessApi('/commands', { method: 'POST', protectedWrite: true, body });
+                const payload = await core.accessApi('/commands', { method: 'POST', protectedWrite: true, body, ...(body.waitForReceipt === true ? { timeoutMs: 45000 } : {}) });
                 if (!payload.command)
                     throw { code: 'REQUEST_FAILED' };
                 core.updateFromCommand(payload.command);

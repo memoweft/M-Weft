@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, session, Notification } from 'electron';
+import { app, BrowserWindow, WebContentsView, session, Notification, nativeTheme } from 'electron';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createPersonalAccessService } from '../../src/personal-access/index.mjs';
@@ -20,7 +20,7 @@ const network = { syntheticFixture: { hostnameSuffix: '.weftmate.invalid', allow
     if (!['page-a.weftmate.invalid', 'page-b.weftmate.invalid'].includes(hostname)) throw new Error('unowned test hostname');
     return [{ address: '127.0.0.1', family: 4 }];
   } };
-const browser = new DesktopBrowser({ WebContentsView, session, getParent: () => desktop?.window,
+const browser = new DesktopBrowser({ WebContentsView, BrowserWindow, nativeTheme, session, getParent: () => desktop?.window,
   resolveScope: (ownerId, id, allowDeleting) => service.browserScope(ownerId, id, allowDeleting),
   fallbackReader: createPersonalBrowserReader({ BrowserWindow, session, ...network }), ...network });
 const sessions = new Set();

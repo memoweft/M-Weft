@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld('weftmateDesktop', {
     ipcRenderer.on('wm:desktop:browser-state', listener);
     return () => ipcRenderer.removeListener('wm:desktop:browser-state', listener);
   },
+  onBrowserScreenshot: callback => {
+    const listener = (_event, shot) => callback(shot);
+    ipcRenderer.on('wm:desktop:browser-screenshot', listener);
+    return () => ipcRenderer.removeListener('wm:desktop:browser-screenshot', listener);
+  },
   closeNotice: id => ipcRenderer.send('wm:ui:notice-closed', id),
   clipboardImage: () => ipcRenderer.invoke('wm:desktop:clipboard-image'),
   captureRegion: () => ipcRenderer.invoke('wm:desktop:capture-region'),

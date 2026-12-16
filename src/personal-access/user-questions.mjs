@@ -1,4 +1,5 @@
 import { isRemoteSession } from './backend-boundary.mjs';
+import { chatForSession } from './chat-identity.mjs';
 import { scheduledCommandSource } from './schedules-authorization.mjs';
 import {
   canonicalUserQuestionAnswer,
@@ -279,6 +280,30 @@ export function createUserQuestionOperations(context) {
           current.resolvedAt = current.answerAcceptedAt = new Date(context.timestamp()).toISOString();
           delete current.reasonCode; delete current.unavailableAt;
           context.questionNativeTerminals.set(questionKey(current), 'answered');
+          // Auto-switch session back out of plan mode once the user approves a plan review.
+          const planApproved = current.questions?.some((question, index) =>
+            question?.intent?.kind === 'plan-review' &&
+            typeof question.intent.approve === 'string' &&
+            current.answer?.answers?.[index]?.selected?.includes(question.intent.approve));
+          if (planApproved) {
+            const session = next.sessions[current.sessionId];
+            const chat = chatForSession(next, current.sessionId);
+            const currentMode = chat?.approvalMode ?? session?.approvalMode ?? next.defaultApprovalMode ?? 'auto';
+            if (currentMode === 'plan') {
+              const fallback = next.defaultApprovalMode && next.defaultApprovalMode !== 'plan'
+                ? next.defaultApprovalMode : 'auto';
+              const restored = session?.previousApprovalMode && session.previousApprovalMode !== 'plan'
+                ? session.previousApprovalMode : fallback;
+              if (session) {
+                session.approvalMode = restored;
+                delete session.previousApprovalMode;
+              }
+              if (chat) {
+                chat.approvalMode = restored;
+                chat.revision++;
+              }
+            }
+          }
         } else {
           current.deliveryState = reason === 'QUESTION_NOT_PENDING' ? 'not-pending' : 'unconfirmed';
           if (current.status === 'resolved') current.reasonCode = reason;

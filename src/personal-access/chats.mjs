@@ -64,6 +64,7 @@ export function createChatOperations(context) {
       ...(session?.sideChat ? { originRefs: session.sideChat.contextTransfer.sourceRefs,
         contextTransfer: session.sideChat.contextTransfer } : {}),
       deepThinking: chat.deepThinking ?? session?.deepThinking ?? false,
+      thinkingEffort: chat.thinkingEffort ?? session?.thinkingEffort ?? ((chat.deepThinking ?? session?.deepThinking) === true ? 'high' : 'off'),
       selectedModelProfileId: session?.pendingModelProfileId ?? session?.modelProfileId ?? account.defaultModelProfileId ?? null,
       timeZone: identity.timeZone, ...memorySettings(session),
       parent: session?.projectId ? { kind: 'project', id: session.projectId } : null };

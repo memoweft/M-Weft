@@ -48,6 +48,7 @@ import { sessionWorkspace } from './session-workspace.mjs';
 import { createCommandOperations } from './commands.mjs';
 import { createAccountModelOperations } from './account-models.mjs';
 import { createModelServiceOperations } from './model-services.mjs';
+import { createVoiceApiStore } from '../personal-voice/voice-api.mjs';
 import { createArtifactOperations } from './artifacts.mjs';
 import { createNativeBrowserOperations } from './native-browser.mjs';
 import { createTerminalOperations } from './terminals.mjs';
@@ -98,7 +99,7 @@ export { uniqueSessionOwner } from './store.mjs';
 export async function createPersonalAccessService({ root, port, backend, uiHandler, androidPackagePath = null,
   mobileUiDir = null, mobileUiTrustedKeys = null, hostVersion = '0.1.0', sharedProfileIsFormal = () => false, memoryManager = null,
   allowedOrigins = [], trustedProxy = false, clock = Date.now, verifyToolResult = null,
-  browserReader = null, accountModelManager = null, systemManager = null, cloudIdentity = null, relay = null, backupManager = null, cloudBackup = null, updateStatus = null, nativeMinimumVersions = {}, libraryNativeActions = null, connectorVault = null, connectorRuntime = null, projectRootInspector = null }) {
+  browserReader = null, accountModelManager = null, systemManager = null, cloudIdentity = null, relay = null, backupManager = null, cloudBackup = null, updateStatus = null, nativeMinimumVersions = {}, libraryNativeActions = null, connectorVault = null, connectorRuntime = null, projectRootInspector = null, voiceSynthesizer = null }) {
   if (typeof root !== 'string' || !path.isAbsolute(root) ||
       !Number.isInteger(port) || port < 0 || port > 65535 || !plainObject(backend) ||
       (uiHandler !== undefined && typeof uiHandler !== 'function') ||
@@ -277,6 +278,8 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     get accountModelForProfile() { return accountModelForProfile; },
     get accountModelManager() { return accountModelManager; },
     get modelServices() { return modelServices; },
+    get voiceApi() { return voiceApi; },
+    get voiceSynthesizer() { return voiceSynthesizer; },
     get systemManager() { return systemManager; },
     get nativeMinimumVersions() { return nativeMinimumVersions; },
     async updateStatus() {
@@ -741,7 +744,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     }
     if (isDeepStrictEqual(ownerId === undefined ? next : next.accounts[ownerId],
       ownerId === undefined ? rootState : rootState.accounts[ownerId])) return value;
-    validateStore(next);
+    validateStore(next, rootState, ownerId);
     try { await durableWrite(storeFile, next, () => {
       if (closing) return false;
       assertCurrent();
@@ -756,7 +759,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     publishAccountChange(previousRoot, ownerId === undefined ? undefined : new Set([ownerId]));
     for (const ownerId of Object.keys(rootState.accounts)) {
       const previous = beforeDataAccounts?.[ownerId];
-      if (['sessions','commands','projects','personalization','defaultApprovalMode','permissionRules','notificationSettings','account'].some(key=>!isDeepStrictEqual(previous?.[key],rootState.accounts[ownerId][key]))) dataControls?.invalidate(ownerId);
+      if (['sessions','commands','projects','personalization','defaultApprovalMode','workSwitchMode','permissionRules','notificationSettings','account'].some(key=>!isDeepStrictEqual(previous?.[key],rootState.accounts[ownerId][key]))) dataControls?.invalidate(ownerId);
     }
     for (const ownerId of Object.keys(rootState.accounts)) nextSuggestions.reconcile(ownerId);
     hostCloudIdentity?.closeInvalidResponses();
@@ -777,6 +780,17 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   }
 
   const scheduleOperations = createScheduleOperations(context);
+  const voiceApi = createVoiceApiStore({
+    root,
+    resolveServiceSecret: async (ownerId, serviceId) => {
+      const svc = accountState(ownerId)?.modelServices?.[serviceId];
+      if (!svc || svc.status !== 'active') return null;
+      const secret = svc.credentialProfileId && accountModelManager?.readSecret
+        ? await accountModelManager.readSecret({ ownerId, profileId: svc.credentialProfileId }).catch(() => '')
+        : '';
+      return { baseUrl: svc.baseUrl, apiKey: secret || '' };
+    },
+  });
   const healthOperations = createHealthOperations(context);
   const healthInsights = createHealthInsights(context);
   const goalOperations = createGoalOperations(context);
@@ -1043,6 +1057,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
         personalization: accountPersonalization(account),
 
         conversationMode: conversationMode(session), workHostId: session.workHostId ?? account.hostId,
+        workSwitchMode: account.workSwitchMode ?? 'ask',
         mode,
         allowedCategories: mode === 'ask' ? [] : session.allowedApprovalCategories ?? [],
         permissionRules: rules(account.permissionRules),
@@ -1054,6 +1069,41 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
         ...(session.projectNotice ? { projectNotice: session.projectNotice } : {}) };
     },
     hasUnissuedDshCommands: commands.hasUnissuedDshCommands,
+    profileDisplayMetadata(profileId) {
+      if (typeof profileId !== 'string' || !profileId) return null;
+      for (const account of Object.values(rootState.accounts ?? {})) {
+        for (const service of Object.values(account.modelServices ?? {})) {
+          if (service.status !== 'active') continue;
+          const row = service.models?.find(item => item.profileId === profileId || item.profileIds?.includes(profileId));
+          if (row) return { ...(row.name ? { name: row.name } : {}), ...(row.deepThinking ? { deepThinking: { ...row.deepThinking } } : {}) };
+        }
+        for (const model of Object.values(account.accountModels ?? {})) {
+          if (model.status !== 'active') continue;
+          const rev = Object.values(model.revisions ?? {}).find(item => item.profileId === profileId);
+          if (rev) return { ...(model.name ? { name: model.name } : {}), ...(rev.deepThinking ? { deepThinking: { ...rev.deepThinking } } : {}) };
+        }
+      }
+      return null;
+    },
+    listVisionModelRoutes() {
+      const routes = [];
+      const seen = new Set();
+      for (const account of Object.values(rootState.accounts ?? {})) {
+        for (const service of Object.values(account.modelServices ?? {})) {
+          if (service.status !== 'active') continue;
+          for (const row of service.models ?? []) {
+            if (row?.capabilities?.vision !== true || !row.modelId) continue;
+            for (const profileId of new Set([row.profileId, ...(row.profileIds ?? [])].filter(Boolean))) {
+              const key = `${profileId}|${row.modelId}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              routes.push({ profileId, modelId: row.modelId, vision: true });
+            }
+          }
+        }
+      }
+      return routes;
+    },
     getConversationContext: sessions.getConversationContext,
     async setSharedModelProfiles(profileIds) {
       if (!Array.isArray(profileIds) || profileIds.length > 500 ||

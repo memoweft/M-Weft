@@ -14,7 +14,7 @@
         root.style.fontFamily = families[value.separateModes ? value['font' + suffix] : value.font] || families.system;
         root.dataset.accent = value.separateModes === false ? value.accent : value['accent' + suffix];
         const preset = value.separateModes ? value['themePreset' + suffix] : value.themePreset;
-        const background = value['background' + suffix] || (preset === 'paper' ? (theme === 'dark' ? '#242424' : '#f6f1e7') : '');
+        const background = value['background' + suffix] || (preset === 'paper' ? (theme === 'dark' ? '#151820' : '#f6f1e7') : '');
         const foreground = value['foreground' + suffix];
         for (const [key, setting] of [['--appearance-background',background],['--appearance-foreground',foreground]]) {
             if (setting) root.style.setProperty(key, setting); else root.style.removeProperty(key);
@@ -22,15 +22,18 @@
         for (const key of ['--canvas','--surface','--surface-soft','--ink','--ink-secondary','--ink-muted','--line','--appearance-secondary','--appearance-muted','--appearance-line']) root.style.removeProperty(key);
         if (background) {
             root.style.setProperty('--canvas', background);
-            root.style.setProperty('--surface', `color-mix(in srgb, var(--ink) 3%, ${background})`);
-            root.style.setProperty('--surface-soft', `color-mix(in srgb, var(--ink) 7%, ${background})`);
+            root.style.setProperty('--surface', `color-mix(in srgb, var(--ink) ${theme === 'dark' ? '5%' : '3%'}, ${background})`);
+            root.style.setProperty('--surface-soft', `color-mix(in srgb, var(--ink) ${theme === 'dark' ? '10%' : '7%'}, ${background})`);
         }
         if (foreground) root.style.setProperty('--ink', foreground);
         if (foreground || value.contrast !== '60') {
             const contrast = Number(value.contrast ?? 60);
-            root.style.setProperty('--ink-secondary', `color-mix(in srgb, var(--ink) ${65 + contrast * .2}%, var(--canvas))`);
-            root.style.setProperty('--ink-muted', `color-mix(in srgb, var(--ink) ${60 + contrast * .2}%, var(--canvas))`);
-            root.style.setProperty('--line', `color-mix(in srgb, var(--ink) ${10 + contrast * .2}%, var(--canvas))`);
+            const secPct = theme === 'dark' ? (72 + contrast * 0.16) : (64 + contrast * 0.22);
+            const mutPct = theme === 'dark' ? (54 + contrast * 0.18) : (48 + contrast * 0.22);
+            const linePct = theme === 'dark' ? (9 + contrast * 0.08) : (8 + contrast * 0.14);
+            root.style.setProperty('--ink-secondary', `color-mix(in srgb, var(--ink) ${secPct}%, var(--canvas))`);
+            root.style.setProperty('--ink-muted', `color-mix(in srgb, var(--ink) ${mutPct}%, var(--canvas))`);
+            root.style.setProperty('--line', `color-mix(in srgb, var(--ink) ${linePct}%, transparent)`);
             for (const [alias,key] of [['secondary','ink-secondary'],['muted','ink-muted'],['line','line']]) root.style.setProperty('--appearance-'+alias,root.style.getPropertyValue('--'+key));
         }
         root.toggleAttribute('data-translucent-sidebar', value.translucentSidebar === true);
@@ -53,6 +56,14 @@
                 control.dispatchEvent(new Event('weft:sync'));
             }
             for (const button of modes.children) button.setAttribute('aria-pressed', String(button.dataset.value === value.theme));
+            if (accentSwatches) {
+                const activeAccent = value.separateModes === false ? value.accent : (value['accent' + currentMode()] || value.accent);
+                for (const swatch of accentSwatches.children) {
+                    const checked = swatch.dataset.accent === activeAccent;
+                    swatch.classList.toggle('is-selected', checked);
+                    swatch.setAttribute('aria-pressed', String(checked));
+                }
+            }
             if (motion) { motion.value=globalThis.WeftReplyMotion?.preference || 'system'; motion.dispatchEvent(new Event('weft:sync')); }
         };
         async function save(patch) {
@@ -87,7 +98,37 @@
             const next = buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length];
             next.focus(); next.click();
         });
-        const modeRow = WeftSettingsControls.row('模式', '', modes); modeRow.classList.add('appearance-mode-row'); visual.append(modeRow);
+        const modeRow = WeftSettingsControls.row('主题外观', '选择浅色、深色或自动跟随系统外观', modes); modeRow.classList.add('appearance-mode-row'); visual.append(modeRow);
+        let accentSwatches = null;
+        if (!options.onlyTheme) {
+            accentSwatches = node('div', 'appearance-swatches');
+            accentSwatches.setAttribute('role', 'group');
+            accentSwatches.setAttribute('aria-label', '主题强调色');
+            const swatchMeta = [
+                ['neutral', '石墨', '#383735'],
+                ['blue', '海蓝', '#2563eb'],
+                ['green', '松绿', '#15803d'],
+                ['purple', '星紫', '#7c3aed'],
+            ];
+            for (const [id, label, hex] of swatchMeta) {
+                const btn = node('button', 'appearance-swatch');
+                btn.type = 'button';
+                btn.dataset.accent = id;
+                btn.setAttribute('aria-pressed', 'false');
+                const dot = node('span', 'appearance-swatch-dot');
+                dot.style.backgroundColor = hex;
+                btn.append(dot, node('span', '', label));
+                btn.addEventListener('click', () => {
+                    const value = options.get();
+                    const patch = value.separateModes ? { ['accent' + currentMode()]: id } : { accent: id, accentLight: id, accentDark: id };
+                    void save(patch);
+                });
+                accentSwatches.append(btn);
+            }
+            const accentRow = WeftSettingsControls.row('主题强调色', '用于按钮、选中态与深度思考高亮', accentSwatches);
+            accentRow.classList.add('appearance-accent-row');
+            visual.append(accentRow);
+        }
         if (options.onlyTheme) { sync(); mounted.add({target,sync}); return; }
         const advanced = node('details', 'appearance-advanced'); advanced.append(node('summary', '', '更多显示偏好'));
         const palette = group(advanced, '配色与字体');

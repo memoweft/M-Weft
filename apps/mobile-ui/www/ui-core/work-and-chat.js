@@ -173,7 +173,7 @@ globalThis.WeftUiCore.factories.workAndChat = (core, effects, environment) => {
     if (enabled() && currentMode() === 'work' && !core.currentFolderProject?.()) return effects.toast('先选择项目或文件夹，再开始工作。');
     return send(...args);
   };
-  core.clearSession = (...args) => { abandonFollow();core.state.workTimeline = null; core.state.workDraftHostId = null; core.state.workProjectSelecting=null; core.state.newConversationMode = 'chat'; return clear(...args); };
+  core.clearSession = (...args) => { abandonFollow();core.state.workTimeline = null; core.state.workDraftHostId = null; core.state.workProjectSelecting=null; core.state.newConversationMode = 'chat'; core.state.workSwitchMode = undefined; return clear(...args); };
   return { supportsWorkModes: enabled, currentConversationMode: currentMode, sidebarConversationMode, chooseSidebarMode, startSidebarConversation, workComputers, startNewWork, chooseWorkComputer,
     switchConversationWork, workHandoffs, refreshWorkHandoffs, resumeWorkHandoff, openWorkHandoff, conversationMode: mode };
 };

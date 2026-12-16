@@ -1,10 +1,30 @@
 /* Progressive native integration; this file is inert in remote browsers. */
 // Both native caption colors use the same alpha compositing as the CSS scrim.
+function parseCssRgba(value) {
+  if (!value || typeof value !== 'string') return null;
+  const srgb = value.match(/color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)/i);
+  if (srgb) {
+    return [
+      Math.round(Number(srgb[1]) * 255),
+      Math.round(Number(srgb[2]) * 255),
+      Math.round(Number(srgb[3]) * 255),
+      srgb[4] !== undefined ? Number(srgb[4]) : 1,
+    ];
+  }
+  const nums = value.match(/[\d.]+/g)?.map(Number);
+  if (!nums || nums.length < 3) return null;
+  return [nums[0], nums[1], nums[2], nums[3] ?? 1];
+}
 function blendDesktopColor(base, scrim) {
-  const channels = value => value.match(/[\d.]+/g).map(Number);
-  const background = channels(base), overlay = channels(scrim);
+  const background = parseCssRgba(base), overlay = parseCssRgba(scrim);
+  if (!background || !overlay) return base;
   const alpha = overlay[3] ?? 1;
   return `rgb(${background.slice(0, 3).map((value, index) => Math.round(value * (1 - alpha) + overlay[index] * alpha)).join(', ')})`;
+}
+function toHexColor(value, fallback = '#1f2328') {
+  const rgba = parseCssRgba(value);
+  if (!rgba || rgba[3] === 0) return fallback;
+  return '#' + rgba.slice(0, 3).map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 }
 (() => {
   const native = window.weftmateDesktop;
@@ -51,11 +71,19 @@ function blendDesktopColor(base, scrim) {
     // Read the actual token-backed backdrop, so theme/token changes and special
     // dialogs stay in sync. A fullscreen image paints over the titlebar itself.
     const scrim = top && getComputedStyle(top, top.classList.contains('phone-image-preview') ? null : '::backdrop').backgroundColor;
-    const palette = { color: style.backgroundColor, symbolColor: style.color,
-      themeSource: globalThis.WeftDesktop?.getAppearance?.()?.theme };
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    const baseSymbol = toHexColor(style.color, isDark ? '#eceef3' : '#1f2328');
+    const palette = {
+      color: native.platform === 'win32' ? '#00000000' : style.backgroundColor,
+      symbolColor: baseSymbol,
+      themeSource: globalThis.WeftDesktop?.getAppearance?.()?.theme,
+    };
     if (native.platform === 'win32' && scrim) {
-      palette.color = blendDesktopColor(palette.color, scrim);
-      palette.symbolColor = blendDesktopColor(palette.symbolColor, scrim);
+      const blendedBg = parseCssRgba(blendDesktopColor(style.backgroundColor, scrim));
+      if (blendedBg) {
+        const luminance = (0.299 * blendedBg[0] + 0.587 * blendedBg[1] + 0.114 * blendedBg[2]) / 255;
+        palette.symbolColor = luminance < 0.48 ? '#eef0f5' : '#1f2328';
+      }
     }
     const key = JSON.stringify(palette);
     if (key !== lastPalette) { lastPalette = key; void native.setTheme(palette).catch(() => { lastPalette = ''; }); }

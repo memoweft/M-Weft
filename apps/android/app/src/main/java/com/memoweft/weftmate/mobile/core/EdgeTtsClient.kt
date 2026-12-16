@@ -31,11 +31,20 @@ data class EdgeVoiceSpeaker(
 )
 
 val EDGE_VOICE_SPEAKERS = listOf(
-    EdgeVoiceSpeaker("xiaoyi-lively", "zh-CN-XiaoyiNeural", "晓伊 · 灵动", "轻快自然 · 少女口语感", rate = "+4%", pitch = "+2Hz"),
-    EdgeVoiceSpeaker("xiaoxiao-warm", "zh-CN-XiaoxiaoNeural", "晓晓 · 温柔", "细腻亲切 · 温暖自然", rate = "+2%", pitch = "+0Hz"),
-    EdgeVoiceSpeaker("xiaoyi-soft", "zh-CN-XiaoyiNeural", "晓伊 · 轻柔", "语速放缓 · 软甜陪伴", rate = "-2%", pitch = "+4Hz"),
-    EdgeVoiceSpeaker("xiaoxiao-calm", "zh-CN-XiaoxiaoNeural", "晓晓 · 舒缓", "从容低柔 · 深夜倾听", rate = "-4%", pitch = "-2Hz"),
+    EdgeVoiceSpeaker("hsiaochen-warm", "zh-TW-HsiaoChenNeural", "晓臻 · 治愈温柔", "语气柔和自然、亲切温暖，听感轻柔细腻（推荐）", rate = "-2%", pitch = "+0Hz"),
+    EdgeVoiceSpeaker("xiaoxiao-warm", "zh-CN-XiaoxiaoNeural", "晓晓 · 温暖陪伴", "标准普通话温暖细腻女声，适合日常倾听与对话", rate = "+0%", pitch = "+0Hz"),
+    EdgeVoiceSpeaker("xiaoyi-lively", "zh-CN-XiaoyiNeural", "晓伊 · 灵动少女", "轻快明亮 · 口语语气自然", rate = "+0%", pitch = "+2Hz"),
+    EdgeVoiceSpeaker("hsiaoyu-calm", "zh-TW-HsiaoYuNeural", "晓雨 · 轻柔舒缓", "清澈温润 · 适合晚间与轻松闲聊", rate = "-4%", pitch = "-1Hz"),
+    EdgeVoiceSpeaker("xiaoxiao-calm", "zh-CN-XiaoxiaoNeural", "晓晓 · 深夜静谧", "放缓语速 · 温暖静谧陪伴", rate = "-6%", pitch = "-2Hz"),
 )
+
+internal fun normalizeEdgeVoiceKey(raw: String): String = when (raw.trim()) {
+    "", "xiaoyi-soft", "xiaochen-warm", "xiaoshuang-sweet",
+    "zh-CN-XiaochenMultilingualNeural", "zh-CN-XiaoshuangNeural",
+    -> EDGE_VOICE_SPEAKERS.first().id
+    "zh-CN-XiaoxiaoMultilingualNeural" -> "xiaoxiao-warm"
+    else -> raw.trim()
+}
 
 /**
  * Pure-Kotlin Microsoft Edge Neural TTS client (Sec-MS-GEC v2 + automatic clock-skew correction).
@@ -86,15 +95,20 @@ object EdgeTtsClient {
     ): ByteArray? {
         val clean = text.trim()
         if (clean.isEmpty() || isCancelled()) return null
-        val preset = EDGE_VOICE_SPEAKERS.firstOrNull { it.id == voiceShortName || it.shortName == voiceShortName }
-        val resolvedVoice = preset?.shortName ?: voiceShortName
-        val effectiveRate = rate ?: preset?.rate ?: "+3%"
+        val normalizedKey = normalizeEdgeVoiceKey(voiceShortName)
+        val preset = EDGE_VOICE_SPEAKERS.firstOrNull { it.id == normalizedKey || it.shortName == normalizedKey }
+        val resolvedVoice = preset?.shortName ?: normalizedKey
+        val effectiveRate = rate ?: preset?.rate ?: "+0%"
         val effectivePitch = pitch ?: preset?.pitch ?: "+0Hz"
         val first = attemptSynthesize(clean, resolvedVoice, effectiveRate, effectivePitch, isCancelled)
         if (first.audio != null) return first.audio
         if (first.httpStatus == 403 && first.serverDate != null && !isCancelled()) {
             adjustClockSkewFromHttpDate(first.serverDate)
-            return attemptSynthesize(clean, resolvedVoice, effectiveRate, effectivePitch, isCancelled).audio
+            val retried = attemptSynthesize(clean, resolvedVoice, effectiveRate, effectivePitch, isCancelled).audio
+            if (retried != null) return retried
+        }
+        if (resolvedVoice != "zh-CN-XiaoxiaoNeural" && !isCancelled()) {
+            return attemptSynthesize(clean, "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz", isCancelled).audio
         }
         return null
     }

@@ -40,10 +40,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.memoweft.weftmate.mobile.R
 import com.memoweft.weftmate.mobile.core.ApprovalMode
+import com.memoweft.weftmate.mobile.core.EDGE_VOICE_SPEAKERS
+import com.memoweft.weftmate.mobile.core.VoiceTtsMode
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.core.toObjects
 import com.memoweft.weftmate.mobile.ui.components.WeftActionPill
@@ -60,6 +63,7 @@ internal fun SettingsSubPageRouter(
     val page = state.settingsPage
     val title = when (page) {
         "models" -> "模型服务"
+        "voice" -> "语音与 API 模型"
         "account" -> "账户与已登录设备"
         "projects" -> "工作区与项目"
         "personalization" -> "个性化与助手"
@@ -91,7 +95,7 @@ internal fun SettingsSubPageRouter(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (page !in setOf("appearance")) {
+            if (page !in setOf("appearance", "voice")) {
                 IconButton(
                     onClick = { state.loadSettingsPage(page) },
                     enabled = !state.settingsLoading,
@@ -129,6 +133,7 @@ internal fun SettingsSubPageRouter(
         ) {
             when (page) {
                 "models" -> ModelsSettingsSubPage(state)
+                "voice" -> VoiceSettingsSubPage(state)
                 "account" -> AccountDevicesSubPage(state)
                 "projects" -> ProjectsSubPage(state)
                 "personalization" -> PersonalizationSubPage(state)
@@ -568,5 +573,240 @@ internal fun SettingsSwitchRow(
             }
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceSettingsSubPage(state: WeftAppState) {
+    val scheme = MaterialTheme.colorScheme
+    var baseUrlInput by remember(state.voiceApiBaseUrl) { mutableStateOf(state.voiceApiBaseUrl) }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var sttEnabled by remember(state.voiceSttApiEnabled) { mutableStateOf(state.voiceSttApiEnabled) }
+    var sttModelInput by remember(state.voiceSttApiModel) { mutableStateOf(state.voiceSttApiModel) }
+    var ttsEnabled by remember(state.voiceTtsApiEnabled) { mutableStateOf(state.voiceTtsApiEnabled) }
+    var ttsModelInput by remember(state.voiceTtsApiModel) { mutableStateOf(state.voiceTtsApiModel) }
+    var ttsVoiceInput by remember(state.voiceTtsApiVoice) { mutableStateOf(state.voiceTtsApiVoice) }
+
+    WeftSectionCard(title = "语音 API 服务（OpenAI 兼容）") {
+        Text(
+            "配置标准 /v1/audio/transcriptions 与 /v1/audio/speech 网关；支持一键复用手机已添加的 API 服务，不连电脑也可直接语音对话。",
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
+        if (state.phoneServices.isNotEmpty()) {
+            Text("一键复用已有服务", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                state.phoneServices.forEach { svc ->
+                    WeftActionPill(
+                        label = svc.name,
+                        selected = baseUrlInput.isNotBlank() && svc.baseUrl.contains(baseUrlInput.removeSuffix("/v1"), ignoreCase = true),
+                    ) {
+                        state.reusePhoneServiceForVoiceApi(svc.serviceId)
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = baseUrlInput,
+            onValueChange = { baseUrlInput = it },
+            label = { Text("API 服务地址") },
+            placeholder = { Text("https://example.com/v1") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = apiKeyInput,
+            onValueChange = { apiKeyInput = it },
+            label = { Text("API Key（本地硬件加密）") },
+            placeholder = { Text(if (state.voiceApiKey.isNotBlank()) "已保存密钥，留空保持不变" else "填写密钥") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { state.discoverVoiceApiModels(baseUrlInput, apiKeyInput) },
+                enabled = !state.voiceApiBusy,
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(if (state.voiceApiBusy) "获取中…" else "获取模型列表")
+            }
+            Button(
+                onClick = {
+                    state.saveVoiceApiConfig(
+                        baseUrl = baseUrlInput,
+                        apiKey = apiKeyInput,
+                        sttEnabled = sttEnabled,
+                        sttModel = sttModelInput,
+                        ttsEnabled = ttsEnabled,
+                        ttsModel = ttsModelInput,
+                        ttsVoice = ttsVoiceInput,
+                    )
+                    apiKeyInput = ""
+                },
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("保存配置")
+            }
+        }
+        if (state.voiceApiStatusText.isNotBlank()) {
+            Text(state.voiceApiStatusText, style = MaterialTheme.typography.bodySmall, color = scheme.primary)
+        }
+    }
+
+    WeftSectionCard(title = "语音识别（STT 说话转文字）") {
+        SettingsSwitchRow(
+            title = "启用 API 语音识别",
+            subtitle = "开启后按住说话与语音通话直接发送音频到 API，无需下载 292 MB 离线模型包",
+            checked = sttEnabled,
+            onCheckedChange = {
+                sttEnabled = it
+                state.saveVoiceApiConfig(baseUrlInput, apiKeyInput, it, sttModelInput, ttsEnabled, ttsModelInput, ttsVoiceInput)
+            },
+        )
+        val sttOptions = (state.voiceApiSttCandidates + state.voiceApiDiscoveredModels).distinct().take(12)
+        if (sttOptions.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                sttOptions.forEach { m ->
+                    WeftActionPill(label = m, selected = sttModelInput == m) {
+                        sttModelInput = m
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = sttModelInput,
+            onValueChange = { sttModelInput = it },
+            label = { Text("识别模型 ID") },
+            placeholder = { Text("sensevoice-small / whisper-large-v3") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    WeftSectionCard(title = "语音合成（TTS 朗读与通话播报）") {
+        SettingsSwitchRow(
+            title = "启用 API 语音合成",
+            subtitle = "开启后优先用 API 模型合成富感情语音，失败时自动退回内置女声",
+            checked = ttsEnabled,
+            onCheckedChange = {
+                ttsEnabled = it
+                state.saveVoiceApiConfig(baseUrlInput, apiKeyInput, sttEnabled, sttModelInput, it, ttsModelInput, ttsVoiceInput)
+            },
+        )
+        val ttsOptions = (state.voiceApiTtsCandidates + state.voiceApiDiscoveredModels).distinct().take(12)
+        if (ttsOptions.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ttsOptions.forEach { m ->
+                    WeftActionPill(label = m, selected = ttsModelInput == m) {
+                        ttsModelInput = m
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = ttsModelInput,
+            onValueChange = { ttsModelInput = it },
+            label = { Text("合成模型 ID") },
+            placeholder = { Text("tts-1 / cosyvoice2 / indextts-2.5") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val voiceChips = (state.voiceApiDiscoveredVoices.map { it.id } + listOf("alloy", "nova", "shimmer", "cherry", "serena")).distinct().take(12)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            voiceChips.forEach { v ->
+                WeftActionPill(label = v, selected = ttsVoiceInput == v) {
+                    ttsVoiceInput = v
+                }
+            }
+        }
+        OutlinedTextField(
+            value = ttsVoiceInput,
+            onValueChange = { ttsVoiceInput = it },
+            label = { Text("音色 / Speaker ID") },
+            placeholder = { Text("alloy / cherry / 自定义音色 ID") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    state.saveVoiceApiConfig(baseUrlInput, apiKeyInput, sttEnabled, sttModelInput, ttsEnabled, ttsModelInput, ttsVoiceInput)
+                    apiKeyInput = ""
+                },
+                shape = RoundedCornerShape(10.dp),
+            ) { Text("保存合成配置") }
+            OutlinedButton(
+                onClick = {
+                    state.saveVoiceApiConfig(baseUrlInput, apiKeyInput, sttEnabled, sttModelInput, ttsEnabled, ttsModelInput, ttsVoiceInput)
+                    apiKeyInput = ""
+                    state.previewVoiceApiTts()
+                },
+                shape = RoundedCornerShape(10.dp),
+            ) { Text("试听 API 声音") }
+        }
+    }
+
+    WeftSectionCard(title = "内置高表现力女声音色") {
+        EDGE_VOICE_SPEAKERS.forEachIndexed { idx, speaker ->
+            if (idx > 0) HorizontalDivider(color = scheme.outlineVariant)
+            val selected = state.voiceTtsMode == VoiceTtsMode.Online &&
+                (state.edgeVoiceShortName == speaker.id || state.edgeVoiceShortName == speaker.shortName)
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { state.selectEdgeVoice(speaker.id) }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        speaker.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                    if (speaker.description.isNotBlank()) {
+                        Text(speaker.description, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    }
+                }
+                TextButton(onClick = { state.previewEdgeVoice(speaker.id) }) { Text("试听") }
+                if (selected) {
+                    Icon(painterResource(R.drawable.wm_check), contentDescription = "已选中", modifier = Modifier.size(18.dp), tint = scheme.primary)
+                }
+            }
+        }
+    }
+
+    WeftSectionCard(title = "本地离线语音包（可选兜底）") {
+        Text(
+            text = when {
+                state.voiceDownloadBusy -> state.voiceDownloadLabel.ifBlank { "正在下载…" }
+                state.voicePackInstalled -> "已就绪（${state.voicePackSizeText.ifBlank { "离线可用" }}）· SenseVoice + Silero VAD"
+                else -> "未下载。若已开启上方 API 语音识别则无需下载。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { state.showVoiceDownloadDialog = true }, shape = RoundedCornerShape(10.dp)) {
+                Text(if (state.voicePackInstalled) "管理离线模型" else "下载离线语音包")
+            }
+        }
     }
 }

@@ -63,8 +63,16 @@ globalThis.WeftUiCore.factories.sessions = (core, effects, environment) => {
         }
         else {
             effects.renderSessions();
-            if (core.state.activeChatSource === 'desktop' && core.state.selectedSessionId)
+            if (core.state.activeChatSource === 'desktop' && core.state.selectedSessionId) {
                 effects.paintSelectedSession(core.state.selectedSessionId);
+                const active = core.state.sessions.find(item => item.sessionId === core.state.selectedSessionId);
+                if (!core.state.newConversation && !core.state.approvalModeLoading && !core.state.approvalModeSaving &&
+                    active?.approvalMode && core.approvalModes?.some(row => row[0] === active.approvalMode) &&
+                    core.currentApprovalMode !== active.approvalMode) {
+                    core.currentApprovalMode = active.approvalMode;
+                    effects.renderApprovalMode?.();
+                }
+            }
         }
         if (core.state.turnStatus === 'running')
             effects.renderTurnStatus();

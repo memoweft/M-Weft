@@ -38,7 +38,10 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         };
         for (const key of aliases) presentationAliases.set(key,entry);
         for (const key of ['requestId','receiptId','commandId','sessionId']) if (fields[key]) entry[key]=fields[key];
-        entry.at ||= fields.at || event?.at;
+        const nextAt = fields.at || event?.at;
+        if (nextAt && (!entry.at || (Number.isFinite(Date.parse(nextAt)) && Number.isFinite(Date.parse(entry.at)) && Date.parse(nextAt) < Date.parse(entry.at)))) {
+            entry.at = nextAt;
+        }
         return entry;
     }
     function rememberTurnRequest(row) {
@@ -56,7 +59,9 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     function observeMessageProcesses(events) {
         requestScope();
         const conversation=presentationScope();
-        for (const event of events) if (['task.queued','task.started','task.ended'].includes(event.type)) {
+        for (const event of events) {
+            const isOwnedCompaction = event.type === 'step.started' && event.data?.toolName === 'compaction' && event.data?.receiptId;
+            if (!['task.queued','task.started','task.ended'].includes(event.type) && !isOwnedCompaction) continue;
             if(event.type==='task.queued' && event.data?.inherited)continue;
             for (const data of event.data?.tasks || [event.data || {}]) {
                 if (!data.requestId && !data.receiptId) continue;
@@ -67,8 +72,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 if (event.type==='task.ended') entry.ended=event;
                 // Queued tasks can belong to a future turn. Only a native
                 // started task establishes a turn owner, never queue proximity.
-                if (event.type!=='task.started') continue;
-                const turn=data.turn ?? /^turn-(.+)$/.exec(data.turnTaskId || '')?.[1];
+                if (event.type!=='task.started' && !isOwnedCompaction) continue;
+                const turn=data.turn ?? /^turn-(.+)$/.exec(data.turnTaskId || data.taskId || '')?.[1];
                 if (turn==null) continue;
                 const key=`${conversation}|${eventSession(event)}:turn-${turn}`;
                 if (!presentationTurns.has(key)) presentationTurns.set(key,new Set());
@@ -109,13 +114,72 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const turnKey=`${conversation}|${taskId}`;
             let owners=presentationTurns.get(turnKey);
             const facts=globalThis.WeftUiCore.progressEvents(events,block);
-            const users=facts.filter(event=>event.type==='user.message');
+            const users=facts.filter(event=>event.type==='user.message').sort((a,b)=>a.seq-b.seq);
+            // Mid-turn steer (插话): when multiple user messages live inside one
+            // native turn, OR when a paged window begins mid-turn with steps before
+            // the single steer user message, split chronologically so pre-steer work
+            // settles above the steer and post-steer work belongs exclusively below it.
+            const hasPreUserSteps = users.length === 1 && facts.some(event => event.type.startsWith('step.') && event.seq < users[0].seq);
+            if (users.length > 1 || hasPreUserSteps) {
+                const realStart=facts.find(event=>event.type==='turn.started');
+                const realEnd=facts.findLast(event=>['turn.ended','task.ended'].includes(event.type));
+                const turnNum=realStart?.data?.turn ?? block.taskId?.split('turn-').at(-1);
+                const boundaryUsers = hasPreUserSteps ? [null, ...users] : users;
+                const stepOwner=new Map();
+                for (const event of facts) {
+                    if (!event.type.startsWith('step.')) continue;
+                    const sid=event.data?.stepId || event.data?.callId;
+                    if (!sid || stepOwner.has(sid)) continue;
+                    let segIdx=0;
+                    for (let k=1; k<boundaryUsers.length; k++) if (event.seq>=boundaryUsers[k].seq) segIdx=k;
+                    stepOwner.set(sid, segIdx);
+                }
+                const turnOwners=new Set();
+                for (let i=0; i<boundaryUsers.length; i++) {
+                    const user=boundaryUsers[i], nextUser=boundaryUsers[i+1];
+                    const ownerEntry = user
+                        ? canonicalEntry(messageEntry({...user.data,sessionId:eventSession(user)},user,conversation))
+                        : canonicalEntry(messageEntry({},realStart || facts.find(e=>e.seq<(nextUser?.seq ?? Infinity)) || facts[0],conversation));
+                    if (i===0 && owners?.size===1 && user) {
+                        const priorOwner=[...owners][0];
+                        if (!priorOwner.requestId && !priorOwner.receiptId && !priorOwner.pending) mergeMessageEntries(priorOwner, ownerEntry);
+                    }
+                    const bound=canonicalEntry(ownerEntry);
+                    turnOwners.add(bound);
+                    entries.add(bound);
+                    bound.turns.add(turnKey);
+                    const startSeq=!user ? -Infinity : (i===0 ? -Infinity : user.seq);
+                    const endSeq=nextUser ? nextUser.seq : Infinity;
+                    const slice=facts.filter(event=>{
+                        if (['turn.started','turn.ended','task.ended'].includes(event.type)) return false;
+                        if (event.type.startsWith('step.')) {
+                            const sid=event.data?.stepId || event.data?.callId;
+                            if (sid && stepOwner.has(sid)) return stepOwner.get(sid)===i;
+                        }
+                        return event.seq>=startSeq && event.seq<endSeq;
+                    });
+                    const segStart=(!user || i===0) && realStart ? realStart
+                        : { ...(realStart || {}), seq: (user?.seq ?? facts[0]?.seq ?? 0) - 0.05, at: user?.at || realStart?.at, type: 'turn.started',
+                            sourceRef: { ...user?.sourceRef, sessionId: session }, data: { ...(realStart?.data || {}), turn: turnNum } };
+                    const segEnd=nextUser
+                        ? { seq: nextUser.seq - 0.05, at: nextUser.at, type: 'turn.ended',
+                            sourceRef: { ...nextUser.sourceRef, sessionId: session }, data: { turn: turnNum, reason: 'completed', steered: true } }
+                        : realEnd;
+                    const segFacts=[segStart, ...slice, ...(segEnd ? [segEnd] : [])];
+                    if (!assignments.has(bound)) assignments.set(bound, []);
+                    assignments.get(bound).push({ block, facts: segFacts, steered: !!nextUser, syntheticStart: !user });
+                }
+                presentationTurns.set(turnKey, turnOwners);
+                continue;
+            }
             // An orphan history fragment may have mounted before its user page.
             // Merge aliases into that original identity when the page arrives.
-            if (owners?.size===1 && users.length===1) {
-                const owner=[...owners][0];
-                if(!owner.requestId && !owner.receiptId && !owner.pending)
-                    mergeMessageEntries(owner,messageEntry({...users[0].data,sessionId:eventSession(users[0])},users[0],conversation));
+            if (owners?.size && users.length===1) {
+                const userOwner = messageEntry({...users[0].data,sessionId:eventSession(users[0])},users[0],conversation);
+                for (const owner of [...owners]) {
+                    if (!owner.requestId && !owner.receiptId && !owner.pending)
+                        mergeMessageEntries(owner, userOwner);
+                }
             }
             if (!owners?.size && users.length) {
                 owners=new Set(users.map(event=>messageEntry({...event.data,sessionId:eventSession(event)},event,conversation)));
@@ -140,10 +204,16 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const entry = canonicalEntry(messageEntry({...event.data,sessionId:eventSession(event)},event,conversation));
             if (!userByEntry.has(entry)) userByEntry.set(entry,event);
         }
-        return [...new Set([...entries].map(canonicalEntry))].map(entry=>{
+        const result = [...new Set([...entries].map(canonicalEntry))].flatMap(entry=>{
             const assigned=assignments.get(entry) || [], latest=assigned.at(-1);
             const user=userByEntry.get(entry);
             const local=pending.find(row=>rememberTurnRequest(row)===entry) || (!entry.userSeen && entry.pending);
+            const receiptId=entry.receiptId || local?.receiptId || entry.queued?.data?.receiptId || null;
+            const commandId=entry.commandId || local?.command?.commandId || null;
+            if (!latest && !user && !entry.userSeen) {
+                const canceledReason = ['canceled', 'cancelled'].includes(entry.ended?.data?.reason);
+                if (canceledReason || core.isQueuedTaskCancelled?.(receiptId, commandId)) return [];
+            }
             let facts=assigned.flatMap(({facts})=>facts);
             // A message owns one disclosure, even when a continuation has more
             // than one native turn. Fold its steps under one presentation turn.
@@ -167,9 +237,41 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const unaccepted=!latest && !entry.turns.size && !entry.queued && !user && !['accepted_by_dsh','observed'].includes(local?.command?.state);
             const submission=unaccepted && (local?.status==='confirming' || local?.status==='failed' && local.command?.state==='uncertain') ? 'confirming'
                 : unaccepted && ['failed','undelivered'].includes(local?.status) ? 'failed' : undefined;
-            return {key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,started:!!latest,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
-                events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode};
+            const turnNumber = /^\d+$/.test(String(turn)) ? Number(turn) : null;
+            const isContinuation = !!start && !user && !local && !entry.userSeen && !(entry.text!==undefined && !entry.userSeen) && !!latest && (turnNumber === null || turnNumber > 1);
+            const queueTaskId = commandId || receiptId || entry.queued?.data?.taskId || null;
+            return [{key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,receiptId,commandId,queueTaskId,sessionId:session,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
+                events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode}];
         });
+        const unfinishedSessions = new Set();
+        const sortedByPos = [...result].sort((a, b) => a.position - b.position);
+        for (const process of sortedByPos) {
+            const sessionKey = process.sessionId || '';
+            const ended = process.events.some(event => event.type === 'turn.ended');
+            if (!process.started && !ended && !process.submission && unfinishedSessions.has(sessionKey)) {
+                process.queuedBehind = true;
+            }
+            if (!ended && process.submission !== 'failed') {
+                unfinishedSessions.add(sessionKey);
+            }
+        }
+        // Keep unstarted queued messages cleanly at the bottom below the active turn's
+        // interim replies and running steps instead of splitting the active turn in half.
+        const queuedUnstarted = sortedByPos.filter(process => process.queuedBehind === true && !process.started && !process.user);
+        if (queuedUnstarted.length) {
+            const maxEventSeq = Math.max(-1, ...events.map(event => Number.isFinite(event.seq) ? event.seq : -1),
+                ...result.filter(p => !queuedUnstarted.includes(p)).map(p => Number.isFinite(p.position) ? p.position : -1));
+            const latestAtMs = Math.max(0, ...events.map(event => Date.parse(event.at) || 0));
+            queuedUnstarted.forEach((process, idx) => {
+                process.position = maxEventSeq + 1 + idx;
+                if (latestAtMs > 0) {
+                    const pMs = Date.parse(process.at) || 0;
+                    if (pMs < latestAtMs) process.at = new Date(latestAtMs + 1 + idx).toISOString();
+                }
+                if (process.events[0]?.type === 'turn.started') process.events[0].seq = process.position - 0.1;
+            });
+        }
+        return result;
     }
     function turnPresentationKey(events, block) {
         const process=messageProcesses(events).find(process=>process.taskId===block.taskId || process.events.some(event=>event.type==='turn.started' && event.data.turn===events.find(event=>event.seq===block.seq)?.data?.turn));
@@ -189,25 +291,52 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         const value = await core.accessApi('/models');
         if (identity === core.state.identityGeneration) {core.state.modelsKnown=Array.isArray(value.models);core.state.models = (value.models || []).filter(row => row.configured);}
     }
+    const VALID_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh'];
+    function normalizeEffort(value, enabledFallback = false) {
+        if (typeof value === 'string' && VALID_EFFORTS.includes(value)) return value;
+        return enabledFallback ? 'high' : 'off';
+    }
     function thinkingView() {
         const session = core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId);
         const model = core.state.models.find(row => row.id === (core.state.modelProfileId || session?.selectedModelProfileId || session?.modelProfileId));
+        const enabled = core.state.newConversation ? core.state.newConversationThinking === true : session?.deepThinking === true;
+        const rawEffort = core.state.newConversation ? core.state.newConversationThinkingEffort : session?.thinkingEffort;
+        const effort = enabled ? normalizeEffort(rawEffort, true) : 'off';
         return { supported: model?.deepThinking?.supported === true,
-            enabled: core.state.newConversation ? core.state.newConversationThinking === true : session?.deepThinking === true,
+            enabled,
+            effort: model?.deepThinking?.supported === true ? effort : 'off',
             busy: thinkingWrites.has(`${core.state.ownerId}/${core.state.selectedSessionId}`) };
     }
-    async function setDeepThinking(enabled) {
-        if (typeof enabled !== 'boolean' || !thinkingView().supported || thinkingView().busy) return;
-        if (core.state.newConversation) { core.state.newConversationThinking = enabled; core.refreshHeld?.(); effects.updateAvailability(); return; }
+    async function setDeepThinking(value) {
+        let enabled, effort;
+        if (typeof value === 'boolean') {
+            enabled = value;
+            effort = value ? 'high' : 'off';
+        } else if (typeof value === 'string' && VALID_EFFORTS.includes(value)) {
+            effort = value;
+            enabled = value !== 'off';
+        } else {
+            return;
+        }
+        if (!thinkingView().supported || thinkingView().busy) return;
+        if (core.state.newConversation) {
+            core.state.newConversationThinking = enabled;
+            core.state.newConversationThinkingEffort = effort;
+            core.state.newConversationThinkingTouched = true;
+            core.refreshHeld?.(); effects.updateAvailability(); return;
+        }
         const context = core.conversationTaskContext(), key = `${context.ownerId}/${context.sessionId}`;
         const write = core.accessApi(`/sessions/${encodeURIComponent(context.sessionId)}/thinking`,
-            { method: 'PATCH', protectedWrite: true, body: { enabled } });
+            { method: 'PATCH', protectedWrite: true, body: { enabled, effort } });
         thinkingWrites.set(key, write); core.refreshHeld?.(); effects.updateAvailability();
         try {
             const saved = await write;
             if (core.conversationTaskCurrent(context)) {
                 const row = core.state.sessions.find(row => row.sessionId === context.sessionId);
-                if (row) row.deepThinking = saved.enabled === true;
+                if (row) {
+                    row.deepThinking = saved.enabled === true;
+                    row.thinkingEffort = normalizeEffort(saved.effort, saved.enabled === true);
+                }
             }
         } catch { write.failed=true; if (core.conversationTaskCurrent(context)) effects.toast('深入思考未保存，请重试'); }
         finally { thinkingWrites.delete(key); core.refreshHeld?.(); effects.updateAvailability(); }
@@ -227,22 +356,45 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     function reconcileOptimistic(command) {
         const row = messages.get(command?.requestId);
         if (!row || row.ownerId !== core.state.ownerId || row.identity !== core.state.identityGeneration) return;
+        const previousStatus = row.status;
         row.command = command;
         row.receiptId = command.receiptId;
         rememberTurnRequest(row);
         row.status = ['accepted_by_dsh', 'observed'].includes(command.state) ? 'accepted' :
             ['failed', 'rejected', 'blocked', 'uncertain'].includes(command.state) ? 'failed' : 'sending';
-        if (command.state === 'rejected' && command.errorCode) row.failureCode = command.errorCode;
+        if (command.state === 'rejected' && command.errorCode) {
+            row.failureCode = command.errorCode === 'IMAGE_REJECTED' && command.imageReasonCode
+                ? command.imageReasonCode : command.errorCode;
+        }
+        if (row.attachments && row.sessionId === core.state.selectedSessionId && ['accepted', 'failed'].includes(row.status)) {
+            if (row.status === 'accepted') {
+                if (core.state.attachmentStatus) core.setAttachmentStatus('');
+            } else if (command.errorCode === 'IMAGE_REJECTED') {
+                core.setAttachmentStatus(command.imageReasonCode === 'MODEL_DOES_NOT_SUPPORT_IMAGES'
+                    ? '当前模型不支持读取图片，请切换支持看图的模型或移除图片后重试。'
+                    : command.imageReasonCode === 'IMAGE_TOO_LARGE' || command.imageReasonCode === 'IMAGES_TOO_LARGE'
+                        ? '图片体积超过限制，请压缩或移除后重试。'
+                        : command.imageReasonCode === 'TOO_MANY_IMAGES'
+                            ? '图片数量超过单条消息限制，请减少后重试。'
+                            : '图片未通过模型校验，所选文件仍保留，可调整后重试。');
+            } else if (core.state.attachmentStatus === '原件已保存，正在发送消息…') {
+                core.setAttachmentStatus('');
+            }
+            effects.renderAttachmentDrafts?.();
+        }
         if (!row.captured && row.status === 'accepted' && row.sessionId === core.state.selectedSessionId && effects.readMessageDraft() === row.text)
             effects.clearMessageDraft();
         // History can arrive before the send receipt. Consume the placeholder
         // before repainting, rather than waiting for another history request.
         observeOptimistic([...core.state.historyEvents.values()], true);
         effects.renderOptimisticMessages?.();
+        if (previousStatus !== 'accepted' && row.status === 'accepted' && row.sessionId === core.state.selectedSessionId && messages.has(row.requestId)) {
+            void core.refreshHistory?.(false);
+        }
     }
     function observeOptimistic(events) {
         observeMessageProcesses(events);
-        for (const event of events) if (['task.queued','task.started'].includes(event.type)) for (const data of event.data?.tasks || [event.data || {}]) {
+        for (const event of events) if (['task.queued','task.started'].includes(event.type) || (event.type==='step.started' && event.data?.toolName==='compaction')) for (const data of event.data?.tasks || [event.data || {}]) {
             if(event.type==='task.queued' && event.data?.inherited)continue;
             const row = messages.get(data.requestId);
             if (row && row.ownerId === core.state.ownerId && row.identity === core.state.identityGeneration &&
@@ -262,6 +414,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         core.state.selectedChatId = null;
         if (core.state.submitting || core.state.unresolvedSubmission) return;
         core.cancelSessionSelection?.();
+        core.historyWaitAbort?.abort();
         const fromPhone = core.state.activeChatSource === 'phone';
         if (fromPhone && core.state.selectedPhoneConversationId && !core.readPhoneOutbox())
             core.state.phoneDrafts.set(core.state.selectedPhoneConversationId, effects.readMessageDraft());
@@ -279,6 +432,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         core.state.newConversationId = environment.crypto.randomUUID();
         core.state.newConversationApprovalMode = null;
         core.state.newConversationThinking = core.state.personalization?.defaultDeepThinking === true;
+        core.state.newConversationThinkingEffort = core.state.newConversationThinking ? 'high' : 'off';
+        core.state.newConversationThinkingTouched = false;
         core.state.selectedSessionId = null;
         core.state.historyGeneration++;
         core.state.historyEvents.clear(); core.state.seenSeq.clear(); core.state.afterSeq = -1;
@@ -304,11 +459,21 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         if (!row.sessionId) {
             row.creating = true;
             core.creatingOptimisticSession = true;
-            const submitted = row.creationCommand?.state === 'accepted_by_dsh' ? row.creationCommand
-                : await core.submitCommand('session.create', {modelProfileId: row.modelProfileId, ...(row.temporary ? {temporary: true} : {})}, null, row.createRequestId);
-            const created = row.creationCommand || core.state.tasks.find(command=>command.requestId===row.createRequestId) || submitted;
-            core.creatingOptimisticSession = false;
-            row.creating = false;
+            let submitted;
+            try {
+                submitted = row.creationCommand?.state === 'accepted_by_dsh' ? row.creationCommand
+                    : await core.submitCommand('session.create', {
+                        modelProfileId: row.modelProfileId,
+                        ...(row.temporary ? {temporary: true} : {}),
+                        ...(core.state.personalCapabilities?.creationReceipt === 1 ? {waitForReceipt: true} : {}),
+                    }, null, row.createRequestId);
+            } finally {
+                core.creatingOptimisticSession = false;
+                row.creating = false;
+            }
+            const taskCreated = core.state.tasks.find(command=>command.requestId===row.createRequestId);
+            const created = [row.creationCommand, taskCreated, submitted].find(command => command?.state === 'accepted_by_dsh')
+                || row.creationCommand || taskCreated || submitted;
             if (heldTargetLost()) {retainDraft(row);return;}
             if (!current()) return;
             if (!created?.sessionId || created.state !== 'accepted_by_dsh') { row.status = created && ['pending','dispatching'].includes(created.state) ? 'sending' : 'failed';row.failureCode=created?.errorCode || core.submissionFailure?.(row.createRequestId); effects.renderOptimisticMessages?.(); return; }
@@ -340,12 +505,13 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             if(core.state.selectedSessionId===row.sessionId)void core.refreshApprovalMode(row.sessionId);
         }
         if (row.deepThinking === true) {
+            const effort = normalizeEffort(row.thinkingEffort, true);
             await core.accessApi(`/sessions/${encodeURIComponent(row.sessionId)}/thinking`,
-                {method:'PATCH', protectedWrite:true, body:{enabled:true}});
+                {method:'PATCH', protectedWrite:true, body:{enabled:true, effort}});
             if (heldTargetLost()) {retainDraft(row);return;}
             if (!current()) return;
             const session = core.state.sessions.find(item => item.sessionId === row.sessionId);
-            if (session) session.deepThinking = true;
+            if (session) { session.deepThinking = true; session.thinkingEffort = effort; }
         }
         if (heldTargetLost()) {retainDraft(row);return;}
         const submitted = row.attachments ? await core.sendDesktopMessageWithAttachments(row.text,row.requestId,row.intent,row.captured && row)
@@ -365,6 +531,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     }
     function deliverSafely(row) {
         return deliverOptimistic(row).catch(()=>{
+            core.creatingOptimisticSession=false;
             row.creating=false;
             if(row.ownerId!==core.state.ownerId||row.identity!==core.state.identityGeneration)return;
             if(row.status!=='accepted')row.status='failed';
@@ -378,7 +545,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         if (!row.creating && !row.sessionId && command.state==='accepted_by_dsh') {
             row.creating=true;
             void deliverSafely(row);
-        } else if (['rejected','failed','uncertain'].includes(command.state)) {row.status='failed';effects.renderOptimisticMessages?.();}
+        } else if (['rejected','failed','uncertain'].includes(command.state)) {row.status='failed';effects.renderOptimisticMessages?.();core.refreshHeld?.();}
         return true;
     }
     async function retryOptimistic(requestId) {
@@ -555,6 +722,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             requestId: attachments.length && !detached ? core.attachmentAttempt(core.attachmentDraftKey(), text, attachments).requestId : environment.crypto.randomUUID(), createRequestId: environment.crypto.randomUUID(),
             text, at:new Date().toISOString(), attachments: attachments.length > 0, fileIds:attachments.map(item=>item.attachmentId), files: attachments.map(item => item.file?.name || '附件'),
             deepThinking: core.state.newConversation ? thinkingView().supported && thinkingView().enabled : undefined,
+            thinkingEffort: core.state.newConversation ? thinkingView().effort : undefined,
             approvalMode: core.state.newConversation ? core.state.newConversationApprovalMode : null,
             intent: intent === 'queue' || intent === 'steer' ? intent : core.composerInputMode(core.state.selectedSessionId), status: 'sending'};
     }
@@ -631,7 +799,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     async function stopCurrentTurn() {
         const session = core.state.activeChatSource === 'phone' ? core.phoneBinding()?.sessionId : core.state.selectedSessionId;
         const context = core.conversationTaskContext();
-        if (session && conversationRunning(session) && !core.state.cancelSubmitting) {
+        const active = conversationRunning(session) || (core.state.activeChatSource !== 'phone' && (core.state.turnStatus === 'running' || optimisticMessages().some(row => row.sessionId === session && row.status === 'accepted')));
+        if (session && active && !core.state.cancelSubmitting) {
             const stoppedNotice = () => {
                 if (!core.conversationTaskCurrent(context)) return;
                 const queued = core.taskQueue().filter(row => row.state === 'queued').length;
@@ -639,6 +808,10 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             };
             const result = await core.submitCommand('session.cancel', { sessionId: session }, session);
             if (result?.state === 'accepted_by_dsh') stoppedNotice();
+            if (result) {
+                core.historyWaitAbort?.abort();
+                if (result.state === 'accepted_by_dsh') void core.refreshHistory?.(false);
+            }
             return result;
         }
     }
@@ -674,11 +847,11 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                     : model && ['unavailable','restarting'].includes(core.state.connection?.host?.runtime) ? '等待重新连接电脑。'
                     : !chat || !model ? '电脑尚无可用模型。历史可阅读，聊天请先在电脑设置中配置模型。' : '';
         return {
-            placeholder: running ? globalThis.WeftUiCore.runningPlaceholder(messageModePreference(true)) : phoneChat ? '补充到这条手机对话' : '向 WeftMate 说说你的目标',
+            placeholder: running ? globalThis.WeftUiCore.runningPlaceholder(messageModePreference(true)) : phoneChat ? '补充到这条手机对话' : '发消息或交办任务，输入 / 调用指令',
             phoneChat, running, hint, attachmentBusy, heldDraft:heldDraft(), mayHold:!phoneChat && !!busy(),
             newSessionDisabled: !chat || !model || core.state.submitting || attachmentBusy || core.state.unresolvedSubmission,
             modelDisabled: phoneChat || !chat || !core.state.models.length,
-            modelName: core.state.models.find(item => item.id === core.state.modelProfileId)?.name || '选择模型',
+            modelName: core.modelServicesView?.().modelName || core.state.models.find(item => item.id === core.state.modelProfileId)?.name || '选择模型',
             messageDisabled, voiceDisabled: messageDisabled || core.state.submitting || core.state.phoneSending,
             sendDisabled: phoneChat
                 ? !phoneReady || (!!pendingPhone && !pendingHere) || (!!recovery && !recoveryHere) || (!pendingPhone && !recovery && !text.trim())
@@ -718,25 +891,54 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         } catch { /* keep this origin's account preference when native storage is unavailable */ }
         return core.state.messageMode;
     }
+    function formatStageElapsed(ms) {
+        if (!Number.isFinite(ms) || ms < 0) return '';
+        const seconds = Math.floor(ms / 1000);
+        if (seconds < 60) return `${seconds} 秒`;
+        if (seconds < 3600) return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+        return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
+    }
     function processingStageLabel(value, events = [...core.state.historyEvents.values()], now = Date.now()) {
         if (core.state.connection && core.state.connection.kind !== 'online') return `${core.state.connection.label} · 等待接续`;
         const started = [...events].filter(event => event.type === 'turn.started').sort((a, b) => a.seq - b.seq).at(-1);
         const elapsed = now - Date.parse(started?.at);
-        return processingLabel(value) + (Number.isFinite(elapsed) && elapsed >= 0 ? ` ${Math.floor(elapsed / 1000)} 秒` : '');
+        const formatted = formatStageElapsed(elapsed);
+        return processingLabel(value) + (formatted ? ` ${formatted}` : '');
     }
     function processingLabel(value) {
         if (core.state.connection && core.state.connection.kind !== 'online') return `${core.state.connection.label} · 等待接续`;
         if (value?.phase === 'loading') return `正在加载模型${value.modelName ? ` ${value.modelName}` : ''}…`;
         if (value?.phase === 'queued' && Number.isSafeInteger(value.ahead) && value.ahead > 0) return `模型排队中，前面还有 ${value.ahead} 个请求`;
-        return { memory: '正在读取记忆…', retrying: '模型响应慢，正在重试…', reasoning: '正在思考…', answering: '正在回复…' }[value?.phase] || '正在思考…';
+        return { memory: '正在读取记忆…', retrying: '模型响应慢，正在重试…', waiting: '等待模型响应…', reasoning: '正在思考…', answering: '正在回复…' }[value?.phase] || '正在思考…';
     }
     function executionAccountHint() {
         if (core.state.executionAccount !== false) return '';
         const name = core.state.executionAccountName || '原账号';
         return `这台电脑由账号 ${name} 负责执行；当前账号只能聊天。切回 ${name} 或在 ${name} 的设置里移交。`;
     }
-    return { refreshHeld, heldDraft, reclaimDraft, rememberTurnRequest, observeMessageProcesses, messageProcesses, resetMessageProcesses:()=>{turnRequestScope=undefined;requestScope();}, turnPresentationKey, messagePresentationKey, executionAccountHint, refreshThinkingModels, thinkingView, setDeepThinking, handleOptimisticCreation, beginOptimistic, optimisticMessages, reconcileOptimistic, observeOptimistic, startNewConversation, retryOptimistic,
+    function removeOptimisticByReceipt(receiptId) {
+        if (!receiptId) return false;
+        let removed = false;
+        for (const row of [...messages.values()]) {
+            if (row.ownerId === core.state.ownerId && row.identity === core.state.identityGeneration &&
+                (row.receiptId === receiptId || row.command?.receiptId === receiptId || row.command?.commandId === receiptId)) {
+                messages.delete(row.requestId);
+                removed = true;
+            }
+        }
+        if (removed) { core.refreshHeld?.(); effects.renderOptimisticMessages?.(); }
+        return removed;
+    }
+    return { refreshHeld, heldDraft, reclaimDraft, rememberTurnRequest, observeMessageProcesses, messageProcesses, resetMessageProcesses:()=>{turnRequestScope=undefined;requestScope();}, turnPresentationKey, messagePresentationKey, executionAccountHint, refreshThinkingModels, thinkingView, setDeepThinking, handleOptimisticCreation, beginOptimistic, optimisticMessages, reconcileOptimistic, observeOptimistic, removeOptimisticByReceipt, startNewConversation, retryOptimistic,
         addAttachmentFiles, composerInputMode, conversationRunning, messageModePreference, loadMessageModePreference, sendBlocker, explainSendBlocker, sendDraft, stopCurrentTurn, composerState, selectModelProfile, setMessageMode, processingLabel, processingStageLabel };
+};
+
+globalThis.WeftUiCore.compactTokens = value => {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return '0 tok';
+    if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M tok`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K tok`;
+    return `${Math.round(n)} tok`;
 };
 
 globalThis.WeftUiCore.contextUsageView = value => {
@@ -744,9 +946,38 @@ globalThis.WeftUiCore.contextUsageView = value => {
     const limit = Number.isSafeInteger(value?.contextWindow) && value.contextWindow > 0 ? value.contextWindow : null;
     const compact = number => number >= 1e6 ? `${Number((number / 1e6).toFixed(1))}M` : number >= 1e3 ? `${Number((number / 1e3).toFixed(1))}k` : String(number);
     const ratio = used !== null && limit !== null ? used / limit : null;
-    return {ratio, warning: ratio !== null && ratio >= .8,
-        label: ratio !== null ? `背景信息窗口：${Math.round(ratio * 100)}% 已用` : '背景信息窗口：用量待确认',
+    const percent = ratio !== null ? Math.min(100, Math.max(0, Math.round(ratio * 100))) : null;
+    return {ratio, percent, warning: ratio !== null && ratio >= .8,
+        label: percent !== null ? `背景信息窗口：${percent}% 已用` : '背景信息窗口：用量待确认',
         detail: used !== null ? `已用 ${compact(used)} 标记${limit !== null ? `，共 ${compact(limit)}` : '，上限未知'}` : '当前占用尚未提供'};
+};
+
+globalThis.WeftUiCore.sessionTelemetryView = (telemetry, events = []) => {
+    let turns = Number.isFinite(telemetry?.turns) ? telemetry.turns : 0;
+    let steps = Number.isFinite(telemetry?.steps) ? telemetry.steps : 0;
+    let totalTokens = Number.isFinite(telemetry?.totalTokens) ? telemetry.totalTokens : 0;
+    const tokensPerSecond = Number.isFinite(telemetry?.tokensPerSecond) && telemetry.tokensPerSecond > 0 ? telemetry.tokensPerSecond : null;
+    const cacheHitRate = Number.isFinite(telemetry?.cacheHitRate) && (telemetry?.cacheReadTokens ?? 0) > 0 ? telemetry.cacheHitRate : null;
+    if (!turns && !steps && !totalTokens && Array.isArray(events) && events.length) {
+        let stepCount = 0;
+        for (const ev of events) {
+            if (ev?.type === 'turn.started') turns++;
+            else if (ev?.type === 'step.started' || ev?.type === 'question.asked') stepCount++;
+            else if (ev?.type === 'assistant.message' && !ev.data?.live) {
+                stepCount++;
+                if (Number.isFinite(ev.data?.usageTokens) && ev.data.usageTokens > 0) totalTokens += ev.data.usageTokens;
+            }
+        }
+        steps = stepCount;
+    }
+    const hasActivity = turns > 0 || steps > 0 || totalTokens > 0;
+    const paceText = hasActivity
+        ? `${turns || 1} 轮 ${Math.max(steps, turns || 1)} 步${tokensPerSecond ? ` · ${tokensPerSecond} tok/s` : ''}`
+        : '';
+    const tokensText = totalTokens > 0
+        ? `${globalThis.WeftUiCore.compactTokens(totalTokens)}${cacheHitRate !== null ? ` · 缓存命中 ${cacheHitRate}%` : ''}`
+        : '';
+    return { hasActivity, turns, steps, totalTokens, tokensPerSecond, cacheHitRate, paceText, tokensText };
 };
 
 globalThis.WeftUiCore.runningPlaceholder = mode => mode === 'queue' ? '排队到下一条…' : mode === 'steer' ? '引导当前回复…' : '补充或跟进…';

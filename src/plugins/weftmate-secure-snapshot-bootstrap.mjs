@@ -66,10 +66,11 @@ const removeRoot = async () => {
 }
 
 const bootSnapshot = async (entries) => {
-  const [appBoot, launchEnvironment, cmdline] = await Promise.all([
+  const [appBoot, launchEnvironment, cmdline, httpProxy] = await Promise.all([
     importRuntime('@deepseek-ai/dsh-app-boot'),
     importRuntime('@deepseek-ai/dsh-launch-environment'),
     importRuntime('@deepseek-ai/dsh-cmdline'),
+    importRuntime('@deepseek-ai/dsh-http-proxy').catch(() => null),
   ])
   const { boot, installFailLoud, loadLayeredEnv } = appBoot
   const { DSH_LAUNCH_ENVIRONMENT_KEY } = launchEnvironment
@@ -85,6 +86,12 @@ const bootSnapshot = async (entries) => {
     get(name) { return isCredentialName(name) ? undefined : layered.get(name) },
     getFrom(name, sources) { return isCredentialName(name) ? undefined : layered.getFrom(name, sources) },
   })
+  let disposeProxy
+  if (typeof httpProxy?.installProxyFromEnvironment === 'function') {
+    disposeProxy = await httpProxy.installProxyFromEnvironment(environment, (message) => {
+      process.stderr?.write?.(`dsh secure snapshot bootstrap: ${message}\n`)
+    }).catch(() => undefined)
+  }
 
   // The leaf lives directly in the profile directory: relative entries such
   // as `./plugins/weftmate-credentials.mjs` therefore resolve exactly as they
@@ -102,6 +109,7 @@ const bootSnapshot = async (entries) => {
       // its sockets. Generic fiber disposal may stop that listener first.
       await app.current?.get('weftmateRuntime')?.close?.()
       await app.current?.fiber.dispose()
+      await disposeProxy?.().catch?.(() => {})
       await removeRoot()
       process.exitCode = code
     }).catch(() => {

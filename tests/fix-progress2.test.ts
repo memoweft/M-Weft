@@ -66,6 +66,10 @@ test('UI02b visible narration stays between attempts even when thinking is hidde
     {seq:7,type:'turn.ended',data:{turn:1,reason:'completed'}}
   ];
   const prepared=f.WeftTimeline.prepare(events,'hidden'),steps=f.WeftUiCore.projectTimeline(prepared,[],true).groups[0].steps;
-  assert.deepEqual(Array.from(steps,step=>step.progressText || step.stepId),['先检查资料。','first',events[4].data.text,'retry']);
-  assert.equal(prepared.filter(event=>event.type==='assistant.message')[0].data.text,'报告已整理好。');
+  assert.deepEqual(Array.from(steps,step=>step.stepId),['first','retry']);
+  assert.deepEqual(Array.from(prepared.filter(event=>event.type==='assistant.message'),e=>[e.data.text,!!e.data.interim]),[
+    ['先检查资料。',true],
+    [events[4].data.text,true],
+    ['报告已整理好。',false],
+  ]);
 });

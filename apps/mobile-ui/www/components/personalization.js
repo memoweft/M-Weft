@@ -81,6 +81,10 @@ globalThis.WeftPersonalizationView = (core, target, category, {toast = () => {}}
     function fill(settings) {
         for (const [key, control] of fields) { if (control.type === 'checkbox') control.checked = settings[key]; else control.value = settings[key]; control.dispatchEvent(new Event('weft:sync')); }
         for (const [key, control] of texts) { control.value = settings[key]; control.updateCount(); }
+        if (typeof settings.preferredName === 'string') {
+            core.state.preferredCallName = settings.preferredName.trim();
+            document.dispatchEvent(new CustomEvent('weft:call-name-changed'));
+        }
     }
     function receive(event) {
         if (!current()) {document.removeEventListener('weft:settings-sync',receive);return;}
@@ -116,10 +120,11 @@ globalThis.WeftModelThinking = (core, row, event) => {
         details = document.createElement('details'); details.className = 'model-thinking';
         details.append(document.createElement('summary'), document.createElement('p')); row.prepend(details);
     }
-    if (fresh || details.dataset.active === 'true' && !active) details.open = active && display === 'expanded';
+    if (fresh || details.dataset.active === 'true' && !active) details.open = display === 'expanded';
     details.dataset.active = String(active);
     details.hidden = display === 'hidden';
-    const duration = Number.isFinite(event.data.thinkingMs) ? `${Math.round(event.data.thinkingMs / 1000)} 秒` : '';
+    const secs = Number.isFinite(event.data.thinkingMs) ? Math.max(0, Math.round(event.data.thinkingMs / 1000)) : null;
+    const duration = secs === null ? '' : secs < 60 ? `${secs} 秒` : `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`;
     details.querySelector('summary').textContent = [active?'正在思考…':'思考过程',duration].filter(Boolean).join(' · ');
     details.querySelector('p').textContent = text;
     if (!globalThis.WeftThinkingListener) {
@@ -127,7 +132,8 @@ globalThis.WeftModelThinking = (core, row, event) => {
         document.addEventListener('weft:personalization', () => {
             const mode = core.state.personalization?.thinkingDisplay || 'collapsed';
             for (const node of document.querySelectorAll('.model-thinking')) {
-                node.hidden = mode === 'hidden'; node.open = mode === 'expanded' && node.dataset.active === 'true';
+                node.hidden = mode === 'hidden';
+                node.open = node.closest('.thinking-process') ? true : mode === 'expanded';
                 const message = node.closest('.message');
                 if (message?.classList.contains('thinking-only')) message.hidden = mode === 'hidden';
             }

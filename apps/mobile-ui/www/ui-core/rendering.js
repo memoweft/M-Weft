@@ -292,23 +292,73 @@
     const close=action('关闭图片画廊',()=>dialog.close(),'deny'), controls=node('div','render-gallery-controls'), info=node('p','render-status');
     let zoom=1;
     const previous=action('上一张',()=>{index--;paint();},'back'), next=action('下一张',()=>{index++;paint();},'right');
-    const out=action('缩小',()=>{zoom=Math.max(.5,zoom-.25);scale();}), into=action('放大',()=>{zoom=Math.min(4,zoom+.25);scale();}), reset=action('适应窗口',()=>{zoom=1;scale();});
+    const out=action('缩小',()=>{zoom=Math.max(.25,+(zoom-.25).toFixed(2));scale();}), into=action('放大',()=>{zoom=Math.min(4,+(zoom+.25).toFixed(2));scale();}), reset=action('适应窗口',()=>{zoom=1;scale();});
+    const copyBtn=action('复制图片',async()=>{
+      try{
+        const item=items[index];
+        const response=await fetch(item.url);
+        let blob=await response.blob();
+        if(blob.type!=='image/png'&&typeof createImageBitmap==='function'){
+          const bmp=await createImageBitmap(blob);
+          const c=document.createElement('canvas'); c.width=bmp.width; c.height=bmp.height;
+          c.getContext('2d').drawImage(bmp,0,0);
+          blob=await new Promise(res=>c.toBlob(res,'image/png'))||blob;
+        }
+        await navigator.clipboard.write([new ClipboardItem({[blob.type||'image/png']:blob})]);
+        copyBtn.replaceChildren(WeftIcons.create('check',18));
+        setTimeout(()=>{if(copyBtn.isConnected)copyBtn.replaceChildren(WeftIcons.create('copy',18));},1400);
+      }catch{info.textContent='无法复制到剪贴板，请尝试下载图片。';}
+    },'copy');
     const download=node(options.downloadImage?'button':'a','render-action','下载图片'); download.setAttribute('download','图片');
     if(options.downloadImage){download.type='button';download.textContent='保存 PNG';download.addEventListener('click',async event=>{event.preventDefault();download.disabled=true;download.setAttribute('aria-busy','true');try{await options.downloadImage(items[index].url,items[index].name);}catch{info.textContent='图片保存未完成，请重试。';}finally{download.disabled=false;download.removeAttribute('aria-busy');}});}
     const show=action('在文件夹中显示',()=>{const item=items[index];if(item.artifactId)void weftmateDesktop.artifact(item.artifactId,item.library?'library-show':'show');},'folder');
-    function scale(){image.style.transform=`scale(${zoom})`;reset.title=`${Math.round(zoom*100)}% · 适应窗口`;out.disabled=zoom<=.5;into.disabled=zoom>=4;}
-    function paint(){const item=items[index];zoom=1;scale();info.textContent='正在加载图片…';image.src=item.url;image.alt=item.alt||item.name;title.textContent=`${item.name} · ${index+1} / ${items.length}`;download.href=item.url;download.download=item.name;previous.disabled=index===0;next.disabled=index===items.length-1;show.hidden=!globalThis.weftmateDesktop||!item.artifactId;}
+    const phone=options.phone===true||globalThis.WeftPhoneUnify?.isPhone();
+    function scale(){
+      image.style.transform=`scale(${zoom})`;
+      if(!phone){ reset.textContent=`${Math.round(zoom*100)}%`; reset.title='点击恢复 100%'; }
+      else { reset.title=`${Math.round(zoom*100)}% · 适应窗口`; }
+      out.disabled=zoom<=.25; into.disabled=zoom>=4;
+    }
+    function paint(){
+      const item=items[index]; zoom=1; scale();
+      info.textContent='正在加载图片…'; image.src=item.url; image.alt=item.alt||item.name;
+      title.textContent=items.length>1?`${item.name} · ${index+1} / ${items.length}`:item.name;
+      download.href=item.url; download.download=item.name;
+      previous.hidden=items.length<=1; next.hidden=items.length<=1;
+      previous.disabled=index===0; next.disabled=index===items.length-1;
+      show.hidden=!globalThis.weftmateDesktop||!item.artifactId;
+    }
     image.addEventListener('load',()=>{info.textContent='';});
     image.addEventListener('error',()=>{info.textContent='图片加载失败，可关闭后重试。';});
     dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();if(e.key==='ArrowLeft'&&index>0){e.preventDefault();index--;paint();}if(e.key==='ArrowRight'&&index<items.length-1){e.preventDefault();index++;paint();}});
     const caption=node('p','render-status render-gallery-note',options.note||'');caption.hidden=!options.note;
-    for(const [button,icon,label] of [[close,'deny','关闭图片画廊'],[previous,'back','上一张'],[next,'right','下一张'],[out,'minus','缩小'],[into,'plus','放大'],[reset,'expand','适应窗口'],[download,'download',options.downloadImage?'保存 PNG':'下载图片'],[show,'folder','在文件夹中显示']]) {button.classList.add('render-icon-action');button.setAttribute('aria-label',label);button.title=label;button.replaceChildren(WeftIcons.create(icon,20));}
-    const phone=options.phone===true||globalThis.WeftPhoneUnify?.isPhone();
-    if(phone){dialog.classList.add('is-phone');const more=action('图片操作',()=>WeftPopover.menu(more,[
-      {name:'保存到本机',icon:'download',action:()=>download.click()},
-      {name:'分享',icon:'share',disabled:!globalThis.navigator?.share,description:!globalThis.navigator?.share?'这台设备暂不支持分享文件':undefined,action:async()=>{const item=items[index],blob=await (await fetch(item.url)).blob();await navigator.share({files:[new File([blob],item.name,{type:blob.type})],title:item.name});}}
-    ]),'more');more.setAttribute('aria-label','图片操作');more.setAttribute('aria-haspopup','menu');more.classList.add('render-icon-action');more.replaceChildren(WeftIcons.create('more',20));head.append(close,title,more);}
-    else head.append(title,close);stage.append(image);controls.append(previous,next,out,into,reset,download,show);dialog.append(head,stage,caption,info,controls);document.body.append(dialog);
+    for(const [button,icon,label] of [[close,'deny','关闭图片画廊'],[previous,'back','上一张'],[next,'right','下一张'],[out,'minus','缩小'],[into,'plus','放大'],[copyBtn,'copy','复制图片'],[download,'download',options.downloadImage?'保存 PNG':'下载图片'],[show,'folder','在文件夹中显示']]) {button.classList.add('render-icon-action');button.setAttribute('aria-label',label);button.title=label;button.replaceChildren(WeftIcons.create(icon,phone?20:18));}
+    if(phone){
+      reset.classList.add('render-icon-action'); reset.setAttribute('aria-label','适应窗口'); reset.title='适应窗口'; reset.replaceChildren(WeftIcons.create('expand',20));
+      dialog.classList.add('is-phone');
+      const more=action('图片操作',()=>WeftPopover.menu(more,[
+        {name:'保存到本机',icon:'download',action:()=>download.click()},
+        {name:'分享',icon:'share',disabled:!globalThis.navigator?.share,description:!globalThis.navigator?.share?'这台设备暂不支持分享文件':undefined,action:async()=>{const item=items[index],blob=await (await fetch(item.url)).blob();await navigator.share({files:[new File([blob],item.name,{type:blob.type})],title:item.name});}}
+      ]),'more');more.setAttribute('aria-label','图片操作');more.setAttribute('aria-haspopup','menu');more.classList.add('render-icon-action');more.replaceChildren(WeftIcons.create('more',20));
+      head.append(close,title,more);
+      stage.append(image);
+      controls.append(previous,next,out,into,reset,download,show);
+      dialog.append(head,stage,caption,info,controls);
+    } else {
+      dialog.classList.add('is-desktop-lightbox');
+      reset.classList.add('render-zoom-pct'); reset.setAttribute('aria-label','恢复 100% 缩放'); reset.textContent='100%';
+      const topActions=node('div','render-gallery-top-actions');
+      if(typeof navigator!=='undefined'&&navigator.clipboard?.write)topActions.append(copyBtn);
+      topActions.append(download,show,close);
+      head.append(title,topActions);
+      stage.append(image);
+      controls.append(previous,out,reset,into,next);
+      stage.addEventListener('click',e=>{if(e.target===stage)dialog.close();});
+      dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});
+      stage.addEventListener('wheel',e=>{if(!e.ctrlKey&&Math.abs(e.deltaY)<4)return;e.preventDefault();zoom=Math.max(.25,Math.min(4,+(zoom+(e.deltaY<0?.15:-.15)).toFixed(2)));scale();},{passive:false});
+      dialog.append(head,stage,caption,info,controls);
+    }
+    document.body.append(dialog);
     dialog.addEventListener('close',()=>{image.removeAttribute('src');dialog.remove();if(gallery===dialog)gallery=null;options.onClose?.();if(dialog._restoreFocus!==false&&trigger?.isConnected)trigger.focus({preventScroll:true});},{once:true});
     gallery=dialog;dialog._trigger=trigger;paint();dialog.showModal();close.focus();return dialog;
   }

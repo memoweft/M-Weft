@@ -14,9 +14,24 @@ delete (providerSchema.dict ? providerSchema : providerSchema.inner).dict.stream
 export const name = 'llm-pi-ai';
 export const inject = ['llm', 'tokenMeter'];
 
-// Native DSH cancels and retries a stalled stream. Ninety seconds accommodates
-// model startup while avoiding QA3-07's five-minute wait without any increments.
-export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
+// Native DSH cancels and retries a stalled stream (its built-in default is 300s).
+// Five minutes accommodates large-context compaction and reverse-proxied home
+// models; direct local/LAN deployments with huge contexts get 10 minutes.
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
+export const DEFAULT_LOCAL_STREAM_IDLE_TIMEOUT_MS = 600_000;
+
+export function isLocalModelBaseUrl(baseURL) {
+  if (typeof baseURL !== 'string' || !baseURL.trim()) return false;
+  try {
+    const host = new URL(baseURL.trim()).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (!host) return false;
+    if (host === 'localhost' || host === '::1' || host.endsWith('.local')) return true;
+    if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true;
+    const m172 = /^172\.(\d+)\./.exec(host);
+    if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+    return false;
+  } catch { return false; }
+}
 
 export function apply(ctx, config) {
   const probes = new Map();
@@ -69,12 +84,16 @@ export function apply(ctx, config) {
     if (raw === lastRaw && lastVersion === version) return projected;
     lastRaw = raw; lastVersion = version;
     const providers = Object.fromEntries(Object.entries(providersOf(raw) ?? {}).map(([provider, row]) => {
-      const streamIdleTimeoutMs = row.streamIdleTimeoutMs ?? Number(process.env.WEFTMATE_STREAM_IDLE_TIMEOUT_MS || DEFAULT_STREAM_IDLE_TIMEOUT_MS);
+      const defaultIdleMs = isLocalModelBaseUrl(row?.baseURL) ? DEFAULT_LOCAL_STREAM_IDLE_TIMEOUT_MS : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+      const streamIdleTimeoutMs = row.streamIdleTimeoutMs ?? Number(process.env.WEFTMATE_STREAM_IDLE_TIMEOUT_MS || defaultIdleMs);
       if (!compatible(row) || !row.models) return [provider, { ...row, streamIdleTimeoutMs }];
       return [provider, { ...row, streamIdleTimeoutMs, models: row.models.map(model => {
         const value = capacities.get(identity(provider, row, model)) ?? modelCapacityFor({
           baseUrl: row.baseURL, modelId: model.id, contextWindow: model.contextWindow, maxTokens: model.maxTokens });
-        return { ...model, contextWindow: value.contextWindow, maxTokens: value.maxTokens };
+        const input = Array.isArray(model.input) && model.input.length
+          ? model.input
+          : value.vision === true ? ['text', 'image'] : undefined;
+        return { ...model, contextWindow: value.contextWindow, maxTokens: value.maxTokens, ...(input ? { input } : {}) };
       }) }];
     }));
     projected = { ...raw, providers: typeof raw?.providers?.get === 'function'

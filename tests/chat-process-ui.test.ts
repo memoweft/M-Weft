@@ -69,28 +69,40 @@ test('UI02 real page: process, failed retry, applied diff, questions and streami
   host.progress.text('项目已检查完毕，报告已更新。');host.progress.finish('completed');
   await refresh();
   await page.waitForFunction(()=>{
-    const process=document.querySelector('.execution-block') as HTMLDetailsElement|null;
-    return process?.dataset.terminal==='true' && !process.open;
+    const blocks=[...document.querySelectorAll('.execution-block')] as HTMLDetailsElement[];
+    return blocks.length>0 && blocks.every(process=>process.dataset.terminal==='true' && !process.open);
   });
   await page.getByText('项目已检查完毕，报告已更新。',{exact:true}).waitFor();
   await scrollHistory('start');
-  await page.locator('.execution-block > summary').first().click();
-  assert.deepEqual(await page.locator('.execution-step').evaluateAll(nodes=>nodes.map(el=>[el.dataset.step,el.dataset.state])),[['fail','failed'],['retry','completed'],['edit-report','completed']]);
-  assert.deepEqual(await page.locator('.execution-records > .execution-note,.execution-records > .execution-step-group').evaluateAll(nodes=>nodes.map(el=>el.dataset.stepGroup || el.textContent)),['我先检查项目，再整理报告。','fail','第一次检查没有通过，我会调整命令再试。','retry','检查已通过，现在更新报告。','edit-report']);
-  assert.equal(await page.locator('.step-type-icon[data-icon="terminal"] svg').count(),2);
+  const blockCount=await page.locator('.execution-block').count();
+  assert.equal(blockCount,2,'leading empty prose and hidden recoverable failure omit empty process blocks');
+  await page.locator('.execution-block > summary').nth(0).click();
+  await page.locator('.execution-block > summary').nth(1).click();
+  assert.deepEqual(await page.locator('.execution-step').evaluateAll(nodes=>nodes.map(el=>[el.dataset.step,el.dataset.state])),[['retry','completed'],['edit-report','completed']]);
+  assert.deepEqual(await page.locator('.message.assistant.is-interim-reply .message-text').evaluateAll(nodes=>nodes.map(el=>el.textContent)),['我先检查项目，再整理报告。','第一次检查没有通过，我会调整命令再试。','检查已通过，现在更新报告。']);
+  assert.equal(await page.locator('.message.assistant.is-interim-reply .message-actions').count(),0);
+  assert.equal(await page.locator('.execution-records > .execution-note').count(),0);
+  assert.equal(await page.locator('.step-type-icon[data-icon="terminal"] svg').count(),1);
   assert.equal(await page.locator('.step-type-icon[data-icon="edit"] svg').count(),1);
   assert.equal(await page.locator('.step-state').count(),0);
-  assert.equal(await page.locator('.execution-step-group .execution-step').count(),3,'calls stay under their process groups');
-  await page.locator('[data-step-group="retry"] > summary').click();
+  assert.equal(await page.locator('.execution-records > .execution-step').count(),2,'calls stay directly inside the flat process spine');
   await page.locator('[data-step="retry"] > summary').click();
   await page.locator('[data-step="retry"] .step-output').waitFor();
   await page.getByRole('button',{name:'继续读取输出',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('[data-step="retry"] .step-output')?.textContent.length===100000);
   assert.equal(await page.locator('[data-step="retry"] .step-title').textContent(),'重新检查项目');
   assert.equal(await page.locator('[data-step="retry"] .step-output').evaluate(el=>el.clientHeight<=221 && el.scrollHeight>el.clientHeight),true);
+  let checkedDefaultCollapsed=false;
   for (const [width,height] of [[1280,800],[900,700]]) {
     await app.evaluate(({BrowserWindow},[width,height])=>BrowserWindow.getAllWindows()[0].setContentSize(width,height),[width,height]);
     await scrollHistory('end');
+    const fileDisclosure=page.locator('.file-changes-disclosure').first();
+    await fileDisclosure.waitFor();
+    if(!checkedDefaultCollapsed){
+      assert.equal(await fileDisclosure.evaluate(el=>(el as HTMLDetailsElement).open),false);
+      checkedDefaultCollapsed=true;
+    }
+    if(!await fileDisclosure.evaluate(el=>(el as HTMLDetailsElement).open))await fileDisclosure.locator('> summary').click();
     await page.locator('.file-change-title').waitFor();
     assert.equal(await page.locator('.question-answer-card').count(),3);
     assert.equal(await page.locator('.file-change-title').textContent(),'已编辑report.md');
@@ -150,8 +162,8 @@ test('UI02 real page: process, failed retry, applied diff, questions and streami
         await scrollHistory('start');
         const disclosure=page.locator('.execution-block').first();
         if(!await disclosure.evaluate(el=>el.open))await disclosure.locator(':scope > summary').click();
-        await page.locator('.execution-note').first().waitFor();
-        const typography=await page.evaluate(()=>({devicePixelRatio,body:getComputedStyle(document.querySelector('.execution-note')).fontSize,step:getComputedStyle(document.querySelector('.step-title')).fontSize,rowHeight:document.querySelector('.execution-step > summary').getBoundingClientRect().height}));
+        await page.locator('.message.assistant.is-interim-reply .message-text').first().waitFor();
+        const typography=await page.evaluate(()=>({devicePixelRatio,body:getComputedStyle(document.querySelector('.message.assistant.is-interim-reply .message-text')).fontSize,step:getComputedStyle(document.querySelector('.step-title')).fontSize,rowHeight:document.querySelector('.execution-step > summary').getBoundingClientRect().height}));
         await writeFile(join(evidence,`typography-${theme}.json`),JSON.stringify(typography,null,2));
       }
       if(width!==390){await scrollHistory('start');await page.locator('.execution-block').first().evaluate(el=>el.open=false);await page.screenshot({path:join(evidence,`collapsed-${width}-${theme}.png`)});await page.locator('.execution-block').first().evaluate(el=>el.open=true);}

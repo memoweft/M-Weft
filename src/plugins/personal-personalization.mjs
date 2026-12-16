@@ -14,7 +14,9 @@ export function installPersonalization(ctx, policyFor) {
   const settingsFor = async agent => turns.get(root(agent))?.settings ?? (await policyFor(root(agent))).personalization ?? {};
   const personal = agent => ['personal-remote', 'personal-shared-chat'].includes(agent?.session?.header?.agentPreset);
   ctx.on('agent/pre-step', async (step, next) => {
-    if (personal(step.agent) && step.agent.session.header.origin !== 'subagent' && turns.get(step.agent)?.turn !== step.turn)
+    const pureScheduleWake = step.messages?.some(message => message.source?.plugin === 'schedule' || message.source?.kind === 'schedule') &&
+      !step.messages?.some(message => message.source?.kind === 'user');
+    if (!pureScheduleWake && personal(step.agent) && step.agent.session.header.origin !== 'subagent' && turns.get(step.agent)?.turn !== step.turn)
       turns.set(step.agent, { turn: step.turn, settings: (await policyFor(step.agent)).personalization ?? {} });
     return next();
   }, { global: true, prepend: true });

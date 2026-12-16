@@ -183,10 +183,10 @@ test('service routes discover multiple models, cache directory, hide models, swi
   const root = await mkdtemp(join(tmpdir(), 'personal-model-services-'));
   const secret = randomBytes(24).toString('hex'), staged = new Map<string, string>(), credentials = new Map<string, string>();
   const profiles = new Map<string, any>(), sessions = new Map<string, any>();
-  const sent: string[] = [], sentThinking: boolean[] = []; let queries = 0, nativeCatalogReads = 0, discoveredExtra = false, installedWithPendingSession: string | null = null;
+  const sent: string[] = [], sentThinking: boolean[] = []; let queries = 0, nativeCatalogReads = 0, discoveredExtra = false, proDisplayName = 'MiMo Pro', installedWithPendingSession: string | null = null;
   const directory = createServer((request, response) => {
     queries++; assert.equal(request.url, '/v1/models'); assert.equal(request.headers.authorization === `Bearer ${secret}`, true);
-    response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ data: [{ id: 'mimo-v2.6-flash' }, { id: 'mimo-v2.6-pro', display_name: 'MiMo Pro', supports_reasoning: true }, { id: 'mimo-v2.5-asr' }, ...(discoveredExtra ? [{ id: 'newly-discovered-chat' }] : [])] }));
+    response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ data: [{ id: 'mimo-v2.6-flash' }, { id: 'mimo-v2.6-pro', display_name: proDisplayName, supports_reasoning: true }, { id: 'mimo-v2.5-asr' }, ...(discoveredExtra ? [{ id: 'newly-discovered-chat' }] : [])] }));
   });
   await new Promise<void>(resolve => directory.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${(directory.address() as any).port}/v1`;
@@ -281,8 +281,11 @@ test('service routes discover multiple models, cache directory, hide models, swi
     const hidden = await api(origin, auth, 'PATCH', route, { requestId: 'hide-flash', expectedRevision: 1, models: [{ modelId: flash.modelId, enabled: false }] }); assert.equal(hidden.status, 200, JSON.stringify(hidden.body));
     assert.equal(hidden.body.service.models[0].enabled, false);
     assert.equal((await api(origin, auth, 'POST', route + '/select', { modelId: flash.modelId })).status, 422);
+    proDisplayName = 'MiMo Pro Renamed';
     assert.equal((await api(origin, auth, 'POST', route + '/refresh', {})).status, 200);
     assert.equal((await api(origin, auth, 'GET', route)).body.service.models[0].enabled, false, 'refresh keeps visibility choices');
+    assert.equal((await api(origin, auth, 'GET', '/models')).body.models.find((row: any) => row.id === pro.profileId).name, 'MiMo Pro Renamed', 'refreshed service display name updates public /models projection');
+    assert.equal((await api(origin, auth, 'GET', '/account/models')).body.models.find((row: any) => row.profileId === pro.profileId).name, 'MiMo Pro Renamed', 'refreshed service display name syncs stored account model name');
     const other = await fetch(origin + '/personal/v1/auth/register', { method: 'POST', headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify({ username: 'OtherSynthetic', password: 'synthetic other service account password', deviceName: 'synthetic-other' }) });
     assert.equal(other.status, 201); const otherBody = await other.json();
