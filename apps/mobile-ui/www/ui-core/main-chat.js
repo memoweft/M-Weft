@@ -7,7 +7,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
     const historyWindow = globalThis.WeftUiCore.ChatWindow.create();
     const drafts = new Map();
     let sideWaitScope,sideWaitCursor,sideWaitRevision=0,sideWaitRead;
-    let selectionGeneration = 0;
+    let selectionGeneration = 0, reconciledIdleScope = null;
     core.state.chatWindow = historyWindow.state;
     const supports = name => core.state.personalCapabilities?.[name] === 1;
     const inHome = () => !!core.state.mainChat && core.state.selectedChatId === core.state.mainChat.chatId && core.state.activeChatSource === 'desktop';
@@ -22,7 +22,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
     }
     function clearLogical(purge = false) {
         core.historyWaitAbort?.abort();
-        sideWaitScope=null;sideWaitCursor=null;sideWaitRevision=0;
+        sideWaitScope=null;sideWaitCursor=null;sideWaitRevision=0;reconciledIdleScope=null;
         if (purge) {
             core.resetMessageProcesses?.();core.state.tasks=[];
             effects.removeResourcePreview();effects.closePhoneImagePreview();
@@ -117,6 +117,25 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
         if (environment.mobileState) effects.renderSharedConversation();
         else effects.paintSelectedSession(core.state.selectedSessionId);
         notify();
+        if (core.state.activeChatSource === 'desktop' && !core.state.newConversation && core.state.selectedSessionId && !core.state.submitting) {
+            const activeSid = core.state.selectedSessionId;
+            const serverRow = core.state.sessions.find(row => row.sessionId === activeSid);
+            const hasSending = core.optimisticMessages?.().some(row => (!row.sessionId || row.sessionId === activeSid) && ['sending', 'confirming'].includes(row.status));
+            const localLiveCount = [...core.state.historyEvents.values()].filter(event => event.data?.live).length;
+            const logicalLiveCount = inLogicalTimeline() ? (historyWindow.state.liveEvents?.length || 0) : 0;
+            const localStuckRunning = inLogicalTimeline()
+                ? (logicalLiveCount > 0 || core.mainReplyActive?.() === true)
+                : (core.state.turnStatus === 'running' || localLiveCount > 0);
+            if (serverRow && serverRow.running === false && !hasSending && localStuckRunning) {
+                const idleKey = `${activeSid}:${core.state.historyGeneration}:${core.state.afterSeq}:${localLiveCount}:${historyWindow.state.events.size}:${logicalLiveCount}`;
+                if (reconciledIdleScope !== idleKey) {
+                    reconciledIdleScope = idleKey;
+                    void refreshHistory(false, false).catch(() => {});
+                }
+            } else {
+                reconciledIdleScope = null;
+            }
+        }
     }
     async function pageSessions(older = true) {
         core.state.sessionListGeneration = (core.state.sessionListGeneration || 0) + 1;
@@ -310,16 +329,19 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     }
                     const hasUnconfirmedAccepted = core.optimisticMessages?.().some(row =>
                         row.sessionId === core.state.selectedSessionId && row.status === 'accepted');
-                    const liveCleared = liveChanged && !(page.liveEvents?.length);
+                    const hasLocalLive = [...core.state.historyEvents.values()].some(event => event.data?.live);
+                    const liveCleared = (liveChanged || hasLocalLive) && page.liveEvents !== undefined && !(page.liveEvents?.length);
                     const serverHigh = Number.isSafeInteger(page.latestNativeSeq) ? page.latestNativeSeq : null;
                     const behindServer = serverHigh !== null && serverHigh > (core.state.afterSeq ?? -1);
                     const runningTimeout = page.waitOutcome === 'timeout' &&
-                        (core.state.turnStatus === 'running' || core.conversationRunning?.(core.state.selectedSessionId) === true);
+                        (core.state.turnStatus === 'running' || core.conversationRunning?.(core.state.selectedSessionId) === true || hasLocalLive);
+                    const serverIdleWithLive = hasLocalLive && core.conversationRunning?.(core.state.selectedSessionId) === false;
                     const needsNativeSync = !!(page.removals?.length ||
                         upserts.some(event => !event.data?.live || /^turn\./.test(event.type)) ||
                         liveCleared ||
                         behindServer ||
                         runningTimeout ||
+                        serverIdleWithLive ||
                         (hasUnconfirmedAccepted && ['changed', 'timeout', 'snapshot'].includes(page.waitOutcome)));
                     if (needsNativeSync) {
                         // Never share an older in-flight native read started before these new events committed.
@@ -544,6 +566,6 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
         mainChatDays: () => historyWindow.days(),
         mainReplyActive: () => {const last=historyWindow.ordered().filter(event=>['user.message','assistant.message','turn.started','turn.ended'].includes(event.type)).at(-1);return inLogicalTimeline()&&(timelineChat().running||last?.data?.live===true||['user.message','turn.started'].includes(last?.type));}, expandChatDay: date => { historyWindow.state.expanded.add(date); notify(); }, openSideChat,
         mainComposerState: composerState, loadMainResources: loadConversationResources,
-        resetLogicalSession: () => { selectionGeneration++;core.state.sessionSelecting=false;core.state.sideCreating=null;core.state.sessionListCursor=null;core.state.chatListCursor=null;core.state.sessionListQuery='';core.state.sessionListGeneration=(core.state.sessionListGeneration||0)+1;historyWindow.reset();core.resourceCache=null;effects.resetMainChatView?.(); drafts.clear(); core.state.mainChat = null; core.state.workTimeline = null; core.state.selectedChatId = null; core.state.chats = []; core.state.sessionStatusSummary = null; }
+        resetLogicalSession: () => { selectionGeneration++;reconciledIdleScope=null;core.state.sessionSelecting=false;core.state.sideCreating=null;core.state.sessionListCursor=null;core.state.chatListCursor=null;core.state.sessionListQuery='';core.state.sessionListGeneration=(core.state.sessionListGeneration||0)+1;historyWindow.reset();core.resourceCache=null;effects.resetMainChatView?.(); drafts.clear(); core.state.mainChat = null; core.state.workTimeline = null; core.state.selectedChatId = null; core.state.chats = []; core.state.sessionStatusSummary = null; }
     };
 };

@@ -164,6 +164,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 prev = desired[i];
             }
         }
+        const desiredSet = new Set(desired);
+        for (const child of [...list().children]) {
+            if (!desiredSet.has(child) && !child.dataset?.commandReview) child.remove();
+        }
         for (const spec of visible) {
             const row = mounted.get(spec.key);
             const entrance=row.dataset.motionSent;
@@ -312,6 +316,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             sourceRef:event.sourceRef || {kind:'native',sessionId:core.state.selectedSessionId,seq:event.seq}}));
         const keys=new Set(live.map(event=>core.messagePresentationKey(event)));
         if(rows.some(spec=>spec.event?.data?.live&&!keys.has(spec.key)))return false;
+        const liveThinkingSteps=new Set(live.filter(event=>event.data?.modelThinking).map(event=>`${event.sourceRef?.sessionId || core.state.selectedSessionId}:thinking-${event.data.streamSeq ?? event.seq}`));
+        if(rows.some(spec=>spec.kind==='progress' && spec.events.some(step=>step.data?.toolName==='__thinking' && step.data?.thinkingActive===true && !liveThinkingSteps.has(`${step.sourceRef?.sessionId || core.state.selectedSessionId}:${step.data.stepId}`))))return false;
         for(const event of live){
             const key=core.messagePresentationKey(event),spec=rows.find(spec=>spec.key===key);
             if(globalThis.WeftTimeline?.prepare){
@@ -641,7 +647,14 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     let viewportObserver;
     return { mountMainChat, renderMainChat: scheduleRender, paintLiveChatMessages, focusMainEvent, resetMainChatView, renderChatOrigin, fixedPageNavigation: () => fixedNavigation,
         disposeChatTimeline() { disposed = true; observer?.disconnect(); viewportObserver?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); if (renderFrame !== null) cancelAnimationFrame(renderFrame); mounted.clear(); positions.clear(); },
-        clearHistoryView: (...args) => { if (!selectionCapture || selectionCapture.key !== viewKey) rememberView(); viewKey = null; projectionSource = []; projectionConfig = ''; original.clearHistoryView(...args); ui.renderTaskQueue?.(); },
+        clearHistoryView: (...args) => {
+            if (!selectionCapture || selectionCapture.key !== viewKey) rememberView();
+            viewKey = null; projectionSource = []; projectionConfig = '';
+            original.clearHistoryView(...args);
+            for (const [key, node] of [...mounted]) if (!node.isConnected) { observer?.unobserve(node); mounted.delete(key); }
+            if (!top?.isConnected) { top = bottom = null; rows = []; offsets = []; }
+            ui.renderTaskQueue?.();
+        },
         paintHistoryMessages: (events, target) => {
             if (target || !main()) return original.paintHistoryMessages(events, target);
             if (Array.isArray(events) && events.length > 0 && events.every(event => event.data?.live) && paintLiveChatMessages() === true) return;
@@ -655,7 +668,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         renderOptimisticMessages: () => main() ? scheduleRender() : original.renderOptimisticMessages(),
         renderConversationTasks: () => { if (!main()) return original.renderConversationTasks(); ui.renderTaskQueue?.(); ui.renderConversationApprovals(); ui.renderConversationQuestions(); },
         renderTurnStatus: () => {
-            if (!logical()) return original.renderTurnStatus();
+            if (!logical()) original.renderTurnStatus();
             if (main() && (core.mainReplyActive?.() || core.state.turnStatus === 'running')) scheduleRender();
         },
         renderTimeline: (...args) => main() ? scheduleRender() : original.renderTimeline(...args),

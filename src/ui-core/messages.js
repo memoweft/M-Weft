@@ -66,9 +66,11 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
         const accepted = [];
         const sessionId = core.state.selectedSessionId;
         const previousLive = new Map([...core.state.historyEvents].filter(([,event])=>event.data?.live));
-        if (liveSeq !== undefined && liveSeq < (core.state.liveMessageSeq ?? -1)) liveEvents = undefined;
+        const maxDurableTurnEndSeq = events.reduce((max, event) => event?.type === 'turn.ended' && Number.isSafeInteger(event.seq) ? Math.max(max, event.seq) : max, -1);
+        const explicitLiveClear = Array.isArray(liveEvents) && liveEvents.length === 0;
+        if (liveSeq !== undefined && liveSeq < (core.state.liveMessageSeq ?? -1) && maxDurableTurnEndSeq < 0 && !explicitLiveClear) liveEvents = undefined;
         if (liveEvents !== undefined) {
-            core.state.liveMessageSeq = liveSeq ?? core.state.liveMessageSeq;
+            if (liveSeq !== undefined && liveSeq >= (core.state.liveMessageSeq ?? -1)) core.state.liveMessageSeq = liveSeq;
             for (const [seq, event] of core.state.historyEvents) if (event.data?.live) core.state.historyEvents.delete(seq);
         }
         for (let event of events) {
@@ -81,6 +83,11 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             if (Number.isSafeInteger(event.data?.streamSeq)) core.state.historyEvents.delete(event.data.streamSeq);
             core.state.historyEvents.set(event.seq, event);
             accepted.push(event);
+        }
+        if (maxDurableTurnEndSeq >= 0) {
+            for (const [seq, event] of core.state.historyEvents) {
+                if (event.data?.live && seq <= maxDurableTurnEndSeq) core.state.historyEvents.delete(seq);
+            }
         }
         for (const event of liveEvents || []) {
             if ([...core.state.historyEvents.values()].some(row => row.data?.streamSeq === event.seq && !row.data?.live)) continue;
