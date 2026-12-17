@@ -7,6 +7,9 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
+import java.io.File
+import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -173,18 +176,19 @@ class NativeActivity : ComponentActivity() {
                     text?.takeIf { it.isNotBlank() },
                 ).joinToString("\n")
                 val streamUri = readStreamUri(intent)
+                val staged = listOfNotNull(streamUri).mapNotNull { stageSharedUriToCache(it) }
                 intent.action = null
                 intent.removeExtra(Intent.EXTRA_TEXT)
                 intent.removeExtra(Intent.EXTRA_SUBJECT)
                 intent.removeExtra(Intent.EXTRA_STREAM)
                 appState.handleIncomingShare(
                     sharedText = combined.ifBlank { null },
-                    sharedUris = listOfNotNull(streamUri),
+                    sharedUris = staged,
                 )
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                val uris = readMultipleStreamUris(intent).distinct()
+                val uris = readMultipleStreamUris(intent).distinct().mapNotNull { stageSharedUriToCache(it) }
                 intent.action = null
                 intent.removeExtra(Intent.EXTRA_TEXT)
                 intent.removeExtra(Intent.EXTRA_STREAM)
@@ -206,6 +210,47 @@ class NativeActivity : ComponentActivity() {
         } else {
             intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
         }
+
+    /**
+     * Immediately copies an incoming ACTION_SEND content:// URI into app cache while
+     * the Intent's temporary read grant is alive, preserving filename & extension.
+     */
+    private fun stageSharedUriToCache(uri: Uri): Uri? = runCatching {
+        val dir = File(cacheDir, "shared-incoming").apply { mkdirs() }
+        // Prune old staged files (> 30 min)
+        val cutoff = System.currentTimeMillis() - 30 * 60_000L
+        dir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+
+        var displayName = ""
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) displayName = c.getString(0).orEmpty()
+        }
+        val mime = contentResolver.getType(uri).orEmpty()
+        val extFromMime = when {
+            mime.contains("png") -> ".png"
+            mime.contains("webp") -> ".webp"
+            mime.contains("pdf") -> ".pdf"
+            mime.contains("jpeg") || mime.contains("jpg") -> ".jpg"
+            else -> ""
+        }
+        val safeName = displayName
+            .replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fa5]"""), "_")
+            .trim('_')
+            .take(64)
+            .ifBlank { "shared_${System.currentTimeMillis()}$extFromMime" }
+        val finalName = if (safeName.contains('.') || extFromMime.isEmpty()) safeName else safeName + extFromMime
+        val target = File(dir, "${UUID.randomUUID().toString().take(8)}_$finalName")
+        contentResolver.openInputStream(uri)?.use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+        if (target.length() <= 0L) {
+            target.delete()
+            return null
+        }
+        Uri.fromFile(target)
+    }.onFailure {
+        RuntimeLog.e("Share", "暂存分享文件失败", it)
+    }.getOrNull()
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)

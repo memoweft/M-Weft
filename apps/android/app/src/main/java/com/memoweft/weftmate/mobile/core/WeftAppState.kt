@@ -722,6 +722,7 @@ class WeftAppState(
                 val phoneScope = withContext(Dispatchers.IO) { resolvedPhoneScope() }
                 timeline = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }
                 refreshDraftAttachments()
+                flushPendingShareIfAny()
             }
         } else {
             val host = activeHost ?: return
@@ -740,7 +741,10 @@ class WeftAppState(
             cachedQuestions = emptyList()
             // Show cached messages instantly (0ms) while syncing latest delta in background
             timeline = timelineCache[conv.id].orEmpty()
-            scope.launch { refreshDraftAttachments() }
+            scope.launch {
+                refreshDraftAttachments()
+                flushPendingShareIfAny()
+            }
             startHostConversation(host, conv)
         }
     }
@@ -3183,10 +3187,10 @@ class WeftAppState(
         currentTab = AppTab.Chat
         drawerOpen = false
 
-        if (!bootstrapFinished) {
-            pendingSharedText = cleanText.ifBlank { null }
-            pendingSharedUris = dedupedUris
-            RuntimeLog.i("Share", "冷启动暂存分享内容，待初始化完成后挂载 (${dedupedUris.size} 附件)")
+        if (!bootstrapFinished || isLoadingChat) {
+            pendingSharedText = listOfNotNull(pendingSharedText, cleanText.ifBlank { null }).joinToString("\n\n").ifBlank { null }
+            pendingSharedUris = (pendingSharedUris + dedupedUris).distinct().take(6)
+            RuntimeLog.i("Share", "对话加载中，暂存分享内容待加载完成后挂载 (${pendingSharedUris.size} 附件)")
             return
         }
         applyShareNow(cleanText, dedupedUris)

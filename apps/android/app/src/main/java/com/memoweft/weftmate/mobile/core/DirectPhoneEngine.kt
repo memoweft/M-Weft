@@ -282,7 +282,11 @@ class DirectPhoneEngine(
 
     fun importAttachment(scope: String, conversationId: String, uri: Uri): ChatAttachment {
         val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
-        val kind = if (mime.startsWith("image/")) "image" else "file"
+        val pathLower = uri.lastPathSegment?.lowercase().orEmpty()
+        val isImageExt = pathLower.endsWith(".jpg") || pathLower.endsWith(".jpeg") ||
+            pathLower.endsWith(".png") || pathLower.endsWith(".webp") ||
+            pathLower.endsWith(".gif") || pathLower.endsWith(".heic")
+        val kind = if (mime.startsWith("image/") || (mime.isEmpty() && isImageExt)) "image" else "file"
         return attachments.import(uri, scope, conversationId, kind)
     }
 
