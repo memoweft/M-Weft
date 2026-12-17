@@ -330,14 +330,16 @@ class DeviceTools(private val context: Context) : DeviceToolExecutor {
             )
         }
         "phone_wait" -> runPhoneControlTool("等待页面") {
-            val ms = arguments.optLong("ms", 1000L).coerceIn(200L, 6000L)
-            PhoneControlEngine.awaitReadyOrThrow()
-            delay(ms)
-            PhoneControlEngine.awaitReadyOrThrow()
-            ToolResult("observed", "已等待 ${ms}ms", JSONObject().put("ok", true))
+            val ms = arguments.optLong("ms", 1000L).coerceIn(200L, 300_000L)
+            val interruptedBySteer = PhoneControlEngine.interruptibleWait(context, ms)
+            ToolResult(
+                "observed",
+                if (interruptedBySteer) "等待期间收到用户新语音指令" else "已等待 ${ms}ms",
+                JSONObject().put("ok", true).put("userSteerPending", interruptedBySteer),
+            )
         }
-        "phone_wait_for_change" -> runPhoneControlTool("等待变化") {
-            val timeoutMs = arguments.optLong("timeoutMs", 8000L).coerceIn(1000L, 15000L)
+        "phone_wait_for_change" -> runPhoneControlTool("持续监控") {
+            val timeoutMs = arguments.optLong("timeoutMs", 10_000L).coerceIn(1_000L, 300_000L)
             val withShot = arguments.optBoolean("screenshot", false) || arguments.optBoolean("includeScreenshot", false)
             val returnBase64 = arguments.optBoolean("returnBase64", false)
             val tree = PhoneControlEngine.waitForChange(
@@ -347,11 +349,14 @@ class DeviceTools(private val context: Context) : DeviceToolExecutor {
                 returnBase64 = returnBase64,
             )
             val changed = tree.optBoolean("changed", false)
-            ToolResult(
-                "observed",
-                if (changed) "检测到新消息或界面变化" else "等待 ${timeoutMs}ms 未检测到变化",
-                tree.put("ok", true),
-            )
+            val wakeReason = tree.optString("wakeReason", "timeout")
+            val summary = when (wakeReason) {
+                "notification" -> "收到新系统通知，已立刻唤醒"
+                "user_steer" -> "收到用户语音插话，已立刻唤醒"
+                "screen_change" -> "检测到新消息或界面变化"
+                else -> "监控 ${timeoutMs / 1000}s 暂无变化，可继续监控"
+            }
+            ToolResult("observed", summary, tree.put("ok", true))
         }
         else -> ToolResult("failed", "不支持该手机动作", JSONObject().put("ok", false))
     }

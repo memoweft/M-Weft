@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.PowerManager
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.memoweft.weftmate.mobile.FloatingCapsuleService
 import com.memoweft.weftmate.mobile.WeftAccessibilityService
+import com.memoweft.weftmate.mobile.WeftKeepAliveService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -69,7 +71,7 @@ object PhoneControlEngine {
         private set
     var stepIndex by mutableIntStateOf(0)
         private set
-    var maxSteps by mutableIntStateOf(40)
+    var maxSteps by mutableIntStateOf(0) // 0 = unlimited steps for long-horizon / overnight tasks
         private set
     var statusText by mutableStateOf("待机中")
         private set
@@ -90,6 +92,42 @@ object PhoneControlEngine {
 
     private val lastRefMap = ConcurrentHashMap<Int, Triple<Int, Int, String>>()
     private val liveSteerQueue = ConcurrentLinkedQueue<String>()
+    private val wakeLockGuard = Any()
+    @Volatile
+    private var controlWakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireOrRenewWakeLock(context: Context) {
+        synchronized(wakeLockGuard) {
+            runCatching {
+                val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                val wl = controlWakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "M-Weft:OvernightControl").apply {
+                    setReferenceCounted(false)
+                    controlWakeLock = this
+                }
+                // Renew a 30-minute lease on every step/tick so overnight tasks never Doze-sleep and never leak if killed.
+                wl.acquire(30 * 60 * 1000L)
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        synchronized(wakeLockGuard) {
+            runCatching {
+                controlWakeLock?.let { if (it.isHeld) it.release() }
+            }
+            controlWakeLock = null
+        }
+    }
+
+    private fun restoreKeepAliveAfterSession(context: Context) {
+        releaseWakeLock()
+        if (!WeftKeepAliveService.isVoiceActive) {
+            val keep = runCatching { AppPreferences(context).keepAliveEnabled() }.getOrDefault(false)
+            WeftKeepAliveService.restoreOrStopAfterVoice(context, keep)
+        }
+    }
+
+    fun hasPendingLiveSteer(): Boolean = liveSteerQueue.isNotEmpty()
 
     @Volatile
     var lastScreenshotJpeg: ByteArray? = null
@@ -145,6 +183,7 @@ object PhoneControlEngine {
             isSessionActive = false
             phase = ControlPhase.Done
             statusText = if (isQuestion) "等待你回答" else "已完成"
+            restoreKeepAliveAfterSession(context)
         } else if (!isSessionActive) {
             phase = ControlPhase.Done
             statusText = if (isQuestion) "AI 想问你" else "M-Weft 回复"
@@ -240,6 +279,10 @@ object PhoneControlEngine {
         if (PermissionsCenter.hasOverlayPermission(context)) {
             FloatingCapsuleService.show(context, expanded = true)
         }
+        acquireOrRenewWakeLock(context)
+        if (!WeftKeepAliveService.isVoiceActive) {
+            WeftKeepAliveService.start(context, "M-Weft 正在执行长程控机/监控任务 · 随时可点急停")
+        }
         onCapsuleStateChanged?.invoke()
         RuntimeLog.i("Control", "启动控机任务 [${activeTier.label}] autoComms=$autoCommsAllowed: $statusText")
     }
@@ -262,6 +305,7 @@ object PhoneControlEngine {
         phase = if (failed) ControlPhase.Error else ControlPhase.Done
         statusText = summary.take(36)
         isSessionActive = false
+        restoreKeepAliveAfterSession(context)
         onCapsuleStateChanged?.invoke()
         RuntimeLog.i("Control", "控机任务结束: $summary")
     }
@@ -279,6 +323,7 @@ object PhoneControlEngine {
         statusText = "已一键急停"
         subtitleText = "任务已中断"
         isSessionActive = false
+        restoreKeepAliveAfterSession(context)
         onCapsuleStateChanged?.invoke()
         onStopActiveTask?.invoke()
         RuntimeLog.w("Control", "用户触发一键急停 (Kill Switch)")
@@ -426,17 +471,47 @@ object PhoneControlEngine {
         tree
     }
 
-    /** Wait up to timeoutMs for the foreground app or visible screen text to change (ideal for waiting on WeChat/Soul replies or matches). */
+    /** Interruptible sleep for long-horizon / overnight tasks; wakes immediately on Kill Switch or live voice steer. */
+    suspend fun interruptibleWait(context: Context, durationMs: Long): Boolean = withContext(Dispatchers.IO) {
+        awaitReadyOrThrow()
+        acquireOrRenewWakeLock(context)
+        val clamped = durationMs.coerceIn(200L, 300_000L)
+        if (clamped >= 10_000L) {
+            updateStep(ControlPhase.Observing, "监控等待中（${clamped / 1000}s）")
+        }
+        val deadline = System.currentTimeMillis() + clamped
+        var lastRenew = System.currentTimeMillis()
+        while (System.currentTimeMillis() < deadline) {
+            awaitReadyOrThrow()
+            if (liveSteerQueue.isNotEmpty()) return@withContext true
+            val now = System.currentTimeMillis()
+            if (now - lastRenew > 120_000L) {
+                acquireOrRenewWakeLock(context)
+                lastRenew = now
+            }
+            val remain = deadline - now
+            delay(minOf(250L, remain.coerceAtLeast(50L)))
+        }
+        awaitReadyOrThrow()
+        false
+    }
+
+    /**
+     * Event-driven wait up to 5 minutes (300s) for overnight monitoring & chat:
+     * wakes immediately on screen text/package change, new system notification, or user live voice steer.
+     */
     suspend fun waitForChange(
         context: Context,
-        timeoutMs: Long = 8_000L,
-        pollIntervalMs: Long = 800L,
+        timeoutMs: Long = 10_000L,
+        pollIntervalMs: Long = 900L,
         includeScreenshot: Boolean = false,
         returnBase64: Boolean = false,
     ): JSONObject = withContext(Dispatchers.IO) {
         awaitReadyOrThrow()
-        val clampedTimeout = timeoutMs.coerceIn(1_000L, 15_000L)
-        updateStep(ControlPhase.Observing, "等待新消息或页面变化")
+        acquireOrRenewWakeLock(context)
+        val clampedTimeout = timeoutMs.coerceIn(1_000L, 300_000L)
+        val statusLabel = if (clampedTimeout >= 30_000L) "持续监控中（最多 ${clampedTimeout / 1000}s）" else "等待新消息或页面变化"
+        updateStep(ControlPhase.Observing, statusLabel)
 
         fun signatureOf(tree: JSONObject): String {
             val sb = StringBuilder(tree.optString("packageName")).append('|')
@@ -449,21 +524,50 @@ object PhoneControlEngine {
             return sb.toString()
         }
 
+        NotificationVault.init(context)
+        val initialNotifId = NotificationVault.items.firstOrNull()?.id.orEmpty()
         val initialTree = WeftAccessibilityService.instance?.dumpUiTree(100) ?: JSONObject()
         val initialSig = signatureOf(initialTree)
         val deadline = System.currentTimeMillis() + clampedTimeout
+        val effectivePoll = if (clampedTimeout >= 60_000L) 1_200L else pollIntervalMs.coerceIn(300L, 2_000L)
         var changed = false
+        var wakeReason = "timeout"
+        var capturedNotif: CapturedNotification? = null
+        var lastRenew = System.currentTimeMillis()
+
         while (System.currentTimeMillis() < deadline) {
-            delay(pollIntervalMs.coerceIn(300L, 2000L))
+            delay(effectivePoll)
             awaitReadyOrThrow()
-            val curTree = WeftAccessibilityService.instance?.dumpUiTree(100) ?: continue
-            if (signatureOf(curTree) != initialSig) {
+            if (liveSteerQueue.isNotEmpty()) {
                 changed = true
+                wakeReason = "user_steer"
                 break
+            }
+            val latestNotif = NotificationVault.items.firstOrNull()
+            if (latestNotif != null && latestNotif.id != initialNotifId) {
+                changed = true
+                wakeReason = "notification"
+                capturedNotif = latestNotif
+                break
+            }
+            val curTree = WeftAccessibilityService.instance?.dumpUiTree(100)
+            if (curTree != null && signatureOf(curTree) != initialSig) {
+                changed = true
+                wakeReason = "screen_change"
+                break
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastRenew > 120_000L) {
+                acquireOrRenewWakeLock(context)
+                lastRenew = now
             }
         }
         val latest = observeScreen(context, includeScreenshot = includeScreenshot, returnBase64 = returnBase64)
         latest.put("changed", changed)
+        latest.put("wakeReason", wakeReason)
+        if (capturedNotif != null) {
+            latest.put("newNotification", capturedNotif.toJson())
+        }
         latest
     }
 

@@ -8,8 +8,11 @@ import com.memoweft.weftmate.mobile.core.PhoneControlEngine
 import com.memoweft.weftmate.mobile.core.SensitiveActionGuard
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.UUID
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -53,6 +56,52 @@ internal fun supportsAutoScreenVision(settings: ModelSettings): Boolean {
     return Regex("(?:vl|vision|gpt-4o|gpt-4\\.1|gpt-5|gemini|claude-3|claude-4|qwen3|qwen4|mimo-v2\\.6|multimodal|pixtral|llava|internvl|minicpm-v)").containsMatchIn(id)
 }
 
+/**
+ * Rolling context compaction for long-horizon / overnight phone automation loops:
+ * keeps system prompt + original conversation history [0 until baseCount], inserts a compact progress checkpoint,
+ * and preserves the most recent ~keepTail messages starting cleanly at a non-tool boundary so tool_call pairs stay valid.
+ */
+internal fun compactLoopMessages(
+    messages: JSONArray,
+    baseCount: Int,
+    totalSteps: Int,
+    recentDigest: List<String>,
+    keepTail: Int = 16,
+): JSONArray {
+    val safeBase = baseCount.coerceIn(1, messages.length())
+    if (messages.length() <= safeBase + keepTail + 4) return messages
+
+    var tailStart = (messages.length() - keepTail).coerceAtLeast(safeBase)
+    // Walk forward past any leading tool messages so we never orphan a tool result from its assistant(tool_calls) message.
+    while (tailStart < messages.length()) {
+        val role = messages.optJSONObject(tailStart)?.optString("role")
+        if (role == "tool") {
+            tailStart++
+        } else {
+            break
+        }
+    }
+    if (tailStart <= safeBase + 1) return messages
+
+    val compacted = JSONArray()
+    for (i in 0 until safeBase) {
+        compacted.put(messages.get(i))
+    }
+    val digestText = if (recentDigest.isEmpty()) "持续监控与执行中" else recentDigest.takeLast(12).joinToString(" → ")
+    val checkpoint = "【长程任务自动记忆压缩 · 已累计执行 $totalSteps 步，旧步骤详情已折叠以保持上下文轻盈。最近关键动作：$digestText。请牢记最初的用户目标，继续执行或持续调用 phone_wait_for_change 监控，直到达成目标或用户急停。】"
+    compacted.put(JSONObject().put("role", "user").put("content", checkpoint))
+    for (i in tailStart until messages.length()) {
+        compacted.put(messages.get(i))
+    }
+    return compacted
+}
+
+internal fun isTransientOvernightError(error: Throwable): Boolean = when (error) {
+    is IOException -> true
+    is ApiFailure -> error.status in setOf(408, 429, 500, 502, 503, 504) || error.safeCode == "MODEL_EMPTY_REPLY"
+    else -> false
+}
+
 /** Phone-owned model loop. A provider decides language; the tool set alone defines executable power. */
 class ModelClient(private val appContext: Context, private val http: JsonTransport = JsonHttp(),
     private val tools: DeviceToolExecutor = DeviceTools(appContext)) {
@@ -84,8 +133,8 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
         if (attachments.isNotEmpty() && attachmentStore == null) throw ApiFailure(400, "ATTACHMENT_INVALID")
         if (attachments.any { it.kind == "image" } && !supportsAttachmentImage(settings))
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
-        val messages = JSONArray().put(JSONObject().put("role", "system").put("content",
-            "你是手机上的 M-Weft（织忆）自主控机智能体。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户要求操控手机（如打开美团/网易云、微信自动回复消息、去 Soul 匹配聊天）时通过 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key / phone_wait_for_change 连续自主完成任务。规范：1) 操控前先 phone_observe_screen 读屏幕；每个控件带 ref 编号和 side（left=对方消息，right=自己消息），点击优先传 ref 编号更精准；遇到 Soul 等自定义绘制界面可传 screenshot=true 看带编号截屏；2) 微信/Soul 自动回复或匹配聊天时，根据 left/right 气泡判断对方最新消息，发完消息后可用 phone_wait_for_change 等待对方回复或匹配成功，持续多轮自然互动直到完成目标或用户急停；3) 支付/转账/删除永远受二次确认保护；被用户急停时立即停止；4) 最终回复简洁自然（1-2 句），方便直接显示在顶部悬浮胶囊里。"))
+        var messages = JSONArray().put(JSONObject().put("role", "system").put("content",
+            "你是手机上的 M-Weft（织忆）自主控机与长程监控智能体（无步数上限、自动压缩长程记忆、支持整夜值守）。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户要求操控手机（如打开美团点外卖、网易云放歌、微信自动回复消息、去 Soul 匹配聊天、整夜监控某应用/消息）时通过 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key / phone_wait_for_change 连续自主完成任务。规范：1) 操控前先 phone_observe_screen 读屏幕；每个控件带 ref 编号和 side（left=对方消息，right=自己消息），点击优先传 ref 编号更精准；遇到 Soul 等自定义绘制界面可传 screenshot=true 看带编号截屏；2) 微信/Soul 自动回复、匹配聊天或整夜监控时，发完消息或进入值守后请调用 phone_wait_for_change（可设 timeoutMs=60000~300000，最长 5 分钟；一旦屏幕变化、收到新系统通知或用户语音插话会立刻唤醒，省流量又省 token），只要没达到用户停止条件就持续循环监控，不要擅自提前结束；3) 支付/转账/删除永远受二次确认保护；被用户急停时立即停止；4) 最终回复或向用户提问时简洁自然（1-2 句），方便直接显示在顶部悬浮胶囊里。"))
         val prefs = AppPreferences(appContext)
         val serviceCtx = settings.serviceId?.let { prefs.phoneServiceContextTokens(it) } ?: 0
         val contextTokens = (if (serviceCtx > 0) serviceCtx else prefs.phoneContextTokens()).coerceIn(8_192, 512_000)
@@ -125,12 +174,21 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
         if (prefs.autoCommsDelegateEnabled() && SensitiveActionGuard.isAutoChatAuthorized(latestUserText)) {
             PhoneControlEngine.setSessionAutoComms(true)
         }
+        val baseMessageCount = messages.length()
         val seen = mutableMapOf<String, Int>()
         val dispatched = mutableSetOf<String>()
+        var lastConsecutiveSig = ""
+        var consecutiveCount = 0
+        var totalToolSteps = 0
+        var consecutiveTransientErrors = 0
+        val recentActionDigest = ArrayDeque<String>()
+        val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+        val activeGestureTools = setOf("phone_tap", "phone_long_press", "phone_swipe", "phone_type_text", "phone_press_key")
+        val repeatableMonitorTools = setOf("read_recent_notifications", "get_latest_verification_code", "get_current_location", "get_health_summary")
         val definitions = toolDefinitions()
         var injectedVisionScreens = 0
         try {
-            repeat(40) {
+            while (true) {
                 checkActive()
                 if (PhoneControlEngine.isSessionActive) {
                     if (PhoneControlEngine.isKilled()) throw ModelCancelled()
@@ -143,12 +201,36 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                         PhoneControlEngine.updateStep(ControlPhase.Thinking, "规划下一步操作")
                     }
                 }
-                val payload = JSONObject().put("model", requestModelId(settings)).put("messages", messages)
+                // Automatic rolling compaction so overnight / 500+ step runs stay flat in memory & tokens
+                if (messages.length() > baseMessageCount + 36) {
+                    messages = compactLoopMessages(
+                        messages = messages,
+                        baseCount = baseMessageCount,
+                        totalSteps = totalToolSteps,
+                        recentDigest = recentActionDigest.toList(),
+                        keepTail = 16,
+                    )
+                }
+                var payload = JSONObject().put("model", requestModelId(settings)).put("messages", messages)
                     .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
                 if (maxOutputTokens > 0) payload.put("max_tokens", maxOutputTokens)
                 if (temperature >= 0f) payload.put("temperature", temperature.toDouble())
                 val hasImageBlock = attachments.any { it.kind == "image" } || injectedVisionScreens > 0
                 val payloadLimit = if (hasImageBlock) 14 * 1024 * 1024 else maxOf(1_024 * 1024, maxContextBytes + 512 * 1024)
+                val softBudget = (maxContextBytes * 65L / 100L).toInt().coerceAtLeast(36_000)
+                if (totalToolSteps > 0 && payload.toString().toByteArray(Charsets.UTF_8).size > softBudget) {
+                    messages = compactLoopMessages(
+                        messages = messages,
+                        baseCount = baseMessageCount,
+                        totalSteps = totalToolSteps,
+                        recentDigest = recentActionDigest.toList(),
+                        keepTail = 10,
+                    )
+                    payload = JSONObject().put("model", requestModelId(settings)).put("messages", messages)
+                        .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
+                    if (maxOutputTokens > 0) payload.put("max_tokens", maxOutputTokens)
+                    if (temperature >= 0f) payload.put("temperature", temperature.toDouble())
+                }
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > payloadLimit)
                     throw ApiFailure(413, if (attachments.any { it.kind == "image" })
                         "ATTACHMENT_TOO_LARGE" else "MODEL_CONTEXT_TOO_LARGE")
@@ -156,34 +238,62 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                 onPhase("waiting")
                 val requestUrl = Endpoints.modelUrl(settings.endpoint)
                 onRequestStart(requestUrl, payload.getString("model"))
-                val (answer, finishReason) = if (http is SseTransport) {
-                    val collector = SseMessageCollector(onProgress, onPhase)
-                    try {
-                        val full = http.streamRequest(requestUrl, payload, headers,
-                            active, 300_000, collector::accept)
-                        if (cancelled.get()) throw ModelCancelled(collector.partialText)
-                        if (full != null) {
-                            val choice = full.getJSONArray("choices").getJSONObject(0)
-                            choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
-                                choice.optString("finish_reason").takeIf { it.isNotEmpty() })
-                        } else collector.message() to collector.finishReason
-                    } catch (error: Exception) {
-                        if (cancelled.get() || error is ModelCancelled) throw ModelCancelled(collector.partialText)
-                        throw error
+                val responsePair = try {
+                    if (http is SseTransport) {
+                        val collector = SseMessageCollector(onProgress, onPhase)
+                        try {
+                            val full = http.streamRequest(requestUrl, payload, headers,
+                                active, 300_000, collector::accept)
+                            if (cancelled.get()) throw ModelCancelled(collector.partialText)
+                            if (full != null) {
+                                val choice = full.getJSONArray("choices").getJSONObject(0)
+                                choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
+                                    choice.optString("finish_reason").takeIf { it.isNotEmpty() })
+                            } else collector.message() to collector.finishReason
+                        } catch (error: Exception) {
+                            if (cancelled.get() || error is ModelCancelled) throw ModelCancelled(collector.partialText)
+                            throw error
+                        }
+                    } else {
+                        val reply = try { http.request(requestUrl, "POST", payload, headers, active, 300_000).body }
+                            catch (error: Exception) { checkActive(); throw error }
+                        val choice = reply.getJSONArray("choices").getJSONObject(0)
+                        choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
+                            choice.optString("finish_reason").takeIf { it.isNotEmpty() })
                     }
-                } else {
-                    val reply = try { http.request(requestUrl, "POST", payload, headers, active, 300_000).body }
-                        catch (error: Exception) { checkActive(); throw error }
-                    val choice = reply.getJSONArray("choices").getJSONObject(0)
-                    choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
-                        choice.optString("finish_reason").takeIf { it.isNotEmpty() })
+                } catch (err: Exception) {
+                    if (err is ModelCancelled || cancelled.get() || PhoneControlEngine.isKilled()) throw err
+                    val canRetryOvernight = (PhoneControlEngine.isSessionActive || totalToolSteps > 0) &&
+                        isTransientOvernightError(err) && consecutiveTransientErrors < 12
+                    if (!canRetryOvernight) throw err
+                    consecutiveTransientErrors += 1
+                    val waitSec = minOf(30, 3 * (1 shl minOf(consecutiveTransientErrors - 1, 4)))
+                    if (PhoneControlEngine.isSessionActive) {
+                        PhoneControlEngine.updateStep(ControlPhase.Observing, "网络波动，${waitSec}s 后自动重试 ($consecutiveTransientErrors/12)")
+                    }
+                    val sleepDeadline = System.currentTimeMillis() + waitSec * 1000L
+                    while (System.currentTimeMillis() < sleepDeadline) {
+                        checkActive()
+                        if (PhoneControlEngine.isKilled()) throw ModelCancelled()
+                        Thread.sleep(200)
+                    }
+                    continue
                 }
+                consecutiveTransientErrors = 0
+                val (answer, finishReason) = responsePair
                 checkActive()
                 checkFinish(finishReason, answer)
                 val calls = answer.optJSONArray("tool_calls")
                 if (calls == null || calls.length() == 0) {
                     val text = (if (answer.isNull("content")) "" else answer.optString("content", "")).trim()
-                    if (text.isBlank()) throw ApiFailure(502, "MODEL_EMPTY_REPLY")
+                    if (text.isBlank()) {
+                        if ((PhoneControlEngine.isSessionActive || totalToolSteps > 0) && consecutiveTransientErrors < 6) {
+                            consecutiveTransientErrors += 1
+                            Thread.sleep(2000)
+                            continue
+                        }
+                        throw ApiFailure(502, "MODEL_EMPTY_REPLY")
+                    }
                     if (text.length > 16_384) throw ModelNotCompleted(text.take(16_384), "MODEL_OUTPUT_LIMIT")
                     if (PhoneControlEngine.isSessionActive) {
                         PhoneControlEngine.showAiReplyOnCapsule(appContext, text, finishActiveSession = true)
@@ -193,7 +303,7 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     onProgress(text)
                     return text
                 }
-                if (calls.length() > 4) throw ModelLimitReached()
+                if (calls.length() > 12) throw ModelLimitReached()
                 messages.put(answer)
                 for (index in 0 until calls.length()) {
                     checkActive()
@@ -205,15 +315,46 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     val args = try { JSONObject(function.optString("arguments", "{}")) }
                         catch (_: Exception) { throw ApiFailure(502, "MODEL_TOOL_CALL_INVALID") }
                     val signature = "$name|${args}"
-                    val count = (seen[signature] ?: 0) + 1
-                    seen[signature] = count
-                    val repeatCap = if (name.startsWith("phone_")) 10 else 2
-                    if (count > repeatCap || (!name.startsWith("phone_") && signature in dispatched)) throw ModelLimitReached()
+                    if (signature == lastConsecutiveSig) {
+                        consecutiveCount += 1
+                    } else {
+                        lastConsecutiveSig = signature
+                        consecutiveCount = 1
+                    }
+                    val isPhoneTool = name.startsWith("phone_")
+                    val isMonitorTool = name in repeatableMonitorTools
                     val localCallId = "tool-${UUID.randomUUID()}"
-                    val result = try { tools.execute(name, args) }
+                    val result = if (name in activeGestureTools && consecutiveCount > 6) {
+                        // Only nudge active gestures stuck in an identical loop; passive waits/monitors run freely overnight.
+                        ToolResult(
+                            "observed",
+                            "连续多次相同操作无变化，提示模型换策略",
+                            JSONObject()
+                                .put("ok", false)
+                                .put("stuckHint", "你已连续 $consecutiveCount 次执行完全相同的 $name，界面可能没有变化。请尝试滑动、返回、重新 observe_screen，或简短询问用户。"),
+                        )
+                    } else if (!isPhoneTool && !isMonitorTool) {
+                        val count = (seen[signature] ?: 0) + 1
+                        seen[signature] = count
+                        if (count > 8 || signature in dispatched) {
+                            ToolResult(
+                                "observed",
+                                "重复调用已忽略",
+                                JSONObject().put("ok", false).put("note", "该操作已执行过，无需重复调用。"),
+                            )
+                        } else {
+                            try { tools.execute(name, args) }
+                            catch (error: ModelCancelled) { throw ModelCancelled(answer.optString("content", "")) }
+                        }
+                    } else {
+                        try { tools.execute(name, args) }
                         catch (error: ModelCancelled) { throw ModelCancelled(answer.optString("content", "")) }
+                    }
+                    totalToolSteps += 1
+                    if (recentActionDigest.size >= 24) recentActionDigest.removeFirst()
+                    recentActionDigest.addLast("[${timeFmt.format(Date())}] $name:${result.summary.take(28)}")
                     receipt(localCallId, name, result.status, result.summary)
-                    if (result.status == "dispatched") dispatched += signature
+                    if (result.status == "dispatched" && !isPhoneTool && !isMonitorTool) dispatched += signature
                     messages.put(JSONObject().put("role", "tool").put("tool_call_id", providerId)
                         .put("content", result.result.toString()))
                     // Prune older observe_screen JSON blobs so multi-step sessions never blow context budget
@@ -256,10 +397,6 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     }
                 }
             }
-            if (PhoneControlEngine.isSessionActive) {
-                PhoneControlEngine.finishSession(appContext, "已达最大步数上限", failed = true)
-            }
-            throw ModelLimitReached()
         } catch (cancelledErr: ModelCancelled) {
             if (PhoneControlEngine.isSessionActive) {
                 PhoneControlEngine.finishSession(appContext, "已停止", failed = true)
@@ -325,11 +462,11 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                 JSONArray().put("text")))
             .put(tool("phone_press_key", "按下系统导航键：back / home / recents / enter",
                 JSONObject().put("key", JSONObject().put("type", "string")), JSONArray().put("key")))
-            .put(tool("phone_wait", "等待界面加载完成（200-6000毫秒）",
+            .put(tool("phone_wait", "等待一段时间（200 毫秒到 300000 毫秒 / 5 分钟，支持随时被急停或语音插话打断）",
                 JSONObject().put("ms", JSONObject().put("type", "integer"))))
-            .put(tool("phone_wait_for_change", "等待屏幕变化或对方回复新消息（最多15秒，一旦有变化立刻返回最新界面树）",
+            .put(tool("phone_wait_for_change", "事件驱动持续监控（最长 300000 毫秒 / 5 分钟）：一旦屏幕变化、收到新系统通知或用户语音插话会立刻唤醒并返回最新界面与通知，适合聊天等回复与整夜值守监控",
                 JSONObject()
-                    .put("timeoutMs", JSONObject().put("type", "integer").put("description", "最长等待毫秒数，默认8000"))
+                    .put("timeoutMs", JSONObject().put("type", "integer").put("description", "最长等待毫秒数（1000-300000），短等回复用 10000-30000，整夜监控用 120000-300000"))
                     .put("screenshot", JSONObject().put("type", "boolean"))))
     }
 }

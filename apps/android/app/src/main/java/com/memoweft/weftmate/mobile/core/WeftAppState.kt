@@ -4541,6 +4541,7 @@ fun friendlyError(error: Throwable): String {
             "MODEL_CATALOG_EMPTY" -> "该服务未返回可用对话模型，请展开「手动填写模型 ID」添加。"
             "MODEL_CATALOG_UNAVAILABLE" -> "无法从该接口获取模型列表，请检查地址或展开手动填写模型 ID。"
             "MODEL_EMPTY_REPLY" -> "模型没有返回内容，请重试。"
+            "MODEL_TOOL_LIMIT_REACHED" -> "单次工具并发调用过多，如需接着做请说「继续」。"
             "MODEL_IMAGE_UNSUPPORTED" -> "当前模型不支持图片附件，请更换支持视觉的模型。"
             "MODEL_CONTEXT_TOO_LARGE" -> "上下文内容过长，可在「设置 → 模型服务」调大上下文窗口或新建对话。"
             "UNAUTHORIZED", "LOGIN_REQUIRED" -> "登录凭据无效或已过期，请重新登录。"
