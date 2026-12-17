@@ -18,12 +18,12 @@ val LocalWeftDark = staticCompositionLocalOf { false }
 val LocalWeftFontSize = staticCompositionLocalOf { DesignTokens.font15 }
 
 /**
- * M-Weft (织忆) Design Language palette aligned with Desktop 1.0.2:
- * Light: warm paper canvas (#FAF9F6) + pure white elevated cards (#FFFFFF) + weave royal blue (#1173F0)
+ * M-Weft (织忆) Design Language palette:
+ * Light: crisp pure white (#FFFFFF) canvas & elevated cards + cool soft neutral (#F4F6F9) + M-Weft blue (#1173F0)
  * Dark:  deep slate ink (#0E1117) + lifted ink cards (#161B24) + luminous weave blue (#5E9BFF)
  */
 private val LightWeftScheme = lightColorScheme(
-    primary = Color(0xFF181B21),
+    primary = Color(0xFF141820),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFECF3FF),
     onPrimaryContainer = Color(0xFF14274E),
@@ -33,22 +33,22 @@ private val LightWeftScheme = lightColorScheme(
     onSecondaryContainer = Color(0xFF174EA6),
     tertiary = Color(0xFF15803D),
     onTertiary = Color.White,
-    background = Color(0xFFFAF9F6),
-    onBackground = Color(0xFF181B21),
+    background = Color(0xFFFFFFFF),
+    onBackground = Color(0xFF141820),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF181B21),
-    surfaceVariant = Color(0xFFF2F1EC),
-    onSurfaceVariant = Color(0xFF565E6B),
+    onSurface = Color(0xFF141820),
+    surfaceVariant = Color(0xFFF4F6F9),
+    onSurfaceVariant = Color(0xFF5A6373),
     surfaceTint = Color.Transparent,
     surfaceBright = Color(0xFFFFFFFF),
-    surfaceDim = Color(0xFFEAE8E1),
+    surfaceDim = Color(0xFFECEFF4),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFCFBF8),
+    surfaceContainerLow = Color(0xFFFAFBFC),
     surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFF3F2ED),
-    surfaceContainerHighest = Color(0xFFEAE8E1),
-    outline = Color(0xFFD6D5CE),
-    outlineVariant = Color(0xFFE7E6DF),
+    surfaceContainerHigh = Color(0xFFF4F6F9),
+    surfaceContainerHighest = Color(0xFFECEFF4),
+    outline = Color(0xFFD5DCE6),
+    outlineVariant = Color(0xFFE8ECF2),
     error = Color(0xFFDC2626),
     onError = Color.White,
     errorContainer = Color(0xFFFEF2F2),

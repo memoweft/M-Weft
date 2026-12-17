@@ -128,6 +128,18 @@ class WeftStatusWidgetProvider : AppWidgetProvider() {
                     R.id.widget_status_new,
                     WeftWidgetUpdater.launchPendingIntent(context, WeftWidgetUpdater.ACTION_NEW_CHAT, 2012),
                 )
+                views.setOnClickPendingIntent(
+                    R.id.widget_status_btn_chat,
+                    WeftWidgetUpdater.launchPendingIntent(context, WeftWidgetUpdater.ACTION_OPEN_CHAT, 2013),
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_status_btn_voice,
+                    WeftWidgetUpdater.launchPendingIntent(context, WeftWidgetUpdater.ACTION_START_VOICE, 2014),
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_status_btn_attach,
+                    WeftWidgetUpdater.launchPendingIntent(context, WeftWidgetUpdater.ACTION_PICK_ATTACH, 2015),
+                )
                 manager.updateAppWidget(id, views)
             }
         }

@@ -6,7 +6,10 @@
     android:background="@drawable/widget_bg_card"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -15,10 +18,10 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:contentDescription="M-Weft"
-            android:src="@drawable/weftmate_foreground" />
+            android:src="@drawable/widget_brand_mark" />
 
         <TextView
             android:id="@+id/widget_quick_title"
@@ -30,7 +33,7 @@
             android:maxLines="1"
             android:text="M-Weft 织忆"
             android:textColor="@color/widget_ink"
-            android:textSize="14sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -39,7 +42,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="待命中"
+            android:text="随时待命"
             android:textColor="@color/widget_muted"
             android:textSize="11sp" />
     </LinearLayout>
@@ -47,45 +50,45 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="7dp"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/widget_btn_chat"
             android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1.3"
+            android:layout_height="30dp"
+            android:layout_weight="1.35"
             android:background="@drawable/widget_bg_primary"
             android:gravity="center"
             android:text="问 M-Weft"
             android:textColor="@color/widget_primary_ink"
-            android:textSize="12.5sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_btn_voice"
             android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
             android:background="@drawable/widget_bg_pill"
             android:gravity="center"
             android:text="语音"
             android:textColor="@color/widget_pill_ink"
-            android:textSize="12.5sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_btn_attach"
             android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
             android:background="@drawable/widget_bg_pill"
             android:gravity="center"
             android:text="识图"
             android:textColor="@color/widget_pill_ink"
-            android:textSize="12.5sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

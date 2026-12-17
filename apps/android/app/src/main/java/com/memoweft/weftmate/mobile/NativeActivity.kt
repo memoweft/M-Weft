@@ -173,6 +173,10 @@ class NativeActivity : ComponentActivity() {
                     text?.takeIf { it.isNotBlank() },
                 ).joinToString("\n")
                 val streamUri = readStreamUri(intent)
+                intent.action = null
+                intent.removeExtra(Intent.EXTRA_TEXT)
+                intent.removeExtra(Intent.EXTRA_SUBJECT)
+                intent.removeExtra(Intent.EXTRA_STREAM)
                 appState.handleIncomingShare(
                     sharedText = combined.ifBlank { null },
                     sharedUris = listOfNotNull(streamUri),
@@ -180,7 +184,10 @@ class NativeActivity : ComponentActivity() {
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                val uris = readMultipleStreamUris(intent)
+                val uris = readMultipleStreamUris(intent).distinct()
+                intent.action = null
+                intent.removeExtra(Intent.EXTRA_TEXT)
+                intent.removeExtra(Intent.EXTRA_STREAM)
                 appState.handleIncomingShare(sharedText = text, sharedUris = uris)
             }
             else -> appState.handleNotificationIntent(intent)

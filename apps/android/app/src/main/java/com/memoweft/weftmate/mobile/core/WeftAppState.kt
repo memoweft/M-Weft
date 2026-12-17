@@ -354,6 +354,11 @@ class WeftAppState(
     private var notificationPollJob: Job? = null
     private var sendJob: Job? = null
     private var pendingNotificationIntent: Intent? = null
+    private var bootstrapFinished = false
+    private var pendingSharedText: String? = null
+    private var pendingSharedUris: List<Uri> = emptyList()
+    private var lastSharedSignature: String = ""
+    private var lastSharedAtMs: Long = 0L
     private var voiceReplyWatchJob: Job? = null
     var onRequestNotificationPermission: (() -> Unit)? = null
     var onRequestRecordAudioPermission: ((() -> Unit) -> Unit)? = null
@@ -442,6 +447,8 @@ class WeftAppState(
             } else {
                 enterPhoneLocalMode()
             }
+            bootstrapFinished = true
+            flushPendingShareIfAny()
             syncWidgets()
         }
     }
@@ -3160,19 +3167,52 @@ class WeftAppState(
     // ---- System Share Intent & Home-Screen Widgets ----
 
     fun handleIncomingShare(sharedText: String?, sharedUris: List<Uri>) {
+        val cleanText = sharedText?.trim().orEmpty()
+        val dedupedUris = sharedUris.distinct().take(6)
+        if (cleanText.isEmpty() && dedupedUris.isEmpty()) return
+
+        val sig = "$cleanText|${dedupedUris.joinToString(",")}"
+        val now = System.currentTimeMillis()
+        if (sig == lastSharedSignature && now - lastSharedAtMs < 2_500L) {
+            RuntimeLog.i("Share", "忽略重复的分享 Intent")
+            return
+        }
+        lastSharedSignature = sig
+        lastSharedAtMs = now
+
         currentTab = AppTab.Chat
         drawerOpen = false
-        val cleanText = sharedText?.trim().orEmpty()
+
+        if (!bootstrapFinished) {
+            pendingSharedText = cleanText.ifBlank { null }
+            pendingSharedUris = dedupedUris
+            RuntimeLog.i("Share", "冷启动暂存分享内容，待初始化完成后挂载 (${dedupedUris.size} 附件)")
+            return
+        }
+        applyShareNow(cleanText, dedupedUris)
+    }
+
+    private fun flushPendingShareIfAny() {
+        val text = pendingSharedText.orEmpty()
+        val uris = pendingSharedUris
+        pendingSharedText = null
+        pendingSharedUris = emptyList()
+        if (text.isNotEmpty() || uris.isNotEmpty()) {
+            applyShareNow(text, uris)
+        }
+    }
+
+    private fun applyShareNow(cleanText: String, uris: List<Uri>) {
         if (cleanText.isNotEmpty()) {
             draft = if (draft.isBlank()) cleanText else "${draft.trimEnd()}\n\n$cleanText"
         }
-        for (uri in sharedUris.take(6)) {
+        for (uri in uris) {
             attachUri(uri)
         }
         val summary = when {
-            cleanText.isNotEmpty() && sharedUris.isNotEmpty() -> "已接收分享的文字与 ${sharedUris.size} 个附件"
+            cleanText.isNotEmpty() && uris.isNotEmpty() -> "已接收分享的文字与 ${uris.size} 个附件"
             cleanText.isNotEmpty() -> "已接收分享内容，可直接发送给 M-Weft"
-            sharedUris.isNotEmpty() -> "已接收 ${sharedUris.size} 个分享文件"
+            uris.isNotEmpty() -> "已接收 ${uris.size} 个分享文件"
             else -> ""
         }
         if (summary.isNotEmpty()) {

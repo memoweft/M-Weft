@@ -33,7 +33,7 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/native_file_share_paths" />
         </provider>
-        <activity android:name=".NativeActivity" android:exported="true" android:launchMode="singleTop"
+        <activity android:name=".NativeActivity" android:exported="true" android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale">
             <intent-filter>

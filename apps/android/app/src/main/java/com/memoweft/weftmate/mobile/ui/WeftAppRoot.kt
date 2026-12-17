@@ -10,6 +10,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,10 +132,68 @@ fun WeftAppRoot(
             }
         }
 
+        val density = LocalDensity.current
+        val openDrawerThresholdPx = with(density) { 48.dp.toPx() }
+        val backSwipeThresholdPx = with(density) { 56.dp.toPx() }
+        val leftExclusionWidthPx = with(density) { 36.dp.toPx() }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(scheme.background),
+                .background(scheme.background)
+                .then(
+                    if (state.currentTab == AppTab.Chat && !state.drawerOpen && !state.voiceCallActive && !state.voiceBarActive) {
+                        Modifier.systemGestureExclusion { coords ->
+                            val h = coords.size.height.toFloat()
+                            val bandHeight = with(density) { 196.dp.toPx() }.coerceAtMost(h * 0.5f)
+                            val top = (h - bandHeight) * 0.55f
+                            Rect(0f, top, leftExclusionWidthPx, top + bandHeight)
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .pointerInput(state.currentTab, state.drawerOpen, state.settingsPage, state.voiceCallActive, state.voiceBarActive) {
+                    if (state.voiceCallActive || state.voiceBarActive) return@pointerInput
+                    var totalDx = 0f
+                    var triggered = false
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            totalDx = 0f
+                            triggered = false
+                        },
+                        onDragEnd = {
+                            totalDx = 0f
+                            triggered = false
+                        },
+                        onDragCancel = {
+                            totalDx = 0f
+                            triggered = false
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            totalDx += dragAmount
+                            if (triggered) return@detectHorizontalDragGestures
+                            if (state.drawerOpen) {
+                                if (totalDx <= -openDrawerThresholdPx) {
+                                    triggered = true
+                                    state.drawerOpen = false
+                                }
+                            } else if (state.currentTab == AppTab.Chat) {
+                                if (totalDx >= openDrawerThresholdPx) {
+                                    triggered = true
+                                    state.drawerOpen = true
+                                }
+                            } else if (totalDx >= backSwipeThresholdPx) {
+                                triggered = true
+                                if (state.settingsPage.isNotBlank()) {
+                                    state.closeSettingsPage()
+                                } else {
+                                    state.currentTab = AppTab.Chat
+                                }
+                            }
+                        },
+                    )
+                },
         ) {
             Box(
                 modifier = Modifier

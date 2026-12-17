@@ -469,16 +469,16 @@ internal fun PermissionsAndBackgroundSubPage(state: WeftAppState) {
         )
         HorizontalDivider(color = scheme.outlineVariant)
         PermissionRowItem(
-            title = "无障碍服务（控机预留）",
-            subtitle = "下一阶段 AI 自动操控手机的核心底座",
+            title = "无障碍服务（批次 C 接入）",
+            subtitle = "将在下一阶段接入控机服务后自动出现在系统无障碍列表中",
             granted = perm.accessibilityEnabled,
             actionLabel = "去查看",
             onAction = { PermissionsCenter.openAccessibilitySettings(context) },
         )
         HorizontalDivider(color = scheme.outlineVariant)
         PermissionRowItem(
-            title = "通知使用权（通知监听预留）",
-            subtitle = "下一阶段自动读取验证码、快递进度与消息提醒",
+            title = "通知使用权（批次 B 接入）",
+            subtitle = "将在下一阶段接入通知监听服务后自动出现在系统授权列表中",
             granted = perm.notificationListenerEnabled,
             actionLabel = "去查看",
             onAction = { PermissionsCenter.openNotificationListenerSettings(context) },
