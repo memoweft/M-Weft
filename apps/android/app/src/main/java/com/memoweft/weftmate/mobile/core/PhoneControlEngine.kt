@@ -75,6 +75,8 @@ object PhoneControlEngine {
         private set
     var subtitleText by mutableStateOf("")
         private set
+    var awaitingUserReply by mutableStateOf(false)
+        private set
     var voiceListening by mutableStateOf(false)
         private set
     var voicePartialText by mutableStateOf("")
@@ -104,8 +106,47 @@ object PhoneControlEngine {
         autoCommsAllowed = allowed
     }
 
-    fun updateSubtitle(text: String) {
-        subtitleText = text.replace(Regex("\\s+"), " ").trim().take(120)
+    fun updateSubtitle(text: String, isQuestion: Boolean = false) {
+        val clean = text
+            .replace(Regex("(?m)^\\s*#{1,6}\\s+"), "")
+            .replace(Regex("[*`]+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(220)
+        subtitleText = clean
+        awaitingUserReply = isQuestion
+        onCapsuleStateChanged?.invoke()
+    }
+
+    /** Displays an AI question or final reply clearly inside the floating capsule (with fade animation). */
+    fun showAiReplyOnCapsule(context: Context, replyText: String, finishActiveSession: Boolean = false) {
+        val clean = replyText
+            .replace(Regex("(?m)^\\s*#{1,6}\\s+"), "")
+            .replace(Regex("[*`]+"), "")
+            .replace(Regex("\\n+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (clean.isEmpty()) return
+        val isQuestion = clean.contains('？') || clean.contains('?') ||
+            Regex("(告诉我|选哪|哪一个|想吃什么|想要什么|还是|请问|需要我)").containsMatchIn(clean)
+        awaitingUserReply = isQuestion
+        subtitleText = clean.take(220)
+        if (finishActiveSession && isSessionActive) {
+            pendingConfirm?.deferred?.complete(false)
+            pendingConfirm = null
+            pausedFlag = false
+            isPaused = false
+            autoCommsAllowed = false
+            isSessionActive = false
+            phase = ControlPhase.Done
+            statusText = if (isQuestion) "等待你回答" else "已完成"
+        } else if (!isSessionActive) {
+            phase = ControlPhase.Done
+            statusText = if (isQuestion) "AI 想问你" else "M-Weft 回复"
+        }
+        if (PermissionsCenter.hasOverlayPermission(context)) {
+            FloatingCapsuleService.show(context, expanded = true)
+        }
         onCapsuleStateChanged?.invoke()
     }
 

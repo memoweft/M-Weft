@@ -1,9 +1,15 @@
 package com.memoweft.weftmate.mobile
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -17,7 +23,10 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -28,15 +37,14 @@ import com.memoweft.weftmate.mobile.core.PhoneControlEngine
 import com.memoweft.weftmate.mobile.core.RuntimeLog
 
 /**
- * Persistent translucent Floating Orb + Dynamic-Island-style Agent Capsule.
+ * Refined Persistent Floating Launcher Icon + Liquid-Glass Split Dynamic Capsule.
  *
- * - Idle: collapses into a sleek semi-transparent draggable M-Weft orb at the screen edge.
- * - Tap orb: expands the capsule and immediately begins hands-free voice listening.
- * - During automation: shows live step, synced 1-2 line silent text subtitle (no out-of-sync TTS),
- *   always-available 🎤 mic button for live mid-task voice steering ("边说边操作"),
- *   1-tap Pause/Takeover, and red Kill Switch.
- * - Touch passthrough: toggles FLAG_NOT_TOUCHABLE around every AI tap/swipe so the model never
- *   clicks its own floating capsule.
+ * Visual & Motion design:
+ * - Idle orb: clean pure-white rounded squircle showing the M-Weft icon directly (no dark ring).
+ * - Expanded capsule: light translucent frosted glass top bar + two-layer split message card
+ *   (upper frosted semi-transparent layer for crisp readability, lower crystal-clear fading layer).
+ * - Smooth animations throughout: gentle fade-in/fade-out on show/hide (no abrupt popping),
+ *   vertical crossfade on text changes, breathing status light, and touch passthrough during AI gestures.
  */
 class FloatingCapsuleService : Service() {
 
@@ -48,23 +56,33 @@ class FloatingCapsuleService : Service() {
     private var orbView: FrameLayout? = null
     private var capsuleGroup: LinearLayout? = null
     private var dotView: View? = null
+    private var dotPulseAnimator: ObjectAnimator? = null
     private var statusTextView: TextView? = null
     private var micBtn: TextView? = null
     private var pauseBtn: TextView? = null
     private var killBtn: TextView? = null
+
+    // Two-layer split text/question card (upper semi-transparent frosted, lower fading transparent)
     private var subtitleCard: LinearLayout? = null
     private var subtitleTextView: TextView? = null
+    private var subtitleFooterHint: TextView? = null
+
     private var confirmCard: LinearLayout? = null
     private var confirmTitleView: TextView? = null
     private var confirmReasonView: TextView? = null
     private var allowCommsBtn: TextView? = null
 
     private var isExpanded = false
+    private var currentRenderedExpanded: Boolean? = null
     private var touchPassthrough = false
-    private var orbSavedX = 16
+    private var lastStatusRendered = ""
+    private var lastSubtitleRendered = ""
+    private var subtitleShowing = false
+
+    private var orbSavedX = 12
     private var orbSavedY = 360
     private var capsuleSavedX = 0
-    private var capsuleSavedY = 42
+    private var capsuleSavedY = 44
     private var autoCollapseRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,9 +91,9 @@ class FloatingCapsuleService : Service() {
         super.onCreate()
         instance = this
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        orbSavedX = dp(12)
+        orbSavedX = dp(10)
         orbSavedY = (resources.displayMetrics.heightPixels * 0.36f).toInt()
-        capsuleSavedY = dp(42)
+        capsuleSavedY = dp(44)
         PhoneControlEngine.onCapsuleStateChanged = {
             mainHandler.post { refreshUi() }
         }
@@ -83,8 +101,7 @@ class FloatingCapsuleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_HIDE) {
-            removeOverlay()
-            stopSelf()
+            fadeOutAndRemoveOverlay()
             return START_NOT_STICKY
         }
         if (!Settings.canDrawOverlays(this)) {
@@ -103,22 +120,54 @@ class FloatingCapsuleService : Service() {
         if (instance === this) instance = null
         PhoneControlEngine.onCapsuleStateChanged = null
         autoCollapseRunnable?.let { mainHandler.removeCallbacks(it) }
-        removeOverlay()
+        stopDotPulse()
+        removeOverlayImmediately()
         super.onDestroy()
     }
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
-    private fun pillDrawable(fillColor: Int, strokeColor: Int = Color.TRANSPARENT, radiusDp: Int = 999): GradientDrawable =
+    private fun dpF(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+
+    private fun solidRounded(fillColor: Int, strokeColor: Int = Color.TRANSPARENT, radiusDp: Float = 999f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(radiusDp).toFloat()
+            cornerRadius = dpF(radiusDp)
             setColor(fillColor)
             if (strokeColor != Color.TRANSPARENT) {
                 setStroke(dp(1), strokeColor)
             }
         }
+
+    private fun gradientRounded(
+        colors: IntArray,
+        strokeColor: Int = Color.TRANSPARENT,
+        radiusDp: Float = 20f,
+    ): GradientDrawable = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dpF(radiusDp)
+        if (strokeColor != Color.TRANSPARENT) {
+            setStroke(dp(1), strokeColor)
+        }
+    }
+
+    private fun halfLayerDrawable(
+        topColors: IntArray,
+        topLeft: Float,
+        topRight: Float,
+        bottomRight: Float,
+        bottomLeft: Float,
+    ): GradientDrawable = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, topColors).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadii = floatArrayOf(
+            dpF(topLeft), dpF(topLeft),
+            dpF(topRight), dpF(topRight),
+            dpF(bottomRight), dpF(bottomRight),
+            dpF(bottomLeft), dpF(bottomLeft),
+        )
+    }
 
     private fun ensureOverlayAttached() {
         if (rootLayout != null) return
@@ -126,15 +175,27 @@ class FloatingCapsuleService : Service() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
         }
 
-        // ---- Mode A: Semi-transparent Floating Orb (when idle) ----
+        // ---- Mode A: Pure White Clean Floating Icon (NO dark ring) ----
+        val orbSize = dp(42)
+        val orbRadius = dpF(13f)
         val orb = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-            background = pillDrawable(Color.parseColor("#B814171F"), Color.parseColor("#4DFFFFFF"), radiusDp = 999)
-            elevation = dp(8).toFloat()
-            alpha = 0.76f
-            setPadding(dp(7), dp(7), dp(7), dp(7))
+            layoutParams = LinearLayout.LayoutParams(orbSize, orbSize)
+            background = solidRounded(
+                fillColor = Color.parseColor("#FAFFFFFF"),
+                strokeColor = Color.parseColor("#18000000"),
+                radiusDp = 13f,
+            )
+            elevation = dpF(6f)
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, orbRadius)
+                }
+            }
         }
         val orbIcon = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
@@ -142,58 +203,68 @@ class FloatingCapsuleService : Service() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            scaleType = ImageView.ScaleType.CENTER_CROP
         }
         orb.addView(orbIcon)
         orbView = orb
 
-        // ---- Mode B: Expanded Top Dynamic Capsule ----
+        // ---- Mode B: Liquid-Glass Top Dynamic Capsule ----
         val capGroup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
+            alpha = 0f
+            clipChildren = false
+            clipToPadding = false
         }
 
+        // Top control bar: airy two-tone frosted white glass
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = pillDrawable(Color.parseColor("#EE14171F"), Color.parseColor("#38FFFFFF"), radiusDp = 999)
-            elevation = dp(10).toFloat()
-            setPadding(dp(10), dp(6), dp(7), dp(6))
+            background = gradientRounded(
+                colors = intArrayOf(
+                    Color.parseColor("#EEFFFFFF"),
+                    Color.parseColor("#CCF4F7FB"),
+                ),
+                strokeColor = Color.parseColor("#B0FFFFFF"),
+                radiusDp = 999f,
+            )
+            elevation = dpF(10f)
+            setPadding(dp(11), dp(7), dp(8), dp(7))
         }
 
         val dot = View(this).apply {
-            background = pillDrawable(Color.parseColor("#3B82F6"))
+            background = solidRounded(Color.parseColor("#2563EB"))
             layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-                marginEnd = dp(7)
+                marginEnd = dp(8)
             }
         }
         dotView = dot
 
         val statusTv = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#111827"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(148)
+            maxWidth = dp(146)
             text = "M-Weft 待命"
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginEnd = dp(7)
+                marginEnd = dp(8)
             }
         }
         statusTextView = statusTv
 
-        // Always-available 🎤 Voice button for 1-tap voice command & live mid-task steering
         val micTv = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#1F2937"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = pillDrawable(Color.parseColor("#33FFFFFF"), radiusDp = 999)
-            setPadding(dp(9), dp(4), dp(9), dp(4))
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = solidRounded(Color.parseColor("#14000000"), radiusDp = 999f)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             text = "语音"
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -208,10 +279,10 @@ class FloatingCapsuleService : Service() {
         micBtn = micTv
 
         val pauseTv = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#1F2937"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = pillDrawable(Color.parseColor("#33FFFFFF"), radiusDp = 999)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = solidRounded(Color.parseColor("#14000000"), radiusDp = 999f)
             setPadding(dp(9), dp(4), dp(9), dp(4))
             text = "接管"
             layoutParams = LinearLayout.LayoutParams(
@@ -231,8 +302,8 @@ class FloatingCapsuleService : Service() {
         val killTv = TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = pillDrawable(Color.parseColor("#E53935"), radiusDp = 999)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = solidRounded(Color.parseColor("#EF4444"), radiusDp = 999f)
             setPadding(dp(9), dp(4), dp(9), dp(4))
             text = "急停"
             setOnClickListener {
@@ -254,41 +325,90 @@ class FloatingCapsuleService : Service() {
         pill.addView(pauseTv)
         pill.addView(killTv)
 
-        // Synced silent text subtitle bar (replaces out-of-sync TTS playback during phone control)
+        // ---- Two-Layer Split Text & AI Question Card ----
+        // Upper layer: translucent frosted white glass for crisp AI questions & status text
+        // Lower layer: airy near-transparent glass fade for lightweight floating depth
         val subCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = pillDrawable(Color.parseColor("#DC14171F"), Color.parseColor("#26FFFFFF"), radiusDp = 14)
-            elevation = dp(8).toFloat()
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+            orientation = LinearLayout.VERTICAL
+            background = solidRounded(
+                fillColor = Color.TRANSPARENT,
+                strokeColor = Color.parseColor("#75FFFFFF"),
+                radiusDp = 18f,
+            )
+            elevation = dpF(6f)
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(dp(304), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
+            alpha = 0f
+            layoutParams = LinearLayout.LayoutParams(dp(316), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(7)
             }
         }
+        val upperLayer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = halfLayerDrawable(
+                topColors = intArrayOf(
+                    Color.parseColor("#E6FFFFFF"),
+                    Color.parseColor("#C2F8FAFC"),
+                ),
+                topLeft = 18f, topRight = 18f, bottomRight = 0f, bottomLeft = 0f,
+            )
+            setPadding(dp(14), dp(10), dp(14), dp(8))
+        }
         val subTv = TextView(this).apply {
-            setTextColor(Color.parseColor("#F3F4F6"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            maxLines = 2
+            setTextColor(Color.parseColor("#111827"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setLineSpacing(dpF(2.5f), 1.0f)
+            maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             text = ""
         }
-        subCard.addView(subTv)
+        upperLayer.addView(subTv)
+
+        val lowerTransparentLayer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            background = halfLayerDrawable(
+                topColors = intArrayOf(
+                    Color.parseColor("#52FFFFFF"),
+                    Color.parseColor("#0DFFFFFF"),
+                ),
+                topLeft = 0f, topRight = 0f, bottomRight = 18f, bottomLeft = 18f,
+            )
+            setPadding(dp(14), dp(4), dp(14), dp(6))
+        }
+        val footerHint = TextView(this).apply {
+            setTextColor(Color.parseColor("#4B5563"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "M-Weft · 轻触语音继续"
+        }
+        lowerTransparentLayer.addView(footerHint)
+        subCard.addView(upperLayer)
+        subCard.addView(lowerTransparentLayer)
         subtitleCard = subCard
         subtitleTextView = subTv
+        subtitleFooterHint = footerHint
 
-        // Expanded Sensitive Action Confirmation card (hidden by default)
+        // ---- Sensitive Action Confirmation Card (matching light frosted glass) ----
         val confirm = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = pillDrawable(Color.parseColor("#F5181C26"), Color.parseColor("#66FF9500"), radiusDp = 16)
-            elevation = dp(12).toFloat()
+            background = gradientRounded(
+                colors = intArrayOf(
+                    Color.parseColor("#F5FFFFFF"),
+                    Color.parseColor("#E6FFFBEB"),
+                ),
+                strokeColor = Color.parseColor("#99F59E0B"),
+                radiusDp = 18f,
+            )
+            elevation = dpF(12f)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(dp(308), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            alpha = 0f
+            layoutParams = LinearLayout.LayoutParams(dp(316), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             }
         }
         val cTitle = TextView(this).apply {
-            setTextColor(Color.parseColor("#FFCC00"))
+            setTextColor(Color.parseColor("#B45309"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             text = "敏感操作二次确认"
@@ -296,9 +416,9 @@ class FloatingCapsuleService : Service() {
         confirmTitleView = cTitle
 
         val cReason = TextView(this).apply {
-            setTextColor(Color.parseColor("#E5E7EB"))
+            setTextColor(Color.parseColor("#1F2937"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(0, dp(4), 0, dp(10))
+            setPadding(0, dp(5), 0, dp(10))
             text = ""
         }
         confirmReasonView = cReason
@@ -308,10 +428,10 @@ class FloatingCapsuleService : Service() {
             gravity = Gravity.END
         }
         val denyTv = TextView(this).apply {
-            setTextColor(Color.parseColor("#FF6B6B"))
+            setTextColor(Color.parseColor("#DC2626"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            background = pillDrawable(Color.parseColor("#26EF4444"), Color.parseColor("#66EF4444"), radiusDp = 999)
+            background = solidRounded(Color.parseColor("#1AEF4444"), Color.parseColor("#4DEF4444"), radiusDp = 999f)
             setPadding(dp(11), dp(6), dp(11), dp(6))
             text = "拒绝"
             layoutParams = LinearLayout.LayoutParams(
@@ -325,10 +445,10 @@ class FloatingCapsuleService : Service() {
             }
         }
         val allowCommsTv = TextView(this).apply {
-            setTextColor(Color.parseColor("#93C5FD"))
+            setTextColor(Color.parseColor("#1D4ED8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            background = pillDrawable(Color.parseColor("#263B82F6"), Color.parseColor("#663B82F6"), radiusDp = 999)
+            background = solidRounded(Color.parseColor("#1A2563EB"), Color.parseColor("#4D2563EB"), radiusDp = 999f)
             setPadding(dp(11), dp(6), dp(11), dp(6))
             text = "本轮代聊免确认"
             visibility = View.GONE
@@ -348,7 +468,7 @@ class FloatingCapsuleService : Service() {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            background = pillDrawable(Color.parseColor("#1F6FEB"), radiusDp = 999)
+            background = solidRounded(Color.parseColor("#2563EB"), radiusDp = 999f)
             setPadding(dp(12), dp(6), dp(12), dp(6))
             text = "允许一次"
             setOnClickListener {
@@ -389,7 +509,7 @@ class FloatingCapsuleService : Service() {
             y = orbSavedY
         }
 
-        // Draggable + 1-tap expand & voice on the semi-transparent floating orb
+        // Draggable + 1-tap expand & voice on pure-white M-Weft icon
         var orbInitX = 0
         var orbInitY = 0
         var orbDownX = 0f
@@ -403,6 +523,7 @@ class FloatingCapsuleService : Service() {
                     orbDownX = ev.rawX
                     orbDownY = ev.rawY
                     orbMoved = false
+                    orb.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90L).start()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -412,7 +533,7 @@ class FloatingCapsuleService : Service() {
                         orbMoved = true
                         val screenW = resources.displayMetrics.widthPixels
                         val screenH = resources.displayMetrics.heightPixels
-                        params.x = (orbInitX + dx).coerceIn(dp(4), screenW - dp(48))
+                        params.x = (orbInitX + dx).coerceIn(dp(4), screenW - dp(46))
                         params.y = (orbInitY + dy).coerceIn(dp(32), screenH - dp(120))
                         orbSavedX = params.x
                         orbSavedY = params.y
@@ -420,19 +541,20 @@ class FloatingCapsuleService : Service() {
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (orbMoved) {
-                        // Snap orb cleanly to nearest left/right screen edge
-                        val screenW = resources.displayMetrics.widthPixels
-                        params.x = if (params.x + dp(22) < screenW / 2) dp(8) else screenW - dp(52)
-                        orbSavedX = params.x
-                        runCatching { windowManager?.updateViewLayout(container, params) }
-                    } else {
-                        // 1-tap: expand capsule and immediately start hands-free voice listening
-                        isExpanded = true
-                        refreshUi()
-                        if (!PhoneControlEngine.voiceListening) {
-                            PhoneControlEngine.onToggleCapsuleVoice?.invoke()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    orb.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                    if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        if (orbMoved) {
+                            val screenW = resources.displayMetrics.widthPixels
+                            params.x = if (params.x + dp(21) < screenW / 2) dp(8) else screenW - dp(50)
+                            orbSavedX = params.x
+                            runCatching { windowManager?.updateViewLayout(container, params) }
+                        } else {
+                            isExpanded = true
+                            refreshUi()
+                            if (!PhoneControlEngine.voiceListening) {
+                                PhoneControlEngine.onToggleCapsuleVoice?.invoke()
+                            }
                         }
                     }
                     true
@@ -475,16 +597,131 @@ class FloatingCapsuleService : Service() {
             windowManager?.addView(container, params)
             rootLayout = container
             layoutParams = params
-            RuntimeLog.i("Capsule", "常驻悬浮开关/状态胶囊已挂载")
+            container.alpha = 0f
+            container.animate().alpha(1f).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
+            RuntimeLog.i("Capsule", "纯净悬浮开关与双层通透胶囊已挂载")
         }.onFailure {
             RuntimeLog.e("Capsule", "显示悬浮窗失败", it)
+        }
+    }
+
+    // ---- Smooth Fade & Text Crossfade Helpers ----
+
+    private fun animateTextChange(view: TextView?, newText: String, previous: String): String {
+        if (view == null || newText == previous) return previous
+        view.animate().cancel()
+        if (previous.isEmpty()) {
+            view.text = newText
+            view.alpha = 0f
+            view.translationY = dpF(4f)
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator(1.5f))
+                .start()
+        } else {
+            view.animate()
+                .alpha(0f)
+                .translationY(-dpF(3.5f))
+                .setDuration(115L)
+                .setInterpolator(AccelerateDecelerateInterpolator())
+                .withEndAction {
+                    view.text = newText
+                    view.translationY = dpF(4f)
+                    view.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(200L)
+                        .setInterpolator(DecelerateInterpolator(1.5f))
+                        .start()
+                }
+                .start()
+        }
+        return newText
+    }
+
+    private fun fadeInView(view: View?, slideFromY: Float = -dpF(8f), durationMs: Long = 260L) {
+        if (view == null) return
+        view.animate().cancel()
+        if (view.visibility != View.VISIBLE) {
+            view.alpha = 0f
+            view.translationY = slideFromY
+            view.scaleX = 0.95f
+            view.scaleY = 0.95f
+            view.visibility = View.VISIBLE
+        }
+        view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(durationMs)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .setListener(null)
+            .start()
+    }
+
+    private fun fadeOutView(view: View?, slideToY: Float = -dpF(6f), durationMs: Long = 230L, onEnd: (() -> Unit)? = null) {
+        if (view == null) {
+            onEnd?.invoke()
+            return
+        }
+        if (view.visibility != View.VISIBLE) {
+            onEnd?.invoke()
+            return
+        }
+        view.animate().cancel()
+        view.animate()
+            .alpha(0f)
+            .translationY(slideToY)
+            .scaleX(0.96f)
+            .scaleY(0.96f)
+            .setDuration(durationMs)
+            .setInterpolator(AccelerateDecelerateInterpolator())
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    view.visibility = View.GONE
+                    view.translationY = 0f
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                    onEnd?.invoke()
+                }
+            })
+            .start()
+    }
+
+    private fun startDotPulse() {
+        val dot = dotView ?: return
+        if (dotPulseAnimator?.isRunning == true) return
+        dotPulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
+            dot,
+            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.35f),
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.28f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.28f),
+        ).apply {
+            duration = 850L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+    }
+
+    private fun stopDotPulse() {
+        dotPulseAnimator?.cancel()
+        dotPulseAnimator = null
+        dotView?.apply {
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
         }
     }
 
     private fun collapseToOrb() {
         autoCollapseRunnable?.let { mainHandler.removeCallbacks(it) }
         if (!AppPreferences(applicationContext).persistentFloatingOrbEnabled()) {
-            hide(applicationContext)
+            fadeOutAndRemoveOverlay()
             return
         }
         isExpanded = false
@@ -494,20 +731,30 @@ class FloatingCapsuleService : Service() {
     private fun applyLayoutMode(expanded: Boolean) {
         val root = rootLayout ?: return
         val params = layoutParams ?: return
+        if (currentRenderedExpanded == expanded) return
+        currentRenderedExpanded = expanded
+
         if (expanded) {
-            orbView?.visibility = View.GONE
-            capsuleGroup?.visibility = View.VISIBLE
+            orbView?.let { orb ->
+                orb.animate().cancel()
+                orb.visibility = View.GONE
+            }
             params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             params.x = capsuleSavedX
             params.y = capsuleSavedY
+            runCatching { windowManager?.updateViewLayout(root, params) }
+            fadeInView(capsuleGroup, slideFromY = -dpF(10f), durationMs = 260L)
         } else {
-            capsuleGroup?.visibility = View.GONE
-            orbView?.visibility = View.VISIBLE
-            params.gravity = Gravity.TOP or Gravity.START
-            params.x = orbSavedX
-            params.y = orbSavedY
+            stopDotPulse()
+            fadeOutView(capsuleGroup, slideToY = -dpF(8f), durationMs = 210L) {
+                if (isExpanded) return@fadeOutView
+                params.gravity = Gravity.TOP or Gravity.START
+                params.x = orbSavedX
+                params.y = orbSavedY
+                runCatching { windowManager?.updateViewLayout(root, params) }
+                fadeInView(orbView, slideFromY = dpF(4f), durationMs = 240L)
+            }
         }
-        runCatching { windowManager?.updateViewLayout(root, params) }
     }
 
     private fun refreshUi() {
@@ -518,10 +765,10 @@ class FloatingCapsuleService : Service() {
         val listening = PhoneControlEngine.voiceListening
         val partial = PhoneControlEngine.voicePartialText
         val subtitle = PhoneControlEngine.subtitleText
+        val awaitingReply = PhoneControlEngine.awaitingUserReply
         val active = PhoneControlEngine.isSessionActive
 
-        // Auto-expand whenever active, listening, or awaiting confirmation
-        if (active || listening || confirm != null) {
+        if (active || listening || confirm != null || awaitingReply) {
             isExpanded = true
         }
         applyLayoutMode(isExpanded)
@@ -529,75 +776,99 @@ class FloatingCapsuleService : Service() {
         if (!isExpanded) return
 
         val dotColor = when {
-            listening -> Color.parseColor("#38BDF8")
-            phase == ControlPhase.Acting || phase == ControlPhase.Done -> Color.parseColor("#34C759")
-            phase == ControlPhase.Observing || phase == ControlPhase.Thinking -> Color.parseColor("#3B82F6")
-            phase == ControlPhase.Paused -> Color.parseColor("#F59E0B")
-            phase == ControlPhase.Confirming -> Color.parseColor("#FF9500")
-            phase == ControlPhase.Stopped || phase == ControlPhase.Error -> Color.parseColor("#EF4444")
-            else -> Color.parseColor("#9CA3AF")
+            listening -> Color.parseColor("#2563EB")
+            phase == ControlPhase.Acting || phase == ControlPhase.Done -> Color.parseColor("#16A34A")
+            phase == ControlPhase.Observing || phase == ControlPhase.Thinking -> Color.parseColor("#2563EB")
+            awaitingReply || phase == ControlPhase.Paused -> Color.parseColor("#D97706")
+            phase == ControlPhase.Confirming -> Color.parseColor("#EA580C")
+            phase == ControlPhase.Stopped || phase == ControlPhase.Error -> Color.parseColor("#DC2626")
+            else -> Color.parseColor("#6B7280")
         }
-        dotView?.background = pillDrawable(dotColor)
+        dotView?.background = solidRounded(dotColor)
+        if (listening || active) startDotPulse() else stopDotPulse()
 
         val label = when {
             active -> {
                 val prefix = if (step > 0) "步骤 $step · " else ""
                 "$prefix$text"
             }
-            listening -> "听着呢 · 直接说指令"
+            listening -> "听着呢 · 请说话"
+            awaitingReply -> "AI 想问你"
             else -> text.ifBlank { "M-Weft 待命" }
         }
-        statusTextView?.text = label
+        lastStatusRendered = animateTextChange(statusTextView, label, lastStatusRendered)
 
-        micBtn?.text = if (listening) "聆听中" else "语音"
-        micBtn?.background = pillDrawable(
-            if (listening) Color.parseColor("#1F6FEB") else Color.parseColor("#33FFFFFF"),
-            radiusDp = 999,
+        micBtn?.text = if (listening) "聆听中" else if (awaitingReply) "语音回答" else "语音"
+        micBtn?.setTextColor(if (listening || awaitingReply) Color.WHITE else Color.parseColor("#1F2937"))
+        micBtn?.background = solidRounded(
+            if (listening || awaitingReply) Color.parseColor("#2563EB") else Color.parseColor("#14000000"),
+            radiusDp = 999f,
         )
 
         if (active) {
             pauseBtn?.visibility = View.VISIBLE
             pauseBtn?.text = if (PhoneControlEngine.isPaused) "继续" else "接管"
-            pauseBtn?.background = pillDrawable(
-                if (PhoneControlEngine.isPaused) Color.parseColor("#F59E0B") else Color.parseColor("#33FFFFFF"),
-                radiusDp = 999,
+            pauseBtn?.setTextColor(if (PhoneControlEngine.isPaused) Color.WHITE else Color.parseColor("#1F2937"))
+            pauseBtn?.background = solidRounded(
+                if (PhoneControlEngine.isPaused) Color.parseColor("#D97706") else Color.parseColor("#14000000"),
+                radiusDp = 999f,
             )
             killBtn?.text = "急停"
-            killBtn?.background = pillDrawable(Color.parseColor("#E53935"), radiusDp = 999)
+            killBtn?.setTextColor(Color.WHITE)
+            killBtn?.background = solidRounded(Color.parseColor("#EF4444"), radiusDp = 999f)
         } else {
             pauseBtn?.visibility = View.GONE
             killBtn?.text = "收起"
-            killBtn?.background = pillDrawable(Color.parseColor("#33FFFFFF"), radiusDp = 999)
+            killBtn?.setTextColor(Color.parseColor("#374151"))
+            killBtn?.background = solidRounded(Color.parseColor("#14000000"), radiusDp = 999f)
         }
 
-        // Synced live text subtitle bar (voice transcript takes priority while speaking)
+        // Smooth fade-in / crossfade / fade-out for two-layer split text/question card
         val subLine = when {
             listening && partial.isNotBlank() -> "你：$partial"
             subtitle.isNotBlank() -> subtitle
             else -> ""
         }
         if (subLine.isNotBlank()) {
-            subtitleCard?.visibility = View.VISIBLE
-            subtitleTextView?.text = subLine
-        } else {
-            subtitleCard?.visibility = View.GONE
+            subtitleFooterHint?.text = when {
+                listening -> "正在识别 · 说完自动发送"
+                awaitingReply -> "点「语音回答」直接说答案"
+                active -> "M-Weft 正在执行 · 随时可插话"
+                else -> "M-Weft · 点「语音」继续"
+            }
+            if (!subtitleShowing) {
+                subtitleShowing = true
+                lastSubtitleRendered = subLine
+                subtitleTextView?.text = subLine
+                subtitleTextView?.alpha = 1f
+                fadeInView(subtitleCard, slideFromY = -dpF(6f), durationMs = 260L)
+            } else {
+                lastSubtitleRendered = animateTextChange(subtitleTextView, subLine, lastSubtitleRendered)
+            }
+        } else if (subtitleShowing) {
+            subtitleShowing = false
+            lastSubtitleRendered = ""
+            fadeOutView(subtitleCard, slideToY = -dpF(5f), durationMs = 230L)
         }
 
         if (confirm != null) {
-            confirmCard?.visibility = View.VISIBLE
             confirmTitleView?.text = "敏感操作确认 · ${confirm.category}"
             confirmReasonView?.text = confirm.reason
             allowCommsBtn?.visibility = if (confirm.category == "对外发送") View.VISIBLE else View.GONE
-        } else {
-            confirmCard?.visibility = View.GONE
+            if (confirmCard?.visibility != View.VISIBLE) {
+                fadeInView(confirmCard, slideFromY = -dpF(6f), durationMs = 240L)
+            }
+        } else if (confirmCard?.visibility == View.VISIBLE) {
+            fadeOutView(confirmCard, slideToY = -dpF(5f), durationMs = 200L)
         }
 
-        // Auto-collapse cleanly back to the semi-transparent floating orb after idle period
+        // Gentle auto-collapse back to pure-white floating icon after idle (longer when AI asked a question!)
         autoCollapseRunnable?.let { mainHandler.removeCallbacks(it) }
         if (!active && !listening && confirm == null && phase in setOf(ControlPhase.Done, ControlPhase.Stopped, ControlPhase.Error)) {
+            val stayMs = if (awaitingReply) 30_000L else 10_000L
             val r = Runnable { collapseToOrb() }
             autoCollapseRunnable = r
-            mainHandler.postDelayed(r, 10_000L)
+            mainHandler.postDelayed(r, stayMs)
         }
     }
 
@@ -618,12 +889,31 @@ class FloatingCapsuleService : Service() {
             } else {
                 params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             }
-            root.alpha = if (enabled) 0.35f else 1f
+            root.animate().alpha(if (enabled) 0.32f else 1f).setDuration(90L).start()
             runCatching { windowManager?.updateViewLayout(root, params) }
         }
     }
 
-    private fun removeOverlay() {
+    private fun fadeOutAndRemoveOverlay() {
+        val root = rootLayout
+        if (root == null) {
+            stopSelf()
+            return
+        }
+        root.animate().cancel()
+        root.animate()
+            .alpha(0f)
+            .setDuration(200L)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    removeOverlayImmediately()
+                    stopSelf()
+                }
+            })
+            .start()
+    }
+
+    private fun removeOverlayImmediately() {
         rootLayout?.let { v ->
             runCatching { windowManager?.removeView(v) }
         }
@@ -631,6 +921,10 @@ class FloatingCapsuleService : Service() {
         layoutParams = null
         orbView = null
         capsuleGroup = null
+        currentRenderedExpanded = null
+        subtitleShowing = false
+        lastStatusRendered = ""
+        lastSubtitleRendered = ""
     }
 
     companion object {

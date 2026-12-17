@@ -173,6 +173,10 @@ class WeftAppState(
         private set
     var capsuleVoiceListening by mutableStateOf(false)
         private set
+    private var lastCapsuleUtterance: String = ""
+    private var lastCapsuleUtteranceAtMs: Long = 0L
+    private var lastCapsuleTriggeredAtMs: Long = 0L
+    private var lastShownCapsuleReplyId: String = ""
     var controlActionBusy by mutableStateOf(false)
         private set
 
@@ -3910,6 +3914,14 @@ class WeftAppState(
     private fun submitCapsuleVoiceUtterance(rawText: String) {
         val clean = rawText.trim()
         if (clean.isEmpty()) return
+        val now = System.currentTimeMillis()
+        // Prevent duplicate VAD fires from sending the same sentence twice
+        if (clean == lastCapsuleUtterance && now - lastCapsuleUtteranceAtMs < 2_800L) {
+            return
+        }
+        lastCapsuleUtterance = clean
+        lastCapsuleUtteranceAtMs = now
+        lastCapsuleTriggeredAtMs = now
         RuntimeLog.i("CapsuleVoice", "收到悬浮胶囊语音指令：$clean")
         PhoneControlEngine.updateVoiceOverlayState(capsuleVoiceListening, "")
         PhoneControlEngine.updateSubtitle("你：$clean")
@@ -3934,6 +3946,38 @@ class WeftAppState(
         }
         draft = prompt
         sendDraft()
+        watchReplyForCapsule()
+    }
+
+    /** Mirrors the AI's final reply or follow-up question onto the floating capsule when interacting via capsule. */
+    private fun watchReplyForCapsule() {
+        val prevLastId = timeline.lastOrNull { it is TimelineRow.AssistantMessage }?.id.orEmpty()
+        val prevLastLen = (timeline.lastOrNull { it is TimelineRow.AssistantMessage } as? TimelineRow.AssistantMessage)?.text?.length ?: 0
+        scope.launch {
+            val deadline = System.currentTimeMillis() + 120_000L
+            while (isActive && System.currentTimeMillis() < deadline) {
+                delay(450L)
+                val last = timeline.lastOrNull { it is TimelineRow.AssistantMessage } as? TimelineRow.AssistantMessage
+                if (last != null && last.id != "optimistic-wait-reply") {
+                    val isNew = last.id != prevLastId || last.text.length > prevLastLen
+                    if (isNew && last.text.isNotBlank()) {
+                        if (!last.streaming && !isRunning) {
+                            val replyKey = "${last.id}:${last.text.length}"
+                            if (replyKey != lastShownCapsuleReplyId) {
+                                lastShownCapsuleReplyId = replyKey
+                                PhoneControlEngine.showAiReplyOnCapsule(context, last.text, finishActiveSession = PhoneControlEngine.isSessionActive)
+                            }
+                            break
+                        } else if (!PhoneControlEngine.isSessionActive) {
+                            PhoneControlEngine.updateSubtitle(last.text.takeLast(140))
+                        }
+                    }
+                }
+                if (!isRunning && System.currentTimeMillis() - lastCapsuleTriggeredAtMs > 5_000L) {
+                    break
+                }
+            }
+        }
     }
 
     fun enableAccessibilityWithRoot() {

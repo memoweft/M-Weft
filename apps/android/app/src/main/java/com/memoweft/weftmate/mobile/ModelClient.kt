@@ -43,6 +43,16 @@ internal fun supportsAttachmentImage(settings: ModelSettings): Boolean {
     return !officialXiaomiChatEndpoint(settings) || requestModelId(settings) == "mimo-v2.6-flash"
 }
 
+/** Strict check for auto-injecting screen vision images (avoid sending image_url to text-only models like deepseek-chat). */
+internal fun supportsAutoScreenVision(settings: ModelSettings): Boolean {
+    if (!supportsAttachmentImage(settings)) return false
+    val id = requestModelId(settings).lowercase(Locale.ROOT)
+    if (Regex("(?:deepseek-chat|deepseek-reasoner|deepseek-v3|deepseek-r1)").containsMatchIn(id) &&
+        !id.contains("vl") && !id.contains("vision")
+    ) return false
+    return Regex("(?:vl|vision|gpt-4o|gpt-4\\.1|gpt-5|gemini|claude-3|claude-4|qwen3|qwen4|mimo-v2\\.6|multimodal|pixtral|llava|internvl|minicpm-v)").containsMatchIn(id)
+}
+
 /** Phone-owned model loop. A provider decides language; the tool set alone defines executable power. */
 class ModelClient(private val appContext: Context, private val http: JsonTransport = JsonHttp(),
     private val tools: DeviceToolExecutor = DeviceTools(appContext)) {
@@ -137,7 +147,8 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
                 if (maxOutputTokens > 0) payload.put("max_tokens", maxOutputTokens)
                 if (temperature >= 0f) payload.put("temperature", temperature.toDouble())
-                val payloadLimit = if (attachments.any { it.kind == "image" }) 14 * 1024 * 1024 else maxOf(256 * 1024, maxContextBytes + 96 * 1024)
+                val hasImageBlock = attachments.any { it.kind == "image" } || injectedVisionScreens > 0
+                val payloadLimit = if (hasImageBlock) 14 * 1024 * 1024 else maxOf(1_024 * 1024, maxContextBytes + 512 * 1024)
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > payloadLimit)
                     throw ApiFailure(413, if (attachments.any { it.kind == "image" })
                         "ATTACHMENT_TOO_LARGE" else "MODEL_CONTEXT_TOO_LARGE")
@@ -175,8 +186,9 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     if (text.isBlank()) throw ApiFailure(502, "MODEL_EMPTY_REPLY")
                     if (text.length > 16_384) throw ModelNotCompleted(text.take(16_384), "MODEL_OUTPUT_LIMIT")
                     if (PhoneControlEngine.isSessionActive) {
-                        PhoneControlEngine.updateSubtitle(text)
-                        PhoneControlEngine.finishSession(appContext, text.take(22).ifBlank { "任务已完成" })
+                        PhoneControlEngine.showAiReplyOnCapsule(appContext, text, finishActiveSession = true)
+                    } else if (FloatingCapsuleService.isShowing) {
+                        PhoneControlEngine.showAiReplyOnCapsule(appContext, text, finishActiveSession = false)
                     }
                     onProgress(text)
                     return text
@@ -204,10 +216,36 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     if (result.status == "dispatched") dispatched += signature
                     messages.put(JSONObject().put("role", "tool").put("tool_call_id", providerId)
                         .put("content", result.result.toString()))
-                    // Attach Set-of-Mark annotated screenshot as a real vision block for VLM models
-                    if (name in setOf("phone_observe_screen", "phone_wait_for_change") && supportsAttachmentImage(settings)) {
+                    // Prune older observe_screen JSON blobs so multi-step sessions never blow context budget
+                    if (name in setOf("phone_observe_screen", "phone_wait_for_change")) {
+                        var obsSeen = 0
+                        for (mIdx in (messages.length() - 1) downTo 1) {
+                            val mObj = messages.optJSONObject(mIdx) ?: continue
+                            if (mObj.optString("role") == "tool") {
+                                val c = mObj.optString("content")
+                                if (c.contains("\"nodes\":[") && c.length > 2400) {
+                                    obsSeen++
+                                    if (obsSeen > 2) {
+                                        mObj.put("content", "{\"ok\":true,\"note\":\"[历史屏幕节点树已折叠以节省上下文]\"}")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Attach Set-of-Mark annotated screenshot ONLY for vision-capable models, keeping only the latest 1 image
+                    if (name in setOf("phone_observe_screen", "phone_wait_for_change")) {
                         val shotBytes = PhoneControlEngine.consumeLastScreenshotJpeg()
-                        if (shotBytes != null && shotBytes.isNotEmpty() && injectedVisionScreens < 8) {
+                        if (shotBytes != null && shotBytes.isNotEmpty() && supportsAutoScreenVision(settings)) {
+                            // Strip previous injected screenshot blocks so payload stays tiny
+                            for (mIdx in 1 until messages.length()) {
+                                val mObj = messages.optJSONObject(mIdx) ?: continue
+                                if (mObj.optString("role") == "user" && mObj.optJSONArray("content") != null) {
+                                    val arr = mObj.optJSONArray("content")
+                                    if (arr != null && arr.toString().contains("编号标注的截图")) {
+                                        mObj.put("content", "[上一帧屏幕截图已省略]")
+                                    }
+                                }
+                            }
                             injectedVisionScreens += 1
                             val dataUri = "data:image/jpeg;base64," + Base64.encodeToString(shotBytes, Base64.NO_WRAP)
                             val blocks = JSONArray()

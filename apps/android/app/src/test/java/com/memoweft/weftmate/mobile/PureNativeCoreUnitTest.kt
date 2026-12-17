@@ -427,5 +427,10 @@ class PureNativeCoreUnitTest {
         // Soul fuzzy alias resolves cleanly
         val apps = listOf("cn.soulapp.android" to "Soul", "com.tencent.mm" to "微信")
         assertEquals("cn.soulapp.android", matchLaunchableApp(apps, appName = "soul")?.first)
+
+        // Text-only deepseek-chat must not receive auto-injected vision screenshots; multimodal models should
+        assertEquals(false, supportsAutoScreenVision(ModelSettings("https://api.deepseek.com/v1/chat/completions", "deepseek-chat", "k")))
+        assertTrue(supportsAutoScreenVision(ModelSettings("https://home.weftmate.top/v1/chat/completions", "qwen4-35b-a3b", "k")))
+        assertTrue(supportsAutoScreenVision(ModelSettings("https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "k")))
     }
 }
