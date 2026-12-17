@@ -1750,6 +1750,16 @@ async function bootstrap() {
       if (!personalAccessService || isQuitting || !runtimeOrigin) {
         throw Object.assign(new Error('unavailable'), { code: 'CAPABILITY_UNAVAILABLE' });
       }
+      if (request.action === 'phone_bridge') {
+        const binding = personalAccessService.ownerForSession(request.sessionId);
+        if (binding?.origin !== 'personal-remote') {
+          const described = await accessBackend.describeSession(request.sessionId);
+          if (described?.agentPreset !== 'personal-remote') {
+            throw Object.assign(new Error('unsafe preset'), { code: 'SESSION_READ_ONLY' });
+          }
+        }
+        return personalAccessService.invokePhoneBridge(request);
+      }
       const described = await accessBackend.describeSession(request.sessionId);
       if (described?.agentPreset !== 'personal-remote') {
         throw Object.assign(new Error('unsafe preset'), { code: 'SESSION_READ_ONLY' });

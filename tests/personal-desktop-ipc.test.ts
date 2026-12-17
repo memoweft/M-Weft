@@ -305,3 +305,31 @@ test('browser segment IPC keeps exact parent identity, byte range and bounded te
   assert.equal(sent[0].command.parentSnapshotId, parentSnapshotId)
   assert.equal(JSON.stringify(sent[0]).includes('privateCapturePath'), false)
 })
+
+test('phone_bridge IPC forwards valid phone actions and rejects invalid actions', async () => {
+  const calls: any[] = []
+  const sent: any[] = []
+  const runtime = new DshWebRuntime({ homeDir: 'C:\\synthetic\\dsh-home', workspaceDir: 'C:\\synthetic\\work',
+    personalDesktopRequestHandler: async (request: any) => {
+      calls.push(request)
+      return { ok: true, connected: true, deviceName: 'OnePlus 13', result: { appName: '淘宝', packageName: 'com.taobao.taobao' } }
+    } }) as any
+  const child = { connected: true, send: (value: any) => { sent.push(value) } }
+  runtime.child = child
+  const frame = { protocol: 'weftmate.personal-desktop.v1',
+    id: 'personal-12345678-1234-1234-1234-123456789abc', sessionId: 'session-safe',
+    turn: 1, callId: 'call-safe', rootCallId: 'call-safe', messageHash: 'a'.repeat(64), receiptId: 'receipt-safe',
+    action: 'phone_bridge', phoneAction: 'launch_app', phoneArgs: { appName: '淘宝' } }
+  runtime.handlePersonalDesktopMessage(child, { ...frame, phoneAction: 'shell_exec' })
+  runtime.handlePersonalDesktopMessage(child, { ...frame, unexpectedField: 123 })
+  assert.equal(calls.length, 0)
+  runtime.handlePersonalDesktopMessage(child, frame)
+  for (let index = 0; index < 20 && sent.length < 1; index++) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].action, 'phone_bridge')
+  assert.equal(calls[0].phoneAction, 'launch_app')
+  assert.equal(calls[0].phoneArgs.appName, '淘宝')
+  assert.equal(sent[0].ok, true)
+  assert.equal(sent[0].command.ok, true)
+  assert.equal(sent[0].command.deviceName, 'OnePlus 13')
+})

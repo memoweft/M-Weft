@@ -744,7 +744,7 @@ export class PersonalDesktopBridge {
         signal?.removeEventListener?.('abort', entry.abort);
         reject(error);
       };
-      const timeout = payload.action === 'phone_bridge' ? 125_000
+      const timeout = payload.action === 'phone_bridge' ? 320_000
         : payload.action === 'browse' ? 30_000
         : ['connector_call', 'register_file', 'list_project', 'read_project', 'open_page', 'follow_link', 'read_segment'].includes(payload.action) ||
           payload.action === 'write_document' && payload.sourceSnapshotIds?.length > 0 ? 20_000 : 12_000;
@@ -856,8 +856,8 @@ export function registerPersonalPhoneTool(ctx, bridge) {
       text: { type: 'string', description: 'For type_text: text to input into the focused field on the phone.' },
       submit: { type: 'boolean', description: 'For type_text: press Enter/Search after typing (default false).' },
       key: { type: 'string', enum: ['back', 'home', 'recents', 'enter', 'notifications'], description: 'For press_key: system key to press.' },
-      ms: { type: 'integer', description: 'For wait: milliseconds to pause (200-5000).' },
-      timeoutMs: { type: 'integer', description: 'For wait_for_change: max milliseconds to wait for new chat messages or UI change (1000-15000, default 8000).' },
+      ms: { type: 'integer', description: 'For wait: milliseconds to pause (200-300000).' },
+      timeoutMs: { type: 'integer', description: 'For wait_for_change: max milliseconds to wait for new chat messages, notifications, or UI change (1000-300000, default 10000; use 120000-300000 for overnight monitoring).' },
       includeScreenshot: { type: 'boolean', description: 'For observe_screen or wait_for_change: capture Set-of-Mark annotated screenshot and return imagePath so you can visually inspect it with read_image (recommended for Soul or icon-heavy screens).' },
       category: { type: 'string', enum: ['all', 'otp', 'delivery', 'message'], description: 'For read_notifications: optional category filter.' },
       limit: { type: 'integer', description: 'For list_apps or read_notifications: max items to return.' },

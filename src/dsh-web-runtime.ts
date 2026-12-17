@@ -747,7 +747,10 @@ export interface DshWebRuntimeOptions {
     { id: string, action: 'follow_link', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId: string, snapshotId: string, linkId: string } |
     { id: string, action: 'read_segment', sessionId: string, turn: number, callId: string,
-      messageHash: string, receiptId: string, snapshotId: string, segmentIndex: number }>) => Promise<unknown>
+      messageHash: string, receiptId: string, snapshotId: string, segmentIndex: number } |
+    { id: string, action: 'phone_bridge', sessionId: string, turn: number, callId: string,
+      messageHash: string, receiptId?: string, phoneAction: string,
+      phoneArgs: Record<string, unknown>, deviceId?: string, timeoutMs?: number }>) => Promise<unknown>
   /** Invoked synchronously at the exact child's lifetime fence; the parent owns this UUID. */
   personalApprovalRuntimeClosedHandler?: (runtime: Readonly<{ runtimeId: string }>) => unknown
   /** Account memory requests carry only real DSH session identity, never caller-owned ownerId. */
@@ -1915,6 +1918,7 @@ export class DshWebRuntime {
     const connectorCall = row.action === 'connector_call'
     const nativeFile = row.action === 'register_file'
     const nativeBrowser = row.action === 'browse'
+    const phoneBridge = row.action === 'phone_bridge'
     const writeDocument = row.action === 'write_document'
     const listProject = row.action === 'list_project'
     const readProject = row.action === 'read_project'
@@ -1996,6 +2000,18 @@ export class DshWebRuntime {
           (actionName === 'upload' && (!Array.isArray(row.filePaths) || row.filePaths.length < 1 || row.filePaths.length > 10 ||
             row.filePaths.some((p) => typeof p !== 'string' || !isAbsolute(p) || p.length > 1024))) ||
           (row.filePaths !== undefined && actionName !== 'upload')) return
+    } else if (phoneBridge) {
+      const allowedPhoneActions = [
+        'status', 'list_apps', 'launch_app', 'observe_screen', 'tap', 'long_press',
+        'swipe', 'type_text', 'press_key', 'wait', 'wait_for_change',
+        'get_location', 'read_notifications', 'get_verification_code', 'get_health_summary',
+      ]
+      if (typeof row.phoneAction !== 'string' || !allowedPhoneActions.includes(row.phoneAction) ||
+          (row.phoneArgs !== undefined && (!row.phoneArgs || typeof row.phoneArgs !== 'object' || Array.isArray(row.phoneArgs))) ||
+          (row.deviceId !== undefined && (typeof row.deviceId !== 'string' || row.deviceId.length > 160)) ||
+          (row.timeoutMs !== undefined && (!Number.isFinite(row.timeoutMs) || (row.timeoutMs as number) < 1000 || (row.timeoutMs as number) > 320_000)) ||
+          Object.keys(row).some((key) => !['protocol', 'id', 'action', 'sessionId', 'turn', 'callId',
+            'rootCallId', 'messageHash', 'receiptId', 'phoneAction', 'phoneArgs', 'deviceId', 'timeoutMs'].includes(key))) return
     } else if (writeDocument) {
       const fileName = row.fileName
       if (!validArtifactFileName(fileName) ||
@@ -2064,7 +2080,8 @@ export class DshWebRuntime {
       if (!this.closed && !this.closedChildren.has(child) && !this.invalidatedPersonalChildren.has(child) && this.child === child) respond(value)
     }
     entry.timer = setTimeout(() => settle({ ok: false, error: 'PERSONAL_TOOL_TIMEOUT' }),
-      nativeBrowser ? 30_000
+      phoneBridge ? 315_000
+        : nativeBrowser ? 30_000
         : connectorCall || listProject || readProject || browserOpen || browserFollow || browserSegment ||
           writeDocument && Array.isArray(row.sourceSnapshotIds) &&
           row.sourceSnapshotIds.length > 0 ? 20_000 : 12_000)
@@ -2100,6 +2117,13 @@ export class DshWebRuntime {
         ...(row.amount === undefined ? {} : { amount: row.amount as number }),
         ...(row.ms === undefined ? {} : { ms: row.ms as number }),
         ...(Array.isArray(row.filePaths) ? { filePaths: [...row.filePaths] as string[] } : {}) }
+      : phoneBridge
+      ? { ...identity, action: 'phone_bridge' as const,
+        phoneAction: row.phoneAction as string,
+        phoneArgs: (row.phoneArgs && typeof row.phoneArgs === 'object' && !Array.isArray(row.phoneArgs)
+          ? { ...(row.phoneArgs as Record<string, unknown>) } : {}),
+        ...(typeof row.deviceId === 'string' && row.deviceId.trim() ? { deviceId: row.deviceId.trim() } : {}),
+        ...(typeof row.timeoutMs === 'number' && Number.isFinite(row.timeoutMs) ? { timeoutMs: row.timeoutMs } : {}) }
       : toolApproval
       ? { ...identity, action: row.action as 'register_approval' | 'read_approval' | 'resolve_approval', runtimeId: runtimeId!,
         rootCallId: row.rootCallId as string, receiptId: row.receiptId as string, toolName: row.toolName as string,
@@ -2157,6 +2181,11 @@ export class DshWebRuntime {
             ...(value.personalization ? {personalization:value.personalization} : {}),
             ...(value.project ? { project: value.project } : {}),
             ...(value.projectNotice ? { projectNotice: value.projectNotice, conversationWorkspace: value.conversationWorkspace } : {}) } }); return
+        }
+        if (phoneBridge) {
+          if (!value || typeof value !== 'object') { settle({ ok: false, error: 'PERSONAL_TOOL_UNAVAILABLE' }); return }
+          settle({ ok: true, command: value })
+          return
         }
         if (nativeFile || nativeBrowser) {
           if (!value || typeof value !== 'object') { settle({ ok: false, error: 'PERSONAL_TOOL_UNAVAILABLE' }); return }

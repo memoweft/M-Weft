@@ -329,9 +329,13 @@ export function createPhoneBridge({ clock = Date.now, staleMs = DEFAULT_STALE_MS
       });
     }
 
+    const requestedWait = Math.max(Number(args?.timeoutMs || 0), Number(args?.ms || 0));
+    const defaultTimeout = INTERACTIVE_PHONE_ACTIONS.has(phoneAction)
+      ? Math.min(315_000, Math.max(115_000, requestedWait + 20_000))
+      : Math.min(315_000, Math.max(45_000, requestedWait + 20_000));
     const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
-      ? Number(timeoutMs)
-      : (INTERACTIVE_PHONE_ACTIONS.has(phoneAction) ? 115_000 : 45_000);
+      ? Math.min(315_000, Number(timeoutMs))
+      : defaultTimeout;
 
     const callId = `pb-${randomUUID()}`;
     const wire = {
