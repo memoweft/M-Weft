@@ -58,9 +58,9 @@ import org.json.JSONObject
 internal fun SettingsSubPageRouter(
     state: WeftAppState,
     onShareDiagnostics: () -> Unit,
+    page: String = state.settingsPage,
     modifier: Modifier = Modifier,
 ) {
-    val page = state.settingsPage
     val title = when (page) {
         "profile" -> "个人资料与账号"
         "permissions" -> "权限与后台运行"

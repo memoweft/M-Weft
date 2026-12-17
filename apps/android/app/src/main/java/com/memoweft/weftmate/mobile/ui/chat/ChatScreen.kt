@@ -90,6 +90,7 @@ import com.memoweft.weftmate.mobile.core.ApprovalItem
 import com.memoweft.weftmate.mobile.core.ApprovalMode
 import com.memoweft.weftmate.mobile.core.ChatTarget
 import com.memoweft.weftmate.mobile.core.HostProject
+import com.memoweft.weftmate.mobile.core.MessageImageItem
 import com.memoweft.weftmate.mobile.core.QuestionItem
 import com.memoweft.weftmate.mobile.core.TimelineRow
 import com.memoweft.weftmate.mobile.core.VoiceBarZone
@@ -239,7 +240,11 @@ fun ChatScreen(
                         }
                         items(state.timeline, key = { it.id }) { row ->
                             when (row) {
-                                is TimelineRow.UserMessage -> UserBubbleRow(row)
+                                is TimelineRow.UserMessage -> UserBubbleRow(
+                                    row = row,
+                                    onResolveImage = { item, cb -> state.resolveHostMessageImage(item, cb) },
+                                    onImageClick = { path, name -> state.openImageViewer(path, name) },
+                                )
                                 is TimelineRow.AssistantMessage -> AssistantMessageRow(
                                     row = row,
                                     isLast = row.id == state.timeline.lastOrNull()?.id,
@@ -680,43 +685,74 @@ private fun TargetModeSegmentedSwitch(
 }
 
 @Composable
-private fun UserBubbleRow(row: TimelineRow.UserMessage) {
+private fun UserBubbleRow(
+    row: TimelineRow.UserMessage,
+    onResolveImage: (MessageImageItem, (String) -> Unit) -> Unit = { _, _ -> },
+    onImageClick: (String, String) -> Unit = { _, _ -> },
+) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Surface(
-            modifier = Modifier.widthIn(max = 310.dp),
-            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp),
-            color = scheme.primaryContainer,
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (row.attachments.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    ) {
-                        row.attachments.forEach { name ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = scheme.surface.copy(alpha = 0.7f),
-                            ) {
-                                Text(
-                                    text = name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
+    val hasImages = row.images.isNotEmpty()
+    val displayText = if (hasImages && row.text.trim() in setOf("[图片]", "[附件]")) "" else row.text
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // Render image thumbnail cards right above / attached to the user's message (just like desktop)
+        if (hasImages) {
+            val single = row.images.size == 1
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                row.images.forEach { img ->
+                    ChatMessageThumbnailCard(
+                        item = img,
+                        large = single,
+                        onResolveImage = onResolveImage,
+                        onClick = { resolvedPath -> onImageClick(resolvedPath, img.name) },
+                    )
+                }
+            }
+        }
+
+        if (displayText.isNotBlank() || row.attachments.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.widthIn(max = 310.dp),
+                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp),
+                color = scheme.primaryContainer,
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    if (row.attachments.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = if (displayText.isNotBlank()) 6.dp else 0.dp),
+                        ) {
+                            row.attachments.forEach { name ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = scheme.surface.copy(alpha = 0.7f),
+                                ) {
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                if (row.text.isNotBlank()) {
-                    SelectionContainer {
-                        Text(
-                            text = row.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = scheme.onPrimaryContainer,
-                        )
+                    if (displayText.isNotBlank()) {
+                        SelectionContainer {
+                            Text(
+                                text = displayText,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = scheme.onPrimaryContainer,
+                            )
+                        }
                     }
                 }
             }
@@ -726,8 +762,96 @@ private fun UserBubbleRow(row: TimelineRow.UserMessage) {
                 text = "正在发送…",
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 3.dp, end = 4.dp),
+                modifier = Modifier.padding(top = 1.dp, end = 4.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun ChatMessageThumbnailCard(
+    item: MessageImageItem,
+    large: Boolean,
+    onResolveImage: (MessageImageItem, (String) -> Unit) -> Unit,
+    onClick: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var resolvedPath by remember(item.id, item.localPath) { mutableStateOf(item.localPath) }
+    LaunchedEffect(item.id, item.localPath, item.remoteDurableId) {
+        if (resolvedPath.isBlank() || !java.io.File(resolvedPath).isFile) {
+            onResolveImage(item) { path -> resolvedPath = path }
+        }
+    }
+    val thumbBitmap = remember(resolvedPath) {
+        if (resolvedPath.isNotBlank() && java.io.File(resolvedPath).isFile) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(resolvedPath, opts)
+                val maxDim = maxOf(opts.outWidth, opts.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (maxDim / sample > 512) sample *= 2
+                BitmapFactory.decodeFile(
+                    resolvedPath,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                )
+            }.getOrNull()
+        } else null
+    }
+
+    val cardW = if (large) 204.dp else 132.dp
+    val cardH = if (large) 168.dp else 132.dp
+    Surface(
+        modifier = Modifier
+            .size(width = cardW, height = cardH)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = resolvedPath.isNotBlank()) { onClick(resolvedPath) },
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceVariant,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (thumbBitmap != null) {
+                Image(
+                    bitmap = thumbBitmap.asImageBitmap(),
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Subtle bottom-right badge hinting tap to view/markup
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.52f),
+                ) {
+                    Text(
+                        text = "查看/标记",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.wm_image),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = scheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = item.name.take(14),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
@@ -1255,7 +1379,17 @@ private fun ChatComposerBar(
                             if (thumbBitmap != null) {
                                 Box(modifier = Modifier.size(64.dp)) {
                                     Surface(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                state.openImageViewer(
+                                                    localPath = att.filePath,
+                                                    title = att.name,
+                                                    startEdit = false,
+                                                    draftAttachmentId = att.id,
+                                                )
+                                            },
                                         shape = RoundedCornerShape(14.dp),
                                         border = BorderStroke(1.dp, scheme.outlineVariant),
                                     ) {

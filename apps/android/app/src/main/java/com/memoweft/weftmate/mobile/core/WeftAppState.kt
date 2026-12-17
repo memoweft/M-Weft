@@ -80,6 +80,15 @@ class WeftAppState(
     var showAddServiceSheet by mutableStateOf(false)
     var showAttachSheet by mutableStateOf(false)
     var showExitConfirmDialog by mutableStateOf(false)
+    var pendingAvatarCropUri by mutableStateOf<Uri?>(null)
+        private set
+    var viewingImagePath by mutableStateOf<String?>(null)
+        private set
+    var viewingImageTitle by mutableStateOf("")
+        private set
+    var viewingImageStartEdit by mutableStateOf(false)
+        private set
+    private var viewingDraftAttachmentId: String? = null
     var noticeMessage by mutableStateOf<String?>(null)
         private set
 
@@ -459,6 +468,7 @@ class WeftAppState(
     fun bootstrap() {
         RuntimeLog.init(context)
         NotificationVault.init(context)
+        ChatImageCache.init(context)
         RuntimeLog.i("App", "启动 M-Weft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
         registerNetworkMonitor()
         if (keepAliveEnabled) {
@@ -1161,10 +1171,19 @@ class WeftAppState(
         draftAttachments = emptyList()
         isRunning = true
         chatError = ""
+        val optimisticImages = attachmentsCopy.filter { it.kind == "image" }.map {
+            MessageImageItem(
+                id = it.id,
+                name = it.name,
+                localPath = it.file.absolutePath,
+                remoteDurableId = if (it.sha256.isNotBlank()) "sha256:${it.sha256}" else "",
+            )
+        }
         val optimisticRow = TimelineRow.UserMessage(
             id = "optimistic-${System.currentTimeMillis()}",
-            text = text.ifBlank { "[附件]" },
-            attachments = attachmentsCopy.map { it.name },
+            text = text.ifBlank { if (optimisticImages.isNotEmpty()) "[图片]" else "[附件]" },
+            attachments = attachmentsCopy.filter { it.kind != "image" }.map { it.name },
+            images = optimisticImages,
             pending = true,
         )
         pendingOptimisticRow = optimisticRow
@@ -1174,6 +1193,14 @@ class WeftAppState(
         val modelId = selectedModel?.takeIf { it.source == "host" }?.id.orEmpty()
         sendJob = scope.launch {
             try {
+                // Archive sent images before uploading & cleaning up draft copies so chat thumbnails stay crisp immediately
+                if (attachmentsCopy.any { it.kind == "image" }) {
+                    withContext(Dispatchers.IO) {
+                        attachmentsCopy.filter { it.kind == "image" }.forEach { att ->
+                            ChatImageCache.archiveImageFile(context, att.file, att.id, att.name, att.sha256)
+                        }
+                    }
+                }
                 val (resolvedConv, _) = hostEngine.sendMessage(host, hostId, conv, text, modelId, attachmentsCopy)
                 // Clean up local draft attachments after successful host upload
                 if (attachmentsCopy.isNotEmpty()) {
@@ -1255,10 +1282,14 @@ class WeftAppState(
             }
 
             val baseRows = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }
+            val liveImages = attachmentsCopy.filter { it.kind == "image" }.map {
+                MessageImageItem(id = it.id, name = it.name, localPath = it.file.absolutePath)
+            }
             val userRow = TimelineRow.UserMessage(
                 id = "local-u-${System.currentTimeMillis()}",
                 text = text.ifBlank { "[图片]" },
-                attachments = attachmentsCopy.map { it.name },
+                attachments = attachmentsCopy.filter { it.kind != "image" }.map { it.name },
+                images = liveImages,
             )
             val streamingId = "local-a-${System.currentTimeMillis()}"
             val liveSteps = mutableListOf<ToolStep>()
@@ -3092,9 +3123,19 @@ class WeftAppState(
                     language = language.trim(),
                 )
                 var cloudSynced = false
+                var cloudExpired = false
                 if (cloudSession != null) {
-                    saved = cloudAuthEngine.updateCloudProfile(patch)
-                    cloudSynced = true
+                    try {
+                        saved = cloudAuthEngine.updateCloudProfile(patch)
+                        cloudSynced = true
+                    } catch (e: ApiFailure) {
+                        if (e.safeCode == "CLOUD_TOKEN_INVALID" || e.status == 401) {
+                            cloudExpired = true
+                            RuntimeLog.w("Profile", "云账号令牌已过期，资料先保存在本机")
+                        } else {
+                            throw e
+                        }
+                    }
                 }
                 applyLocalProfile(saved)
 
@@ -3117,9 +3158,39 @@ class WeftAppState(
                 }
 
                 RuntimeLog.i("Profile", "资料已保存 (cloud=$cloudSynced, rev=${saved.revision})")
-                showNotice(if (cloudSynced) "个人资料已保存并同步至云端" else "个人资料已保存到本机（登录云账号后自动多端同步）")
+                if (cloudExpired) {
+                    profileError = "资料已保存到本机，但云账号登录态已过期，请点击下方重新登录以同步多端。"
+                    showNotice("已保存到本机（云账号需重新登录）")
+                } else {
+                    showNotice(if (cloudSynced) "个人资料已保存并同步至云端" else "个人资料已保存到本机（登录云账号后自动多端同步）")
+                }
             } catch (e: Exception) {
                 RuntimeLog.e("Profile", "保存个人资料失败", e)
+                profileError = friendlyError(e)
+            } finally {
+                profileBusy = false
+            }
+        }
+    }
+
+    fun beginAvatarCrop(uri: Uri) {
+        pendingAvatarCropUri = uri
+    }
+
+    fun cancelAvatarCrop() {
+        pendingAvatarCropUri = null
+    }
+
+    fun commitCroppedAvatar(croppedBitmap: Bitmap) {
+        pendingAvatarCropUri = null
+        scope.launch {
+            profileBusy = true
+            profileError = ""
+            try {
+                val (mime, base64) = UserProfile.encodeAvatarFromBitmap(croppedBitmap)
+                applyAvatarEncoded(mime, base64)
+            } catch (e: Exception) {
+                RuntimeLog.e("Profile", "更新头像失败", e)
                 profileError = friendlyError(e)
             } finally {
                 profileBusy = false
@@ -3133,28 +3204,119 @@ class WeftAppState(
             profileError = ""
             try {
                 val (mime, base64) = UserProfile.encodeAvatarFromUri(context, uri)
-                val avatarJson = org.json.JSONObject().put("mimeType", mime).put("dataBase64", base64)
-                var saved = userProfile.copy(avatarMimeType = mime, avatarBase64 = base64)
-                if (cloudSession != null) {
-                    saved = cloudAuthEngine.updateCloudProfile(org.json.JSONObject().put("avatar", avatarJson))
-                }
-                applyLocalProfile(saved)
-                val host = activeHost
-                if (host != null) {
-                    runCatching {
-                        val boot = withContext(Dispatchers.IO) { hostEngine.fetchBootstrap(host) }
-                        withContext(Dispatchers.IO) {
-                            api.updateProfile(host, boot.profileRevision, null, avatarJson, includeAvatar = true)
-                        }
-                    }
-                }
-                RuntimeLog.i("Profile", "头像已更新 (${base64.length * 3 / 4 / 1024} KB)")
-                showNotice("头像已更新")
+                applyAvatarEncoded(mime, base64)
             } catch (e: Exception) {
                 RuntimeLog.e("Profile", "更新头像失败", e)
-                profileError = e.message?.ifBlank { "头像上传失败" } ?: "头像上传失败"
+                profileError = friendlyError(e)
             } finally {
                 profileBusy = false
+            }
+        }
+    }
+
+    private suspend fun applyAvatarEncoded(mime: String, base64: String) {
+        val avatarJson = org.json.JSONObject().put("mimeType", mime).put("dataBase64", base64)
+        var saved = userProfile.copy(avatarMimeType = mime, avatarBase64 = base64)
+        // Always apply locally first so avatar changes immediately even if cloud session expired
+        applyLocalProfile(saved)
+        var cloudExpired = false
+        if (cloudSession != null) {
+            try {
+                saved = cloudAuthEngine.updateCloudProfile(org.json.JSONObject().put("avatar", avatarJson))
+                applyLocalProfile(saved)
+            } catch (e: ApiFailure) {
+                if (e.safeCode == "CLOUD_TOKEN_INVALID" || e.status == 401) {
+                    cloudExpired = true
+                    RuntimeLog.w("Profile", "上传头像时云账号令牌过期，已保存在本机")
+                } else {
+                    throw e
+                }
+            }
+        }
+        val host = activeHost
+        if (host != null) {
+            runCatching {
+                val boot = withContext(Dispatchers.IO) { hostEngine.fetchBootstrap(host) }
+                withContext(Dispatchers.IO) {
+                    api.updateProfile(host, boot.profileRevision, null, avatarJson, includeAvatar = true)
+                }
+            }
+        }
+        RuntimeLog.i("Profile", "头像已更新 (${base64.length * 3 / 4 / 1024} KB, cloudExpired=$cloudExpired)")
+        if (cloudExpired) {
+            profileError = "头像已更换并保存在本机，但云账号登录态已过期，请点击下方「重新登录」同步到云端。"
+            showNotice("头像已更新（云端需重新登录以同步）")
+        } else {
+            showNotice("头像已更新并同步")
+        }
+    }
+
+    // ---- Full-Screen Image Viewer, Markup Annotator & Remote Host Image Resolver ----
+
+    fun openImageViewer(
+        localPath: String,
+        title: String = "",
+        startEdit: Boolean = false,
+        draftAttachmentId: String? = null,
+    ) {
+        if (localPath.isBlank()) return
+        viewingImagePath = localPath
+        viewingImageTitle = title
+        viewingImageStartEdit = startEdit
+        viewingDraftAttachmentId = draftAttachmentId
+    }
+
+    fun closeImageViewer() {
+        viewingImagePath = null
+        viewingImageTitle = ""
+        viewingImageStartEdit = false
+        viewingDraftAttachmentId = null
+    }
+
+    fun attachAnnotatedImage(uri: Uri) {
+        val replaceDraftId = viewingDraftAttachmentId
+        closeImageViewer()
+        currentTab = AppTab.Chat
+        drawerOpen = false
+        scope.launch {
+            if (!replaceDraftId.isNullOrBlank()) {
+                val useHostBucket = isUsingComputer && activeConversation?.isPhone != true
+                val bucketId = activeConversation?.id ?: if (useHostBucket) "__host_draft__" else ""
+                if (bucketId.isNotBlank()) {
+                    val bucketScope = if (useHostBucket) connection.ownerKey else withContext(Dispatchers.IO) { resolvedPhoneScope() }
+                    withContext(Dispatchers.IO) {
+                        runCatching { phoneEngine.removeDraftAttachment(bucketScope, bucketId, replaceDraftId) }
+                    }
+                }
+            }
+            attachUri(uri)
+            showNotice("已将标记后的图片加入输入框")
+        }
+    }
+
+    fun resolveHostMessageImage(item: MessageImageItem, onResolved: (String) -> Unit) {
+        if (item.localPath.isNotBlank() && java.io.File(item.localPath).isFile) {
+            onResolved(item.localPath)
+            return
+        }
+        val cached = ChatImageCache.findLocalPath(item.id, item.remoteDurableId)
+        if (cached.isNotBlank()) {
+            onResolved(cached)
+            return
+        }
+        val host = activeHost ?: return
+        val sid = item.remoteSessionId.ifBlank { activeConversation?.sessionId.orEmpty() }
+        val durable = item.remoteDurableId
+        if (sid.isBlank() || durable.isBlank()) return
+        scope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val (_, bytes) = api.downloadSharedImage(host, sid, durable)
+                    ChatImageCache.saveRemoteBytes(context, durable, bytes)
+                }.getOrNull()
+            }
+            if (!savedPath.isNullOrBlank()) {
+                onResolved(savedPath)
             }
         }
     }
@@ -3929,6 +4091,7 @@ fun friendlyError(error: Throwable): String {
             "MODEL_IMAGE_UNSUPPORTED" -> "当前模型不支持图片附件，请更换支持视觉的模型。"
             "MODEL_CONTEXT_TOO_LARGE" -> "上下文内容过长，请新建对话后再试。"
             "UNAUTHORIZED", "LOGIN_REQUIRED" -> "登录凭据无效或已过期，请重新登录。"
+            "CLOUD_TOKEN_INVALID" -> "云账号登录态已失效，请在「连接电脑」或个人资料页重新登录。"
             "INVALID_CREDENTIALS" -> "用户名或密码不正确。"
             "HOST_PIN_MISMATCH" -> "电脑证书指纹与已保存记录不一致，已阻止连接。"
             "NETWORK", "NETWORK_UNAVAILABLE" -> "网络连接不可用，请检查地址与网络状态。"

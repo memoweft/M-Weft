@@ -3,6 +3,10 @@ package com.memoweft.weftmate.mobile.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,10 +15,15 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +74,8 @@ import com.memoweft.weftmate.mobile.ui.chat.VoiceCallOverlay
 import com.memoweft.weftmate.mobile.ui.chat.VoiceGestureOverlay
 import com.memoweft.weftmate.mobile.ui.chat.VoiceImportNameDialog
 import com.memoweft.weftmate.mobile.ui.chat.VoiceModelDownloadDialog
+import com.memoweft.weftmate.mobile.ui.components.AvatarCropperOverlay
+import com.memoweft.weftmate.mobile.ui.components.ImageViewerAndAnnotatorOverlay
 import com.memoweft.weftmate.mobile.ui.components.WeftNoticeToast
 import com.memoweft.weftmate.mobile.ui.settings.SettingsScreen
 import com.memoweft.weftmate.mobile.ui.sheets.AddModelServiceBottomSheet
@@ -119,6 +130,8 @@ fun WeftAppRoot(
 
         BackHandler(enabled = true) {
             when {
+                state.pendingAvatarCropUri != null -> state.cancelAvatarCrop()
+                state.viewingImagePath != null -> state.closeImageViewer()
                 state.showExitConfirmDialog -> state.showExitConfirmDialog = false
                 state.showUpdateDialog -> state.dismissAppUpdateDialog()
                 state.showVoiceDownloadDialog -> state.showVoiceDownloadDialog = false
@@ -146,16 +159,31 @@ fun WeftAppRoot(
         }
 
         val density = LocalDensity.current
-        val openDrawerThresholdPx = with(density) { 48.dp.toPx() }
+        val animScope = rememberCoroutineScope()
+        val drawerWidthPx = with(density) { 312.dp.toPx() }
+        val drawerProgress = remember { Animatable(if (state.drawerOpen) 1f else 0f) }
         val backSwipeThresholdPx = with(density) { 56.dp.toPx() }
         val leftExclusionWidthPx = with(density) { 36.dp.toPx() }
+        val drawerSpring = remember {
+            spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f)
+        }
+
+        LaunchedEffect(state.drawerOpen) {
+            val target = if (state.drawerOpen) 1f else 0f
+            if (kotlin.math.abs(drawerProgress.value - target) > 0.001f) {
+                drawerProgress.animateTo(target, drawerSpring)
+            }
+        }
+
+        val overlaysBlockingGestures = state.voiceCallActive || state.voiceBarActive ||
+            state.pendingAvatarCropUri != null || state.viewingImagePath != null
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(scheme.background)
                 .then(
-                    if (state.currentTab == AppTab.Chat && !state.drawerOpen && !state.voiceCallActive && !state.voiceBarActive) {
+                    if (state.currentTab == AppTab.Chat && !state.drawerOpen && !overlaysBlockingGestures) {
                         Modifier.systemGestureExclusion { coords ->
                             val h = coords.size.height.toFloat()
                             val bandHeight = with(density) { 196.dp.toPx() }.coerceAtMost(h * 0.5f)
@@ -166,37 +194,49 @@ fun WeftAppRoot(
                         Modifier
                     },
                 )
-                .pointerInput(state.currentTab, state.drawerOpen, state.settingsPage, state.voiceCallActive, state.voiceBarActive) {
-                    if (state.voiceCallActive || state.voiceBarActive) return@pointerInput
+                .pointerInput(state.currentTab, state.drawerOpen, state.settingsPage, overlaysBlockingGestures) {
+                    if (overlaysBlockingGestures) return@pointerInput
                     var totalDx = 0f
                     var triggered = false
+                    var draggingDrawer = false
                     detectHorizontalDragGestures(
                         onDragStart = {
                             totalDx = 0f
                             triggered = false
+                            draggingDrawer = state.drawerOpen || state.currentTab == AppTab.Chat
                         },
                         onDragEnd = {
+                            if (draggingDrawer) {
+                                val open = if (state.drawerOpen) {
+                                    drawerProgress.value > 0.78f
+                                } else {
+                                    drawerProgress.value > 0.22f
+                                }
+                                state.drawerOpen = open
+                                animScope.launch {
+                                    drawerProgress.animateTo(if (open) 1f else 0f, drawerSpring)
+                                }
+                            }
                             totalDx = 0f
                             triggered = false
+                            draggingDrawer = false
                         },
                         onDragCancel = {
+                            if (draggingDrawer) {
+                                val target = if (state.drawerOpen) 1f else 0f
+                                animScope.launch { drawerProgress.animateTo(target, drawerSpring) }
+                            }
                             totalDx = 0f
                             triggered = false
+                            draggingDrawer = false
                         },
                         onHorizontalDrag = { _, dragAmount ->
                             totalDx += dragAmount
-                            if (triggered) return@detectHorizontalDragGestures
-                            if (state.drawerOpen) {
-                                if (totalDx <= -openDrawerThresholdPx) {
-                                    triggered = true
-                                    state.drawerOpen = false
-                                }
-                            } else if (state.currentTab == AppTab.Chat) {
-                                if (totalDx >= openDrawerThresholdPx) {
-                                    triggered = true
-                                    state.drawerOpen = true
-                                }
-                            } else if (totalDx >= backSwipeThresholdPx) {
+                            if (draggingDrawer) {
+                                // Live 1:1 finger-following drawer drag (scrim fades in place, only panel translates)
+                                val next = (drawerProgress.value + dragAmount / drawerWidthPx).coerceIn(0f, 1f)
+                                animScope.launch { drawerProgress.snapTo(next) }
+                            } else if (!triggered && totalDx >= backSwipeThresholdPx) {
                                 triggered = true
                                 if (state.settingsPage.isNotBlank()) {
                                     state.closeSettingsPage()
@@ -211,6 +251,10 @@ fun WeftAppRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        // Subtle native parallax shift as the drawer slides over from the left
+                        translationX = drawerWidthPx * 0.14f * drawerProgress.value
+                    }
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .imePadding(),
@@ -218,7 +262,25 @@ fun WeftAppRoot(
                 AnimatedContent(
                     targetState = state.currentTab,
                     transitionSpec = {
-                        fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                        val enteringSecondary = targetState != AppTab.Chat && initialState == AppTab.Chat
+                        val returningHome = targetState == AppTab.Chat && initialState != AppTab.Chat
+                        when {
+                            enteringSecondary -> (
+                                slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 4 } +
+                                    fadeIn(tween(200))
+                                ) togetherWith (
+                                slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                    fadeOut(tween(150))
+                                )
+                            returningHome -> (
+                                slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                    fadeIn(tween(200))
+                                ) togetherWith (
+                                slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 4 } +
+                                    fadeOut(tween(160))
+                                )
+                            else -> fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                        }
                     },
                     modifier = Modifier.fillMaxSize(),
                     label = "page-switch",
@@ -250,12 +312,31 @@ fun WeftAppRoot(
                 }
             }
 
-            AnimatedVisibility(
-                visible = state.drawerOpen,
-                enter = fadeIn(tween(150)) + slideInHorizontally(tween(180)) { -it / 3 },
-                exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { -it / 3 },
-            ) {
-                ChatDrawerSheet(state = state, onClose = { state.drawerOpen = false })
+            // Separated Scrim (pure fade in place, zero sliding!) + Independent Sliding Drawer Panel
+            if (drawerProgress.value > 0.002f || state.drawerOpen) {
+                val scrimInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(scheme.scrim.copy(alpha = 0.42f * drawerProgress.value))
+                        .clickable(
+                            interactionSource = scrimInteraction,
+                            indication = null,
+                        ) {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            state.drawerOpen = false
+                        },
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            translationX = -drawerWidthPx * (1f - drawerProgress.value)
+                        },
+                ) {
+                    ChatDrawerSheet(state = state, onClose = { state.drawerOpen = false })
+                }
             }
 
             if (state.showModelSheet) {
@@ -290,6 +371,36 @@ fun WeftAppRoot(
 
             VoiceGestureOverlay(state = state)
             VoiceCallOverlay(state = state)
+
+            AnimatedVisibility(
+                visible = state.pendingAvatarCropUri != null,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+            ) {
+                state.pendingAvatarCropUri?.let { cropUri ->
+                    AvatarCropperOverlay(
+                        uri = cropUri,
+                        onCancel = { state.cancelAvatarCrop() },
+                        onConfirm = { bmp -> state.commitCroppedAvatar(bmp) },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = state.viewingImagePath != null,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+            ) {
+                state.viewingImagePath?.let { path ->
+                    ImageViewerAndAnnotatorOverlay(
+                        imagePath = path,
+                        title = state.viewingImageTitle,
+                        startInEditMode = state.viewingImageStartEdit,
+                        onDismiss = { state.closeImageViewer() },
+                        onSendAnnotated = { uri -> state.attachAnnotatedImage(uri) },
+                    )
+                }
+            }
 
             if (state.showVoiceDownloadDialog) {
                 VoiceModelDownloadDialog(

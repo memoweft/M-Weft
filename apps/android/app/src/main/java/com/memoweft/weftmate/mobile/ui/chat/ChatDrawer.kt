@@ -141,27 +141,14 @@ fun ChatDrawerSheet(
         groups to plainConvs
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Full-bleed edge-to-edge scrim covering status & navigation bars
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scheme.scrim.copy(alpha = 0.42f))
-                .clickable {
-                    focusManager.clearFocus(force = true)
-                    keyboardController?.hide()
-                    onClose()
-                },
-        )
-
-        Surface(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(312.dp),
-            color = scheme.surface,
-            shape = RoundedCornerShape(0.dp),
-            shadowElevation = 12.dp,
-        ) {
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(312.dp),
+        color = scheme.surface,
+        shape = RoundedCornerShape(0.dp),
+        shadowElevation = 16.dp,
+    ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -487,7 +474,6 @@ fun ChatDrawerSheet(
                 }
             }
         }
-    }
 
     renameTarget?.let { target ->
         AlertDialog(

@@ -78,7 +78,7 @@ class NativeActivity : ComponentActivity() {
         ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null && ::appState.isInitialized) {
-            appState.updateAvatarFromUri(uri)
+            appState.beginAvatarCrop(uri)
         }
     }
 

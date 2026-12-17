@@ -78,6 +78,7 @@ class CloudAuthEngine(
     private val keys = CloudAppKeys(secrets)
     private val cookies = CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)
     private val random = SecureRandom()
+    private val tokenLock = Any()
     @Volatile
     private var pending: PendingCloudAuth? = null
 
@@ -416,63 +417,55 @@ class CloudAuthEngine(
         return reply.body
     }
 
-    private fun obtainAccessToken(resource: String? = null): Pair<String, JSONObject> {
-        val bundle = savedTokenBundle() ?: throw ApiFailure(401, "CLOUD_TOKEN_INVALID")
-        val cloudOrigin = bundle.optString("cloudOrigin").ifBlank { DEFAULT_CLOUD_ORIGIN }
-        val baseAudience = "$cloudOrigin/personal/v1/cloud"
-        val targetResource = resource ?: baseAudience
+    private fun obtainAccessToken(resource: String? = null, forceRefresh: Boolean = false): Pair<String, JSONObject> =
+        synchronized(tokenLock) {
+            val bundle = savedTokenBundle() ?: throw ApiFailure(401, "CLOUD_TOKEN_INVALID")
+            val cloudOrigin = bundle.optString("cloudOrigin").ifBlank { DEFAULT_CLOUD_ORIGIN }
+            val baseAudience = "$cloudOrigin/personal/v1/cloud"
+            val targetResource = resource ?: baseAudience
 
-        if (targetResource == baseAudience) {
-            val cached = bundle.optString("cloudAccessToken")
-            val exp = bundle.optLong("cloudExpiresAt", 0L)
-            if (cached.isNotBlank() && exp > System.currentTimeMillis() + 30_000L) {
-                return cached to bundle
+            if (!forceRefresh && targetResource == baseAudience) {
+                val cached = bundle.optString("cloudAccessToken")
+                val exp = bundle.optLong("cloudExpiresAt", 0L)
+                if (cached.isNotBlank() && exp > System.currentTimeMillis() + 30_000L) {
+                    return@synchronized cached to bundle
+                }
             }
-        }
 
-        val refreshToken = bundle.optString("refreshToken")
-        if (refreshToken.isBlank()) throw ApiFailure(401, "CLOUD_TOKEN_INVALID")
-        val fresh = postToken(
-            cloudOrigin,
-            mapOf(
-                "grant_type" to "refresh_token",
-                "client_id" to CLIENT_ID,
-                "refresh_token" to refreshToken,
-                "resource" to targetResource,
-            ),
-        )
-        val newAccess = fresh.getString("access_token")
-        val newRefresh = fresh.optString("refresh_token").ifBlank { refreshToken }
-        val expiresIn = fresh.optLong("expires_in", 300L)
-        bundle.put("refreshToken", newRefresh)
-        if (targetResource == baseAudience) {
-            bundle.put("cloudAccessToken", newAccess)
-            bundle.put("cloudExpiresAt", System.currentTimeMillis() + expiresIn * 1000L)
+            val refreshToken = bundle.optString("refreshToken")
+            if (refreshToken.isBlank()) throw ApiFailure(401, "CLOUD_TOKEN_INVALID")
+            val fresh = postToken(
+                cloudOrigin,
+                mapOf(
+                    "grant_type" to "refresh_token",
+                    "client_id" to CLIENT_ID,
+                    "refresh_token" to refreshToken,
+                    "resource" to targetResource,
+                ),
+            )
+            val newAccess = fresh.getString("access_token")
+            val newRefresh = fresh.optString("refresh_token").ifBlank { refreshToken }
+            val expiresIn = fresh.optLong("expires_in", 300L)
+            bundle.put("refreshToken", newRefresh)
+            if (targetResource == baseAudience) {
+                bundle.put("cloudAccessToken", newAccess)
+                bundle.put("cloudExpiresAt", System.currentTimeMillis() + expiresIn * 1000L)
+            }
+            saveTokenBundle(bundle)
+            newAccess to bundle
         }
-        saveTokenBundle(bundle)
-        return newAccess to bundle
-    }
 
     private fun cloudAuthorizedRequest(
         path: String,
         method: String = "GET",
         body: JSONObject? = null,
     ): JSONObject {
-        val (token, bundle) = obtainAccessToken(null)
-        val cloudOrigin = bundle.optString("cloudOrigin").ifBlank { DEFAULT_CLOUD_ORIGIN }
-        val url = "$cloudOrigin/personal/v1/cloud$path"
-        var dpop = buildDpopProof(cloudOrigin, url, method = method, accessToken = token)
-        var reply = httpRequest(
-            url = url,
-            method = method,
-            originHeader = cloudOrigin,
-            jsonBody = body,
-            headers = mapOf("Authorization" to "DPoP $token", "DPoP" to dpop),
-            useCookies = false,
-        )
-        if (reply.status == 401 && !reply.dpopNonce.isNullOrBlank()) {
-            dpop = buildDpopProof(cloudOrigin, url, method = method, accessToken = token, nonce = reply.dpopNonce)
-            reply = httpRequest(
+        fun executeOnce(forceRefresh: Boolean): RawHttp {
+            val (token, bundle) = obtainAccessToken(null, forceRefresh = forceRefresh)
+            val cloudOrigin = bundle.optString("cloudOrigin").ifBlank { DEFAULT_CLOUD_ORIGIN }
+            val url = "$cloudOrigin/personal/v1/cloud$path"
+            var dpop = buildDpopProof(cloudOrigin, url, method = method, accessToken = token)
+            var reply = httpRequest(
                 url = url,
                 method = method,
                 originHeader = cloudOrigin,
@@ -480,6 +473,24 @@ class CloudAuthEngine(
                 headers = mapOf("Authorization" to "DPoP $token", "DPoP" to dpop),
                 useCookies = false,
             )
+            if (reply.status == 401 && !reply.dpopNonce.isNullOrBlank()) {
+                dpop = buildDpopProof(cloudOrigin, url, method = method, accessToken = token, nonce = reply.dpopNonce)
+                reply = httpRequest(
+                    url = url,
+                    method = method,
+                    originHeader = cloudOrigin,
+                    jsonBody = body,
+                    headers = mapOf("Authorization" to "DPoP $token", "DPoP" to dpop),
+                    useCookies = false,
+                )
+            }
+            return reply
+        }
+
+        var reply = executeOnce(forceRefresh = false)
+        if (reply.status == 401) {
+            // Cached access token may have expired or server rotated keys; force refresh once safely under tokenLock
+            reply = executeOnce(forceRefresh = true)
         }
         if (reply.status !in 200..299) throw ApiFailure(reply.status, extractErrorCode(reply))
         return reply.body

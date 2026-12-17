@@ -131,10 +131,20 @@ data class UserProfile(
             val x = (decoded.width - side) / 2
             val y = (decoded.height - side) / 2
             val cropped = Bitmap.createBitmap(decoded, x, y, side, side)
-            val scaled = Bitmap.createScaledBitmap(cropped, 256, 256, true)
-            if (cropped != decoded) cropped.recycle()
-            if (scaled != cropped) decoded.recycle()
+            if (cropped != decoded) decoded.recycle()
+            encodeAvatarFromBitmap(cropped)
+        }
 
+        /**
+         * Scales a pre-cropped square Bitmap to 256x256 and compresses to JPEG under 96 KB
+         * so it safely satisfies the 128 KB cloud and Windows host avatar limit.
+         */
+        suspend fun encodeAvatarFromBitmap(source: Bitmap): Pair<String, String> = withContext(Dispatchers.IO) {
+            val scaled = if (source.width == 256 && source.height == 256) {
+                source
+            } else {
+                Bitmap.createScaledBitmap(source, 256, 256, true)
+            }
             var quality = 88
             var encoded: ByteArray
             while (true) {
@@ -144,7 +154,7 @@ data class UserProfile(
                 if (encoded.size <= 96 * 1024 || quality <= 45) break
                 quality -= 10
             }
-            scaled.recycle()
+            if (scaled !== source) scaled.recycle()
             if (encoded.size > 128 * 1024) throw IllegalStateException("头像体积过大，请换一张图片")
             "image/jpeg" to Base64.encodeToString(encoded, Base64.NO_WRAP)
         }

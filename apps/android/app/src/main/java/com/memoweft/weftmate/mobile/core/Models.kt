@@ -123,6 +123,7 @@ sealed interface TimelineRow {
         val text: String,
         val createdAt: String = "",
         val attachments: List<String> = emptyList(),
+        val images: List<MessageImageItem> = emptyList(),
         val pending: Boolean = false,
     ) : TimelineRow
 
@@ -247,6 +248,15 @@ data class LibraryItem(
     val updatedAt: String,
     val sizeBytes: Long = 0,
     val summary: String = "",
+)
+
+@Immutable
+data class MessageImageItem(
+    val id: String,
+    val name: String,
+    val localPath: String = "",
+    val remoteSessionId: String = "",
+    val remoteDurableId: String = "",
 )
 
 @Immutable

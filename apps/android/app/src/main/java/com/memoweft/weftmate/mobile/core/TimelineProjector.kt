@@ -167,15 +167,40 @@ fun projectHostTimeline(
             "user.message" -> {
                 flushProgress(forcedEndState = "completed")
                 val text = data.optString("text").ifBlank { data.optString("content") }
-                val attNames = data.optJSONArray("attachments").toObjects().mapNotNull {
-                    it.optString("name").ifBlank { null }
+                val evSession = event.optJSONObject("sourceRef")?.optString("sessionId")
+                    ?.ifBlank { event.optString("sessionId") }
+                    ?: event.optString("sessionId")
+                val attObjs = data.optJSONArray("attachments").toObjects()
+                val fileNames = mutableListOf<String>()
+                val images = mutableListOf<MessageImageItem>()
+                for (att in attObjs) {
+                    val name = att.optString("name").ifBlank { "附件" }
+                    val mime = att.optString("contentType").ifBlank { att.optString("mimeType") }.lowercase()
+                    val isImg = mime.startsWith("image/") ||
+                        name.lowercase().let { n -> n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp") || n.endsWith(".gif") }
+                    if (isImg) {
+                        val attId = att.optString("attachmentId").ifBlank { att.optString("id") }.ifBlank { name }
+                        val sha = att.optString("sha256")
+                        val durable = att.optString("durableId").ifBlank { if (sha.isNotBlank()) "sha256:$sha" else "" }
+                        val localPath = ChatImageCache.findLocalPath(attId, sha, durable)
+                        images += MessageImageItem(
+                            id = attId,
+                            name = name,
+                            localPath = localPath,
+                            remoteSessionId = evSession,
+                            remoteDurableId = durable,
+                        )
+                    } else {
+                        fileNames += name
+                    }
                 }
-                if (text.isNotBlank() || attNames.isNotEmpty()) {
+                if (text.isNotBlank() || fileNames.isNotEmpty() || images.isNotEmpty()) {
                     result += TimelineRow.UserMessage(
                         id = id,
                         text = text,
                         createdAt = at,
-                        attachments = attNames,
+                        attachments = fileNames,
+                        images = images,
                         pending = data.optBoolean("queued", false),
                     )
                 }

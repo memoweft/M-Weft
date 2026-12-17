@@ -1,5 +1,13 @@
 package com.memoweft.weftmate.mobile.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,23 +53,48 @@ fun SettingsScreen(
     // Keep Settings home scroll position intact when returning from any sub-page
     val homeScrollState = rememberScrollState()
 
-    if (state.settingsPage.isNotBlank()) {
-        SettingsSubPageRouter(
-            state = state,
-            onShareDiagnostics = onShareDiagnostics,
-            modifier = modifier,
-        )
-        return
-    }
+    AnimatedContent(
+        targetState = state.settingsPage,
+        transitionSpec = {
+            val pushing = targetState.isNotBlank() && initialState.isBlank()
+            val popping = targetState.isBlank() && initialState.isNotBlank()
+            when {
+                pushing -> (
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 3 } +
+                        fadeIn(tween(200))
+                    ) togetherWith (
+                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
+                        fadeOut(tween(150))
+                    )
+                popping -> (
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                        fadeIn(tween(200))
+                    ) togetherWith (
+                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } +
+                        fadeOut(tween(160))
+                    )
+                else -> fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+            }
+        },
+        modifier = modifier.fillMaxSize(),
+        label = "settings-subpage",
+    ) { activePage ->
+        if (activePage.isNotBlank()) {
+            SettingsSubPageRouter(
+                state = state,
+                onShareDiagnostics = onShareDiagnostics,
+                page = activePage,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            val scheme = MaterialTheme.colorScheme
+            val connected = state.connection.isComputerConnected
 
-    val scheme = MaterialTheme.colorScheme
-    val connected = state.connection.isComputerConnected
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(scheme.surfaceContainerLow),
-    ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scheme.surfaceContainerLow),
+            ) {
         TabHeaderBar(title = "设置", onBack = onBack)
 
         Column(
@@ -327,6 +360,8 @@ fun SettingsScreen(
             }
 
             Spacer(Modifier.height(14.dp))
+                }
+            }
         }
     }
 }

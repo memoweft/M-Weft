@@ -95,11 +95,42 @@ class DirectPhoneEngine(
     }
 
     fun loadTimeline(scope: String, conversationId: String): List<TimelineRow> {
+        ChatImageCache.init(context)
         val rows = mutableListOf<TimelineRow>()
         val messages = store.messages(conversationId, scope)
         for (msg in messages) {
             if (msg.role == "user") {
-                rows += TimelineRow.UserMessage(id = msg.id, text = msg.text)
+                val cachedImages = ChatImageCache.imagesForMessage(msg.id).toMutableList()
+                if (cachedImages.isEmpty()) {
+                    // Fallback to legacy SQLite message_thumbnails for images sent in earlier versions
+                    val thumbs = runCatching { store.messageThumbnails(conversationId, scope, msg.id) }.getOrNull()
+                    if (thumbs != null) {
+                        for (i in 0 until thumbs.length()) {
+                            val obj = thumbs.optJSONObject(i) ?: continue
+                            val attId = obj.optString("attachmentId")
+                            val name = obj.optString("name").ifBlank { "图片" }
+                            val existingPath = ChatImageCache.findLocalPath(attId)
+                            if (existingPath.isNotBlank()) {
+                                cachedImages += MessageImageItem(id = attId, name = name, localPath = existingPath)
+                            } else {
+                                val dataUrl = obj.optString("thumbnailDataUrl")
+                                val b64 = dataUrl.substringAfter("base64,", "")
+                                if (b64.isNotBlank()) {
+                                    val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull()
+                                    if (bytes != null && bytes.isNotEmpty()) {
+                                        ChatImageCache.saveLegacyThumbnailBytes(context, msg.id, attId, name, bytes)
+                                            ?.let { cachedImages += it }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                rows += TimelineRow.UserMessage(
+                    id = msg.id,
+                    text = msg.text,
+                    images = cachedImages,
+                )
             } else {
                 rows += TimelineRow.AssistantMessage(id = msg.id, text = msg.text)
             }
@@ -317,12 +348,23 @@ class DirectPhoneEngine(
             store.renameConversation(conversationId, scope, autoTitle)
         }
         val imageAttachments = draftAttachments.filter { it.kind == "image" }
-        store.addMessage(
+        val userMsgId = store.addMessage(
             conversationId = conversationId,
             role = "user",
             text = userText.ifBlank { "[图片]" },
             images = imageAttachments,
         )
+        // Archive high-res display copy into persistent ChatImageCache so thumbnails & full-screen viewer stay available
+        imageAttachments.forEach { att ->
+            ChatImageCache.archiveImageFile(
+                context = context,
+                sourceFile = att.file,
+                attachmentId = att.id,
+                name = att.name,
+                sha256 = att.sha256,
+                messageId = userMsgId,
+            )
+        }
 
         val history = store.messages(conversationId, scope)
         val client = ModelClient(context)

@@ -169,11 +169,24 @@ internal fun ProfileSubPage(state: WeftAppState) {
             }
         }
         if (state.profileError.isNotBlank()) {
-            Text(
-                text = state.profileError,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.error,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = state.profileError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.error,
+                )
+                if (state.profileError.contains("重新登录") || state.profileError.contains("失效") || state.profileError.contains("过期")) {
+                    OutlinedButton(
+                        onClick = {
+                            state.signOutCloudAccount()
+                            state.showConnectSheet = true
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("重新登录云账号")
+                    }
+                }
+            }
         }
     }
 
