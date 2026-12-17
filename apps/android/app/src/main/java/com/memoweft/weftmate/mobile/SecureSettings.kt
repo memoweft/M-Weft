@@ -174,7 +174,7 @@ class SecureSettings(context: Context, storageName: String = "private-settings",
                     item.optJSONObject("deepThinking"), item.optBoolean("deepThinkingEnabled"))
             }
             require(names.map { it.id }.distinct().size == names.size && names.all {
-                it.id.matches(Regex("[A-Za-z0-9._:/-]{1,128}")) && it.label.isNotBlank() && it.label.length <= 100
+                validPhoneModelId(it.id) && it.label.isNotBlank() && it.label.length <= 200
             })
             providers += Provider(endpoint, key, names, serviceId, row.optString("name").ifBlank { phoneServiceDisplayName(endpoint) },
                 row.optString("interfaceType", "openai-compatible"), row.optString("catalogStatus", "not_checked"), row.optLong("checkedAt"))
@@ -260,8 +260,8 @@ class SecureSettings(context: Context, storageName: String = "private-settings",
     @Synchronized fun saveModel(value: ModelSettings, scope: String = activeModelScope()): ModelSettings {
         val endpoint = value.endpoint.trim().trimEnd('/')
         val identity = canonical(endpoint)
-        require(value.modelId.matches(Regex("[A-Za-z0-9._:/-]{1,128}")) && value.apiKey.length <= 4096 &&
-            value.displayName.isNotBlank() && value.displayName.length <= 100)
+        require(validPhoneModelId(value.modelId) && value.apiKey.length <= 4096 &&
+            value.displayName.isNotBlank() && value.displayName.length <= 200)
         val old = library(scope)
         val providers = old.providers.toMutableList()
         val index = providers.indexOfFirst { if (value.serviceId != null) it.serviceId == value.serviceId else
@@ -293,9 +293,9 @@ class SecureSettings(context: Context, storageName: String = "private-settings",
         scope: String = activeModelScope()): ModelImportResult {
         val endpoint = value.endpoint.trim().trimEnd('/')
         val identity = canonical(endpoint)
-        require(value.modelId.matches(Regex("[A-Za-z0-9._:/-]{1,128}")) &&
+        require(validPhoneModelId(value.modelId) &&
             value.apiKey.isNotBlank() && value.apiKey.length <= 4096 &&
-            value.displayName.isNotBlank() && value.displayName.length <= 100)
+            value.displayName.isNotBlank() && value.displayName.length <= 200)
         val old = library(scope)
         val providers = old.providers.toMutableList()
         val index = providers.indexOfFirst { canonical(it.endpoint) == identity }
@@ -417,7 +417,7 @@ class SecureSettings(context: Context, storageName: String = "private-settings",
         val serviceId = params.getString("serviceId")
         val enabled = params.optJSONArray("enabledModelIds")?.let { rows -> (0 until rows.length()).map { rows.getString(it) }.toSet() }
         val manualId = params.optString("modelId")
-        if (manualId.isNotBlank()) require(manualId.matches(Regex("[A-Za-z0-9._:/-]{1,128}")))
+        if (manualId.isNotBlank()) require(validPhoneModelId(manualId))
         val providers = old.providers.map { provider -> if (provider.serviceId != serviceId) provider else {
             val models = provider.models.map { item -> item.copy(enabled = enabled?.contains(item.id) ?: item.enabled,
                 deepThinkingEnabled = if (params.has("deepThinkingEnabled") && item.id == manualId && item.deepThinking?.optBoolean("supported") == true)

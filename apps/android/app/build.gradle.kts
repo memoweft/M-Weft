@@ -6,9 +6,9 @@ plugins {
 
 val updateChannel = providers.gradleProperty("weftmateUpdateChannel").orElse("stable").get()
 require(updateChannel in listOf("stable", "preview"))
-val appVersionCode = providers.gradleProperty("weftmateVersionCode").orElse("82").get().toInt()
-val appVersionName = providers.gradleProperty("weftmateVersionName").orElse("1.3.1").get()
-val appBuildId = providers.gradleProperty("weftmateBuildId").orElse("20261217-82").get()
+val appVersionCode = providers.gradleProperty("weftmateVersionCode").orElse("83").get().toInt()
+val appVersionName = providers.gradleProperty("weftmateVersionName").orElse("1.3.2").get()
+val appBuildId = providers.gradleProperty("weftmateBuildId").orElse("20261217-83").get()
 val updateFeedUrl = providers.gradleProperty("weftmateUpdateFeedUrl")
     .orElse("https://weftmate.com/updates/android/preview/latest.json").get()
 val voiceCloneUrl = providers.gradleProperty("weftmateVoiceCloneUrl").orElse("").get()

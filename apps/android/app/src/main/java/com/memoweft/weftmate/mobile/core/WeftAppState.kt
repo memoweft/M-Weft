@@ -2925,17 +2925,17 @@ class WeftAppState(
         baseUrl: String,
         apiKey: String,
         interfaceType: String,
-        onResult: (List<DiscoveredPhoneModel>) -> Unit,
+        onResult: (DiscoveredCatalogResult) -> Unit,
         onError: (String) -> Unit,
     ) {
         scope.launch {
             modelBusy = true
             try {
-                val models = phoneEngine.discoverServiceModels(baseUrl, apiKey, interfaceType)
-                if (models.isEmpty()) {
-                    onError("接口连接成功，但未返回可用对话模型，可展开下方手动填写模型 ID。")
+                val catalog = phoneEngine.discoverServiceModels(baseUrl, apiKey, interfaceType)
+                if (catalog.models.isEmpty()) {
+                    onError("接口连接成功（${catalog.resolvedBaseUrl}/models），但服务端返回的模型列表为空，可展开下方手动填写模型 ID。")
                 } else {
-                    onResult(models)
+                    onResult(catalog)
                 }
             } catch (e: Exception) {
                 val msg = if (e is IllegalArgumentException || e is java.net.MalformedURLException) {

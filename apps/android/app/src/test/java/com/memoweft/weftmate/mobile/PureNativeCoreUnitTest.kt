@@ -386,4 +386,20 @@ class PureNativeCoreUnitTest {
         assertEquals("com.tencent.qqmusic", matchLaunchableApp(apps, packageName = "com.tencent.qqmusic")?.first)
         assertEquals(null, matchLaunchableApp(apps, appName = "不存在的应用XYZ"))
     }
+
+    @Test
+    fun modelEndpointNormalizesBareHostAndAcceptsFlexibleModelIds() {
+        assertEquals("https://home.weftmate.top/v1/chat/completions", phoneServiceEndpoint("https://home.weftmate.top"))
+        assertEquals("https://home.weftmate.top/v1/chat/completions", phoneServiceEndpoint("home.weftmate.top/"))
+        assertEquals("https://home.weftmate.top/v1/chat/completions", phoneServiceEndpoint("https://home.weftmate.top/v1"))
+        assertTrue(validPhoneModelId("qwen4-35b-a3b"))
+        assertTrue(validPhoneModelId("Qwen4 35B-A3B UD-IQ4_XS (Strata DFlash2)"))
+        assertTrue(validPhoneModelId("unsloth/Qwen4-35B@iq4_xs+v2"))
+        assertEquals(false, validPhoneModelId("   "))
+        assertEquals("chat", classifyPhoneModelKind("Qwen4 35B-A3B UD-IQ4_XS"))
+        assertEquals("asr", classifyPhoneModelKind("whisper-large-v3"))
+        assertEquals("tts", classifyPhoneModelKind("gpt-4o-mini-tts"))
+        assertEquals("image", classifyPhoneModelKind("flux-1-dev"))
+        assertEquals("embedding", classifyPhoneModelKind("text-embedding-3-large"))
+    }
 }

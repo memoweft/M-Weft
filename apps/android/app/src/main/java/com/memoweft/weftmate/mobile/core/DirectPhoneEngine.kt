@@ -17,10 +17,12 @@ import com.memoweft.weftmate.mobile.ModelNotCompleted
 import com.memoweft.weftmate.mobile.ModelSettings
 import com.memoweft.weftmate.mobile.PhoneAccount
 import com.memoweft.weftmate.mobile.SecureSettings
+import com.memoweft.weftmate.mobile.classifyPhoneModelKind
 import com.memoweft.weftmate.mobile.isServiceChatModel
 import com.memoweft.weftmate.mobile.phoneModelDisplayName
 import com.memoweft.weftmate.mobile.phoneServiceDisplayName
 import com.memoweft.weftmate.mobile.phoneServiceEndpoint
+import com.memoweft.weftmate.mobile.validPhoneModelId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -41,6 +43,12 @@ data class DiscoveredPhoneModel(
     val contextWindow: Int = 0,
     val supportsVision: Boolean = false,
     val supportsThinking: Boolean = false,
+    val kind: String = "chat",
+)
+
+data class DiscoveredCatalogResult(
+    val resolvedBaseUrl: String,
+    val models: List<DiscoveredPhoneModel>,
 )
 
 val BUILTIN_MODEL_PRESETS = listOf(
@@ -229,7 +237,7 @@ class DirectPhoneEngine(
         baseUrl: String,
         apiKey: String,
         interfaceType: String = "openai-compatible",
-    ): List<DiscoveredPhoneModel> = withContext(Dispatchers.IO) {
+    ): DiscoveredCatalogResult = withContext(Dispatchers.IO) {
         val normalizedEndpoint = phoneServiceEndpoint(baseUrl)
         val cleanBase = normalizedEndpoint.removeSuffix("/chat/completions")
         val headers = when {
@@ -240,34 +248,45 @@ class DirectPhoneEngine(
             apiKey.isNotBlank() -> mapOf("Authorization" to "Bearer ${apiKey.trim()}")
             else -> emptyMap()
         }
-        val candidateUrls = buildList {
-            add("$cleanBase/models")
-            if (!cleanBase.endsWith("/v1")) add("$cleanBase/v1/models")
-        }
+        val rawInput = baseUrl.trim().trimEnd('/')
+        val rawBase = (if (rawInput.startsWith("http://", ignoreCase = true) || rawInput.startsWith("https://", ignoreCase = true)) rawInput else "https://$rawInput")
+            .replace(Regex("/(?:chat/completions|models|messages)$"), "")
+        val candidateBases = buildList {
+            add(cleanBase)
+            if (rawBase.isNotBlank() && rawBase != cleanBase) add(rawBase)
+            if (!cleanBase.endsWith("/v1")) add("$cleanBase/v1")
+        }.distinct()
+
         var lastError: Exception? = null
-        var replyBody: JSONObject? = null
-        for (url in candidateUrls) {
+        var resolvedBase = cleanBase
+        var rows: JSONArray? = null
+        for (base in candidateBases) {
             try {
-                replyBody = JsonHttp().request(url, "GET", null, headers, readTimeoutMs = 20_000).body
-                break
+                val body = JsonHttp().request("$base/models", "GET", null, headers, readTimeoutMs = 20_000).body
+                val candidateRows = body.optJSONArray("data") ?: body.optJSONArray("models")
+                if (candidateRows != null) {
+                    rows = candidateRows
+                    resolvedBase = base
+                    break
+                }
             } catch (e: Exception) {
                 lastError = e
             }
         }
-        val body = replyBody ?: throw (lastError ?: ApiFailure(502, "MODEL_CATALOG_UNAVAILABLE"))
-        val rows = body.optJSONArray("data") ?: body.optJSONArray("models") ?: JSONArray()
+        val finalRows = rows ?: throw (lastError ?: ApiFailure(502, "MODEL_CATALOG_UNAVAILABLE", "接口未返回 JSON 模型列表（请确认地址以 /v1 结尾）"))
         val found = mutableListOf<DiscoveredPhoneModel>()
         val seen = mutableSetOf<String>()
-        for (i in 0 until rows.length()) {
-            val item = rows.optJSONObject(i) ?: continue
+        for (i in 0 until finalRows.length()) {
+            val item = finalRows.optJSONObject(i) ?: continue
             val rawId = item.optString("id").ifBlank { item.optString("name") }.trim()
-            if (rawId.isBlank() || !rawId.matches(Regex("[A-Za-z0-9._:/-]{1,128}")) || !seen.add(rawId)) continue
+            if (!validPhoneModelId(rawId) || !seen.add(rawId)) continue
             val type = item.optString("type").ifBlank { item.optString("object_type") }
-            if (!isServiceChatModel(rawId, type)) continue
+            val kind = classifyPhoneModelKind(rawId, type)
             val label = item.optString("display_name")
                 .ifBlank { item.optString("displayName") }
                 .ifBlank { item.optString("title") }
-                .let { phoneModelDisplayName(rawId, it) }
+                .ifBlank { rawId }
+                .replace(Regex("[\\u0000-\\u001f]"), " ").trim().take(120)
             val meta = item.optJSONObject("meta")
             val ctx = listOf(
                 item.optInt("context_length", 0),
@@ -293,9 +312,11 @@ class DirectPhoneEngine(
                 contextWindow = ctx,
                 supportsVision = vision,
                 supportsThinking = thinking,
+                kind = kind,
             )
         }
-        found
+        val sorted = found.sortedWith(compareBy<DiscoveredPhoneModel> { if (it.kind == "chat") 0 else 1 }.thenBy { it.displayName.lowercase() })
+        DiscoveredCatalogResult(resolvedBaseUrl = resolvedBase, models = sorted)
     }
 
     suspend fun addOrUpdateService(
@@ -358,9 +379,9 @@ class DirectPhoneEngine(
             runCatching { refreshServiceCatalog(scope, id) }
         } else {
             // Auto-discover if user didn't pick manually
-            val discovered = discoverServiceModels(baseUrl, apiKey, interfaceType)
-            if (discovered.isEmpty()) throw ApiFailure(404, "MODEL_CATALOG_EMPTY")
-            val chosen = discovered.take(8)
+            val catalog = discoverServiceModels(baseUrl, apiKey, interfaceType)
+            if (catalog.models.isEmpty()) throw ApiFailure(404, "MODEL_CATALOG_EMPTY")
+            val chosen = catalog.models.take(8)
             secrets.cacheModelServiceCatalog(
                 serviceId = id,
                 models = chosen.map { DiscoveredModel(it.id, it.displayName) },
@@ -374,7 +395,8 @@ class DirectPhoneEngine(
 
     suspend fun refreshServiceCatalog(scope: String, serviceId: String): Int = withContext(Dispatchers.IO) {
         val profile = secrets.modelServiceProfile(serviceId, scope)
-        val discovered = discoverServiceModels(profile.endpoint, profile.apiKey, profile.interfaceType)
+        val catalog = discoverServiceModels(profile.endpoint, profile.apiKey, profile.interfaceType)
+        val discovered = catalog.models
         if (discovered.isNotEmpty()) {
             val metadata = buildMap<String, JSONObject> {
                 discovered.forEach { m ->

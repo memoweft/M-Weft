@@ -502,6 +502,7 @@ fun AddModelServiceBottomSheet(
     var apiKey by remember { mutableStateOf("") }
     var discoveredModels by remember { mutableStateOf<List<DiscoveredPhoneModel>>(emptyList()) }
     var selectedModelIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var modelSearchQuery by remember { mutableStateOf("") }
     var showManualModelInput by remember { mutableStateOf(false) }
     var manualModelId by remember { mutableStateOf("") }
     var contextTokensChoice by remember { mutableStateOf(0) } // 0 = auto / detected
@@ -593,17 +594,22 @@ fun AddModelServiceBottomSheet(
                         baseUrl = baseUrl,
                         apiKey = apiKey,
                         interfaceType = selectedPreset.interfaceType,
-                        onResult = { list ->
+                        onResult = { catalog ->
+                            if (catalog.resolvedBaseUrl.isNotBlank()) {
+                                baseUrl = catalog.resolvedBaseUrl
+                            }
+                            val list = catalog.models
                             discoveredModels = list
+                            modelSearchQuery = ""
                             val preferred = list.filter { m ->
                                 (selectedPreset.defaultModel.isNotBlank() && m.id.equals(selectedPreset.defaultModel, ignoreCase = true))
-                            }.ifEmpty { list.take(5) }
+                            }.ifEmpty { list.filter { it.kind == "chat" }.take(5).ifEmpty { list.take(5) } }
                             selectedModelIds = preferred.map { it.id }.toSet()
                             val detectedCtx = preferred.firstOrNull { it.contextWindow > 0 }?.contextWindow ?: 0
                             if (detectedCtx > 0 && contextTokensChoice == 0) {
                                 contextTokensChoice = detectedCtx
                             }
-                            infoText = "已自动获取到 ${list.size} 个可用模型，请勾选要启用的模型"
+                            infoText = "已获取到 ${list.size} 个模型（全量展示，含多模态/思考/语音等），请勾选要启用的模型"
                         },
                         onError = { err ->
                             errorText = err
@@ -630,6 +636,21 @@ fun AddModelServiceBottomSheet(
 
             // Discovered Models Multi-Select List
             if (discoveredModels.isNotEmpty()) {
+                if (discoveredModels.size > 6) {
+                    OutlinedTextField(
+                        value = modelSearchQuery,
+                        onValueChange = { modelSearchQuery = it },
+                        placeholder = { Text("搜索模型名称或 ID（如 qwen4、deepseek）") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val filteredDiscovered = remember(discoveredModels, modelSearchQuery) {
+                    val q = modelSearchQuery.trim().lowercase()
+                    if (q.isEmpty()) discoveredModels
+                    else discoveredModels.filter { it.id.lowercase().contains(q) || it.displayName.lowercase().contains(q) }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -662,10 +683,10 @@ fun AddModelServiceBottomSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 220.dp)
+                            .heightIn(max = 260.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        discoveredModels.forEachIndexed { idx, m ->
+                        filteredDiscovered.forEachIndexed { idx, m ->
                             val checked = m.id in selectedModelIds
                             if (idx > 0) {
                                 HorizontalDivider(
@@ -707,6 +728,23 @@ fun AddModelServiceBottomSheet(
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val kindTag = when (m.kind) {
+                                        "asr" -> "语音识别"
+                                        "tts" -> "语音合成"
+                                        "image" -> "生图"
+                                        "embedding" -> "向量"
+                                        else -> ""
+                                    }
+                                    if (kindTag.isNotEmpty()) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = scheme.surfaceVariant) {
+                                            Text(
+                                                kindTag,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
                                     if (m.contextWindow > 0) {
                                         val ctxLabel = if (m.contextWindow >= 1024) "${m.contextWindow / 1024}K" else "${m.contextWindow}"
                                         Surface(shape = RoundedCornerShape(6.dp), color = scheme.surfaceVariant) {

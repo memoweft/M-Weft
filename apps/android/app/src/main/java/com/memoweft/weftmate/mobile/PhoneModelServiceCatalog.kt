@@ -25,9 +25,31 @@ internal fun phoneServiceDisplayName(endpoint: String): String {
         "dashscope.aliyuncs.com" to "通义千问", "api.moonshot.cn" to "Kimi")[host] ?: host
 }
 
+internal fun validPhoneModelId(id: String): Boolean =
+    id.isNotBlank() && id.length <= 200 && id.none { it.code < 0x20 || it.code == 0x7F }
+
+internal fun classifyPhoneModelKind(id: String, type: String = ""): String {
+    val t = type.lowercase()
+    val m = id.lowercase()
+    return when {
+        Regex("embedding|rerank").containsMatchIn(t) ||
+            Regex("(?:^|[-_/.\\s])(?:embedding|embeddings|embed|rerank)(?:$|[-_/.\\s0-9])|^text-embedding").containsMatchIn(m) -> "embedding"
+        Regex("transcription|asr|stt").containsMatchIn(t) ||
+            Regex("(?:^|[-_/.\\s])(?:asr|stt|whisper|transcription|sensevoice)(?:$|[-_/.\\s0-9])").containsMatchIn(m) -> "asr"
+        Regex("tts|speech").containsMatchIn(t) ||
+            Regex("(?:^|[-_/.\\s])(?:tts|speech)(?:$|[-_/.\\s0-9])").containsMatchIn(m) -> "tts"
+        Regex("image|video").containsMatchIn(t) ||
+            Regex("(?:^|[-_/.\\s])(?:dall-e|imagen|flux|stable-diffusion|gpt-image|sora|veo)(?:$|[-_/.\\s0-9])|^gpt-image").containsMatchIn(m) -> "image"
+        else -> "chat"
+    }
+}
+
 internal fun phoneServiceEndpoint(input: String): String {
-    val url = java.net.URL(input.trim())
+    val raw = input.trim()
+    val withScheme = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) raw else "https://$raw"
+    val url = java.net.URL(withScheme)
     require(Endpoints.allowedModelProtocol(url) && url.userInfo == null && url.query == null && url.ref == null)
-    val path = url.path.trimEnd('/').replace(Regex("/(?:chat/completions|models|messages)$"), "")
+    val stripped = url.path.trimEnd('/').replace(Regex("/(?:chat/completions|models|messages)$"), "")
+    val path = if (stripped.isEmpty()) "/v1" else stripped
     return "${url.protocol}://${url.authority}$path/chat/completions"
 }
