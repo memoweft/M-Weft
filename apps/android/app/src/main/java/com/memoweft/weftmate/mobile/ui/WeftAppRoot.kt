@@ -26,6 +26,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.ui.res.painterResource
+import com.memoweft.weftmate.mobile.R
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -97,6 +108,7 @@ fun WeftAppRoot(
         state.showModelSheet,
         state.showAddServiceSheet,
         state.showConnectSheet,
+        state.showAttachSheet,
     ) {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
@@ -114,6 +126,7 @@ fun WeftAppRoot(
                 state.showModelSheet -> state.showModelSheet = false
                 state.showAddServiceSheet -> state.showAddServiceSheet = false
                 state.showConnectSheet -> state.showConnectSheet = false
+                state.showAttachSheet -> state.showAttachSheet = false
                 state.voiceCallActive -> state.endVoiceCall()
                 state.voiceBarActive -> state.cancelVoiceBar()
                 state.drawerOpen -> state.drawerOpen = false
@@ -255,6 +268,24 @@ fun WeftAppRoot(
 
             if (state.showConnectSheet) {
                 ConnectComputerBottomSheet(state = state, onDismiss = { state.showConnectSheet = false })
+            }
+
+            if (state.showAttachSheet) {
+                AttachmentPickerBottomSheet(
+                    onDismiss = { state.showAttachSheet = false },
+                    onPickPhotos = {
+                        state.showAttachSheet = false
+                        state.onPickPhotosAction?.invoke()
+                    },
+                    onTakePhoto = {
+                        state.showAttachSheet = false
+                        state.onTakePhotoAction?.invoke()
+                    },
+                    onPickDocuments = {
+                        state.showAttachSheet = false
+                        state.onPickDocumentsAction?.invoke()
+                    },
+                )
             }
 
             VoiceGestureOverlay(state = state)
@@ -402,4 +433,111 @@ private fun AppUpdateDialog(state: WeftAppState) {
             }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AttachmentPickerBottomSheet(
+    onDismiss: () -> Unit,
+    onPickPhotos: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickDocuments: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "添加内容",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AttachTile(
+                    iconRes = R.drawable.wm_image,
+                    label = "相册选图",
+                    hint = "原生网格 · 多选",
+                    accent = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = onPickPhotos,
+                )
+                AttachTile(
+                    iconRes = R.drawable.wm_camera,
+                    label = "直接拍照",
+                    hint = "拍完即发送",
+                    accent = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = onTakePhoto,
+                )
+                AttachTile(
+                    iconRes = R.drawable.wm_file,
+                    label = "选取文件",
+                    hint = "PDF / 文档",
+                    accent = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = onPickDocuments,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun AttachTile(
+    iconRes: Int,
+    label: String,
+    hint: String,
+    accent: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = if (accent) scheme.secondaryContainer else scheme.surfaceVariant,
+        border = BorderStroke(
+            1.dp,
+            if (accent) scheme.secondary.copy(alpha = 0.25f) else scheme.outlineVariant,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = label,
+                modifier = Modifier.size(24.dp),
+                tint = if (accent) scheme.secondary else scheme.onSurface,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
 }

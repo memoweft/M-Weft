@@ -255,6 +255,7 @@ data class DraftAttachment(
     val name: String,
     val kind: String, // "image" | "file"
     val sizeBytes: Long,
+    val filePath: String = "",
 )
 
 @Immutable

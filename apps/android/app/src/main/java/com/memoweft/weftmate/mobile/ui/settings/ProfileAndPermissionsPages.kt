@@ -469,6 +469,14 @@ internal fun PermissionsAndBackgroundSubPage(state: WeftAppState) {
         )
         HorizontalDivider(color = scheme.outlineVariant)
         PermissionRowItem(
+            title = "所有文件访问（可选高级权限）",
+            subtitle = "允许直接读取本机文件目录（日常选图已切为系统相册，无需此权限）",
+            granted = perm.allFilesAccessGranted,
+            actionLabel = "去开启",
+            onAction = { PermissionsCenter.openAllFilesAccessSettings(context) },
+        )
+        HorizontalDivider(color = scheme.outlineVariant)
+        PermissionRowItem(
             title = "无障碍服务（批次 C 接入）",
             subtitle = "将在下一阶段接入控机服务后自动出现在系统无障碍列表中",
             granted = perm.accessibilityEnabled,

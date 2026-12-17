@@ -80,7 +80,7 @@ internal fun SettingsSubPageRouter(
     }
 
     val scheme = MaterialTheme.colorScheme
-    Column(modifier = modifier.fillMaxSize().background(scheme.background)) {
+    Column(modifier = modifier.fillMaxSize().background(scheme.surfaceContainerLow)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

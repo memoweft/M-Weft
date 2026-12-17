@@ -12,8 +12,10 @@ import java.io.File
 import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.memoweft.weftmate.mobile.core.RuntimeLog
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.ui.WeftAppRoot
@@ -31,6 +33,8 @@ class NativeActivity : ComponentActivity() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var appState: WeftAppState
     private var pendingAudioAction: (() -> Unit)? = null
+    private var pendingCameraFile: File? = null
+    private var pendingCameraAction: (() -> Unit)? = null
 
     private val pickAttachmentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -40,8 +44,38 @@ class NativeActivity : ComponentActivity() {
         }
     }
 
+    private val pickPhotosLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(4),
+    ) { uris ->
+        if (uris.isNotEmpty() && ::appState.isInitialized) {
+            uris.forEach { appState.attachUri(it) }
+        }
+    }
+
+    private val takePhotoLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (saved && file != null && file.isFile && file.length() > 0L && ::appState.isInitialized) {
+            appState.attachUri(Uri.fromFile(file))
+        } else {
+            file?.delete()
+        }
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val action = pendingCameraAction
+        pendingCameraAction = null
+        if (::appState.isInitialized) appState.refreshPermissions(probeRoot = false)
+        if (granted) action?.invoke()
+        else if (::appState.isInitialized) appState.showNotice("需要相机权限才能直接拍照")
+    }
+
     private val pickAvatarLauncher = registerForActivityResult(
-        ActivityResultContracts.GetContent(),
+        ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null && ::appState.isInitialized) {
             appState.updateAvatarFromUri(uri)
@@ -118,13 +152,34 @@ class NativeActivity : ComponentActivity() {
             pickVoiceAudioLauncher.launch(arrayOf("audio/*"))
         }
         appState.onPickAvatar = {
-            pickAvatarLauncher.launch("image/*")
+            pickAvatarLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         appState.onRequestRuntimePermissions = { perms ->
             multiPermissionLauncher.launch(perms)
         }
+        appState.onPickPhotosAction = {
+            pickPhotosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        appState.onPickDocumentsAction = {
+            pickAttachmentLauncher.launch(arrayOf("application/pdf", "text/*", "application/json", "*/*"))
+        }
+        appState.onTakePhotoAction = {
+            val launchCamera = {
+                val dir = File(cacheDir, "composer-camera").apply { mkdirs() }
+                val file = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+                pendingCameraFile = file
+                val contentUri = FileProvider.getUriForFile(this, "${packageName}.composer-camera", file)
+                takePhotoLauncher.launch(contentUri)
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                launchCamera()
+            } else {
+                pendingCameraAction = launchCamera
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        }
         appState.onPickAttachmentAction = {
-            pickAttachmentLauncher.launch(arrayOf("image/*", "text/*", "application/json", "application/pdf"))
+            appState.showAttachSheet = true
         }
         appState.bootstrap()
         dispatchIncomingIntent(intent)
@@ -133,7 +188,7 @@ class NativeActivity : ComponentActivity() {
             WeftAppRoot(
                 state = appState,
                 onPickAttachment = {
-                    pickAttachmentLauncher.launch(arrayOf("image/*", "text/*", "application/json", "application/pdf"))
+                    appState.showAttachSheet = true
                 },
                 onVoiceInput = { appState.startVoiceCall() },
                 onShareDiagnostics = { RunDiagnostics.share(this) },

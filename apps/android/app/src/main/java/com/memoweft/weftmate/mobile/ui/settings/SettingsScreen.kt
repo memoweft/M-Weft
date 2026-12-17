@@ -60,7 +60,7 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(scheme.background),
+            .background(scheme.surfaceContainerLow),
     ) {
         TabHeaderBar(title = "设置", onBack = onBack)
 

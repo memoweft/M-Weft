@@ -75,6 +75,7 @@ class WeftAppState(
     var showConnectSheet by mutableStateOf(false)
     var showModelSheet by mutableStateOf(false)
     var showAddServiceSheet by mutableStateOf(false)
+    var showAttachSheet by mutableStateOf(false)
     var showExitConfirmDialog by mutableStateOf(false)
     var noticeMessage by mutableStateOf<String?>(null)
         private set
@@ -366,6 +367,9 @@ class WeftAppState(
     var onPickAvatar: (() -> Unit)? = null
     var onRequestRuntimePermissions: ((Array<String>) -> Unit)? = null
     var onPickAttachmentAction: (() -> Unit)? = null
+    var onPickPhotosAction: (() -> Unit)? = null
+    var onTakePhotoAction: (() -> Unit)? = null
+    var onPickDocumentsAction: (() -> Unit)? = null
     private var hostCursor = ""
     private var hostOlderCursor = ""
     private var hostLiveRevision = 0L
@@ -1486,7 +1490,7 @@ class WeftAppState(
         val bucketScope = if (useHostBucket) connection.ownerKey else withContext(Dispatchers.IO) { resolvedPhoneScope() }
         val list = withContext(Dispatchers.IO) { phoneEngine.listDraftAttachments(bucketScope, bucketId) }
         rawDraftAttachments = list
-        draftAttachments = list.map { DraftAttachment(it.id, it.name, it.kind, it.sizeBytes) }
+        draftAttachments = list.map { DraftAttachment(it.id, it.name, it.kind, it.sizeBytes, it.file.absolutePath) }
     }
 
     fun appendVoiceTranscript(text: String) {
@@ -3232,7 +3236,7 @@ class WeftAppState(
         when (action) {
             WeftWidgetUpdater.ACTION_NEW_CHAT -> createNewChat()
             WeftWidgetUpdater.ACTION_START_VOICE -> startVoiceCall()
-            WeftWidgetUpdater.ACTION_PICK_ATTACH -> onPickAttachmentAction?.invoke()
+            WeftWidgetUpdater.ACTION_PICK_ATTACH -> (onPickPhotosAction ?: onPickAttachmentAction)?.invoke()
             else -> Unit
         }
     }

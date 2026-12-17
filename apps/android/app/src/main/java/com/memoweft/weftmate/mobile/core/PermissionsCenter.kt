@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -22,6 +23,7 @@ data class PermissionStatusSnapshot(
     val overlayGranted: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
     val installUnknownAppsGranted: Boolean = false,
+    val allFilesAccessGranted: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val shizukuInstalled: Boolean = false,
@@ -52,6 +54,11 @@ object PermissionsCenter {
         } else {
             true
         }
+        val allFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
         val enabledA11y = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         val a11yEnabled = enabledA11y.contains(pkg, ignoreCase = true)
         val enabledListeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
@@ -69,6 +76,7 @@ object PermissionsCenter {
             overlayGranted = overlay,
             batteryOptimizationIgnored = batteryIgnored,
             installUnknownAppsGranted = installUnknown,
+            allFilesAccessGranted = allFiles,
             accessibilityEnabled = a11yEnabled,
             notificationListenerEnabled = listenerEnabled,
             shizukuInstalled = shizukuInstalled,
@@ -166,6 +174,19 @@ object PermissionsCenter {
                 Uri.parse("package:${context.packageName}"),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(intent) }
+        }
+    }
+
+    fun openAllFilesAccessSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val direct = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(direct); true }.getOrDefault(false)) return
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 

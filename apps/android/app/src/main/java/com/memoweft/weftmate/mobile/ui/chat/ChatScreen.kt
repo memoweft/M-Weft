@@ -46,6 +46,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +65,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -139,7 +145,10 @@ fun ChatScreen(
                     }
                 },
         ) {
-            ChatTopBar(state)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                ChatTopBar(state)
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f), thickness = 0.5.dp)
+            }
         }
 
         if (state.chatError.isNotBlank()) {
@@ -387,7 +396,9 @@ private fun ChatTopBar(state: WeftAppState) {
 private fun ChatWelcomeState(state: WeftAppState) {
     val scheme = MaterialTheme.colorScheme
     val usingComputer = state.isUsingComputer
-    val preferredName = state.personalizationSettings.optString("preferredName").trim()
+    val preferredName = state.userProfile.aiCallName.trim()
+        .ifBlank { state.userProfile.displayName.trim() }
+        .ifBlank { state.personalizationSettings.optString("preferredName").trim() }
     val greeting = if (preferredName.isNotBlank()) "你好，$preferredName" else "你好，有什么可以帮你？"
     val computerPrompts = listOf(
         Triple(R.drawable.wm_goal, "梳理今日待办", "帮我梳理今天的待办优先级"),
@@ -416,17 +427,17 @@ private fun ChatWelcomeState(state: WeftAppState) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
-            modifier = Modifier.size(54.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = scheme.secondary,
-            shadowElevation = 4.dp,
+            modifier = Modifier.size(60.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = scheme.surface,
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            shadowElevation = 3.dp,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.wm_chat),
-                    contentDescription = null,
-                    modifier = Modifier.size(26.dp),
-                    tint = scheme.onSecondary,
+                Image(
+                    painter = painterResource(R.drawable.widget_brand_mark),
+                    contentDescription = "M-Weft",
+                    modifier = Modifier.size(36.dp),
                 )
             }
         }
@@ -1221,41 +1232,92 @@ private fun ChatComposerBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         state.draftAttachments.forEach { att ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = scheme.surfaceVariant,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(if (att.kind == "image") R.drawable.wm_image else R.drawable.wm_file),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = scheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = att.name,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 120.dp),
-                                    )
-                                    IconButton(
-                                        onClick = { state.removeAttachment(att.id) },
-                                        modifier = Modifier.size(22.dp),
+                            val thumbBitmap = remember(att.id, att.filePath) {
+                                if (att.kind == "image" && att.filePath.isNotBlank()) {
+                                    runCatching {
+                                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        BitmapFactory.decodeFile(att.filePath, opts)
+                                        val maxDim = maxOf(opts.outWidth, opts.outHeight).coerceAtLeast(1)
+                                        var sample = 1
+                                        while (maxDim / sample > 256) sample *= 2
+                                        BitmapFactory.decodeFile(
+                                            att.filePath,
+                                            BitmapFactory.Options().apply { inSampleSize = sample },
+                                        )
+                                    }.getOrNull()
+                                } else null
+                            }
+                            if (thumbBitmap != null) {
+                                Box(modifier = Modifier.size(64.dp)) {
+                                    Surface(
+                                        modifier = Modifier.fillMaxSize(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                                    ) {
+                                        Image(
+                                            bitmap = thumbBitmap.asImageBitmap(),
+                                            contentDescription = att.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .clickable { state.removeAttachment(att.id) },
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             painter = painterResource(R.drawable.wm_close),
-                                            contentDescription = "移除附件",
-                                            modifier = Modifier.size(12.dp),
+                                            contentDescription = "移除图片",
+                                            modifier = Modifier.size(11.dp),
+                                            tint = Color.White,
                                         )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = scheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(if (att.kind == "image") R.drawable.wm_image else R.drawable.wm_file),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = scheme.secondary,
+                                        )
+                                        Text(
+                                            text = att.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 128.dp),
+                                        )
+                                        IconButton(
+                                            onClick = { state.removeAttachment(att.id) },
+                                            modifier = Modifier.size(22.dp),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.wm_close),
+                                                contentDescription = "移除附件",
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
