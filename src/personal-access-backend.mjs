@@ -186,6 +186,27 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       }
       return checkModelConnection({ baseUrl: profile.baseUrl, modelId: profile.model, apiKey, fetchImpl: modelFetch })
     },
+    resolveModelEndpoint(profileId, ownerId) {
+      if (!profileId) return null
+      try {
+        requireModelAllowed(ownerId, profileId, 'new')
+        const profile = modelProfile(profileId)
+        if (!profile || profile.interfaceType === 'anthropic' || typeof credentialForProfile !== 'function') return null
+        const apiKey = credentialForProfile(profile) || ''
+        const modelLower = String(profile.model || '').toLowerCase()
+        const textOnly = /(?:deepseek-chat|deepseek-reasoner|deepseek-v3|deepseek-r1)/.test(modelLower)
+          && !modelLower.includes('vl') && !modelLower.includes('vision')
+        return {
+          profileId: profile.id,
+          baseUrl: profile.baseUrl,
+          model: profile.model,
+          apiKey,
+          supportsVision: !textOnly,
+        }
+      } catch {
+        return null
+      }
+    },
     async modelCompletion({ profileId, body, signal, ownerId, priority, purpose, onStart }) {
       requireModelAllowed(ownerId, profileId, 'new')
       const profile = modelProfile(profileId)

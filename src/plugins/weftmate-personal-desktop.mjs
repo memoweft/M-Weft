@@ -825,6 +825,7 @@ export function registerPersonalPhoneTool(ctx, bridge) {
         required: true,
         enum: [
           'status',
+          'run',
           'list_apps',
           'launch_app',
           'observe_screen',
@@ -842,6 +843,7 @@ export function registerPersonalPhoneTool(ctx, bridge) {
         ],
         description: 'Phone action to execute. Use "launch_app" with appName (e.g. "网易云音乐", "微信") or packageName to open an app; "observe_screen" before tapping/typing; "status" to check connected phone.',
       },
+      goal: { type: 'string', description: 'For action="run": complete multi-step phone goal delegated directly to the phone\'s embedded fast streaming GUI engine (e.g. "打开美团点一杯蜜雪冰城柠檬茶，3分糖正常冰用优惠券").' },
       appName: { type: 'string', description: 'For launch_app or list_apps: human-readable app name or search query (e.g. "网易云音乐", "微信", "支付宝").' },
       packageName: { type: 'string', description: 'For launch_app: optional exact Android package name (e.g. "com.netease.cloudmusic").' },
       query: { type: 'string', description: 'For list_apps or read_notifications: optional keyword filter.' },
@@ -883,6 +885,7 @@ export function registerPersonalPhoneTool(ctx, bridge) {
     presentCall: (args) => {
       const titles = {
         status: '检查手机连接状态',
+        run: args?.goal ? `操控手机 · ${String(args.goal).slice(0, 24)}` : '操控手机任务',
         list_apps: '查看手机应用列表',
         launch_app: args?.appName ? `打开手机应用 · ${args.appName}` : '打开手机应用',
         observe_screen: '查看手机当前屏幕',

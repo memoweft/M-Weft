@@ -3,6 +3,7 @@ import { failure } from './common.mjs';
 
 export const PHONE_BRIDGE_ACTIONS = new Set([
   'status',
+  'run',
   'list_apps',
   'launch_app',
   'observe_screen',
@@ -20,6 +21,7 @@ export const PHONE_BRIDGE_ACTIONS = new Set([
 ]);
 
 const INTERACTIVE_PHONE_ACTIONS = new Set([
+  'run',
   'launch_app',
   'tap',
   'long_press',

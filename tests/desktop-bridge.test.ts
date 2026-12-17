@@ -1,119 +1,180 @@
-import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import test from 'node:test'
-import { createDesktopBridge } from '../src/personal-access/desktop-bridge.mjs'
-import { presentPersonalPrompt, personalToolDescriptions } from '../src/plugins/personal-prompt.mjs'
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDesktopBridge } from '../src/personal-access/desktop-bridge.mjs';
+import { LineStreamBuffer, parseDslLine } from '../src/personal-access/desktop-pilot/dsl-parser.mjs';
+import { SafetyGate } from '../src/personal-access/desktop-pilot/safety-gate.mjs';
+import { ActionCache } from '../src/personal-access/desktop-pilot/action-cache.mjs';
+import { presentPersonalPrompt } from '../src/plugins/personal-prompt.mjs';
 
-test('desktop-bridge enforces loopback URL, executes status/observe/act/run/stop, and triggers stop on abort', async () => {
-  const calls: Array<{ url: string, method: string, body: any }> = []
-  let stopCalled = false
+test('embedded DSL parser and streaming line buffer handle think blocks and actions', () => {
+  const buf = new LineStreamBuffer();
+  const lines = [
+    ...buf.feed('<think>分析窗口\n忽略这行</think>type_id 3 "稻香"\nkey '),
+    ...buf.feed('ENTER\ndone "已播放"\n'),
+    ...buf.flush(),
+  ];
+  assert.deepEqual(lines, ['type_id 3 "稻香"', 'key ENTER', 'done "已播放"']);
+  const a1 = parseDslLine(lines[0]);
+  assert.equal(a1?.cmd, 'type_id');
+  assert.equal(a1?.args.id, 3);
+  assert.equal(a1?.args.text, '稻香');
+  const a2 = parseDslLine(lines[1]);
+  assert.equal(a2?.cmd, 'key');
+  assert.equal(a2?.args.name, 'ENTER');
+});
 
-  const fetchImpl = async (url: string, init: any = {}) => {
-    const method = init.method ?? 'GET'
-    const body = init.body ? JSON.parse(init.body) : undefined
-    calls.push({ url, method, body })
-    if (url.endsWith('/api/status')) {
-      return new Response(JSON.stringify({
-        default_profile: 'direct_current',
-        available_profiles: ['direct_current', 'qwen4', 'uncensored'],
-        sessions: {
-          win: { connected: true, status: 'idle', status_msg: '', epoch: 3, active_profile: 'direct_current', last_app: 'notepad.exe', metrics: { last_extract_ms: 28.5 } },
-        },
-      }), { status: 200 })
-    }
-    if (url.endsWith('/api/observe')) {
-      return new Response(JSON.stringify({
-        ok: true, app_id: 'notepad.exe', page_sig: 'notepad#123', element_count: 5,
-        extract_ms: 25.1, ui_tree: '[1] Document:"文本编辑器" (0.50,0.50)', image_path: 'C:\\tmp\\obs.jpg',
-      }), { status: 200 })
-    }
-    if (url.endsWith('/api/act')) {
-      return new Response(JSON.stringify({
-        ok: true, status: 'ok', executed: body.actions, app_id: 'notepad.exe',
-        page_sig: 'notepad#456', element_count: 5, ui_tree: '[1] Document:"文本编辑器" val="hi"',
-      }), { status: 200 })
-    }
-    if (url.endsWith('/api/run_sync')) {
-      if (body.goal === 'slow-abort') {
-        return await new Promise<Response>((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
-        })
+test('embedded SafetyGate blocks payment clicks, face verification pages, and loops', () => {
+  const gate = new SafetyGate({ maxSteps: 10, loopRepeatLimit: 3 });
+  const risk = gate.checkPageRisk({ uiTree: '[1] Text:"请完成人脸识别核验"' });
+  assert.equal(risk.allowed, false);
+
+  const payState = {
+    pageSig: 'pay#1',
+    uiTree: '[1] Button:"立即支付 99元"',
+    elements: [{ id: 1, role: 'Button', text: '立即支付 99元' }],
+  };
+  const payDecision = gate.checkAction(parseDslLine('click_id 1'), payState);
+  assert.equal(payDecision.allowed, false);
+  assert.match(payDecision.reason, /立即支付/);
+
+  const normalState = { pageSig: 'app#1', uiTree: '[2] Button:"刷新"', elements: [{ id: 2, role: 'Button', text: '刷新' }] };
+  assert.equal(gate.checkAction(parseDslLine('click_id 2'), normalState).allowed, true);
+  assert.equal(gate.checkAction(parseDslLine('click_id 2'), normalState).allowed, true);
+  const loopDecision = gate.checkAction(parseDslLine('click_id 2'), normalState);
+  assert.equal(loopDecision.allowed, false);
+  assert.match(loopDecision.reason, /死循环/);
+});
+
+test('embedded desktop-bridge executes status, observe, act, streaming SSE run, and cache hit without external server', async () => {
+  const executed = [];
+  let observeTurn = 0;
+  let stopCalled = 0;
+  const mockExecutor = {
+    async status() {
+      return { ok: true, connected: true, platform: 'win', lastApp: 'cloudmusic.exe', windowTitle: '网易云音乐' };
+    },
+    async observe() {
+      observeTurn += 1;
+      if (observeTurn <= 2) {
+        return {
+          ok: true,
+          platform: 'win',
+          appId: 'cloudmusic.exe',
+          pageSig: 'cloudmusic#search',
+          skeletonSig: 'cloudmusic#search',
+          source: 'uia',
+          elementCount: 2,
+          extractMs: 18,
+          uiTree: 'Window: 网易云音乐\n[1] Edit:"搜索"\n[2] Button:"播放"',
+          elements: [
+            { id: 1, role: 'Edit', text: '搜索' },
+            { id: 2, role: 'Button', text: '播放' },
+          ],
+        };
       }
-      return new Response(JSON.stringify({
-        ok: true, status: 'done', summary: '已完成计算', elapsed_sec: 1.71,
-        steps_executed: ['open_app "calc"', 'click_id 29'], final_app: 'applicationframehost.exe',
-        final_page_sig: 'calc#1', final_ui_tree: 'Window: 计算器', metrics: { last_ttft_ms: 450 },
-      }), { status: 200 })
-    }
-    if (url.includes('/api/stop')) {
-      stopCalled = true
-      return new Response(JSON.stringify({ ok: true, platform: 'win', new_epoch: 4 }), { status: 200 })
-    }
-    return new Response('not found', { status: 404 })
-  }
+      return {
+        ok: true,
+        platform: 'win',
+        appId: 'cloudmusic.exe',
+        pageSig: 'cloudmusic#playing',
+        skeletonSig: 'cloudmusic#playing',
+        source: 'uia',
+        elementCount: 1,
+        extractMs: 12,
+        uiTree: 'Window: 网易云音乐\n[1] Text:"正在播放 稻香"',
+        elements: [{ id: 1, role: 'Text', text: '正在播放 稻香' }],
+      };
+    },
+    async execute(act) {
+      executed.push(act.rawLine);
+      return { ok: true };
+    },
+    async stop() { stopCalled += 1; },
+    close() {},
+  };
 
-  // Non-loopback URL must fall back to loopback default for safety
+  let llmCalls = 0;
+  const mockFetch = async () => {
+    llmCalls += 1;
+    const text = llmCalls === 1
+      ? 'data: {"choices":[{"delta":{"content":"type_id 1 \\"稻香\\"\\n"}}]}\n\ndata: {"choices":[{"delta":{"content":"key ENTER\\n"}}]}\n\ndata: [DONE]\n\n'
+      : 'data: {"choices":[{"delta":{"content":"done \\"已在网易云播放稻香\\"\\n"}}]}\n\ndata: [DONE]\n\n';
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(text));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+
   const bridge = createDesktopBridge({
-    baseUrl: 'http://evil.example.com:8765',
-    autoStart: false,
-    fetchImpl: fetchImpl as any,
-  })
+    executor: mockExecutor,
+    resolveModel: async () => ({
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      model: 'qwen4-35b-a3b',
+      apiKey: 'local-key',
+      supportsVision: true,
+    }),
+    fetchImpl: mockFetch,
+  });
 
-  const st = await bridge.invoke({ desktopAction: 'status' })
-  assert.equal(st.ok, true)
-  assert.equal(st.connected, true)
-  assert.equal(calls[0].url, 'http://127.0.0.1:8765/api/status')
+  try {
+    const st = await bridge.invoke({ desktopAction: 'status' });
+    assert.equal(st.ok, true);
+    assert.equal(st.engine, 'embedded');
+    assert.equal(st.lastApp, 'cloudmusic.exe');
 
-  const obs = await bridge.invoke({ desktopAction: 'observe', args: { withImage: true } })
-  assert.equal(obs.ok, true)
-  assert.equal(obs.appId, 'notepad.exe')
-  assert.equal(obs.imagePath, 'C:\\tmp\\obs.jpg')
+    const obs = await bridge.invoke({ desktopAction: 'observe', args: { withImage: false } });
+    assert.equal(obs.ok, true);
+    assert.equal(obs.elementCount, 2);
 
-  const act = await bridge.invoke({ desktopAction: 'act', args: { actions: ['type_id 1 "hi"'] } })
-  assert.equal(act.ok, true)
-  assert.deepEqual(act.executed, ['type_id 1 "hi"'])
+    const run = await bridge.invoke({
+      desktopAction: 'run',
+      ownerId: 'owner-1',
+      sessionId: 'sess-1',
+      args: { goal: '在网易云音乐播放稻香', timeoutSec: 20 },
+    });
+    assert.equal(run.ok, true);
+    assert.equal(run.status, 'done');
+    assert.equal(run.message, '已在网易云播放稻香');
+    assert.deepEqual(executed, ['type_id 1 "稻香"', 'key ENTER']);
 
-  const run = await bridge.invoke({ desktopAction: 'run', args: { goal: '计算 25 * 4', maxSteps: 15, timeoutSec: 30 } })
-  assert.equal(run.ok, true)
-  assert.equal(run.status, 'done')
-  assert.equal(run.elapsedSec, 1.71)
+    const stopped = await bridge.invoke({ desktopAction: 'stop' });
+    assert.equal(stopped.ok, true);
+    assert.ok(stopCalled >= 1);
+  } finally {
+    bridge.close();
+  }
+});
 
-  // Abort must reject with DESKTOP_PILOT_CANCELLED and send best-effort /api/stop
-  const ac = new AbortController()
-  const p = bridge.invoke({ desktopAction: 'run', args: { goal: 'slow-abort' }, signal: ac.signal })
-  setTimeout(() => ac.abort(), 30)
-  await assert.rejects(p, (err: any) => err?.code === 'DESKTOP_PILOT_CANCELLED')
-  assert.equal(stopCalled, true)
-
-  // Reject invalid action and empty goal
-  await assert.rejects(bridge.invoke({ desktopAction: 'exec_shell' as any }), (err: any) => err?.code === 'DESKTOP_PILOT_INVALID_ACTION')
-  await assert.rejects(bridge.invoke({ desktopAction: 'run', args: { goal: '   ' } }), (err: any) => err?.code === 'DESKTOP_PILOT_INVALID_ACTION')
-  bridge.close()
-})
+test('ActionCache hits and invalidates after repeated failures', () => {
+  const cache = new ActionCache(null);
+  cache.recordSuccess('win', 'cloudmusic.exe', 'sig1', '播放稻香', ['type_id 1 "稻香"', 'key ENTER']);
+  assert.deepEqual(cache.lookup('win', 'cloudmusic.exe', 'sig1', '播放稻香'), ['type_id 1 "稻香"', 'key ENTER']);
+  cache.recordFailure('win', 'cloudmusic.exe', 'sig1', '播放稻香');
+  assert.ok(cache.lookup('win', 'cloudmusic.exe', 'sig1', '播放稻香'));
+  cache.recordFailure('win', 'cloudmusic.exe', 'sig1', '播放稻香');
+  assert.equal(cache.lookup('win', 'cloudmusic.exe', 'sig1', '播放稻香'), null);
+});
 
 test('personal-prompt exposes native desktop description and device routing guidance', () => {
-  assert.match(personalToolDescriptions.desktop, /Desktop GUI Engine/i)
   const presented = presentPersonalPrompt(
     {
-      sections: [],
+      sections: [{ id: 'base', content: 'Base' }],
       tools: [
-        { name: 'desktop', description: 'raw', parameters: {} },
-        { name: 'phone', description: 'raw', parameters: {} },
+        { name: 'desktop', description: 'raw' },
+        { name: 'phone', description: 'raw' },
+        { name: 'browser', description: 'raw' },
       ],
     },
-    new Set(['desktop', 'phone']),
-    { directTools: true },
-  )
-  const desktopTool = presented.tools.find((t: any) => t.name === 'desktop')
-  assert.ok(desktopTool)
-  assert.equal(desktopTool.description, personalToolDescriptions.desktop)
-  const addendum = presented.sections.find((s: any) => s.name === 'weftmate:native-addendum')
-  assert.ok(addendum && /native `desktop` tool/i.test(addendum.text))
-
-  // Verify native desktop plugin registers desktop tool and disposes it in preset
-  const pluginSrc = readFileSync(new URL('../src/plugins/weftmate-personal-desktop.mjs', import.meta.url), 'utf8')
-  const presetSrc = readFileSync(new URL('../src/plugins/weftmate-personal-desktop-preset.mjs', import.meta.url), 'utf8')
-  assert.match(pluginSrc, /export function registerPersonalDesktopGuiTool/)
-  assert.match(pluginSrc, /action:\s*'desktop_bridge'/)
-  assert.match(presetSrc, /registerPersonalDesktopGuiTool\(ctx,\s*bridge\)/)
-})
+    new Set(['desktop', 'phone', 'browser']),
+    { directTools: true, includeHealthGuidance: false },
+  );
+  const desktopTool = presented.tools.find((t) => t.name === 'desktop');
+  assert.ok(desktopTool);
+  assert.match(desktopTool.description, /Desktop GUI Engine/);
+  const systemText = presented.sections.map((s) => s.content || s.text || '').join('\n');
+  assert.match(systemText, /directly invoke the native `desktop` tool/);
+});

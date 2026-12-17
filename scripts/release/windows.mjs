@@ -62,8 +62,13 @@ export async function buildWindowsRelease(options) {
   const identity = options['test-identity'];
   if (identity && !/^[a-z0-9]+$/.test(identity)) throw new Error('Invalid test identity');
   if (options['isolate-test-executable'] === 'true' && !identity) throw new Error('An isolated test executable requires a test identity');
+  const desktopPilotVendor = options['desktop-pilot-vendor'] ?? process.env.WEFTMATE_DESKTOP_PILOT_VENDOR ?? '';
+  const desktopPilotResources = [
+    { from: join(repository, 'src/desktop-pilot/win_executor'), to: 'desktop-pilot/win_executor', filter: ['**/*.py'] },
+    ...(desktopPilotVendor ? [{ from: resolve(desktopPilotVendor), to: 'desktop-pilot/vendor', filter: ['**/*', '!**/__pycache__/**', '!**/*.dist-info/**'] }] : []),
+  ];
   const config = await withMemoryRuntimeResources({ ...pkg.build, extraMetadata: { version, ...(identity ? { name: `weftmate-${identity}`, desktopAppId: `com.memoweft.weftmate.${identity}`, desktopIdentity: `WeftMate ${identity}` } : {}) },
-    extraResources: [{ from: stage, to: '', filter: ['dsh-runtime/**/*', 'relay/**/*'] }, { from: keysFile, to: 'update-trusted-keys.json' }],
+    extraResources: [{ from: stage, to: '', filter: ['dsh-runtime/**/*', 'relay/**/*'] }, { from: keysFile, to: 'update-trusted-keys.json' }, ...desktopPilotResources],
     ...(identity ? { productName: `WeftMate ${identity}`, appId: `com.memoweft.weftmate.${identity}`, nsis: { ...pkg.build.nsis, shortcutName: `WeftMate ${identity}`, uninstallDisplayName: `WeftMate ${identity}`, createDesktopShortcut: options['test-desktop-shortcut'] === 'true' ? 'always' : false } } : {}),
     ...(options['isolate-test-executable'] === 'true' ? { executableName: `WeftMate-${identity}` } : {}),
     directories: { ...pkg.build.directories, output: join(output, 'build') },

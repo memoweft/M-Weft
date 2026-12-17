@@ -1,8 +1,16 @@
-import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+/**
+ * Embedded Desktop GUI Bridge inside M-Weft.
+ * 100% self-contained: runs M-Weft's native Node.js streaming GUI brain + private stdin/stdout
+ * Windows UIA/WinRT-OCR executor using M-Weft's own active model credentials.
+ * Zero external D:\AI\stream-pilot dependency, zero open TCP/HTTP ports.
+ */
 import path from 'node:path';
 import { failure } from './common.mjs';
+import { parseDslLine } from './desktop-pilot/dsl-parser.mjs';
+import { SafetyGate } from './desktop-pilot/safety-gate.mjs';
+import { ActionCache } from './desktop-pilot/action-cache.mjs';
+import { runStreamingGuiGoal } from './desktop-pilot/streaming-brain.mjs';
+import { EmbeddedWinExecutorClient } from './desktop-pilot/win-executor-client.mjs';
 
 export const DESKTOP_BRIDGE_ACTIONS = new Set([
   'status',
@@ -12,341 +20,171 @@ export const DESKTOP_BRIDGE_ACTIONS = new Set([
   'stop',
 ]);
 
-const DEFAULT_BASE_URL = 'http://127.0.0.1:8765';
-const DEFAULT_RUN_TIMEOUT_SEC = 45;
+const DEFAULT_RUN_TIMEOUT_SEC = 60;
 const MAX_RUN_TIMEOUT_SEC = 180;
-const AUTO_START_WAIT_MS = 6_000;
-
-function isLoopbackUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
-  } catch {
-    return false;
-  }
-}
-
-function readUserPilotConfig() {
-  try {
-    const cfgPath = path.join(homedir(), '.weftmate', 'desktop-pilot.json');
-    if (!existsSync(cfgPath)) return {};
-    const parsed = JSON.parse(readFileSync(cfgPath, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function resolvePilotConfig(options = {}) {
-  const userCfg = readUserPilotConfig();
-  const candidateUrl = String(
-    options.baseUrl
-      || process.env.WEFTMATE_DESKTOP_PILOT_URL
-      || userCfg.baseUrl
-      || DEFAULT_BASE_URL,
-  ).replace(/\/+$/, '');
-  const baseUrl = isLoopbackUrl(candidateUrl) ? candidateUrl : DEFAULT_BASE_URL;
-
-  const pilotDir = String(
-    options.pilotDir
-      || process.env.WEFTMATE_DESKTOP_PILOT_DIR
-      || userCfg.pilotDir
-      || '',
-  ).trim();
-
-  const autoStart = options.autoStart !== undefined
-    ? Boolean(options.autoStart)
-    : !['0', 'false', 'no'].includes(String(process.env.WEFTMATE_DESKTOP_PILOT_AUTO_START ?? '1').toLowerCase());
-
-  return { baseUrl, pilotDir, autoStart };
-}
-
-function resolvePythonExecutable(pilotDir) {
-  if (!pilotDir) return null;
-  const candidates = process.platform === 'win32'
-    ? [
-        path.join(pilotDir, '.venv', 'Scripts', 'python.exe'),
-        path.join(pilotDir, 'venv', 'Scripts', 'python.exe'),
-      ]
-    : [
-        path.join(pilotDir, '.venv', 'bin', 'python'),
-        path.join(pilotDir, 'venv', 'bin', 'python'),
-      ];
-  for (const exe of candidates) {
-    if (existsSync(exe)) return exe;
-  }
-  return null;
-}
-
-function spawnDetachedModule(pilotDir, moduleName) {
-  const exe = resolvePythonExecutable(pilotDir);
-  if (!exe) return false;
-  try {
-    const child = spawn(exe, ['-m', moduleName], {
-      cwd: pilotDir,
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      shell: false,
-    });
-    child.unref?.();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function pause(ms, signal) {
-  return new Promise((resolve) => {
-    if (signal?.aborted) { resolve(); return; }
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    timer.unref?.();
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
-
-function combineSignals(signals) {
-  const active = signals.filter(Boolean);
-  if (!active.length) return undefined;
-  if (active.length === 1) return active[0];
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any(active);
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  for (const sig of active) {
-    if (sig.aborted) { controller.abort(); break; }
-    sig.addEventListener('abort', abort, { once: true });
-  }
-  return controller.signal;
-}
 
 export function createDesktopBridge({
-  baseUrl,
-  pilotDir,
-  autoStart,
+  root = null,
+  resolveModel = null,
+  executor = null,
   fetchImpl = globalThis.fetch,
-  spawnModule = spawnDetachedModule,
+  executorOptions = {},
 } = {}) {
   let closed = false;
   const closingController = new AbortController();
+  const winExecutor = executor || new EmbeddedWinExecutorClient(executorOptions);
+  const cache = new ActionCache(root ? path.join(root, 'desktop-pilot-cache.json') : null);
+  let activeRunController = null;
 
-  async function fetchJson(url, { method = 'GET', body, timeoutMs = 15_000, signal } = {}) {
-    const timeoutController = new AbortController();
-    const timer = setTimeout(() => timeoutController.abort(), timeoutMs);
-    timer.unref?.();
-    const combined = combineSignals([closingController.signal, signal, timeoutController.signal]);
-    try {
-      const response = await fetchImpl(url, {
-        method,
-        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: combined,
-      });
-      const text = await response.text();
-      let data = {};
-      if (text) {
-        try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 500) }; }
-      }
-      if (!response.ok) {
-        const detail = typeof data?.detail === 'string' ? data.detail : `HTTP ${response.status}`;
-        const err = failure('DESKTOP_PILOT_UNAVAILABLE', response.status >= 500 ? 503 : 400);
-        err.detail = detail;
-        throw err;
-      }
-      return data;
-    } catch (error) {
-      if (error?.code && String(error.code).startsWith('DESKTOP_PILOT_')) throw error;
-      if (signal?.aborted || closingController.signal.aborted) {
-        throw failure('DESKTOP_PILOT_CANCELLED', 499);
-      }
-      if (timeoutController.signal.aborted) {
-        throw failure('DESKTOP_PILOT_TIMEOUT', 504);
-      }
-      throw failure('DESKTOP_PILOT_UNAVAILABLE', 503);
-    } finally {
-      clearTimeout(timer);
+  function combineSignal(signal) {
+    const list = [closingController.signal, signal].filter(Boolean);
+    if (!list.length) return undefined;
+    if (list.length === 1) return list[0];
+    if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
+    const c = new AbortController();
+    const onAbort = () => c.abort();
+    for (const s of list) {
+      if (s.aborted) { c.abort(); break; }
+      s.addEventListener('abort', onAbort, { once: true });
     }
+    return c.signal;
   }
 
-  async function ensureReady(cfg, signal) {
-    try {
-      const status = await fetchJson(`${cfg.baseUrl}/api/status`, { timeoutMs: 2_500, signal });
-      if (status?.sessions?.win?.connected) return status;
-      if (cfg.autoStart && cfg.pilotDir) {
-        spawnModule(cfg.pilotDir, 'win_executor.agent_win');
-      }
-    } catch (err) {
-      if (err?.code === 'DESKTOP_PILOT_CANCELLED') throw err;
-      if (!cfg.autoStart || !cfg.pilotDir) {
-        throw failure('DESKTOP_PILOT_UNAVAILABLE', 503);
-      }
-      const startedBrain = spawnModule(cfg.pilotDir, 'brain_server.main');
-      if (!startedBrain) throw failure('DESKTOP_PILOT_UNAVAILABLE', 503);
-      await pause(1_200, signal);
-      spawnModule(cfg.pilotDir, 'win_executor.agent_win');
-    }
-
-    const deadline = Date.now() + AUTO_START_WAIT_MS;
-    let lastStatus = null;
-    while (Date.now() < deadline) {
-      if (signal?.aborted || closingController.signal.aborted) {
-        throw failure('DESKTOP_PILOT_CANCELLED', 499);
-      }
-      await pause(350, signal);
-      try {
-        const status = await fetchJson(`${cfg.baseUrl}/api/status`, { timeoutMs: 2_000, signal });
-        lastStatus = status;
-        if (status?.sessions?.win?.connected) return status;
-      } catch { /* retry until deadline */ }
-    }
-    if (lastStatus) return lastStatus;
-    throw failure('DESKTOP_PILOT_UNAVAILABLE', 503);
-  }
-
-  async function fireStop(cfg) {
-    try {
-      await fetchImpl(`${cfg.baseUrl}/api/stop?platform=win`, { method: 'POST' });
-    } catch { /* best-effort abort */ }
-  }
-
-  async function invoke({ desktopAction, args = {}, timeoutMs, signal } = {}) {
+  async function invoke({
+    desktopAction,
+    args = {},
+    ownerId = null,
+    sessionId = null,
+    timeoutMs,
+    signal,
+  } = {}) {
     if (closed) throw failure('SERVICE_CLOSING', 503);
     if (typeof desktopAction !== 'string' || !DESKTOP_BRIDGE_ACTIONS.has(desktopAction)) {
       throw failure('DESKTOP_PILOT_INVALID_ACTION', 400);
     }
 
-    const cfg = resolvePilotConfig({ baseUrl, pilotDir, autoStart });
+    const combined = combineSignal(signal);
 
     if (desktopAction === 'status') {
-      const data = await ensureReady(cfg, signal);
-      const win = data?.sessions?.win ?? {};
+      const st = await winExecutor.status(combined);
       return {
-        ok: true,
-        connected: Boolean(win.connected),
-        status: win.status ?? 'unknown',
-        statusMsg: win.status_msg ?? '',
-        epoch: win.epoch ?? 0,
-        activeProfile: win.active_profile ?? data?.default_profile ?? 'direct_current',
-        availableProfiles: Array.isArray(data?.available_profiles) ? data.available_profiles : [],
-        lastApp: win.last_app ?? null,
-        metrics: win.metrics ?? {},
+        ok: Boolean(st?.ok ?? true),
+        connected: Boolean(st?.connected ?? true),
+        engine: 'embedded',
+        status: 'idle',
+        lastApp: st?.lastApp ?? null,
+        windowTitle: st?.windowTitle ?? '',
       };
     }
 
     if (desktopAction === 'stop') {
-      await ensureReady(cfg, signal);
-      const res = await fetchJson(`${cfg.baseUrl}/api/stop?platform=win`, {
-        method: 'POST',
-        timeoutMs: 8_000,
-        signal,
-      });
-      return { ok: true, ...res };
+      activeRunController?.abort();
+      await winExecutor.stop();
+      return { ok: true, stopped: true };
     }
 
     if (desktopAction === 'observe') {
-      await ensureReady(cfg, signal);
       const withImage = Boolean(args.withImage ?? args.with_image ?? false);
-      const res = await fetchJson(`${cfg.baseUrl}/api/observe`, {
-        method: 'POST',
-        body: { platform: 'win', with_image: withImage, timeout_sec: 12 },
-        timeoutMs: Math.min(25_000, Math.max(8_000, Number(timeoutMs) || 18_000)),
-        signal,
-      });
+      const snap = await winExecutor.observe({ withImage }, combined);
       return {
-        ok: Boolean(res.ok),
-        appId: res.app_id ?? null,
-        pageSig: res.page_sig ?? null,
-        elementCount: res.element_count ?? 0,
-        extractMs: res.extract_ms ?? 0,
-        uiTree: res.ui_tree ?? '',
-        ...(res.image_path ? { imagePath: res.image_path } : {}),
+        ok: Boolean(snap?.ok ?? true),
+        appId: snap?.appId ?? null,
+        windowTitle: snap?.windowTitle ?? '',
+        pageSig: snap?.pageSig ?? null,
+        source: snap?.source ?? 'uia',
+        elementCount: snap?.elementCount ?? 0,
+        extractMs: snap?.extractMs ?? 0,
+        uiTree: snap?.uiTree ?? '',
+        ...(snap?.frameB64 ? { frameB64: snap.frameB64 } : {}),
       };
     }
 
     if (desktopAction === 'act') {
-      const actions = Array.isArray(args.actions)
+      const rawActions = Array.isArray(args.actions)
         ? args.actions.filter((x) => typeof x === 'string' && x.trim())
         : [];
-      if (!actions.length) throw failure('DESKTOP_PILOT_INVALID_ACTION', 400);
-      await ensureReady(cfg, signal);
-      const body = {
-        platform: 'win',
-        actions,
-        timeout_sec: 20,
-        ...(typeof args.humanize === 'boolean' ? { humanize: args.humanize } : {}),
-      };
-      const onAbort = () => { void fireStop(cfg); };
-      signal?.addEventListener('abort', onAbort, { once: true });
-      try {
-        const res = await fetchJson(`${cfg.baseUrl}/api/act`, {
-          method: 'POST',
-          body,
-          timeoutMs: Math.min(35_000, Math.max(10_000, Number(timeoutMs) || 28_000)),
-          signal,
-        });
-        return {
-          ok: Boolean(res.ok),
-          status: res.status ?? 'ok',
-          ...(res.reason ? { reason: res.reason } : {}),
-          executed: Array.isArray(res.executed) ? res.executed : actions,
-          appId: res.app_id ?? null,
-          pageSig: res.page_sig ?? null,
-          elementCount: res.element_count ?? 0,
-          uiTree: res.ui_tree ?? '',
-        };
-      } finally {
-        signal?.removeEventListener('abort', onAbort);
+      if (!rawActions.length) throw failure('DESKTOP_PILOT_INVALID_ACTION', 400);
+
+      const humanize = Boolean(args.humanize);
+      const gate = new SafetyGate({ maxSteps: 0 });
+      const snap = await winExecutor.observe({ withImage: false }, combined);
+      const pageRisk = gate.checkPageRisk(snap);
+      if (!pageRisk.allowed) {
+        return { ok: false, status: 'need_human', reason: pageRisk.reason, executed: [] };
       }
+
+      const executed = [];
+      for (const raw of rawActions) {
+        let parsed;
+        try { parsed = parseDslLine(raw); } catch (err) {
+          return { ok: false, status: 'error', reason: err.message, executed };
+        }
+        if (!parsed) continue;
+        const decision = gate.checkAction(parsed, snap);
+        if (!decision.allowed) {
+          return { ok: false, status: 'need_human', reason: decision.reason, executed };
+        }
+        const res = await winExecutor.execute(parsed, { humanize }, combined);
+        if (res?.interrupted) {
+          return { ok: false, status: 'interrupted', reason: res.interruptReason || '人工操作打断', executed };
+        }
+        if (!res?.ok) {
+          return { ok: false, status: 'error', reason: res?.error || '执行失败', executed };
+        }
+        executed.push(parsed.rawLine);
+      }
+
+      const after = await winExecutor.observe({ withImage: false }, combined);
+      return {
+        ok: true,
+        status: 'ok',
+        executed,
+        appId: after?.appId ?? null,
+        pageSig: after?.pageSig ?? null,
+        elementCount: after?.elementCount ?? 0,
+        uiTree: after?.uiTree ?? '',
+      };
     }
 
     if (desktopAction === 'run') {
       const goal = typeof args.goal === 'string' ? args.goal.trim() : '';
       if (!goal) throw failure('DESKTOP_PILOT_INVALID_ACTION', 400);
-      await ensureReady(cfg, signal);
-      const rawTimeoutSec = Number(args.timeoutSec ?? args.timeout_sec ?? DEFAULT_RUN_TIMEOUT_SEC);
-      const timeoutSec = Number.isFinite(rawTimeoutSec)
-        ? Math.max(5, Math.min(MAX_RUN_TIMEOUT_SEC, rawTimeoutSec))
-        : DEFAULT_RUN_TIMEOUT_SEC;
-      const body = {
-        platform: 'win',
-        goal,
-        clear_history: true,
-        timeout_sec: timeoutSec,
-        ...(typeof args.profile === 'string' && args.profile.trim() ? { profile: args.profile.trim() } : {}),
-        ...(typeof args.humanize === 'boolean' ? { humanize: args.humanize } : {}),
-        ...(Number.isSafeInteger(args.maxSteps ?? args.max_steps)
-          ? { max_steps: Math.max(1, Math.min(60, Number(args.maxSteps ?? args.max_steps))) }
-          : {}),
-      };
-      const onAbort = () => { void fireStop(cfg); };
-      signal?.addEventListener('abort', onAbort, { once: true });
+      if (typeof resolveModel !== 'function') {
+        throw failure('DESKTOP_PILOT_UNAVAILABLE', 503);
+      }
+
+      const rawTimeout = Number(args.timeoutSec ?? args.timeout_sec ?? DEFAULT_RUN_TIMEOUT_SEC);
+      const timeoutSec = Math.min(
+        MAX_RUN_TIMEOUT_SEC,
+        Math.max(5, Number.isFinite(rawTimeout) ? rawTimeout : DEFAULT_RUN_TIMEOUT_SEC),
+      );
+      const rawSteps = Number(args.maxSteps ?? args.max_steps ?? 50);
+      const maxSteps = Number.isFinite(rawSteps) && rawSteps >= 0 ? Math.min(120, Math.round(rawSteps)) : 50;
+
+      const runController = new AbortController();
+      activeRunController = runController;
+      const onParentAbort = () => runController.abort();
+      combined?.addEventListener?.('abort', onParentAbort, { once: true });
+
       try {
-        const res = await fetchJson(`${cfg.baseUrl}/api/run_sync`, {
-          method: 'POST',
-          body,
-          timeoutMs: (timeoutSec + 15) * 1000,
-          signal,
+        return await runStreamingGuiGoal({
+          goal,
+          executor: {
+            observe: (opts) => winExecutor.observe(opts, runController.signal),
+            execute: (act, opts) => winExecutor.execute(act, opts, runController.signal),
+            stop: () => winExecutor.stop(),
+          },
+          resolveModel: ({ requireVision }) => resolveModel({ ownerId, sessionId, requireVision }),
+          cache,
+          maxSteps,
+          timeoutSec,
+          humanize: Boolean(args.humanize),
+          signal: runController.signal,
+          fetchImpl,
         });
-        return {
-          ok: Boolean(res.ok),
-          status: res.status ?? 'unknown',
-          summary: res.summary ?? '',
-          elapsedSec: res.elapsed_sec ?? 0,
-          stepsExecuted: Array.isArray(res.steps_executed) ? res.steps_executed : [],
-          finalApp: res.final_app ?? null,
-          finalPageSig: res.final_page_sig ?? null,
-          finalUiTree: res.final_ui_tree ?? '',
-          ...(res.final_image_path ? { imagePath: res.final_image_path } : {}),
-          metrics: res.metrics ?? {},
-        };
       } finally {
-        signal?.removeEventListener('abort', onAbort);
+        if (activeRunController === runController) activeRunController = null;
+        combined?.removeEventListener?.('abort', onParentAbort);
       }
     }
 
@@ -356,7 +194,9 @@ export function createDesktopBridge({
   function close() {
     if (closed) return;
     closed = true;
+    activeRunController?.abort();
     closingController.abort();
+    winExecutor.close();
   }
 
   return { invoke, close };

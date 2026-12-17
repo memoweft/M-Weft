@@ -496,7 +496,34 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   const artifacts = createArtifactOperations(context);
   const nativeBrowser = createNativeBrowserOperations(context);
   const phoneBridge = createPhoneBridge({ clock });
-  const desktopBridge = createDesktopBridge();
+  const resolveDesktopPilotModel = async ({ ownerId, sessionId, requireVision = false }) => {
+    if (!ownerId || typeof backend.resolveModelEndpoint !== 'function') return null;
+    const account = accountState(ownerId);
+    const session = sessionId ? account?.sessions?.[sessionId] : null;
+    const candidates = [
+      session?.modelProfileId,
+      account?.defaultModelProfileId,
+      account?.backgroundModelProfileId,
+    ].filter(Boolean);
+    const catalog = await backend.listModels({ ownerId }).catch(() => []);
+    for (const row of catalog) {
+      if (row?.id && row.configured !== false && !candidates.includes(row.id)) {
+        candidates.push(row.id);
+      }
+    }
+    let fallback = null;
+    for (const profileId of candidates) {
+      const resolved = backend.resolveModelEndpoint(profileId, ownerId);
+      if (!resolved?.baseUrl || !resolved?.model) continue;
+      if (!requireVision || resolved.supportsVision !== false) return resolved;
+      if (!fallback) fallback = resolved;
+    }
+    return fallback;
+  };
+  const desktopBridge = createDesktopBridge({
+    root,
+    resolveModel: resolveDesktopPilotModel,
+  });
   const terminals = createTerminalOperations(context);
   const http = createHttpHandler(context);
   const { handle, handleScoped } = http;
@@ -1194,21 +1221,25 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
       const response = await desktopBridge.invoke({
         desktopAction: input.desktopAction,
         args: input.desktopArgs ?? {},
+        ownerId,
+        sessionId: input.sessionId,
         timeoutMs: input.timeoutMs,
         signal: closingController.signal,
       });
-      // Copy local screenshot into the conversation workspace so read_image can inspect it cleanly
-      const srcPath = typeof response?.imagePath === 'string' ? response.imagePath : '';
-      if (srcPath) {
+      // Save embedded observe screenshot into the conversation workspace so read_image can inspect it cleanly
+      const b64 = typeof response?.frameB64 === 'string' ? response.frameB64 : '';
+      if (b64.length > 64 && b64.length <= 4 * 1024 * 1024) {
         try {
-          const jpgBuf = await readFile(srcPath);
+          const jpgBuf = Buffer.from(b64, 'base64');
           const dir = path.join(sessionWorkspace(path.join(path.dirname(root), 'conversations'), ownerId, input.sessionId), '.weftmate-desktop-screens');
           await mkdir(dir, { recursive: true });
           const imagePath = path.join(dir, `desktop-${randomUUID()}.jpg`);
           await writeFile(imagePath, jpgBuf, { flag: 'wx' });
-          return { ...response, imagePath };
+          const { frameB64: _stripped, ...rest } = response;
+          return { ...rest, imagePath };
         } catch {
-          return response;
+          const { frameB64: _stripped, ...rest } = response;
+          return rest;
         }
       }
       return response;

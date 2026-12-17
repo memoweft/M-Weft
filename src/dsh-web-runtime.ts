@@ -2006,7 +2006,7 @@ export class DshWebRuntime {
           (row.filePaths !== undefined && actionName !== 'upload')) return
     } else if (phoneBridge) {
       const allowedPhoneActions = [
-        'status', 'list_apps', 'launch_app', 'observe_screen', 'tap', 'long_press',
+        'status', 'run', 'list_apps', 'launch_app', 'observe_screen', 'tap', 'long_press',
         'swipe', 'type_text', 'press_key', 'wait', 'wait_for_change',
         'get_location', 'read_notifications', 'get_verification_code', 'get_health_summary',
       ]
