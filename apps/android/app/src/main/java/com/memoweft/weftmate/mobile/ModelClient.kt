@@ -6,6 +6,7 @@ import com.memoweft.weftmate.mobile.core.AppPreferences
 import com.memoweft.weftmate.mobile.core.ControlPhase
 import com.memoweft.weftmate.mobile.core.PhoneControlEngine
 import com.memoweft.weftmate.mobile.core.SensitiveActionGuard
+import com.memoweft.weftmate.mobile.core.StreamingPhonePilot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -107,8 +108,13 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
     private val tools: DeviceToolExecutor = DeviceTools(appContext)) {
     private val cancelled = AtomicBoolean(false)
     private val active = AtomicReference<HttpURLConnection?>()
+    private val activePilot = AtomicReference<StreamingPhonePilot?>()
 
-    fun cancel() { cancelled.set(true); active.getAndSet(null)?.disconnect() }
+    fun cancel() {
+        cancelled.set(true)
+        active.getAndSet(null)?.disconnect()
+        activePilot.getAndSet(null)?.cancel()
+    }
 
     private fun checkActive() { if (cancelled.get()) throw ModelCancelled() }
 
@@ -134,7 +140,7 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
         if (attachments.any { it.kind == "image" } && !supportsAttachmentImage(settings))
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
         var messages = JSONArray().put(JSONObject().put("role", "system").put("content",
-            "你是手机上的 M-Weft（织忆）自主控机与长程监控智能体（无步数上限、自动压缩长程记忆、支持整夜值守）。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户要求操控手机（如打开美团点外卖、网易云放歌、微信自动回复消息、去 Soul 匹配聊天、整夜监控某应用/消息）时通过 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key / phone_wait_for_change 连续自主完成任务。规范：1) 操控前先 phone_observe_screen 读屏幕；每个控件带 ref 编号和 side（left=对方消息，right=自己消息），点击优先传 ref 编号更精准；遇到 Soul 等自定义绘制界面可传 screenshot=true 看带编号截屏；2) 微信/Soul 自动回复、匹配聊天或整夜监控时，发完消息或进入值守后请调用 phone_wait_for_change（可设 timeoutMs=60000~300000，最长 5 分钟；一旦屏幕变化、收到新系统通知或用户语音插话会立刻唤醒，省流量又省 token），只要没达到用户停止条件就持续循环监控，不要擅自提前结束；3) 支付/转账/删除永远受二次确认保护；被用户急停时立即停止；4) 最终回复或向用户提问时简洁自然（1-2 句），方便直接显示在顶部悬浮胶囊里。"))
+            "你是手机上的 M-Weft（织忆）自主控机与长程监控智能体（内置极速流式控机引擎、无步数上限、自动压缩长程记忆、支持整夜值守）。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户要求操控手机（如打开美团点外卖、网易云放歌、微信自动回复消息、去 Soul 匹配聊天、整夜监控某应用/消息）时直接操控手机。规范：1) 遇到完整的多步手机操作目标（如点外卖、打开某软件并搜索播放、微信代聊、Soul 匹配聊天、整夜值守），优先一步调用 `phone_pilot_run(goal, autoComms)` 交给内置极速流式控机引擎连续跑完（速度比逐轮工具调用快 5~10 倍且支持本地路径缓存）；2) 仅做单步查看或精细微调时用 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key / phone_wait_for_change；3) 微信/Soul 自动回复或匹配聊天且用户明确授权时，传 autoComms=true；支付/转账/删除永远受二次确认保护；被用户急停时立即停止；4) 最终回复或向用户提问时简洁自然（1-2 句），方便直接显示在顶部悬浮胶囊里。"))
         val prefs = AppPreferences(appContext)
         val serviceCtx = settings.serviceId?.let { prefs.phoneServiceContextTokens(it) } ?: 0
         val contextTokens = (if (serviceCtx > 0) serviceCtx else prefs.phoneContextTokens()).coerceIn(8_192, 512_000)
@@ -324,7 +330,20 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     val isPhoneTool = name.startsWith("phone_")
                     val isMonitorTool = name in repeatableMonitorTools
                     val localCallId = "tool-${UUID.randomUUID()}"
-                    val result = if (name in activeGestureTools && consecutiveCount > 6) {
+                    val result = if (name == "phone_pilot_run") {
+                        val pilotGoal = args.optString("goal").trim().ifBlank { latestUserText }
+                        val allowComms = if (args.has("autoComms")) args.optBoolean("autoComms", false) else null
+                        val pilot = StreamingPhonePilot(appContext, if (http is SseTransport) http else JsonHttp())
+                        activePilot.set(pilot)
+                        try {
+                            val resJson = pilot.run(settings, pilotGoal, allowAutoComms = allowComms)
+                            val ok = resJson.optBoolean("ok", false)
+                            val summary = resJson.optString("message", if (ok) "已完成" else "未完成")
+                            ToolResult(if (ok) "observed" else "failed", summary, resJson)
+                        } finally {
+                            activePilot.compareAndSet(pilot, null)
+                        }
+                    } else if (name in activeGestureTools && consecutiveCount > 6) {
                         // Only nudge active gestures stuck in an identical loop; passive waits/monitors run freely overnight.
                         ToolResult(
                             "observed",
@@ -429,6 +448,11 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     .put("category", JSONObject().put("type", "string").put("description", "可选分类：otp/delivery/chat/general"))
                     .put("limit", JSONObject().put("type", "integer").put("description", "返回条数，默认15"))))
             .put(tool("get_latest_verification_code", "获取最近15分钟内收到的短信或App验证码"))
+            .put(tool("phone_pilot_run", "调用手机内置极速流式控机引擎（逐行流式连发 + 路径缓存 + 无步数上限 + 5分钟事件等待），一次性高速完成多步手机操作或整夜监控（推荐用于点外卖、放歌、微信自动回复、Soul 匹配聊天等）",
+                JSONObject()
+                    .put("goal", JSONObject().put("type", "string").put("description", "清晰具体的手机操作目标，包含应用名、搜索词、糖度/冰度、回复风格或监控条件"))
+                    .put("autoComms", JSONObject().put("type", "boolean").put("description", "仅当用户明确要求自动代聊/自动回复微信或Soul时设为 true")),
+                JSONArray().put("goal")))
             .put(tool("phone_observe_screen", "读取当前手机前台应用包名与带 ref 编号、side(left对方/right自己) 的界面元素树；遇到 Soul 等自定义图标界面请传 screenshot=true 获取带编号截屏",
                 JSONObject().put("screenshot", JSONObject().put("type", "boolean").put("description", "是否附带编号截屏用于视觉识别，自定义界面建议 true"))))
             .put(tool("phone_launch_app", "通过应用名称（如美团、网易云音乐、微信、Soul）或包名启动应用并等待进入前台",

@@ -11,6 +11,7 @@ import com.memoweft.weftmate.mobile.DeviceTools
 import com.memoweft.weftmate.mobile.HostIdentity
 import com.memoweft.weftmate.mobile.ModelCancelled
 import com.memoweft.weftmate.mobile.PersonalApi
+import com.memoweft.weftmate.mobile.SecureSettings
 import com.memoweft.weftmate.mobile.WeftAccessibilityService
 import com.memoweft.weftmate.mobile.WeftNotificationListenerService
 import kotlinx.coroutines.CoroutineScope
@@ -163,7 +164,7 @@ object PhoneBridgeWorker {
         var summary = ""
         var resultObj: JSONObject? = null
         var errorText: String? = null
-        val isInteractive = action in setOf("launch_app", "observe_screen", "tap", "long_press", "swipe", "type_text", "press_key", "wait", "wait_for_change")
+        val isInteractive = action in setOf("run", "launch_app", "observe_screen", "tap", "long_press", "swipe", "type_text", "press_key", "wait", "wait_for_change")
 
         try {
             if (isInteractive && !prefs.phoneControlEnabled()) {
@@ -194,6 +195,34 @@ object PhoneBridgeWorker {
                 }
 
                 when (action) {
+                    "run" -> {
+                        val goal = args.optString("goal").trim()
+                        if (goal.isBlank()) {
+                            ok = false
+                            summary = "缺少控机目标 goal"
+                            errorText = summary
+                            resultObj = JSONObject().put("ok", false).put("error", summary)
+                        } else {
+                            val sec = SecureSettings(context)
+                            val phoneModel = sec.model(host.ownerId) ?: sec.model("local-phone")
+                            if (phoneModel == null) {
+                                ok = false
+                                summary = "手机端未配置本机直连模型，无法直接运行内置流式引擎，请改用 launch_app/observe_screen/tap 分步操作"
+                                errorText = summary
+                                resultObj = JSONObject().put("ok", false).put("code", "PHONE_MODEL_NOT_CONFIGURED").put("message", summary)
+                            } else {
+                                val resJson = StreamingPhonePilot(context).run(
+                                    settings = phoneModel,
+                                    goal = goal,
+                                    allowAutoComms = if (args.has("autoComms")) explicitAutoComms else null,
+                                )
+                                ok = resJson.optBoolean("ok", false)
+                                summary = resJson.optString("message", if (ok) "已完成" else "未完成")
+                                resultObj = resJson
+                                if (!ok) errorText = summary
+                            }
+                        }
+                    }
                     "list_apps" -> {
                         val query = args.optString("query").ifBlank { args.optString("appName") }
                         val limit = args.optInt("limit", 120).coerceIn(1, 350)
