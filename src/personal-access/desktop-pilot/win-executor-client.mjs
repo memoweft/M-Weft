@@ -67,10 +67,10 @@ export class EmbeddedWinExecutorClient {
     }
 
     return new Promise((resolve, reject) => {
-      const env = { ...process.env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' };
+      const env = { ...process.env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' };
       if (vendorDir) env.WEFTMATE_PILOT_VENDOR = vendorDir;
 
-      const child = spawn(pythonPath, ['-u', scriptPath], {
+      const child = spawn(pythonPath, ['-B', '-u', scriptPath], {
         cwd: path.dirname(path.dirname(scriptPath)),
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
