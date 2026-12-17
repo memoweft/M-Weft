@@ -1,5 +1,5 @@
 /** DSH keeps execution/approval native; expose all native tools directly like official DSH. */
-import { PersonalDesktopBridge, registerPersonalBrowserTool, registerPersonalPhoneTool, personalExecutionIdentity } from './weftmate-personal-desktop.mjs';
+import { PersonalDesktopBridge, registerPersonalBrowserTool, registerPersonalPhoneTool, registerPersonalDesktopGuiTool, personalExecutionIdentity } from './weftmate-personal-desktop.mjs';
 import { syncConnectorTools } from './personal-connectors.mjs';
 import { presentPersonalPrompt, isHealthQuestion } from './personal-prompt.mjs';
 export const name = 'weftmate-personal-desktop-preset';
@@ -69,6 +69,7 @@ export function apply(ctx) {
   }
   const disposeBrowser = registerPersonalBrowserTool(ctx, bridge);
   const disposePhone = registerPersonalPhoneTool(ctx, bridge);
+  const disposeDesktop = registerPersonalDesktopGuiTool(ctx, bridge);
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     let assembly = await next();
     if (!context.scope || !['personal-remote'].includes(context.scope.session?.header?.agentPreset)) return assembly;
@@ -98,6 +99,6 @@ export function apply(ctx) {
     });
     return { ...presented, [PERSONAL_TOOLS]: presented.tools };
   });
-  ctx.effect(() => () => { disposeBrowser(); disposePhone(); bridge.close(); }, 'weftmate-personal-desktop-preset: native tools');
+  ctx.effect(() => () => { disposeBrowser(); disposePhone(); disposeDesktop(); bridge.close(); }, 'weftmate-personal-desktop-preset: native tools');
 }
 export default { name, inject, apply };

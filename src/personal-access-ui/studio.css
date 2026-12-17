@@ -655,9 +655,16 @@
   top: clamp(28px, 11vh, 110px);
   width: min(calc(100% - 40px), 660px);
   text-align: center;
-  display: flex !important;
+  display: flex;
   flex-direction: column;
   align-items: center;
+}
+.weftmate-desktop #conversation-pane.chat-workspace .chat-scroll.needs-model-empty > .chat-intro,
+.weftmate-desktop #conversation-pane.chat-workspace .chat-scroll > .chat-intro[hidden] {
+  display: none !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .welcome-emblem {
   position: relative;

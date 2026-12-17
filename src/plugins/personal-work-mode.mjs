@@ -1,6 +1,6 @@
 // Classify the actual tool call. User text never participates in this decision.
 export const WORK_SWITCH_REASON = '[weftmate:work-switch] 这件事需要在电脑上做。要切换到工作吗？';
-const dataTools = new Set(['load_tools', 'skill', 'web_fetch', 'web_search', 'health_query', 'phone', 'memory_query', 'memory_search', 'memory_recall',
+const dataTools = new Set(['load_tools', 'skill', 'web_fetch', 'web_search', 'health_query', 'phone', 'desktop', 'memory_query', 'memory_search', 'memory_recall',
   'memory_remember', 'memory_forget', 'memory_correct',
   'get_goal', 'create_goal', 'update_goal', 'ask_user_question', 'enter_plan_mode', 'exit_plan_mode', 'todo_write',
   'current_time', 'get_current_time', 'sleep', 'wait', 'run_code', 'schedule_list', 'schedule_delete', 'job_list', 'job_output', 'present']);

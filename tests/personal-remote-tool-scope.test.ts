@@ -33,7 +33,7 @@ for (const modern of [false, true]) test(`personal subagent browser restriction 
       handler({ agent })
     }
   }
-  assert.deepEqual(restrictions, modern ? [{ preset: 'personal-remote', origin: 'subagent', value: { deny: ['browser'] } }] : [])
+  assert.deepEqual(restrictions, modern ? [{ preset: 'personal-remote', origin: 'subagent', value: { deny: ['browser', 'phone', 'desktop'] } }] : [])
   assert.equal(selections.length, 1)
 })
 
@@ -122,7 +122,7 @@ test('official ToolRuntime gives the original personal-remote scope general tool
     await scoped.ctx.plugin(preset.default)
     const names = scoped.ctx.get('tools').schemas(agent).map((item: { name: string }) => item.name)
     assert.deepEqual(names, ['pwsh', 'read', 'write', 'edit', 'glob', 'grep', 'job_output', 'job_list', 'job_kill',
-      'get_goal', 'create_goal', 'update_goal', 'ask_user_question', 'future_native_capability', 'browser'])
+      'get_goal', 'create_goal', 'update_goal', 'ask_user_question', 'future_native_capability', 'browser', 'phone', 'desktop'])
     for (const name of ['personal_open_notepad', 'personal_save_document', 'personal_list_project_files',
       'personal_read_project_file', 'personal_browser_open', 'personal_browser_follow', 'personal_browser_read_segment', 'load_tools']) {
       assert.equal(names.includes(name), false)
@@ -147,6 +147,7 @@ test('official ToolRuntime gives the original personal-remote scope general tool
     const standard = { ...agent, id: 'standard', session: ctx.sessions.create('standard', { meta: { agentPreset: 'standard' } }) }
     assert.ok(ctx.get('tools').schemas(standard).some((item: { name: string }) => item.name === 'pwsh'))
     assert.equal(ctx.get('tools').schemas(standard).some((item: { name: string }) => item.name === 'browser'), false)
+    assert.equal(ctx.get('tools').schemas(standard).some((item: { name: string }) => item.name === 'desktop'), false)
     assert.equal(effects, 0, 'forged calls must fail before any tool body effect')
     await ctx.fiber.dispose()
   } finally {

@@ -750,7 +750,10 @@ export interface DshWebRuntimeOptions {
       messageHash: string, receiptId: string, snapshotId: string, segmentIndex: number } |
     { id: string, action: 'phone_bridge', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId?: string, phoneAction: string,
-      phoneArgs: Record<string, unknown>, deviceId?: string, timeoutMs?: number }>) => Promise<unknown>
+      phoneArgs: Record<string, unknown>, deviceId?: string, timeoutMs?: number } |
+    { id: string, action: 'desktop_bridge', sessionId: string, turn: number, callId: string,
+      messageHash: string, receiptId?: string, desktopAction: string,
+      desktopArgs: Record<string, unknown>, timeoutMs?: number }>) => Promise<unknown>
   /** Invoked synchronously at the exact child's lifetime fence; the parent owns this UUID. */
   personalApprovalRuntimeClosedHandler?: (runtime: Readonly<{ runtimeId: string }>) => unknown
   /** Account memory requests carry only real DSH session identity, never caller-owned ownerId. */
@@ -1919,6 +1922,7 @@ export class DshWebRuntime {
     const nativeFile = row.action === 'register_file'
     const nativeBrowser = row.action === 'browse'
     const phoneBridge = row.action === 'phone_bridge'
+    const desktopBridge = row.action === 'desktop_bridge'
     const writeDocument = row.action === 'write_document'
     const listProject = row.action === 'list_project'
     const readProject = row.action === 'read_project'
@@ -2012,6 +2016,13 @@ export class DshWebRuntime {
           (row.timeoutMs !== undefined && (!Number.isFinite(row.timeoutMs) || (row.timeoutMs as number) < 1000 || (row.timeoutMs as number) > 320_000)) ||
           Object.keys(row).some((key) => !['protocol', 'id', 'action', 'sessionId', 'turn', 'callId',
             'rootCallId', 'messageHash', 'receiptId', 'phoneAction', 'phoneArgs', 'deviceId', 'timeoutMs'].includes(key))) return
+    } else if (desktopBridge) {
+      const allowedDesktopActions = ['status', 'observe', 'act', 'run', 'stop']
+      if (typeof row.desktopAction !== 'string' || !allowedDesktopActions.includes(row.desktopAction) ||
+          (row.desktopArgs !== undefined && (!row.desktopArgs || typeof row.desktopArgs !== 'object' || Array.isArray(row.desktopArgs))) ||
+          (row.timeoutMs !== undefined && (!Number.isFinite(row.timeoutMs) || (row.timeoutMs as number) < 1000 || (row.timeoutMs as number) > 190_000)) ||
+          Object.keys(row).some((key) => !['protocol', 'id', 'action', 'sessionId', 'turn', 'callId',
+            'rootCallId', 'messageHash', 'receiptId', 'desktopAction', 'desktopArgs', 'timeoutMs'].includes(key))) return
     } else if (writeDocument) {
       const fileName = row.fileName
       if (!validArtifactFileName(fileName) ||
@@ -2081,6 +2092,7 @@ export class DshWebRuntime {
     }
     entry.timer = setTimeout(() => settle({ ok: false, error: 'PERSONAL_TOOL_TIMEOUT' }),
       phoneBridge ? 315_000
+        : desktopBridge ? 190_000
         : nativeBrowser ? 30_000
         : connectorCall || listProject || readProject || browserOpen || browserFollow || browserSegment ||
           writeDocument && Array.isArray(row.sourceSnapshotIds) &&
@@ -2123,6 +2135,12 @@ export class DshWebRuntime {
         phoneArgs: (row.phoneArgs && typeof row.phoneArgs === 'object' && !Array.isArray(row.phoneArgs)
           ? { ...(row.phoneArgs as Record<string, unknown>) } : {}),
         ...(typeof row.deviceId === 'string' && row.deviceId.trim() ? { deviceId: row.deviceId.trim() } : {}),
+        ...(typeof row.timeoutMs === 'number' && Number.isFinite(row.timeoutMs) ? { timeoutMs: row.timeoutMs } : {}) }
+      : desktopBridge
+      ? { ...identity, action: 'desktop_bridge' as const,
+        desktopAction: row.desktopAction as string,
+        desktopArgs: (row.desktopArgs && typeof row.desktopArgs === 'object' && !Array.isArray(row.desktopArgs)
+          ? { ...(row.desktopArgs as Record<string, unknown>) } : {}),
         ...(typeof row.timeoutMs === 'number' && Number.isFinite(row.timeoutMs) ? { timeoutMs: row.timeoutMs } : {}) }
       : toolApproval
       ? { ...identity, action: row.action as 'register_approval' | 'read_approval' | 'resolve_approval', runtimeId: runtimeId!,
@@ -2182,7 +2200,7 @@ export class DshWebRuntime {
             ...(value.project ? { project: value.project } : {}),
             ...(value.projectNotice ? { projectNotice: value.projectNotice, conversationWorkspace: value.conversationWorkspace } : {}) } }); return
         }
-        if (phoneBridge) {
+        if (phoneBridge || desktopBridge) {
           if (!value || typeof value !== 'object') { settle({ ok: false, error: 'PERSONAL_TOOL_UNAVAILABLE' }); return }
           settle({ ok: true, command: value })
           return

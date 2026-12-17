@@ -333,3 +333,31 @@ test('phone_bridge IPC forwards valid phone actions and rejects invalid actions'
   assert.equal(sent[0].command.ok, true)
   assert.equal(sent[0].command.deviceName, 'OnePlus 13')
 })
+
+test('desktop_bridge IPC forwards valid desktop actions and rejects invalid actions or extra fields', async () => {
+  const calls: any[] = []
+  const sent: any[] = []
+  const runtime = new DshWebRuntime({ homeDir: 'C:\\synthetic\\dsh-home', workspaceDir: 'C:\\synthetic\\work',
+    personalDesktopRequestHandler: async (request: any) => {
+      calls.push(request)
+      return { ok: true, status: 'done', summary: '已打开网易云音乐并播放', elapsedSec: 4.2 }
+    } }) as any
+  const child = { connected: true, send: (value: any) => { sent.push(value) } }
+  runtime.child = child
+  const frame = { protocol: 'weftmate.personal-desktop.v1',
+    id: 'personal-12345678-1234-1234-1234-123456789abc', sessionId: 'session-safe',
+    turn: 1, callId: 'call-safe', rootCallId: 'call-safe', messageHash: 'a'.repeat(64), receiptId: 'receipt-safe',
+    action: 'desktop_bridge', desktopAction: 'run', desktopArgs: { goal: '打开网易云音乐' }, timeoutMs: 60_000 }
+  runtime.handlePersonalDesktopMessage(child, { ...frame, desktopAction: 'exec_shell' })
+  runtime.handlePersonalDesktopMessage(child, { ...frame, unexpectedField: 123 })
+  runtime.handlePersonalDesktopMessage(child, { ...frame, timeoutMs: 999_999 })
+  assert.equal(calls.length, 0)
+  runtime.handlePersonalDesktopMessage(child, frame)
+  for (let index = 0; index < 20 && sent.length < 1; index++) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].action, 'desktop_bridge')
+  assert.equal(calls[0].desktopAction, 'run')
+  assert.equal(calls[0].desktopArgs.goal, '打开网易云音乐')
+  assert.equal(sent[0].ok, true)
+  assert.equal(sent[0].command.status, 'done')
+})

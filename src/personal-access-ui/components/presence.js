@@ -23,7 +23,7 @@ globalThis.WeftPresenceView = {
             }
         } catch { /* storage optional in VM tests */ }
     },
-    mount({ core, badgeTarget, composerTarget, toast = () => {}, openLogin = () => {}, openDevices = () => {}, openRunRecords = () => {}, readLocalDiagnostics = null }) {
+    mount({ core, badgeTarget, composerTarget, toast = () => {}, openLogin = () => {}, openDevices = () => {}, openRunRecords = () => {}, openModels = null, readLocalDiagnostics = null }) {
         const make = (tag, className, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
         const badge = make('span', 'presence-badge'), dot = make('span', 'presence-dot'), label = make('span', 'presence-label');
         dot.setAttribute('aria-hidden', 'true'); badge.setAttribute('role', 'status'); badge.append(dot, label); badgeTarget?.append(badge);
@@ -51,6 +51,9 @@ globalThis.WeftPresenceView = {
             acknowledgeActive();
             openRunRecords(); diagnostic.hidden=true; dismiss.hidden=true; paint(core.connectionView());
         }); actions.append(diagnostic);
+        const configureModel = make('button', 'button secondary presence-action', '去设置模型'); configureModel.type = 'button'; configureModel.hidden = true;
+        configureModel.addEventListener('click', () => openModels?.());
+        actions.append(configureModel);
         const feedback = make('button','button secondary presence-action','反馈问题'); feedback.type='button';
         feedback.onclick=()=>globalThis.WeftProblemFeedback?.(feedback); actions.append(feedback);
         const dismiss = make('button', 'presence-dismiss', '');
@@ -98,7 +101,9 @@ globalThis.WeftPresenceView = {
             copy.title = showDiagnostic ? copy.textContent : value.description || copy.textContent;
             if(core.hasMultipleComputers?.()&&value.kind==='host_offline')copy.textContent=`${core.computerName(core.currentExecutionComputer())} 不在线 · 等待接续`;
             diagnostic.hidden=!showDiagnostic; dismiss.hidden=!showDiagnostic; retry.hidden=showDiagnostic;
-            feedback.hidden=!core.state?.ownerId || value.kind==='connecting';
+            const modelOnly = model && !runtime && !showDiagnostic;
+            configureModel.hidden = !modelOnly || typeof openModels !== 'function';
+            feedback.hidden=!core.state?.ownerId || value.kind==='connecting' || modelOnly;
             retry.textContent = value.kind === 'login_required' ? '重新登录' : value.kind === 'approval_required' ? '查看设备' : '重试';
             offline.hidden = showDiagnostic || value.kind !== 'host_offline' || typeof core.openOfflineMode !== 'function';
             if (['login_required','approval_required'].includes(value.kind)) disconnected = false;

@@ -1760,6 +1760,16 @@ async function bootstrap() {
         }
         return personalAccessService.invokePhoneBridge(request);
       }
+      if (request.action === 'desktop_bridge') {
+        const binding = personalAccessService.ownerForSession(request.sessionId);
+        if (binding?.origin !== 'personal-remote') {
+          const described = await accessBackend.describeSession(request.sessionId);
+          if (described?.agentPreset !== 'personal-remote') {
+            throw Object.assign(new Error('unsafe preset'), { code: 'SESSION_READ_ONLY' });
+          }
+        }
+        return personalAccessService.invokeDesktopBridge(request);
+      }
       const described = await accessBackend.describeSession(request.sessionId);
       if (described?.agentPreset !== 'personal-remote') {
         throw Object.assign(new Error('unsafe preset'), { code: 'SESSION_READ_ONLY' });

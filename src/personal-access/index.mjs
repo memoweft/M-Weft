@@ -52,6 +52,7 @@ import { createVoiceApiStore } from '../personal-voice/voice-api.mjs';
 import { createArtifactOperations } from './artifacts.mjs';
 import { createNativeBrowserOperations } from './native-browser.mjs';
 import { createPhoneBridge } from './phone-bridge.mjs';
+import { createDesktopBridge } from './desktop-bridge.mjs';
 import { createTerminalOperations } from './terminals.mjs';
 import { createHttpHandler } from './http.mjs';
 import { createMemoryHttpHandler } from './memory-http.mjs';
@@ -353,6 +354,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     get historyImport() { return historyImport; },
     get phoneHistory() { return phoneHistory; },
     get phoneBridge() { return phoneBridge; },
+    get desktopBridge() { return desktopBridge; },
     get memoryManager() { return memoryManager; },
     get healthStore() { return healthStore; },
     get healthRecords() { return healthRecords; },
@@ -494,6 +496,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   const artifacts = createArtifactOperations(context);
   const nativeBrowser = createNativeBrowserOperations(context);
   const phoneBridge = createPhoneBridge({ clock });
+  const desktopBridge = createDesktopBridge();
   const terminals = createTerminalOperations(context);
   const http = createHttpHandler(context);
   const { handle, handleScoped } = http;
@@ -1184,12 +1187,39 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
       }
       return response;
     },
+    async invokeDesktopBridge(input) {
+      const ownerId = sessions.executionOwnerForSession(input.sessionId);
+      const session = accountState(ownerId).sessions[input.sessionId];
+      if (session?.origin !== 'personal-remote') throw failure('SESSION_READ_ONLY', 409);
+      const response = await desktopBridge.invoke({
+        desktopAction: input.desktopAction,
+        args: input.desktopArgs ?? {},
+        timeoutMs: input.timeoutMs,
+        signal: closingController.signal,
+      });
+      // Copy local screenshot into the conversation workspace so read_image can inspect it cleanly
+      const srcPath = typeof response?.imagePath === 'string' ? response.imagePath : '';
+      if (srcPath) {
+        try {
+          const jpgBuf = await readFile(srcPath);
+          const dir = path.join(sessionWorkspace(path.join(path.dirname(root), 'conversations'), ownerId, input.sessionId), '.weftmate-desktop-screens');
+          await mkdir(dir, { recursive: true });
+          const imagePath = path.join(dir, `desktop-${randomUUID()}.jpg`);
+          await writeFile(imagePath, jpgBuf, { flag: 'wx' });
+          return { ...response, imagePath };
+        } catch {
+          return response;
+        }
+      }
+      return response;
+    },
     close() {
       if (closePromise) return closePromise;
       closing = true;
       // Revoke every pending read before awaiting storage or runtime cleanup.
       closingController.abort();
       phoneBridge.close();
+      desktopBridge.close();
       for (const wake of [...accountWaiters]) wake();
       chatTimeline.cancelWaits();
       tasks.cancelTaskStopRetries();

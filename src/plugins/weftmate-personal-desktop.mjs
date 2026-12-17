@@ -34,7 +34,7 @@ const LEGACY_BROWSER_OPEN_TOOL = 'personal_browser_open';
 const LEGACY_BROWSER_FOLLOW_TOOL = 'personal_browser_follow';
 const LEGACY_BROWSER_SEGMENT_TOOL = 'personal_browser_read_segment';
 const NATIVE_SESSION_TOOLS = new Set(['get_goal', 'create_goal', 'update_goal', 'todo_write', 'ask_user_question',
-  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone']);
+  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone', 'desktop']);
 const PLAN_MODE_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
 Explore first. Use non-mutating reads, searches, static analysis, and read-only checks (read, grep, glob, web_search, web_fetch, browser, read-only shell inspection) to ground the plan in the actual repository and environment. Do not edit or write files, change configuration, run mutating scripts/builds/formatters, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
@@ -67,7 +67,8 @@ const SAFE_TOOL_ERRORS = new Set(['PERSONAL_TOOL_UNAVAILABLE', 'PERSONAL_TOOL_TI
   'BROWSER_LINK_UNAVAILABLE', 'BROWSER_SOURCE_UNVERIFIED', 'BROWSER_DNS_TIMEOUT',
   'BROWSER_DOWNGRADE_BLOCKED', 'BROWSER_PAGE_CHANGED', 'BROWSER_CLEANUP_FAILED',
   'BROWSER_URL_REQUIRED', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_UPLOAD_FILE_NOT_FOUND',
-  'PHONE_OFFLINE', 'PHONE_BRIDGE_TIMEOUT', 'PHONE_ACTION_CANCELLED', 'PHONE_BRIDGE_BUSY']);
+  'PHONE_OFFLINE', 'PHONE_BRIDGE_TIMEOUT', 'PHONE_ACTION_CANCELLED', 'PHONE_BRIDGE_BUSY',
+  'DESKTOP_PILOT_UNAVAILABLE', 'DESKTOP_PILOT_TIMEOUT', 'DESKTOP_PILOT_CANCELLED', 'DESKTOP_PILOT_BUSY', 'DESKTOP_PILOT_INVALID_ACTION']);
 const READ_TOOLS = new Set([LEGACY_PROJECT_READ_TOOL, LEGACY_BROWSER_OPEN_TOOL,
   LEGACY_BROWSER_FOLLOW_TOOL, LEGACY_BROWSER_SEGMENT_TOOL]);
 
@@ -745,6 +746,7 @@ export class PersonalDesktopBridge {
         reject(error);
       };
       const timeout = payload.action === 'phone_bridge' ? 320_000
+        : payload.action === 'desktop_bridge' ? 195_000
         : payload.action === 'browse' ? 30_000
         : ['connector_call', 'register_file', 'list_project', 'read_project', 'open_page', 'follow_link', 'read_segment'].includes(payload.action) ||
           payload.action === 'write_document' && payload.sourceSnapshotIds?.length > 0 ? 20_000 : 12_000;
@@ -897,6 +899,99 @@ export function registerPersonalPhoneTool(ctx, bridge) {
         get_health_summary: '读取手机健康数据',
       };
       return { card: 'generic', title: titles[args?.action] || '操作手机', kind: 'execute' };
+    },
+  }));
+}
+
+export function registerPersonalDesktopGuiTool(ctx, bridge) {
+  return ctx.tools.register(defineTool({
+    name: 'desktop',
+    description: 'Control Windows desktop applications natively via M-Weft\'s high-speed Desktop GUI Engine (native UIA ~30ms -> zero-VRAM CPU OCR -> foreground-window-cropped vision, streaming multi-step actions, with kernel-level physical mouse/keyboard human-interrupt guard). ALWAYS prefer this tool over PowerShell screenshot scripts or protocol guessing whenever the user asks to operate any local desktop application (NetEase Cloud Music, WeChat, Notepad, Calculator, app settings, file pickers, etc.).',
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['status', 'observe', 'act', 'run', 'stop'],
+        description: 'Desktop GUI action: "run" delegates a focused multi-step GUI goal to the fast local streaming engine (preferred for opening apps, searching, clicking, typing, playing music, selecting files); "observe" inspects current foreground window UIA/OCR elements (optional withImage=true); "act" executes explicit single-line DSL actions; "status" checks connection; "stop" aborts active GUI execution.',
+      },
+      goal: {
+        type: 'string',
+        description: 'For action="run": clear, concrete desktop GUI goal (include exact text, song/contact names, or absolute local file paths prepared beforehand).',
+      },
+      actions: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'For action="act": ordered single-line DSL instructions (click_id <id>, dblclick_id <id>, rclick_id <id>, type_id <id> "<text>", type "<text>", tap <x> <y>, dbltap <x> <y>, scroll <up|down> <steps>, key <NAME>, hotkey "<MOD+KEY>", open_app "<app_or_url>", wait <ms>).',
+      },
+      withImage: {
+        type: 'boolean',
+        description: 'For action="observe": also capture a foreground-window-cropped screenshot with coordinate grid and numbered tags, returning imagePath for read_image.',
+      },
+      humanize: {
+        type: 'boolean',
+        description: 'Optional Bezier cursor movement and natural slight offset toggle (default false for maximum speed).',
+      },
+      profile: {
+        type: 'string',
+        enum: ['direct_current', 'qwen4', 'uncensored'],
+        description: 'Optional local streaming model profile override for action="run".',
+      },
+      maxSteps: {
+        type: 'integer',
+        description: 'Optional maximum GUI step budget for action="run" (1-60).',
+      },
+      timeoutSec: {
+        type: 'number',
+        description: 'Optional wall-clock timeout in seconds for action="run" (5-180, default 45).',
+      },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: (args, exec) => {
+      let identity;
+      try { identity = personalExecutionIdentity(exec); }
+      catch { identity = { sessionId: exec.agent.session.id, turn: 1, callId: exec.callId, rootCallId: exec.rootCallId ?? exec.callId, messageHash: '0'.repeat(64) }; }
+      const { action: desktopAction, ...desktopArgs } = args ?? {};
+      const onAbort = () => {
+        if (desktopAction === 'run' || desktopAction === 'act') {
+          void bridge.request({
+            ...identity,
+            action: 'desktop_bridge',
+            desktopAction: 'stop',
+            desktopArgs: {},
+          }).catch(() => {});
+        }
+      };
+      exec.signal?.addEventListener?.('abort', onAbort, { once: true });
+      const rawTimeout = Number(desktopArgs.timeoutSec);
+      const timeoutMs = desktopAction === 'run' && Number.isFinite(rawTimeout)
+        ? Math.min(185_000, Math.max(15_000, (rawTimeout + 15) * 1000))
+        : undefined;
+      return bridge.request({
+        ...identity,
+        action: 'desktop_bridge',
+        desktopAction,
+        desktopArgs,
+        ...(timeoutMs ? { timeoutMs } : {}),
+      }, exec.signal).finally(() => {
+        exec.signal?.removeEventListener?.('abort', onAbort);
+      });
+    },
+    presentCall: (args) => {
+      const shortGoal = typeof args?.goal === 'string' && args.goal.trim()
+        ? args.goal.trim().slice(0, 28)
+        : '';
+      const titles = {
+        status: '检查桌面操控状态',
+        observe: '查看电脑当前窗口',
+        act: '执行桌面界面操作',
+        run: shortGoal ? `操控电脑桌面 · ${shortGoal}` : '操控电脑桌面',
+        stop: '停止桌面操控',
+      };
+      return {
+        card: 'generic',
+        title: titles[args?.action] || '操控电脑桌面',
+        kind: ['status', 'observe'].includes(args?.action) ? 'read' : 'execute',
+      };
     },
   }));
 }
@@ -1129,7 +1224,7 @@ export function apply(ctx) {
     // D2: computer file access is unrestricted; approval is a separate native policy.
     initializeFilePolicy(agent);
     if (agent?.session?.header?.origin !== 'subagent' || agent.session.header.agentPreset !== 'personal-remote') return;
-    agent.ctx?.tools?.restrict?.({ deny: ['browser', 'phone'] });
+    agent.ctx?.tools?.restrict?.({ deny: ['browser', 'phone', 'desktop'] });
     const dispatch = webExecution.getStore();
     if (dispatch) {
       delegatedExecutions.set(agent, delegatedExecutions.get(dispatch.agent) ?? dispatch);
