@@ -142,4 +142,42 @@ class AppPreferences(context: Context) {
     fun setWidgetSnapshotJson(json: String) {
         app.edit().putString("widget_snapshot_json", json).apply()
     }
+
+    // ---- Batch B: Sensing, Notification Listener, Location, Health ----
+
+    fun notificationListenerCaptureEnabled(): Boolean = app.getBoolean("notify_listener_capture", true)
+
+    fun setNotificationListenerCaptureEnabled(enabled: Boolean) {
+        app.edit().putBoolean("notify_listener_capture", enabled).apply()
+    }
+
+    fun autoCopyOtpEnabled(): Boolean = app.getBoolean("auto_copy_otp_enabled", true)
+
+    fun setAutoCopyOtpEnabled(enabled: Boolean) {
+        app.edit().putBoolean("auto_copy_otp_enabled", enabled).apply()
+    }
+
+    fun allowAiLocation(): Boolean = app.getBoolean("allow_ai_location", true)
+
+    fun setAllowAiLocation(enabled: Boolean) {
+        app.edit().putBoolean("allow_ai_location", enabled).apply()
+    }
+
+    fun allowAiHealth(): Boolean = app.getBoolean("allow_ai_health", true)
+
+    fun setAllowAiHealth(enabled: Boolean) {
+        app.edit().putBoolean("allow_ai_health", enabled).apply()
+    }
+
+    fun allowAiNotifications(): Boolean = app.getBoolean("allow_ai_notifications", true)
+
+    fun setAllowAiNotifications(enabled: Boolean) {
+        app.edit().putBoolean("allow_ai_notifications", enabled).apply()
+    }
+
+    fun lastHealthSyncAtMs(): Long = app.getLong("last_health_sync_at_ms", 0L)
+
+    fun setLastHealthSyncAtMs(ts: Long) {
+        app.edit().putLong("last_health_sync_at_ms", ts).apply()
+    }
 }

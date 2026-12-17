@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.memoweft.weftmate.mobile.R
+import com.memoweft.weftmate.mobile.WeftNotificationListenerService
+import com.memoweft.weftmate.mobile.core.HealthEngine
 import com.memoweft.weftmate.mobile.core.PermissionsCenter
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.ui.components.WeftActionPill
@@ -485,11 +487,25 @@ internal fun PermissionsAndBackgroundSubPage(state: WeftAppState) {
         )
         HorizontalDivider(color = scheme.outlineVariant)
         PermissionRowItem(
-            title = "通知使用权（批次 B 接入）",
-            subtitle = "将在下一阶段接入通知监听服务后自动出现在系统授权列表中",
-            granted = perm.notificationListenerEnabled,
-            actionLabel = "去查看",
+            title = "通知使用权（验证码与通知监听）",
+            subtitle = "读取系统通知栏用于自动提取验证码、快递进度与 AI 通知查询",
+            granted = perm.notificationListenerEnabled || WeftNotificationListenerService.isConnected,
+            actionLabel = "去开启",
             onAction = { PermissionsCenter.openNotificationListenerSettings(context) },
+        )
+        HorizontalDivider(color = scheme.outlineVariant)
+        PermissionRowItem(
+            title = "健康数据（Health Connect）",
+            subtitle = "读取步数、睡眠、心率与血氧并同步到电脑端健康面板",
+            granted = HealthEngine.hasAnyHealthPermission(context),
+            actionLabel = "授权",
+            onAction = {
+                if (HealthEngine.isFrameworkSupported()) {
+                    state.onRequestRuntimePermissions?.invoke(HealthEngine.HEALTH_PERMISSIONS)
+                } else {
+                    HealthEngine.openHealthConnectSettings(context)
+                }
+            },
         )
     }
 }

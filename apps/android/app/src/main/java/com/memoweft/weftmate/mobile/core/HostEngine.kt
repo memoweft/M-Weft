@@ -1096,6 +1096,26 @@ class HostEngine(
             }
         }
     }
+
+    // ---- Health Sync (Android Health Connect -> Windows Host) ----
+
+    suspend fun syncHealthRecords(host: HostIdentity, days: List<DailyHealthSummary>): Int = withContext(Dispatchers.IO) {
+        val valid = days.filter { it.hasAnyData }
+        if (valid.isEmpty()) return@withContext 0
+        val arr = JSONArray()
+        valid.forEach { arr.put(it.toHostBatchItem()) }
+        api.business(
+            host,
+            "/personal/v1/health/records/batch",
+            "PUT",
+            JSONObject().put("items", arr),
+        )
+        valid.size
+    }
+
+    suspend fun fetchHealthOverview(host: HostIdentity): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching { api.business(host, "/personal/v1/health/overview", "GET", null) }.getOrNull()
+    }
 }
 
 internal fun parseHostApprovalRow(row: JSONObject, fallbackSessionId: String): ApprovalItem {

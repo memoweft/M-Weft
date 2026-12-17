@@ -70,7 +70,7 @@ class ModelClient(context: Context, private val http: JsonTransport = JsonHttp()
         if (attachments.any { it.kind == "image" } && !supportsAttachmentImage(settings))
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content",
-            "你是手机上的M-Weft助手。仅在用户要求手机动作时调用工具。打开应用后只能说明请求已派发，不能声称目标页面已核对。不要重复无进展动作。"))
+            "你是手机上的 M-Weft（织忆）助手。你可以按需调用手机原生工具查询当前定位、健康摘要、系统通知、最新验证码，或启动应用/打开系统设置。打开应用后只能说明请求已派发，不能声称目标页面已核对。不要重复无进展动作。"))
         val selected = mutableListOf<LocalMessage>()
         var contextBytes = 0
         for (message in history.asReversed()) {
@@ -181,5 +181,14 @@ class ModelClient(context: Context, private val http: JsonTransport = JsonHttp()
             .put(tool("open_app", "请求Android打开指定已安装应用；结果仅表示派发，不能证明已显示",
                 JSONObject().put("packageName", JSONObject().put("type", "string")), JSONArray().put("packageName")))
             .put(tool("open_settings", "请求Android打开系统设置；结果仅表示派发"))
+            .put(tool("get_current_location", "按需获取用户手机当前位置与反地理编码地址（仅在用户询问附近/天气/位置时调用）"))
+            .put(tool("get_health_summary", "读取手机 Health Connect 最近的步数、睡眠、心率、血氧和运动摘要",
+                JSONObject().put("days", JSONObject().put("type", "integer").put("description", "最近天数，1到14，默认3"))))
+            .put(tool("read_recent_notifications", "检索手机本地捕获的系统通知（如快递进度、微信/钉钉消息、系统提醒）",
+                JSONObject()
+                    .put("query", JSONObject().put("type", "string").put("description", "可选关键词"))
+                    .put("category", JSONObject().put("type", "string").put("description", "可选分类：otp/delivery/chat/general"))
+                    .put("limit", JSONObject().put("type", "integer").put("description", "返回条数，默认15"))))
+            .put(tool("get_latest_verification_code", "获取最近15分钟内收到的短信或App验证码"))
     }
 }

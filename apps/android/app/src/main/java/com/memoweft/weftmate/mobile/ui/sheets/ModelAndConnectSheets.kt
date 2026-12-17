@@ -566,6 +566,56 @@ fun ConnectComputerBottomSheet(
                     Text(state.authError, style = MaterialTheme.typography.bodySmall, color = scheme.error)
                 }
 
+                // Nearby LAN Computer quick scan
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("附近局域网电脑", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    TextButton(
+                        onClick = { state.scanNearbyComputers() },
+                        enabled = !state.nearbyScanning,
+                    ) {
+                        Text(if (state.nearbyScanning) "扫描中…" else "扫描局域网")
+                    }
+                }
+                val lanOnly = state.nearbyComputers.filter { it.source != "cloud" }
+                if (lanOnly.isNotEmpty()) {
+                    lanOnly.forEach { pc ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !state.authBusy) {
+                                    if (pc.origin.isNotBlank()) {
+                                        hostUrl = pc.origin
+                                        showLocalAdvanced = true
+                                    }
+                                    state.connectNearbyComputer(pc)
+                                },
+                            shape = RoundedCornerShape(12.dp),
+                            color = scheme.background,
+                            border = BorderStroke(1.dp, scheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(painterResource(R.drawable.wm_pc), null, modifier = Modifier.size(18.dp), tint = scheme.primary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pc.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = pc.latencyMs?.let { "局域网 · ${it}ms · ${pc.origin}" } ?: "局域网 · ${pc.origin}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     if (state.connection.isComputerConnected) {
                         TextButton(onClick = {

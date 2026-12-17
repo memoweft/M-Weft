@@ -262,6 +262,16 @@ fun SettingsScreen(
             // Group 3: Local Appearance & System
             SettingsGroupContainer(title = "通用与权限") {
                 SettingsNavRow(
+                    iconRes = R.drawable.wm_bell,
+                    title = "手机感知与连接",
+                    subtitle = buildString {
+                        append("通知监听 · 健康 · 定位 · 附近电脑")
+                        if (!state.networkConnected) append(" · 已断网")
+                    },
+                    onClick = { state.openSettingsPage("sensing") },
+                )
+                HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
+                SettingsNavRow(
                     iconRes = R.drawable.wm_shield,
                     title = "权限与后台运行",
                     subtitle = buildString {

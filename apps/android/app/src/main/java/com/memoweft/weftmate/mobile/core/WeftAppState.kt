@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import com.memoweft.weftmate.mobile.WeftKeepAliveService
 import com.memoweft.weftmate.mobile.widget.WeftWidgetUpdater
@@ -100,8 +103,50 @@ class WeftAppState(
     var rootSilentUpdateEnabled by mutableStateOf(prefs.rootSilentUpdateEnabled())
         private set
 
-    val hasActiveBackgroundWork: Boolean
-        get() = isRunning || voiceCallActive || voiceBarActive || updateDownloadBusy || keepAliveEnabled
+    // Exit confirmation ONLY guards phone-local tasks (NEVER interrupts Windows computer tasks)
+    val hasLocalBackgroundWork: Boolean
+        get() = (isRunning && (activeConversation?.isPhone == true || !isUsingComputer)) ||
+            voiceCallActive || voiceBarActive || updateDownloadBusy || keepAliveEnabled
+
+    // Network Resilience & Weak-Network Auto-Reconnect
+    var networkConnected by mutableStateOf(true)
+        private set
+    var networkLabel by mutableStateOf("在线")
+        private set
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    // Batch B: Sensing Center (Notifications, Location, Health Connect, Nearby LAN Computers)
+    var notificationCaptureEnabled by mutableStateOf(prefs.notificationListenerCaptureEnabled())
+        private set
+    var autoCopyOtpEnabled by mutableStateOf(prefs.autoCopyOtpEnabled())
+        private set
+    var allowAiNotifications by mutableStateOf(prefs.allowAiNotifications())
+        private set
+    var allowAiLocation by mutableStateOf(prefs.allowAiLocation())
+        private set
+    var allowAiHealth by mutableStateOf(prefs.allowAiHealth())
+        private set
+
+    var currentLocation by mutableStateOf<LocationSnapshot?>(null)
+        private set
+    var locationBusy by mutableStateOf(false)
+        private set
+    var locationError by mutableStateOf("")
+        private set
+
+    var healthDays by mutableStateOf<List<DailyHealthSummary>>(emptyList())
+        private set
+    var healthBusy by mutableStateOf(false)
+        private set
+    var healthError by mutableStateOf("")
+        private set
+    var lastHealthSyncAtMs by mutableStateOf(prefs.lastHealthSyncAtMs())
+        private set
+
+    var nearbyComputers by mutableStateOf<List<NearbyComputer>>(emptyList())
+        private set
+    var nearbyScanning by mutableStateOf(false)
+        private set
 
     // Local Voice Bar (Hold-to-Talk) & Full-Screen Voice Call
     var voiceBarActive by mutableStateOf(false)
@@ -413,7 +458,9 @@ class WeftAppState(
 
     fun bootstrap() {
         RuntimeLog.init(context)
+        NotificationVault.init(context)
         RuntimeLog.i("App", "启动 M-Weft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
+        registerNetworkMonitor()
         if (keepAliveEnabled) {
             WeftKeepAliveService.start(context)
         }
@@ -1684,6 +1731,7 @@ class WeftAppState(
                 voiceCallUserSubtitle = ""
                 voiceCallAiSubtitle = ""
                 voiceAmplitude = 0f
+                WeftKeepAliveService.startForVoice(context)
                 scope.launch {
                     val ready = if (useApiStt) {
                         if (localVoiceEngine.isBundledAvailable()) localVoiceEngine.ensureAsrReady()
@@ -2324,6 +2372,7 @@ class WeftAppState(
         voiceCallActive = false
         voiceCallMuted = false
         voiceAmplitude = 0f
+        WeftKeepAliveService.restoreOrStopAfterVoice(context, keepAliveEnabled)
     }
 
     // ---- In-App Self-Update ----
@@ -2543,6 +2592,16 @@ class WeftAppState(
         }
         if (page == "permissions") {
             refreshPermissions(probeRoot = true)
+            return
+        }
+        if (page == "sensing") {
+            refreshPermissions(probeRoot = false)
+            if (HealthEngine.hasAnyHealthPermission(context) && healthDays.isEmpty()) {
+                refreshHealth(syncToHost = false)
+            }
+            if (nearbyComputers.isEmpty() && !nearbyScanning) {
+                scanNearbyComputers()
+            }
             return
         }
         val host = activeHost
@@ -3260,7 +3319,11 @@ class WeftAppState(
     }
 
     fun stopAllAndPrepareExit() {
-        stopReply()
+        // NEVER cancel tasks running on the Windows computer when exiting the phone app!
+        phoneEngine.stopActiveReply()
+        if (activeConversation?.isPhone == true || !isUsingComputer) {
+            isRunning = false
+        }
         if (voiceCallActive) endVoiceCall()
         if (voiceBarActive) cancelVoiceBar()
         if (updateDownloadBusy) cancelAppUpdateDownload()
@@ -3270,6 +3333,218 @@ class WeftAppState(
             WeftKeepAliveService.stop(context)
         }
         showExitConfirmDialog = false
+    }
+
+    // ---- Weak-Network Auto-Reconnect ----
+
+    private fun registerNetworkMonitor() {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val activeCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        updateNetworkStateFromCaps(activeCaps)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val wasOffline = !networkConnected
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                scope.launch {
+                    updateNetworkStateFromCaps(caps)
+                    if (wasOffline) {
+                        RuntimeLog.i("Network", "网络已恢复 ($networkLabel)，自动触发重连")
+                    }
+                    if (chatTarget == ChatTarget.Computer && activeHost != null) {
+                        if (!connection.isOnline && !isLoadingChat) {
+                            retryComputerConnection()
+                        } else {
+                            hostPollWake.trySend(Unit)
+                        }
+                    }
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                scope.launch {
+                    val prev = networkLabel
+                    updateNetworkStateFromCaps(networkCapabilities)
+                    if (prev != networkLabel && prev != "在线") {
+                        RuntimeLog.i("Network", "网络切换: $prev -> $networkLabel")
+                        if (chatTarget == ChatTarget.Computer && activeHost != null) {
+                            hostPollWake.trySend(Unit)
+                        }
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                scope.launch {
+                    val currentCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+                    if (currentCaps == null || !currentCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        networkConnected = false
+                        networkLabel = "已断网"
+                        RuntimeLog.w("Network", "网络连接断开，等待恢复后自动重连")
+                    } else {
+                        updateNetworkStateFromCaps(currentCaps)
+                    }
+                }
+            }
+        }
+        networkCallback = cb
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
+    }
+
+    private fun updateNetworkStateFromCaps(caps: NetworkCapabilities?) {
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            networkConnected = false
+            networkLabel = "已断网"
+            return
+        }
+        networkConnected = true
+        networkLabel = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "移动网络"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "以太网"
+            else -> "在线"
+        }
+    }
+
+    // ---- Batch B: Sensing Center Actions (Notifications, Location, Health, Nearby LAN) ----
+
+    fun updateNotificationCapture(enabled: Boolean) {
+        notificationCaptureEnabled = enabled
+        prefs.setNotificationListenerCaptureEnabled(enabled)
+        showNotice(if (enabled) "已开启本地通知监听记录" else "已暂停本地通知监听记录")
+    }
+
+    fun updateAutoCopyOtp(enabled: Boolean) {
+        autoCopyOtpEnabled = enabled
+        prefs.setAutoCopyOtpEnabled(enabled)
+        showNotice(if (enabled) "收到验证码将自动复制到剪贴板" else "已关闭验证码自动复制")
+    }
+
+    fun updateAllowAiNotifications(enabled: Boolean) {
+        allowAiNotifications = enabled
+        prefs.setAllowAiNotifications(enabled)
+    }
+
+    fun updateAllowAiLocation(enabled: Boolean) {
+        allowAiLocation = enabled
+        prefs.setAllowAiLocation(enabled)
+    }
+
+    fun updateAllowAiHealth(enabled: Boolean) {
+        allowAiHealth = enabled
+        prefs.setAllowAiHealth(enabled)
+    }
+
+    fun clearCapturedNotifications() {
+        NotificationVault.clear()
+        showNotice("已清空本地通知记录")
+    }
+
+    fun refreshLocation() {
+        if (locationBusy) return
+        scope.launch {
+            locationBusy = true
+            locationError = ""
+            try {
+                val snap = LocationEngine.fetchCurrentLocation(context)
+                currentLocation = snap
+                showNotice("已更新位置：${snap.shortSummary()}")
+            } catch (e: Exception) {
+                locationError = e.message ?: "获取定位失败"
+                showNotice(locationError)
+            } finally {
+                locationBusy = false
+            }
+        }
+    }
+
+    fun refreshHealth(syncToHost: Boolean = true) {
+        if (healthBusy) return
+        scope.launch {
+            healthBusy = true
+            healthError = ""
+            try {
+                if (!HealthEngine.isFrameworkSupported()) {
+                    healthError = "需要 Android 14+ 系统内置 Health Connect 支持"
+                    return@launch
+                }
+                if (!HealthEngine.hasAnyHealthPermission(context)) {
+                    healthError = "尚未授予 Health Connect 读取权限"
+                    return@launch
+                }
+                val days = HealthEngine.readRecentDays(context, 7)
+                healthDays = days
+                val host = activeHost
+                if (syncToHost && host != null && connection.isOnline) {
+                    val synced = runCatching { hostEngine.syncHealthRecords(host, days) }.getOrElse { err ->
+                        RuntimeLog.w("Health", "同步健康数据到电脑失败: ${err.message}")
+                        -1
+                    }
+                    if (synced >= 0) {
+                        val now = System.currentTimeMillis()
+                        lastHealthSyncAtMs = now
+                        prefs.setLastHealthSyncAtMs(now)
+                        showNotice(if (synced > 0) "已读取并同步 $synced 天健康记录到电脑" else "已刷新健康数据（暂无可同步记录）")
+                    } else {
+                        showNotice("本地健康数据已刷新（同步电脑失败，稍后可重试）")
+                    }
+                } else if (syncToHost) {
+                    showNotice("已刷新最近 7 天健康数据")
+                }
+            } catch (e: Exception) {
+                healthError = e.message ?: "读取健康数据失败"
+            } finally {
+                healthBusy = false
+            }
+        }
+    }
+
+    fun scanNearbyComputers() {
+        if (nearbyScanning) return
+        scope.launch {
+            nearbyScanning = true
+            try {
+                val lan = NearbyDeviceScanner.scanLanComputers(context)
+                val cloudOnline = if (cloudSession != null) {
+                    runCatching { cloudAuthEngine.listComputers() }.getOrDefault(cloudComputers)
+                        .also { cloudComputers = it }
+                        .map { c ->
+                            NearbyComputer(
+                                id = "cloud:${c.hostId}",
+                                name = c.name,
+                                origin = "",
+                                source = "cloud",
+                                online = c.online,
+                                hostId = c.hostId,
+                            )
+                        }
+                } else {
+                    emptyList()
+                }
+                // Merge LAN discoveries first (lowest latency), then Cloud computers not already matched by hostId
+                val lanHostIds = lan.mapNotNull { it.hostId.takeIf(String::isNotBlank) }.toSet()
+                nearbyComputers = lan + cloudOnline.filter { it.hostId !in lanHostIds }
+            } finally {
+                nearbyScanning = false
+            }
+        }
+    }
+
+    fun connectNearbyComputer(comp: NearbyComputer) {
+        if (comp.hostId.isNotBlank() && cloudSession != null) {
+            val matched = cloudComputers.firstOrNull { it.hostId == comp.hostId }
+            if (matched != null) {
+                connectCloudComputer(matched)
+                return
+            }
+        }
+        if (comp.origin.isNotBlank()) {
+            lastHostOrigin = comp.origin
+            prefs.setLastHostOrigin(comp.origin)
+            showConnectSheet = true
+            showNotice("已填入局域网电脑 ${comp.name} (${comp.origin})")
+        } else {
+            showConnectSheet = true
+        }
     }
 
     fun signOutCloudAccount() {
@@ -3623,6 +3898,13 @@ class WeftAppState(
     }
 
     fun dispose() {
+        networkCallback?.let { cb ->
+            runCatching {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+        }
+        networkCallback = null
         hostPollJob?.cancel()
         notificationPollJob?.cancel()
         voiceReplyWatchJob?.cancel()

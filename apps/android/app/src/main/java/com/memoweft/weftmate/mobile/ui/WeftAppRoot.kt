@@ -132,7 +132,7 @@ fun WeftAppRoot(
                 state.drawerOpen -> state.drawerOpen = false
                 state.settingsPage.isNotBlank() -> state.closeSettingsPage()
                 state.currentTab != AppTab.Chat -> state.currentTab = AppTab.Chat
-                state.hasActiveBackgroundWork -> state.showExitConfirmDialog = true
+                state.hasLocalBackgroundWork -> state.showExitConfirmDialog = true
                 else -> {
                     val now = System.currentTimeMillis()
                     if (now - lastBackPressAt <= 2_000L) {
@@ -311,14 +311,14 @@ fun WeftAppRoot(
                     onDismissRequest = { state.showExitConfirmDialog = false },
                     title = {
                         Text(
-                            text = "后台任务正在运行",
+                            text = "手机端任务正在运行",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                     },
                     text = {
                         Text(
-                            text = "M-Weft 当前有进行中的对话、语音或后台保活服务。你可以退至后台继续运行，或停止后退出。",
+                            text = "手机本地有正在进行的对话、语音通话、更新下载或后台保活服务。你可以切至后台继续，或停止手机本地任务后退出（电脑上正在运行的任务不会受影响）。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant,
                         )

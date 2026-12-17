@@ -3,9 +3,11 @@ package com.memoweft.weftmate.mobile
 import com.memoweft.weftmate.mobile.core.AppearanceMode
 import com.memoweft.weftmate.mobile.core.ApprovalItem
 import com.memoweft.weftmate.mobile.core.ApprovalMode
+import com.memoweft.weftmate.mobile.core.DailyHealthSummary
 import com.memoweft.weftmate.mobile.core.EDGE_VOICE_SPEAKERS
 import com.memoweft.weftmate.mobile.core.EdgeTtsClient
 import com.memoweft.weftmate.mobile.core.HostTimelineBuffer
+import com.memoweft.weftmate.mobile.core.NotificationVault
 import com.memoweft.weftmate.mobile.core.SpeechActivityStats
 import com.memoweft.weftmate.mobile.core.TimelineRow
 import com.memoweft.weftmate.mobile.core.VoiceApiClient
@@ -289,5 +291,47 @@ class PureNativeCoreUnitTest {
         assertEquals("", filterPhantomFillerTranscript("呃", SpeechActivityStats(0.9f, 10, 0.03f, true), isContinuousCall = true))
         assertEquals("打开微信", filterPhantomFillerTranscript("打开微信", lowStats, isContinuousCall = false))
         assertEquals("嗯，继续推进", filterPhantomFillerTranscript("嗯，继续推进", lowStats, isContinuousCall = false))
+    }
+
+    @Test
+    fun notificationVaultExtractsOtpAndClassifiesCategories() {
+        val code1 = NotificationVault.extractVerificationCode("信息", "【织忆】您的登录验证码是 849201，5分钟内有效。")
+        assertEquals("849201", code1)
+        assertEquals("otp", NotificationVault.classify("com.android.mms", "信息", "验证码 849201", code1))
+
+        val code2 = NotificationVault.extractVerificationCode("GitHub", "Your verification code: 531904")
+        assertEquals("531904", code2)
+
+        assertEquals("", NotificationVault.extractVerificationCode("天气", "今天气温 22 度"))
+        assertEquals("delivery", NotificationVault.classify("com.cainiao.wireless", "菜鸟驿站", "您的快递已到达，凭取件码领取", ""))
+        assertEquals("chat", NotificationVault.classify("com.tencent.mm", "微信", "明天几点开会？", ""))
+    }
+
+    @Test
+    fun dailyHealthSummaryProducesValidHostV2BatchItem() {
+        val summary = DailyHealthSummary(
+            day = "2026-12-17",
+            steps = 8420L,
+            sleepMinutes = 450.0,
+            restingHeartRateBpm = 62.0,
+            exerciseMinutes = 35.0,
+            activeEnergyKcal = 320.5,
+            spo2Pct = 98.0,
+        )
+        assertTrue(summary.hasAnyData)
+        val item = summary.toHostBatchItem()
+        assertEquals("2026-12-17", item.getString("day"))
+        val health = item.getJSONObject("health")
+        assertEquals(2, health.getInt("version"))
+        assertEquals("available", health.getString("status"))
+        assertEquals(8420L, health.getLong("steps"))
+        assertEquals(450.0, health.getDouble("sleepMinutes"), 0.01)
+        assertEquals(62.0, health.getDouble("restingHeartRateBpm"), 0.01)
+        assertEquals(98.0, health.getDouble("spo2Pct"), 0.01)
+        assertTrue(summary.toDisplayText().contains("8420"))
+
+        val empty = DailyHealthSummary(day = "2026-12-16")
+        assertEquals(false, empty.hasAnyData)
+        assertEquals("unavailable", empty.toHostBatchItem().getJSONObject("health").getString("status"))
     }
 }
