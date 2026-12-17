@@ -1764,6 +1764,7 @@ async function bootstrap() {
       }
       if (request.action === 'register_file') return personalAccessService.registerNativeFile(request);
       if (request.action === 'browse') return personalAccessService.browse(request);
+      if (request.action === 'phone_bridge') return personalAccessService.invokePhoneBridge(request);
       throw Object.assign(new Error('unsupported personal tool action'), { code: 'INVALID_COMMAND' });
     } : undefined,
     personalApprovalRuntimeClosedHandler: personalHostMode ? ({ runtimeId }) =>

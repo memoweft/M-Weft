@@ -157,14 +157,26 @@ class WeftAppState(
     var nearbyScanning by mutableStateOf(false)
         private set
 
-    // Batch C: Phone Automation Control & Floating Capsule
+    // Batch C: Phone Automation Control & Floating Capsule + Cross-Device Bridge
     var phoneControlEnabled by mutableStateOf(prefs.phoneControlEnabled())
         private set
     var rootAccessibilityKeepAlive by mutableStateOf(prefs.rootAccessibilityKeepAliveEnabled())
         private set
     var sensitiveActionConfirm by mutableStateOf(prefs.sensitiveActionConfirmEnabled())
         private set
+    var remotePhoneBridgeEnabled by mutableStateOf(prefs.remotePhoneBridgeEnabled())
+        private set
     var controlActionBusy by mutableStateOf(false)
+        private set
+
+    // Phone-direct context & generation parameters
+    var phoneContextTokens by mutableStateOf(prefs.phoneContextTokens())
+        private set
+    var phoneMaxContextMessages by mutableStateOf(prefs.phoneMaxContextMessages())
+        private set
+    var phoneMaxOutputTokens by mutableStateOf(prefs.phoneMaxOutputTokens())
+        private set
+    var phoneTemperature by mutableFloatStateOf(prefs.phoneTemperature())
         private set
 
     // Local Voice Bar (Hold-to-Talk) & Full-Screen Voice Call
@@ -540,6 +552,7 @@ class WeftAppState(
         notificationPollJob?.cancel()
         notificationPollJob = null
         NotificationWorker.cancel(context)
+        PhoneBridgeWorker.stop()
         hostEngine.cancelPoll()
         activeHost = null
         chatTarget = ChatTarget.Phone
@@ -750,6 +763,9 @@ class WeftAppState(
             }
             refreshSecondaryTabs()
             startNotificationSync(host)
+            if (remotePhoneBridgeEnabled) {
+                PhoneBridgeWorker.start(context, api, host, connection.hostName)
+            }
             pendingNotificationIntent?.let { pending ->
                 pendingNotificationIntent = null
                 handleNotificationIntent(pending)
@@ -2905,12 +2921,59 @@ class WeftAppState(
         }
     }
 
+    fun discoverPhoneServiceModels(
+        baseUrl: String,
+        apiKey: String,
+        interfaceType: String,
+        onResult: (List<DiscoveredPhoneModel>) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        scope.launch {
+            modelBusy = true
+            try {
+                val models = phoneEngine.discoverServiceModels(baseUrl, apiKey, interfaceType)
+                if (models.isEmpty()) {
+                    onError("接口连接成功，但未返回可用对话模型，可展开下方手动填写模型 ID。")
+                } else {
+                    onResult(models)
+                }
+            } catch (e: Exception) {
+                val msg = if (e is IllegalArgumentException || e is java.net.MalformedURLException) {
+                    "接口地址格式有误，请填完整的 https://... 或局域网 http://192.168.x.x:端口/v1"
+                } else {
+                    "获取模型列表失败：${friendlyError(e)}"
+                }
+                onError(msg)
+            } finally {
+                modelBusy = false
+            }
+        }
+    }
+
+    fun refreshPhoneServiceModels(serviceId: String) {
+        scope.launch {
+            modelBusy = true
+            try {
+                val phoneScope = withContext(Dispatchers.IO) { resolvedPhoneScope() }
+                val count = phoneEngine.refreshServiceCatalog(phoneScope, serviceId)
+                refreshPhoneModels(phoneScope)
+                showNotice(if (count > 0) "已刷新并同步 $count 个模型" else "未发现新模型")
+            } catch (e: Exception) {
+                showNotice("刷新模型失败：${friendlyError(e)}")
+            } finally {
+                modelBusy = false
+            }
+        }
+    }
+
     fun savePhoneService(
         name: String,
         baseUrl: String,
         apiKey: String,
         modelId: String,
         interfaceType: String,
+        selectedModels: List<DiscoveredPhoneModel> = emptyList(),
+        contextTokens: Int = 0,
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -2925,6 +2988,8 @@ class WeftAppState(
                     apiKey = apiKey,
                     modelId = modelId,
                     interfaceType = interfaceType,
+                    selectedModels = selectedModels,
+                    contextTokens = contextTokens,
                 )
                 refreshPhoneModels(phoneScope)
                 showAddServiceSheet = false
@@ -2932,7 +2997,7 @@ class WeftAppState(
                 onSuccess()
             } catch (e: Exception) {
                 val msg = if (e is IllegalArgumentException || e is java.net.MalformedURLException) {
-                    "输入格式有误，请检查服务地址（支持 https:// 或局域网 http://192.168.x.x/.../v1，以 /v1 结尾）和必填项。"
+                    "输入格式有误，请检查服务地址（支持 https:// 或局域网 http://192.168.x.x/.../v1）。"
                 } else {
                     friendlyError(e)
                 }
@@ -2941,6 +3006,26 @@ class WeftAppState(
                 modelBusy = false
             }
         }
+    }
+
+    fun updatePhoneContextTokens(tokens: Int) {
+        phoneContextTokens = tokens.coerceIn(8_192, 512_000)
+        prefs.setPhoneContextTokens(phoneContextTokens)
+    }
+
+    fun updatePhoneMaxContextMessages(count: Int) {
+        phoneMaxContextMessages = count.coerceIn(0, 500)
+        prefs.setPhoneMaxContextMessages(phoneMaxContextMessages)
+    }
+
+    fun updatePhoneMaxOutputTokens(tokens: Int) {
+        phoneMaxOutputTokens = tokens.coerceIn(0, 65_536)
+        prefs.setPhoneMaxOutputTokens(phoneMaxOutputTokens)
+    }
+
+    fun updatePhoneTemperature(temp: Float) {
+        phoneTemperature = if (temp < 0f) -1f else temp.coerceIn(0f, 2f)
+        prefs.setPhoneTemperature(phoneTemperature)
     }
 
     fun removePhoneService(serviceId: String) {
@@ -3691,6 +3776,19 @@ class WeftAppState(
         showNotice(if (enabled) "已开启敏感操作二次确认保护" else "已关闭敏感操作二次确认")
     }
 
+    fun updateRemotePhoneBridgeEnabled(enabled: Boolean) {
+        remotePhoneBridgeEnabled = enabled
+        prefs.setRemotePhoneBridgeEnabled(enabled)
+        val host = activeHost
+        if (enabled && host != null) {
+            PhoneBridgeWorker.start(context, api, host, connection.hostName)
+            showNotice("已允许电脑通过 M-Weft 桥接操控此手机")
+        } else {
+            PhoneBridgeWorker.stop()
+            showNotice("已关闭电脑远程控机桥接")
+        }
+    }
+
     fun enableAccessibilityWithRoot() {
         if (controlActionBusy) return
         scope.launch {
@@ -4222,6 +4320,7 @@ class WeftAppState(
         notificationPollJob?.cancel()
         voiceReplyWatchJob?.cancel()
         sendJob?.cancel()
+        PhoneBridgeWorker.stop()
         hostEngine.cancelPoll()
         phoneEngine.stopActiveReply()
         localVoiceEngine.dispose()
@@ -4237,10 +4336,20 @@ fun friendlyError(error: Throwable): String {
             "SESSION_CREATE_TIMEOUT" -> "电脑创建工作对话超时，请确认电脑端在线后重试。"
             "APPROVAL_NOT_PENDING" -> "这条确认请求已失效或已处理。"
             "INVALID_REQUEST" -> "请求参数不被电脑端接受，请刷新后重试。"
-            "MODEL_UPSTREAM_ERROR" -> "模型服务返回错误（HTTP ${error.status}），请检查 API Key 或模型名称。"
+            "MODEL_UPSTREAM_ERROR" -> {
+                val hint = error.detail.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()
+                when (error.status) {
+                    503 -> "模型服务暂时不可用（HTTP 503，可能模型未加载或上游过载）$hint"
+                    404 -> "模型名称或接口路径不存在（HTTP 404），请点击「获取模型列表」重新选择$hint"
+                    401, 403 -> "API Key 无效或无权限（HTTP ${error.status}）$hint"
+                    else -> "模型服务返回错误（HTTP ${error.status}）$hint"
+                }
+            }
+            "MODEL_CATALOG_EMPTY" -> "该服务未返回可用对话模型，请展开「手动填写模型 ID」添加。"
+            "MODEL_CATALOG_UNAVAILABLE" -> "无法从该接口获取模型列表，请检查地址或展开手动填写模型 ID。"
             "MODEL_EMPTY_REPLY" -> "模型没有返回内容，请重试。"
             "MODEL_IMAGE_UNSUPPORTED" -> "当前模型不支持图片附件，请更换支持视觉的模型。"
-            "MODEL_CONTEXT_TOO_LARGE" -> "上下文内容过长，请新建对话后再试。"
+            "MODEL_CONTEXT_TOO_LARGE" -> "上下文内容过长，可在「设置 → 模型服务」调大上下文窗口或新建对话。"
             "UNAUTHORIZED", "LOGIN_REQUIRED" -> "登录凭据无效或已过期，请重新登录。"
             "CLOUD_TOKEN_INVALID" -> "云账号登录态已失效，请在「连接电脑」或个人资料页重新登录。"
             "INVALID_CREDENTIALS" -> "用户名或密码不正确。"
@@ -4255,11 +4364,12 @@ fun friendlyError(error: Throwable): String {
             "COMPUTER_OFFLINE" -> "这台电脑当前不在线，请确认电脑端 M-Weft 已启动。"
             "RELAY_UNAVAILABLE" -> "远程通道暂不可用，请确认电脑端已开启远程连接。"
             "OPAQUE_REQUIRED" -> "该账号已开启安全密码模式，请改用「邮箱验证码登录」。"
-            "HTTP_401" -> "API Key 无效或无权限（HTTP 401），请检查密钥是否正确。"
+            "HTTP_401" -> "API Key 无效或无权限（HTTP 401）${error.detail.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"
             "HTTP_402" -> "模型账户余额不足（HTTP 402），请先充值或更换服务。"
-            "HTTP_404" -> "模型接口地址或模型 ID 不存在（HTTP 404），请核对配置。"
+            "HTTP_404" -> "模型接口地址或模型 ID 不存在（HTTP 404）${error.detail.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"
             "HTTP_429" -> "请求过于频繁或触发限流（HTTP 429），请稍后再试。"
-            else -> "操作未完成（${error.safeCode}）"
+            "HTTP_503" -> "服务端暂时不可用（HTTP 503）${error.detail.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"
+            else -> "操作未完成（${error.safeCode}）${error.detail.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"
         }
     }
     if (error is IllegalArgumentException) {

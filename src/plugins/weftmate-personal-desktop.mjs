@@ -34,7 +34,7 @@ const LEGACY_BROWSER_OPEN_TOOL = 'personal_browser_open';
 const LEGACY_BROWSER_FOLLOW_TOOL = 'personal_browser_follow';
 const LEGACY_BROWSER_SEGMENT_TOOL = 'personal_browser_read_segment';
 const NATIVE_SESSION_TOOLS = new Set(['get_goal', 'create_goal', 'update_goal', 'todo_write', 'ask_user_question',
-  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present']);
+  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone']);
 const PLAN_MODE_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
 Explore first. Use non-mutating reads, searches, static analysis, and read-only checks (read, grep, glob, web_search, web_fetch, browser, read-only shell inspection) to ground the plan in the actual repository and environment. Do not edit or write files, change configuration, run mutating scripts/builds/formatters, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
@@ -66,7 +66,8 @@ const SAFE_TOOL_ERRORS = new Set(['PERSONAL_TOOL_UNAVAILABLE', 'PERSONAL_TOOL_TI
   'BROWSER_RENDERER_FAILED', 'BROWSER_TARGET_BLOCKED', 'BROWSER_URL_INVALID',
   'BROWSER_LINK_UNAVAILABLE', 'BROWSER_SOURCE_UNVERIFIED', 'BROWSER_DNS_TIMEOUT',
   'BROWSER_DOWNGRADE_BLOCKED', 'BROWSER_PAGE_CHANGED', 'BROWSER_CLEANUP_FAILED',
-  'BROWSER_URL_REQUIRED', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_UPLOAD_FILE_NOT_FOUND']);
+  'BROWSER_URL_REQUIRED', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_UPLOAD_FILE_NOT_FOUND',
+  'PHONE_OFFLINE', 'PHONE_BRIDGE_TIMEOUT', 'PHONE_ACTION_CANCELLED', 'PHONE_BRIDGE_BUSY']);
 const READ_TOOLS = new Set([LEGACY_PROJECT_READ_TOOL, LEGACY_BROWSER_OPEN_TOOL,
   LEGACY_BROWSER_FOLLOW_TOOL, LEGACY_BROWSER_SEGMENT_TOOL]);
 
@@ -743,7 +744,8 @@ export class PersonalDesktopBridge {
         signal?.removeEventListener?.('abort', entry.abort);
         reject(error);
       };
-      const timeout = payload.action === 'browse' ? 30_000
+      const timeout = payload.action === 'phone_bridge' ? 125_000
+        : payload.action === 'browse' ? 30_000
         : ['connector_call', 'register_file', 'list_project', 'read_project', 'open_page', 'follow_link', 'read_segment'].includes(payload.action) ||
           payload.action === 'write_document' && payload.sourceSnapshotIds?.length > 0 ? 20_000 : 12_000;
       const timer = setTimeout(() => finish(refused('PERSONAL_TOOL_TIMEOUT')), timeout);
@@ -807,6 +809,89 @@ export function registerPersonalBrowserTool(ctx, bridge) {
         read: '读取网页内容', follow: '打开网页链接',
       };
       return { card: 'generic', title: titles[args?.action] || '操作浏览器', kind: 'execute' };
+    },
+  }));
+}
+
+export function registerPersonalPhoneTool(ctx, bridge) {
+  return ctx.tools.register(defineTool({
+    name: 'phone',
+    description: 'Control and query the user\'s connected Android phone directly via M-Weft\'s built-in Phone Bridge (no USB, no ADB, works over Wi-Fi and 5G). Use whenever the user asks to operate their phone (open a phone app, tap/swipe/type on phone screen, view phone notifications/OTP, check phone location or health data). Sensitive actions (payment, transfer, delete, sending messages) automatically trigger a live confirmation card on the phone\'s top floating capsule with Kill Switch.',
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        enum: [
+          'status',
+          'list_apps',
+          'launch_app',
+          'observe_screen',
+          'tap',
+          'long_press',
+          'swipe',
+          'type_text',
+          'press_key',
+          'wait',
+          'get_location',
+          'read_notifications',
+          'get_verification_code',
+          'get_health_summary',
+        ],
+        description: 'Phone action to execute. Use "launch_app" with appName (e.g. "网易云音乐", "微信") or packageName to open an app; "observe_screen" before tapping/typing; "status" to check connected phone.',
+      },
+      appName: { type: 'string', description: 'For launch_app or list_apps: human-readable app name or search query (e.g. "网易云音乐", "微信", "支付宝").' },
+      packageName: { type: 'string', description: 'For launch_app: optional exact Android package name (e.g. "com.netease.cloudmusic").' },
+      query: { type: 'string', description: 'For list_apps or read_notifications: optional keyword filter.' },
+      x: { type: 'integer', description: 'For tap or long_press: screen X pixel coordinate.' },
+      y: { type: 'integer', description: 'For tap or long_press: screen Y pixel coordinate.' },
+      label: { type: 'string', description: 'Short human-readable description of the UI element or step (shown on the phone\'s floating status capsule and checked by SensitiveActionGuard).' },
+      x1: { type: 'integer', description: 'For swipe: start X coordinate.' },
+      y1: { type: 'integer', description: 'For swipe: start Y coordinate.' },
+      x2: { type: 'integer', description: 'For swipe: end X coordinate.' },
+      y2: { type: 'integer', description: 'For swipe: end Y coordinate.' },
+      durationMs: { type: 'integer', description: 'For swipe or long_press: duration in milliseconds.' },
+      text: { type: 'string', description: 'For type_text: text to input into the focused field on the phone.' },
+      submit: { type: 'boolean', description: 'For type_text: press Enter/Search after typing (default false).' },
+      key: { type: 'string', enum: ['back', 'home', 'recents', 'enter', 'notifications'], description: 'For press_key: system key to press.' },
+      ms: { type: 'integer', description: 'For wait: milliseconds to pause (200-5000).' },
+      includeScreenshot: { type: 'boolean', description: 'For observe_screen: optional screenshot capture flag.' },
+      category: { type: 'string', enum: ['all', 'otp', 'delivery', 'message'], description: 'For read_notifications: optional category filter.' },
+      limit: { type: 'integer', description: 'For list_apps or read_notifications: max items to return.' },
+      days: { type: 'integer', description: 'For get_health_summary: number of days (1-30, default 7).' },
+      deviceId: { type: 'string', description: 'Optional target phone deviceId when multiple phones are connected.' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: (args, exec) => {
+      let identity;
+      try { identity = personalExecutionIdentity(exec); }
+      catch { identity = { sessionId: exec.agent.session.id, callId: exec.callId, rootCallId: exec.rootCallId ?? exec.callId }; }
+      const { action: phoneAction, deviceId, ...phoneArgs } = args ?? {};
+      return bridge.request({
+        ...identity,
+        action: 'phone_bridge',
+        phoneAction,
+        phoneArgs,
+        ...(typeof deviceId === 'string' && deviceId.trim() ? { deviceId: deviceId.trim() } : {}),
+      }, exec.signal);
+    },
+    presentCall: (args) => {
+      const titles = {
+        status: '检查手机连接状态',
+        list_apps: '查看手机应用列表',
+        launch_app: args?.appName ? `打开手机应用 · ${args.appName}` : '打开手机应用',
+        observe_screen: '查看手机当前屏幕',
+        tap: args?.label ? `点击手机 · ${args.label}` : '点击手机屏幕',
+        long_press: '长按手机屏幕',
+        swipe: '滑动手机屏幕',
+        type_text: '在手机输入文字',
+        press_key: '手机系统按键',
+        wait: '等待手机响应',
+        get_location: '获取手机位置',
+        read_notifications: '查看手机通知',
+        get_verification_code: '读取手机验证码',
+        get_health_summary: '读取手机健康数据',
+      };
+      return { card: 'generic', title: titles[args?.action] || '操作手机', kind: 'execute' };
     },
   }));
 }
@@ -1039,7 +1124,7 @@ export function apply(ctx) {
     // D2: computer file access is unrestricted; approval is a separate native policy.
     initializeFilePolicy(agent);
     if (agent?.session?.header?.origin !== 'subagent' || agent.session.header.agentPreset !== 'personal-remote') return;
-    agent.ctx?.tools?.restrict?.({ deny: ['browser'] });
+    agent.ctx?.tools?.restrict?.({ deny: ['browser', 'phone'] });
     const dispatch = webExecution.getStore();
     if (dispatch) {
       delegatedExecutions.set(agent, delegatedExecutions.get(dispatch.agent) ?? dispatch);

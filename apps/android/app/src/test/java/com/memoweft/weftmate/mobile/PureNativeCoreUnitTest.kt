@@ -366,4 +366,24 @@ class PureNativeCoreUnitTest {
         val benign = SensitiveActionGuard.evaluate("tap", "搜索", "com.tencent.mm")
         assertEquals(false, benign.requiresConfirmation)
     }
+
+    @Test
+    fun phoneBridgeRoutesAndFuzzyAppMatchingWork() {
+        assertTrue(validBusinessPath("/personal/v1/phone-bridge/status"))
+        assertTrue(validBusinessPath("/personal/v1/phone-bridge/poll"))
+        assertTrue(validBusinessPath("/personal/v1/phone-bridge/result"))
+        assertTrue(businessReadTimeout("/personal/v1/phone-bridge/poll", "POST") >= 30_000)
+
+        val apps = listOf(
+            "com.tencent.mm" to "微信",
+            "com.netease.cloudmusic" to "网易云音乐",
+            "com.tencent.qqmusic" to "QQ音乐",
+            "com.eg.android.AlipayGphone" to "支付宝",
+        )
+        assertEquals("com.netease.cloudmusic", matchLaunchableApp(apps, appName = "网易云")?.first)
+        assertEquals("com.netease.cloudmusic", matchLaunchableApp(apps, appName = "网易云音乐")?.first)
+        assertEquals("com.tencent.mm", matchLaunchableApp(apps, appName = "WeChat")?.first)
+        assertEquals("com.tencent.qqmusic", matchLaunchableApp(apps, packageName = "com.tencent.qqmusic")?.first)
+        assertEquals(null, matchLaunchableApp(apps, appName = "不存在的应用XYZ"))
+    }
 }

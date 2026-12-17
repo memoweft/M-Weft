@@ -12,7 +12,9 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
-open class ApiFailure(val status: Int, val safeCode: String) : Exception(safeCode)
+open class ApiFailure(val status: Int, val safeCode: String, val detail: String = "") : Exception(
+    if (detail.isNotBlank()) "$safeCode: $detail" else safeCode
+)
 
 /** Transport evidence stays separate from model, authorization and certificate errors. */
 internal fun connectionErrorCode(error: Exception, networkAvailable: Boolean): String? = when (error) {
@@ -82,6 +84,7 @@ internal fun validBusinessPath(path: String): Boolean {
     if (route.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/suggestions")) &&
         (query.isEmpty() || query.replace(Regex("(?i)%3a"), ":").matches(Regex("requestId=[A-Za-z0-9_.:-]{1,128}")))) return true
     if (query.isEmpty() && route in setOf("/personal/v1/data", "/personal/v1/data/operations", "/personal/v1/data/scan", "/personal/v1/data/clean", "/personal/v1/data/export", "/personal/v1/data/delete", "/personal/v1/data/close-account", "/personal/v1/data/cancel", "/personal/v1/data/confirm")) return true
+    if (query.isEmpty() && route in setOf("/personal/v1/phone-bridge/status", "/personal/v1/phone-bridge/poll", "/personal/v1/phone-bridge/result")) return true
     if (query.isEmpty() && (route == "/personal/v1/system" || route == "/personal/v1/settings/models" ||
         route == "/personal/v1/settings/approvals" ||
         route == "/personal/v1/settings/notifications" || route == "/personal/v1/settings/notifications/test" ||
@@ -141,6 +144,7 @@ internal fun validBusinessMethod(path: String, method: String): Boolean =
             path.matches(Regex("/personal/v1/daily-summaries/[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])/health"))))
 
 internal fun businessReadTimeout(path: String, method: String): Int {
+    if (method == "POST" && path == "/personal/v1/phone-bridge/poll") return 32_000
     if (method == "POST" && path.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/slash-commands"))) return 125_000
     if (method == "POST" && path.matches(Regex("/personal/v1/system/(model|host|memory)/restart"))) return 360_000
     if (path.endsWith("/message-branches")) return 120_000
@@ -383,7 +387,13 @@ class JsonHttp : SseTransport {
             } ?: ByteArray(0)
             val json = try { JSONObject(String(bytes, Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
             val code = json.optJSONObject("error")?.optString("code")?.takeIf { it.matches(Regex("[A-Z_]{1,64}")) }
-            if (status !in 200..299) throw ApiFailure(status, code ?: "HTTP_$status")
+            if (status !in 200..299) {
+                val rawErr = json.optJSONObject("error")?.optString("message").orEmpty()
+                    .ifBlank { json.optString("message").orEmpty() }
+                    .ifBlank { String(bytes, Charsets.UTF_8).replace(Regex("<[^>]+>"), " ") }
+                    .replace(Regex("\\s+"), " ").trim().take(180)
+                throw ApiFailure(status, code ?: "HTTP_$status", rawErr)
+            }
             return HttpReply(status, json, connection.getHeaderField("Set-Cookie"))
         } finally {
             active?.compareAndSet(connection, null)
@@ -411,7 +421,23 @@ class JsonHttp : SseTransport {
             connection.outputStream.use { it.write(bytes) }
             val status = connection.responseCode
             if (status in 300..399) throw ApiFailure(status, "REDIRECT_REFUSED")
-            if (status !in 200..299) throw ApiFailure(status, "MODEL_UPSTREAM_ERROR")
+            if (status !in 200..299) {
+                val errText = runCatching {
+                    connection.errorStream?.use { input ->
+                        val buf = ByteArray(2048)
+                        val n = input.read(buf)
+                        if (n > 0) String(buf, 0, n, Charsets.UTF_8) else ""
+                    }.orEmpty()
+                }.getOrDefault("")
+                val parsedMsg = runCatching {
+                    val obj = JSONObject(errText)
+                    obj.optJSONObject("error")?.optString("message").orEmpty()
+                        .ifBlank { obj.optString("message").orEmpty() }
+                }.getOrDefault("").ifBlank {
+                    errText.replace(Regex("<[^>]+>"), " ")
+                }.replace(Regex("\\s+"), " ").trim().take(180)
+                throw ApiFailure(status, "MODEL_UPSTREAM_ERROR", parsedMsg)
+            }
             val type = connection.contentType.orEmpty().lowercase()
             if (!type.startsWith("text/event-stream")) {
                 val result = connection.inputStream.use { input ->

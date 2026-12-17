@@ -200,4 +200,49 @@ class AppPreferences(context: Context) {
     fun setSensitiveActionConfirmEnabled(enabled: Boolean) {
         app.edit().putBoolean("sensitive_action_confirm", enabled).apply()
     }
+
+    fun remotePhoneBridgeEnabled(): Boolean = app.getBoolean("remote_phone_bridge_enabled", true)
+
+    fun setRemotePhoneBridgeEnabled(enabled: Boolean) {
+        app.edit().putBoolean("remote_phone_bridge_enabled", enabled).apply()
+    }
+
+    // ---- Phone-Direct Model Context & Generation Settings ----
+
+    /** Context window budget in tokens for phone-direct chat (0 = auto / 64K default). */
+    fun phoneContextTokens(): Int = app.getInt("phone_context_tokens", 65_536).coerceIn(8_192, 512_000)
+
+    fun setPhoneContextTokens(tokens: Int) {
+        app.edit().putInt("phone_context_tokens", tokens.coerceIn(8_192, 512_000)).apply()
+    }
+
+    /** Max historical messages kept in phone-direct chat prompt (0 = unlimited within token budget). */
+    fun phoneMaxContextMessages(): Int = app.getInt("phone_max_context_messages", 48).coerceIn(0, 500)
+
+    fun setPhoneMaxContextMessages(count: Int) {
+        app.edit().putInt("phone_max_context_messages", count.coerceIn(0, 500)).apply()
+    }
+
+    /** Optional max_tokens for phone-direct replies (0 = provider default). */
+    fun phoneMaxOutputTokens(): Int = app.getInt("phone_max_output_tokens", 0).coerceIn(0, 65_536)
+
+    fun setPhoneMaxOutputTokens(tokens: Int) {
+        app.edit().putInt("phone_max_output_tokens", tokens.coerceIn(0, 65_536)).apply()
+    }
+
+    /** Optional sampling temperature (-1f = provider default). */
+    fun phoneTemperature(): Float = app.getFloat("phone_temperature", -1f)
+
+    fun setPhoneTemperature(temp: Float) {
+        val value = if (temp < 0f) -1f else temp.coerceIn(0f, 2f)
+        app.edit().putFloat("phone_temperature", value).apply()
+    }
+
+    fun phoneServiceContextTokens(serviceId: String): Int =
+        if (serviceId.isBlank()) 0 else app.getInt("phone_svc_ctx:$serviceId", 0).coerceIn(0, 1_048_576)
+
+    fun setPhoneServiceContextTokens(serviceId: String, tokens: Int) {
+        if (serviceId.isBlank()) return
+        app.edit().putInt("phone_svc_ctx:$serviceId", tokens.coerceIn(0, 1_048_576)).apply()
+    }
 }

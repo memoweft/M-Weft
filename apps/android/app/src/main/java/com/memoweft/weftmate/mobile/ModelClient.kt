@@ -1,6 +1,7 @@
 package com.memoweft.weftmate.mobile
 
 import android.content.Context
+import com.memoweft.weftmate.mobile.core.AppPreferences
 import com.memoweft.weftmate.mobile.core.ControlPhase
 import com.memoweft.weftmate.mobile.core.PhoneControlEngine
 import org.json.JSONArray
@@ -73,12 +74,21 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content",
             "你是手机上的 M-Weft（织忆）智能体助手。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户明确要求操控手机时通过 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key 逐步完成手机操作。操控手机前先用 phone_observe_screen 读取屏幕元素坐标，每次只执行清晰的一步；涉及支付、删除、发送消息时系统会自动弹窗由用户确认；不要盲目重复无效动作。"))
+        val prefs = AppPreferences(appContext)
+        val serviceCtx = settings.serviceId?.let { prefs.phoneServiceContextTokens(it) } ?: 0
+        val contextTokens = (if (serviceCtx > 0) serviceCtx else prefs.phoneContextTokens()).coerceIn(8_192, 512_000)
+        // ~2.8 bytes per token budget for mixed CJK/English text, capped safely within mobile memory
+        val maxContextBytes = (contextTokens.toLong() * 3L).coerceIn(48_000L, 1_536_000L).toInt()
+        val maxMessages = prefs.phoneMaxContextMessages().let { if (it <= 0) 200 else it }
+        val maxOutputTokens = prefs.phoneMaxOutputTokens()
+        val temperature = prefs.phoneTemperature()
+
         val selected = mutableListOf<LocalMessage>()
         var contextBytes = 0
         for (message in history.asReversed()) {
             val size = message.text.toByteArray(Charsets.UTF_8).size + 100
-            if (selected.isEmpty() && size > 160 * 1024) throw ApiFailure(413, "MODEL_CONTEXT_TOO_LARGE")
-            if (selected.size >= 30 || contextBytes + size > 160 * 1024) break
+            if (selected.isEmpty() && size > maxContextBytes) throw ApiFailure(413, "MODEL_CONTEXT_TOO_LARGE")
+            if (selected.size >= maxMessages || contextBytes + size > maxContextBytes) break
             selected += message
             contextBytes += size
         }
@@ -111,7 +121,9 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                 }
                 val payload = JSONObject().put("model", requestModelId(settings)).put("messages", messages)
                     .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
-                val payloadLimit = if (attachments.any { it.kind == "image" }) 14 * 1024 * 1024 else 240 * 1024
+                if (maxOutputTokens > 0) payload.put("max_tokens", maxOutputTokens)
+                if (temperature >= 0f) payload.put("temperature", temperature.toDouble())
+                val payloadLimit = if (attachments.any { it.kind == "image" }) 14 * 1024 * 1024 else maxOf(256 * 1024, maxContextBytes + 96 * 1024)
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > payloadLimit)
                     throw ApiFailure(413, if (attachments.any { it.kind == "image" })
                         "ATTACHMENT_TOO_LARGE" else "MODEL_CONTEXT_TOO_LARGE")
@@ -217,8 +229,10 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
             .put(tool("get_latest_verification_code", "获取最近15分钟内收到的短信或App验证码"))
             .put(tool("phone_observe_screen", "读取当前手机前台应用包名与界面元素树(含中心坐标cx/cy与文本)，控机前必须调用",
                 JSONObject().put("screenshot", JSONObject().put("type", "boolean").put("description", "是否同时截屏，默认false"))))
-            .put(tool("phone_launch_app", "启动指定包名的应用并等待进入前台",
-                JSONObject().put("packageName", JSONObject().put("type", "string")), JSONArray().put("packageName")))
+            .put(tool("phone_launch_app", "通过应用名称（如网易云音乐、微信）或包名启动应用并等待进入前台",
+                JSONObject()
+                    .put("appName", JSONObject().put("type", "string").put("description", "应用名称，如 网易云音乐、微信"))
+                    .put("packageName", JSONObject().put("type", "string").put("description", "可选精确包名"))))
             .put(tool("phone_tap", "点击屏幕指定坐标(cx,cy)，需提供目标控件标签label用于安全检查",
                 JSONObject()
                     .put("x", JSONObject().put("type", "integer"))

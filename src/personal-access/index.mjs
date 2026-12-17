@@ -51,6 +51,7 @@ import { createModelServiceOperations } from './model-services.mjs';
 import { createVoiceApiStore } from '../personal-voice/voice-api.mjs';
 import { createArtifactOperations } from './artifacts.mjs';
 import { createNativeBrowserOperations } from './native-browser.mjs';
+import { createPhoneBridge } from './phone-bridge.mjs';
 import { createTerminalOperations } from './terminals.mjs';
 import { createHttpHandler } from './http.mjs';
 import { createMemoryHttpHandler } from './memory-http.mjs';
@@ -351,6 +352,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     get memoryIngestion() { return memoryIngestion; },
     get historyImport() { return historyImport; },
     get phoneHistory() { return phoneHistory; },
+    get phoneBridge() { return phoneBridge; },
     get memoryManager() { return memoryManager; },
     get healthStore() { return healthStore; },
     get healthRecords() { return healthRecords; },
@@ -491,6 +493,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   const modelServices = createModelServiceOperations(context);
   const artifacts = createArtifactOperations(context);
   const nativeBrowser = createNativeBrowserOperations(context);
+  const phoneBridge = createPhoneBridge({ clock });
   const terminals = createTerminalOperations(context);
   const http = createHttpHandler(context);
   const { handle, handleScoped } = http;
@@ -1151,11 +1154,25 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     registerNativeFile: artifacts.registerNativeFile,
     libraryDesktopToken,
     browse: nativeBrowser.browse,
+    async invokePhoneBridge(input) {
+      const ownerId = sessions.executionOwnerForSession(input.sessionId);
+      const session = accountState(ownerId).sessions[input.sessionId];
+      if (session?.origin !== 'personal-remote') throw failure('SESSION_READ_ONLY', 409);
+      return phoneBridge.invoke({
+        ownerId,
+        phoneAction: input.phoneAction,
+        args: input.phoneArgs ?? {},
+        deviceId: typeof input.deviceId === 'string' && input.deviceId.trim() ? input.deviceId.trim() : null,
+        timeoutMs: input.timeoutMs,
+        signal: closingController.signal,
+      });
+    },
     close() {
       if (closePromise) return closePromise;
       closing = true;
       // Revoke every pending read before awaiting storage or runtime cleanup.
       closingController.abort();
+      phoneBridge.close();
       for (const wake of [...accountWaiters]) wake();
       chatTimeline.cancelWaits();
       tasks.cancelTaskStopRetries();

@@ -19,19 +19,105 @@ import org.json.JSONObject
 data class ToolResult(val status: String, val summary: String, val result: JSONObject)
 interface DeviceToolExecutor { fun execute(name: String, arguments: JSONObject): ToolResult }
 
-/** Android Intents only. No ADB, shell, accessibility automation or arbitrary paths. */
+/** Pure fuzzy matcher for launchable Android apps (supports aliases, exact & substring matches). */
+internal fun matchLaunchableApp(
+    candidates: List<Pair<String, String>>,
+    appName: String = "",
+    packageName: String = "",
+): Pair<String, String>? {
+    val cleanPkg = packageName.trim()
+    if (cleanPkg.isNotEmpty()) {
+        candidates.firstOrNull { it.first.equals(cleanPkg, ignoreCase = true) }?.let { return it }
+    }
+    val rawName = appName.trim()
+    if (rawName.isEmpty()) return null
+    val normalized = rawName.lowercase().replace(Regex("\\s+"), "")
+
+    val aliasPackages = mapOf(
+        "网易云" to "com.netease.cloudmusic",
+        "网易云音乐" to "com.netease.cloudmusic",
+        "cloudmusic" to "com.netease.cloudmusic",
+        "qq音乐" to "com.tencent.qqmusic",
+        "微信" to "com.tencent.mm",
+        "wechat" to "com.tencent.mm",
+        "支付宝" to "com.eg.android.AlipayGphone",
+        "alipay" to "com.eg.android.AlipayGphone",
+        "抖音" to "com.ss.android.ugc.aweme",
+        "b站" to "tv.danmaku.bili",
+        "哔哩哔哩" to "tv.danmaku.bili",
+        "bilibili" to "tv.danmaku.bili",
+        "小红书" to "com.xingin.xhs",
+        "淘宝" to "com.taobao.taobao",
+        "京东" to "com.jingdong.app.mall",
+        "美团" to "com.sankuai.meituan",
+        "高德" to "com.autonavi.minimap",
+        "高德地图" to "com.autonavi.minimap",
+        "百度地图" to "com.baidu.BaiduMap",
+        "钉钉" to "com.alibaba.android.rimet",
+        "飞书" to "com.ss.android.lark",
+        "企业微信" to "com.tencent.wework",
+        "知乎" to "com.zhihu.android",
+        "微博" to "com.sina.weibo",
+        "汽水音乐" to "com.luna.music",
+        "酷狗" to "com.kugou.android",
+        "酷狗音乐" to "com.kugou.android",
+        "设置" to "com.android.settings",
+        "系统设置" to "com.android.settings",
+        "相机" to "com.oplus.camera",
+        "日历" to "com.coloros.calendar",
+    )
+    aliasPackages[normalized]?.let { aliasPkg ->
+        candidates.firstOrNull { it.first.equals(aliasPkg, ignoreCase = true) }?.let { return it }
+    }
+
+    // 1. Exact label match
+    candidates.firstOrNull { it.second.trim().lowercase().replace(Regex("\\s+"), "") == normalized }?.let { return it }
+    // 2. Prefix or substring match on label
+    candidates.firstOrNull {
+        val labelNorm = it.second.trim().lowercase().replace(Regex("\\s+"), "")
+        labelNorm.contains(normalized) || normalized.contains(labelNorm)
+    }?.let { return it }
+    // 3. Substring match on package name
+    candidates.firstOrNull { it.first.lowercase().contains(normalized) }?.let { return it }
+    return null
+}
+
+/** Android Intents + Adaptive Phone Control Tools. */
 class DeviceTools(private val context: Context) : DeviceToolExecutor {
-    fun launchableApps(): JSONArray {
+    fun launchableAppPairs(): List<Pair<String, String>> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val items = context.packageManager.queryIntentActivities(query, PackageManager.MATCH_ALL)
+        return context.packageManager.queryIntentActivities(query, PackageManager.MATCH_ALL)
             .mapNotNull { info ->
                 val packageName = info.activityInfo?.packageName ?: return@mapNotNull null
                 val label = info.loadLabel(context.packageManager)?.toString()?.take(80) ?: packageName
                 packageName to label
-            }.distinctBy { it.first }.sortedBy { it.second }.take(100)
+            }.distinctBy { it.first }.sortedBy { it.second }.take(350)
+    }
+
+    fun launchableApps(queryFilter: String = "", limit: Int = 200): JSONArray {
+        val filter = queryFilter.trim().lowercase()
+        val items = launchableAppPairs()
+            .let { list ->
+                if (filter.isEmpty()) list
+                else list.filter { (pkg, name) ->
+                    name.lowercase().contains(filter) || pkg.lowercase().contains(filter)
+                }
+            }
+            .take(limit.coerceIn(1, 350))
         val result = JSONArray()
         for ((id, name) in items) result.put(JSONObject().put("packageName", id).put("name", name))
         return result
+    }
+
+    fun resolveLaunchableApp(appName: String = "", packageName: String = ""): Pair<String, String>? {
+        val candidates = launchableAppPairs()
+        matchLaunchableApp(candidates, appName, packageName)?.let { return it }
+        // Direct PackageManager fallback if user passed an exact packageName not in launcher list
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isNotEmpty() && context.packageManager.getLaunchIntentForPackage(cleanPkg) != null) {
+            return cleanPkg to cleanPkg
+        }
+        return null
     }
 
     override fun execute(name: String, arguments: JSONObject): ToolResult = when (name) {
@@ -200,10 +286,31 @@ class DeviceTools(private val context: Context) : DeviceToolExecutor {
             ToolResult(if (ok) "dispatched" else "failed", msg, JSONObject().put("ok", ok).put("message", msg))
         }
         "phone_launch_app" -> runPhoneControlTool("打开应用") {
-            val pkg = arguments.optString("packageName", "")
-            if (pkg.isBlank()) return@runPhoneControlTool ToolResult("failed", "包名不能为空", JSONObject().put("ok", false))
-            val (ok, msg) = PhoneControlEngine.launchApp(context, pkg)
-            ToolResult(if (ok) "dispatched" else "failed", msg, JSONObject().put("ok", ok).put("message", msg))
+            val rawPkg = arguments.optString("packageName", "").trim()
+            val rawName = arguments.optString("appName", "").trim()
+            if (rawPkg.isBlank() && rawName.isBlank()) {
+                return@runPhoneControlTool ToolResult("failed", "请提供应用名称或包名", JSONObject().put("ok", false))
+            }
+            val resolved = resolveLaunchableApp(appName = rawName, packageName = rawPkg)
+            val targetPkg = resolved?.first ?: rawPkg
+            val targetLabel = resolved?.second ?: rawName.ifBlank { rawPkg }
+            if (targetPkg.isBlank()) {
+                return@runPhoneControlTool ToolResult(
+                    "failed",
+                    "未在这台手机上找到「$rawName」",
+                    JSONObject().put("ok", false).put("notFound", true).put("appName", rawName),
+                )
+            }
+            val (ok, msg) = PhoneControlEngine.launchApp(context, targetPkg)
+            ToolResult(
+                if (ok) "dispatched" else "failed",
+                if (ok) "已启动 $targetLabel（$targetPkg）" else msg,
+                JSONObject()
+                    .put("ok", ok)
+                    .put("packageName", targetPkg)
+                    .put("appName", targetLabel)
+                    .put("message", msg),
+            )
         }
         "phone_wait" -> runPhoneControlTool("等待页面") {
             val ms = arguments.optLong("ms", 1000L).coerceIn(200L, 6000L)

@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.memoweft.weftmate.mobile.R
 import com.memoweft.weftmate.mobile.core.BUILTIN_MODEL_PRESETS
 import com.memoweft.weftmate.mobile.core.ChatTarget
+import com.memoweft.weftmate.mobile.core.DiscoveredPhoneModel
 import com.memoweft.weftmate.mobile.core.ModelOption
 import com.memoweft.weftmate.mobile.core.ParsedPairingInfo
 import com.memoweft.weftmate.mobile.core.ThinkingEffort
@@ -498,9 +499,14 @@ fun AddModelServiceBottomSheet(
     var selectedPreset by remember { mutableStateOf(BUILTIN_MODEL_PRESETS.first()) }
     var name by remember { mutableStateOf(selectedPreset.name) }
     var baseUrl by remember { mutableStateOf(selectedPreset.baseUrl) }
-    var modelId by remember { mutableStateOf(selectedPreset.defaultModel) }
     var apiKey by remember { mutableStateOf("") }
+    var discoveredModels by remember { mutableStateOf<List<DiscoveredPhoneModel>>(emptyList()) }
+    var selectedModelIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showManualModelInput by remember { mutableStateOf(false) }
+    var manualModelId by remember { mutableStateOf("") }
+    var contextTokensChoice by remember { mutableStateOf(0) } // 0 = auto / detected
     var errorText by remember { mutableStateOf("") }
+    var infoText by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -528,50 +534,277 @@ fun AddModelServiceBottomSheet(
                         selected = selectedPreset.id == preset.id,
                         onClick = {
                             selectedPreset = preset
-                            name = preset.name
+                            name = if (preset.id == "custom") "" else preset.name
                             baseUrl = preset.baseUrl
-                            modelId = preset.defaultModel
+                            discoveredModels = emptyList()
+                            selectedModelIds = emptySet()
+                            manualModelId = ""
                             errorText = ""
+                            infoText = ""
                         },
                     )
                 }
             }
 
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("服务名称") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
                 value = baseUrl,
-                onValueChange = { baseUrl = it },
+                onValueChange = {
+                    baseUrl = it
+                    errorText = ""
+                },
                 label = { Text("接口地址 (Base URL)") },
-                placeholder = { Text("https://api.deepseek.com/v1") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = modelId,
-                onValueChange = { modelId = it },
-                label = { Text("默认模型 ID") },
-                placeholder = { Text("deepseek-chat") },
+                placeholder = { Text("https://api.deepseek.com/v1 或自建服务地址") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = apiKey,
-                onValueChange = { apiKey = it },
-                label = { Text("API Key（本地硬件加密保存）") },
+                onValueChange = {
+                    apiKey = it
+                    errorText = ""
+                },
+                label = { Text(if (selectedPreset.id == "custom") "API Key（自建服务可留空）" else "API Key（本地硬件加密保存）") },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("服务名称（可选）") },
+                placeholder = { Text(selectedPreset.name) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // 1-tap Fetch Models (just like Windows desktop!)
+            OutlinedButton(
+                onClick = {
+                    if (baseUrl.isBlank()) {
+                        errorText = "请先填写接口地址"
+                        return@OutlinedButton
+                    }
+                    errorText = ""
+                    infoText = ""
+                    state.discoverPhoneServiceModels(
+                        baseUrl = baseUrl,
+                        apiKey = apiKey,
+                        interfaceType = selectedPreset.interfaceType,
+                        onResult = { list ->
+                            discoveredModels = list
+                            val preferred = list.filter { m ->
+                                (selectedPreset.defaultModel.isNotBlank() && m.id.equals(selectedPreset.defaultModel, ignoreCase = true))
+                            }.ifEmpty { list.take(5) }
+                            selectedModelIds = preferred.map { it.id }.toSet()
+                            val detectedCtx = preferred.firstOrNull { it.contextWindow > 0 }?.contextWindow ?: 0
+                            if (detectedCtx > 0 && contextTokensChoice == 0) {
+                                contextTokensChoice = detectedCtx
+                            }
+                            infoText = "已自动获取到 ${list.size} 个可用模型，请勾选要启用的模型"
+                        },
+                        onError = { err ->
+                            errorText = err
+                            showManualModelInput = true
+                        },
+                    )
+                },
+                enabled = !state.modelBusy,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                if (state.modelBusy && discoveredModels.isEmpty()) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                    Text("正在获取模型列表…")
+                } else {
+                    Text(if (discoveredModels.isEmpty()) "获取模型列表（无需手填 ID）" else "重新获取模型列表")
+                }
+            }
+
+            if (infoText.isNotBlank()) {
+                Text(infoText, style = MaterialTheme.typography.bodySmall, color = scheme.secondary)
+            }
+
+            // Discovered Models Multi-Select List
+            if (discoveredModels.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "已选 ${selectedModelIds.size} / ${discoveredModels.size} 个模型",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            selectedModelIds = if (selectedModelIds.size == discoveredModels.size) {
+                                discoveredModels.take(1).map { it.id }.toSet()
+                            } else {
+                                discoveredModels.map { it.id }.toSet()
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(if (selectedModelIds.size == discoveredModels.size) "仅选首个" else "全选")
+                    }
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = scheme.background,
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        discoveredModels.forEachIndexed { idx, m ->
+                            val checked = m.id in selectedModelIds
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    color = scheme.outlineVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedModelIds = if (checked) {
+                                            selectedModelIds - m.id
+                                        } else {
+                                            selectedModelIds + m.id
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = m.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (checked) scheme.secondary else scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (m.displayName != m.id) {
+                                        Text(
+                                            text = m.id,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (m.contextWindow > 0) {
+                                        val ctxLabel = if (m.contextWindow >= 1024) "${m.contextWindow / 1024}K" else "${m.contextWindow}"
+                                        Surface(shape = RoundedCornerShape(6.dp), color = scheme.surfaceVariant) {
+                                            Text(
+                                                ctxLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    if (m.supportsVision) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = scheme.surfaceVariant) {
+                                            Text(
+                                                "识图",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    if (m.supportsThinking) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = scheme.secondaryContainer) {
+                                            Text(
+                                                "思考",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.secondary,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    if (checked) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.wm_check),
+                                            contentDescription = "已选",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = scheme.secondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Context window & conversation budget quick config
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("上下文窗口上限", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val presets = listOf(0 to "自动", 32_768 to "32K", 65_536 to "64K", 131_072 to "128K", 262_144 to "256K")
+                        presets.forEach { (tokens, label) ->
+                            WeftActionPill(
+                                label = label,
+                                selected = contextTokensChoice == tokens,
+                                onClick = { contextTokensChoice = tokens },
+                            )
+                        }
+                    }
+                    Text(
+                        "决定手机直连对话时保留的历史上下文长度；更细的保留条数、输出长度和温度可在「设置 → 模型服务」随时调整。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Optional manual fallback only when provider does not expose /models
+            TextButton(
+                onClick = { showManualModelInput = !showManualModelInput },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            ) {
+                Text(
+                    if (showManualModelInput) "收起手动填写模型 ID" else "接口不支持自动拉取？手动填写模型 ID",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            if (showManualModelInput) {
+                OutlinedTextField(
+                    value = manualModelId,
+                    onValueChange = { manualModelId = it },
+                    label = { Text("手动模型 ID（可选兜底）") },
+                    placeholder = { Text(selectedPreset.defaultModel.ifBlank { "例如 deepseek-chat" }) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             if (errorText.isNotBlank()) {
                 Text(errorText, style = MaterialTheme.typography.bodySmall, color = scheme.error)
@@ -579,8 +812,18 @@ fun AddModelServiceBottomSheet(
 
             Button(
                 onClick = {
-                    if (baseUrl.isBlank() || apiKey.isBlank()) {
-                        errorText = "请填写接口地址和 API Key"
+                    if (baseUrl.isBlank()) {
+                        errorText = "请填写接口地址"
+                        return@Button
+                    }
+                    if (selectedPreset.id != "custom" && apiKey.isBlank()) {
+                        errorText = "请填写 API Key（自定义本地服务可留空）"
+                        return@Button
+                    }
+                    val chosenModels = discoveredModels.filter { it.id in selectedModelIds }
+                    val fallbackManual = manualModelId.trim()
+                    if (discoveredModels.isNotEmpty() && chosenModels.isEmpty() && fallbackManual.isBlank()) {
+                        errorText = "请至少勾选一个模型"
                         return@Button
                     }
                     errorText = ""
@@ -588,8 +831,10 @@ fun AddModelServiceBottomSheet(
                         name = name.ifBlank { selectedPreset.name },
                         baseUrl = baseUrl,
                         apiKey = apiKey,
-                        modelId = modelId,
+                        modelId = fallbackManual,
                         interfaceType = selectedPreset.interfaceType,
+                        selectedModels = chosenModels,
+                        contextTokens = contextTokensChoice,
                         onSuccess = onDismiss,
                         onError = { errorText = it },
                     )
@@ -601,7 +846,13 @@ fun AddModelServiceBottomSheet(
                 if (state.modelBusy) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
                 } else {
-                    Text("保存并启用")
+                    Text(
+                        when {
+                            selectedModelIds.isNotEmpty() -> "保存并启用（${selectedModelIds.size} 个模型）"
+                            manualModelId.isNotBlank() -> "保存并启用"
+                            else -> "自动获取模型并保存"
+                        }
+                    )
                 }
             }
             Spacer(Modifier.height(20.dp))

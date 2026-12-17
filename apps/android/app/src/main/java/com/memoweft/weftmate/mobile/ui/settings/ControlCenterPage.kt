@@ -28,6 +28,7 @@ import com.memoweft.weftmate.mobile.WeftAccessibilityService
 import com.memoweft.weftmate.mobile.core.AppTab
 import com.memoweft.weftmate.mobile.core.ChatTarget
 import com.memoweft.weftmate.mobile.core.PermissionsCenter
+import com.memoweft.weftmate.mobile.core.PhoneBridgeWorker
 import com.memoweft.weftmate.mobile.core.PhoneControlEngine
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.ui.components.WeftSectionCard
@@ -79,6 +80,36 @@ internal fun ControlCenterSubPage(state: WeftAppState) {
                 }
             }
         }
+    }
+
+    // 0) Cross-Device Computer <-> Phone Bridge Card
+    WeftSectionCard(title = "电脑 ⇄ 手机跨端桥接（无需 ADB / 数据线）") {
+        val bridgeLive = PhoneBridgeWorker.connectedToHost
+        val hostLabel = PhoneBridgeWorker.connectedHostName.ifBlank { state.connection.hostName }
+        ControlTierRow(
+            title = if (bridgeLive) "已接入电脑主脑 · $hostLabel" else "等待连接电脑主脑",
+            subtitle = if (bridgeLive) {
+                "Wi-Fi 与 5G 均可用：直接在 Windows 电脑说「打开手机上的网易云音乐」「查手机验证码」即可跨端执行。"
+            } else {
+                "连接 Windows 电脑并开启下方开关后，电脑端 AI 即可直接调起本机应用、控屏和读取通知/定位。"
+            },
+            active = bridgeLive,
+            badgeText = if (bridgeLive) "桥接在线" else if (state.remotePhoneBridgeEnabled) "待连电脑" else "已关闭",
+        )
+        if (PhoneBridgeWorker.lastCommandSummary.isNotBlank()) {
+            Text(
+                text = "最近电脑指令：${PhoneBridgeWorker.lastCommandSummary}",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        HorizontalDivider(color = scheme.outlineVariant)
+        SettingsSwitchRow(
+            title = "允许已连电脑操控此手机",
+            subtitle = "开启后电脑端指令会在本机执行，并全程受顶部悬浮胶囊、急停键与敏感操作二次确认保护",
+            checked = state.remotePhoneBridgeEnabled,
+            onCheckedChange = { state.updateRemotePhoneBridgeEnabled(it) },
+        )
     }
 
     // 1) 3-Tier Engine Status

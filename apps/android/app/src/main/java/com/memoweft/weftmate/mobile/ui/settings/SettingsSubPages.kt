@@ -224,6 +224,12 @@ private fun ModelsSettingsSubPage(state: WeftAppState) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    IconButton(
+                        onClick = { state.refreshPhoneServiceModels(svc.serviceId) },
+                        enabled = !state.modelBusy,
+                    ) {
+                        Icon(painterResource(R.drawable.wm_refresh), "刷新模型列表", modifier = Modifier.size(18.dp))
+                    }
                     IconButton(onClick = { state.removePhoneService(svc.serviceId) }) {
                         Icon(painterResource(R.drawable.wm_trash), "删除服务", modifier = Modifier.size(18.dp), tint = scheme.error)
                     }
@@ -241,6 +247,72 @@ private fun ModelsSettingsSubPage(state: WeftAppState) {
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     Text(if (state.modelBusy) "测试中…" else "测试连通性")
+                }
+            }
+        }
+    }
+
+    WeftSectionCard(title = "手机直连 · 上下文与生成参数") {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("上下文窗口预算", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(16_384 to "16K", 32_768 to "32K", 65_536 to "64K", 131_072 to "128K", 262_144 to "256K").forEach { (tokens, label) ->
+                    WeftActionPill(
+                        label = label,
+                        selected = state.phoneContextTokens == tokens,
+                        onClick = { state.updatePhoneContextTokens(tokens) },
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = scheme.outlineVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("历史消息保留条数", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(24 to "24 条", 48 to "48 条", 100 to "100 条", 0 to "不限").forEach { (count, label) ->
+                    WeftActionPill(
+                        label = label,
+                        selected = state.phoneMaxContextMessages == count,
+                        onClick = { state.updatePhoneMaxContextMessages(count) },
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = scheme.outlineVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("单次最大输出 (max_tokens)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(0 to "模型默认", 4096 to "4K", 8192 to "8K", 16384 to "16K").forEach { (tokens, label) ->
+                    WeftActionPill(
+                        label = label,
+                        selected = state.phoneMaxOutputTokens == tokens,
+                        onClick = { state.updatePhoneMaxOutputTokens(tokens) },
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = scheme.outlineVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("采样温度 (Temperature)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(-1f to "模型默认", 0.2f to "精准 0.2", 0.7f to "平衡 0.7", 1.0f to "发散 1.0").forEach { (temp, label) ->
+                    WeftActionPill(
+                        label = label,
+                        selected = kotlin.math.abs(state.phoneTemperature - temp) < 0.05f,
+                        onClick = { state.updatePhoneTemperature(temp) },
+                    )
                 }
             }
         }

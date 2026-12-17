@@ -364,6 +364,48 @@ export function createHttpHandler(context) {
       if (pathname.startsWith('/personal/v1/memory/')) {
         return await context.handleMemoryHttp(request, response, url, pathname, ownerId, deviceId);
       }
+      if (pathname === '/personal/v1/phone-bridge/status' && request.method === 'GET') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        const devices = context.phoneBridge.listDevices(ownerId);
+        return context.json(response, 200, { connected: devices.length > 0, devices });
+      }
+      if (pathname === '/personal/v1/phone-bridge/poll' && request.method === 'POST') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        const body = await context.readJson(request, 64 * 1024);
+        const controller = new AbortController();
+        const onClose = () => { if (!response.writableEnded) controller.abort(); };
+        request.once('close', onClose);
+        try {
+          const result = await context.phoneBridge.poll({
+            ownerId,
+            deviceId,
+            deviceName: typeof body?.deviceName === 'string' ? body.deviceName : (state?.devices?.[deviceId]?.name ?? ''),
+            platform: typeof body?.platform === 'string' ? body.platform : 'android',
+            appVersion: typeof body?.appVersion === 'string' ? body.appVersion : '',
+            capabilities: body?.capabilities && typeof body.capabilities === 'object' ? body.capabilities : {},
+            waitMs: body?.waitMs,
+            signal: controller.signal,
+          });
+          if (response.writableEnded || response.destroyed) return;
+          return context.json(response, 200, { ok: true, ...result });
+        } finally {
+          request.off('close', onClose);
+        }
+      }
+      if (pathname === '/personal/v1/phone-bridge/result' && request.method === 'POST') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        const body = await context.readJson(request, 512 * 1024);
+        const result = context.phoneBridge.submitResult({
+          ownerId,
+          deviceId,
+          callId: body?.callId,
+          ok: body?.ok === true,
+          summary: typeof body?.summary === 'string' ? body.summary : '',
+          result: body?.result,
+          error: body?.error,
+        });
+        return context.json(response, 200, { ok: true, ...result });
+      }
       if (request.method === 'GET' && pathname === '/personal/v1/app/manifest') {
         if (url.search || !context.mobileUi) throw failure('NOT_FOUND', 404);
         const manifest = await context.mobileUi.current();

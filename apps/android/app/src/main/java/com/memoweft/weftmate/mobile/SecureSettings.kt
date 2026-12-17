@@ -363,7 +363,7 @@ class SecureSettings(context: Context, storageName: String = "private-settings",
         val id = params.optString("serviceId")
         val prior = old.providers.find { it.serviceId == id }
         val apiKey = params.optString("apiKey").ifBlank { prior?.apiKey ?: "" }
-        require(apiKey.isNotBlank() && apiKey.length <= 4096)
+        require(apiKey.length <= 4096)
         val type = params.optString("interfaceType", prior?.interfaceType ?: "openai-compatible").let { if (it == "openai") "openai-compatible" else it }
         require(type in setOf("openai", "openai-compatible", "anthropic"))
         val same = old.providers.find { canonical(it.endpoint) == endpoint && it.apiKey == apiKey && it.interfaceType == type }
