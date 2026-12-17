@@ -7,15 +7,23 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { failure } from '../common.mjs';
+import { packagedRuntimeDirectory } from '../../runtime-components.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
 
 export function resolveEmbeddedExecutorPaths(options = {}) {
   const resourcesPath = options.resourcesPath ?? (typeof process.resourcesPath === 'string' ? process.resourcesPath : '');
+  let componentMemoryDir = '';
+  if (resourcesPath) {
+    try {
+      componentMemoryDir = packagedRuntimeDirectory(resourcesPath, 'memory-runtime');
+    } catch { /* fall back to direct resources path */ }
+  }
   const pythonCandidates = [
     options.pythonPath,
     process.env.WEFTMATE_PILOT_PYTHON,
+    componentMemoryDir ? path.join(componentMemoryDir, 'python', 'python.exe') : '',
     resourcesPath ? path.join(resourcesPath, 'memory-runtime', 'python', 'python.exe') : '',
     process.env.WEFTMATE_MEMORY_RUNTIME_DIR ? path.join(process.env.WEFTMATE_MEMORY_RUNTIME_DIR, 'python', 'python.exe') : '',
   ].filter(Boolean);

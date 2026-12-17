@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createDesktopBridge } from '../src/personal-access/desktop-bridge.mjs';
 import { LineStreamBuffer, parseDslLine } from '../src/personal-access/desktop-pilot/dsl-parser.mjs';
 import { SafetyGate } from '../src/personal-access/desktop-pilot/safety-gate.mjs';
 import { ActionCache } from '../src/personal-access/desktop-pilot/action-cache.mjs';
+import { resolveEmbeddedExecutorPaths } from '../src/personal-access/desktop-pilot/win-executor-client.mjs';
 import { presentPersonalPrompt } from '../src/plugins/personal-prompt.mjs';
 
 test('embedded DSL parser and streaming line buffer handle think blocks and actions', () => {
@@ -177,4 +181,31 @@ test('personal-prompt exposes native desktop description and device routing guid
   assert.match(desktopTool.description, /Desktop GUI Engine/);
   const systemText = presented.sections.map((s) => s.content || s.text || '').join('\n');
   assert.match(systemText, /directly invoke the native `desktop` tool/);
+});
+
+test('resolveEmbeddedExecutorPaths finds NSIS component memory-runtime python via runtime-components.json', () => {
+  const base = mkdtempSync(path.join(tmpdir(), 'mweft-pilot-paths-'));
+  try {
+    const installDir = path.join(base, 'WeftMate');
+    const resourcesDir = path.join(installDir, 'resources');
+    const hash = 'a'.repeat(64);
+    const compPythonDir = path.join(`${installDir}.components`, 'memory', hash.slice(0, 16), 'python');
+    const scriptDir = path.join(resourcesDir, 'desktop-pilot', 'win_executor');
+    const vendorDir = path.join(resourcesDir, 'desktop-pilot', 'vendor');
+    mkdirSync(compPythonDir, { recursive: true });
+    mkdirSync(scriptDir, { recursive: true });
+    mkdirSync(vendorDir, { recursive: true });
+    writeFileSync(path.join(compPythonDir, 'python.exe'), '');
+    writeFileSync(path.join(scriptDir, 'stdio_agent.py'), '');
+    writeFileSync(
+      path.join(resourcesDir, 'runtime-components.json'),
+      JSON.stringify({ schemaVersion: 1, components: { 'memory-runtime': hash } }),
+    );
+    const resolved = resolveEmbeddedExecutorPaths({ resourcesPath: resourcesDir });
+    assert.equal(resolved.pythonPath, path.join(compPythonDir, 'python.exe'));
+    assert.equal(resolved.scriptPath, path.join(scriptDir, 'stdio_agent.py'));
+    assert.equal(resolved.vendorDir, vendorDir);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
