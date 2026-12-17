@@ -31,7 +31,14 @@ import androidx.compose.ui.unit.sp
 import com.memoweft.weftmate.mobile.BuildConfig
 import com.memoweft.weftmate.mobile.R
 import com.memoweft.weftmate.mobile.core.AppearanceMode
+import com.memoweft.weftmate.mobile.core.LogLevel
+import com.memoweft.weftmate.mobile.core.RuntimeLog
 import com.memoweft.weftmate.mobile.core.WeftAppState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.memoweft.weftmate.mobile.ui.components.WeftActionPill
 import com.memoweft.weftmate.mobile.ui.components.WeftSectionCard
 import org.json.JSONObject
@@ -331,15 +338,84 @@ internal fun SystemDiagnosticsSubPage(
         }
     }
 
-    WeftSectionCard(title = "本机应用与运行日志") {
+    WeftSectionCard(title = "本机应用与实时运行日志") {
+        var selectedFilter by remember { mutableStateOf<LogLevel?>(null) }
+        val filteredLogs = RuntimeLog.entries.filter { selectedFilter == null || it.level == selectedFilter }.takeLast(80).reversed()
+
         Text("M-Weft Android（纯原生架构）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
         Text(
-            "版本 ${BuildConfig.VERSION_NAME} · 日志状态：${state.diagnosticsSummary}",
+            "版本 v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) · 诊断状态：${state.diagnosticsSummary} · 实时日志 ${RuntimeLog.entries.size} 条",
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant,
         )
-        OutlinedButton(onClick = onShareDiagnostics, shape = RoundedCornerShape(10.dp)) {
-            Text("导出脱敏运行日志")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WeftActionPill(label = "全部", selected = selectedFilter == null) { selectedFilter = null }
+            WeftActionPill(label = "警告", selected = selectedFilter == LogLevel.WARN) { selectedFilter = LogLevel.WARN }
+            WeftActionPill(label = "错误", selected = selectedFilter == LogLevel.ERROR) { selectedFilter = LogLevel.ERROR }
+        }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 110.dp, max = 260.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF0E1219),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (filteredLogs.isEmpty()) {
+                    Text(
+                        text = "暂无符合条件的运行日志。",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                } else {
+                    filteredLogs.forEach { entry ->
+                        val color = when (entry.level) {
+                            LogLevel.ERROR -> Color(0xFFFCA5A5)
+                            LogLevel.WARN -> Color(0xFFFDE68A)
+                            LogLevel.INFO -> Color(0xFFCBD5E1)
+                        }
+                        Text(
+                            text = "${entry.timeText} [${entry.tag}] ${entry.message}",
+                            color = color,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    val text = RuntimeLog.exportText(selectedFilter)
+                    if (text.isBlank()) state.showNotice("当前没有可复制的日志")
+                    else state.copyToClipboard("M-Weft 运行日志", text)
+                },
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("复制日志")
+            }
+            OutlinedButton(
+                onClick = {
+                    RuntimeLog.clear()
+                    state.showNotice("已清空实时日志")
+                },
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("清空")
+            }
+            OutlinedButton(onClick = onShareDiagnostics, shape = RoundedCornerShape(10.dp)) {
+                Text("导出诊断包")
+            }
         }
     }
 }

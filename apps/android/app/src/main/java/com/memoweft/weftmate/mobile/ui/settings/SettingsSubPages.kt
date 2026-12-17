@@ -62,6 +62,8 @@ internal fun SettingsSubPageRouter(
 ) {
     val page = state.settingsPage
     val title = when (page) {
+        "profile" -> "个人资料与账号"
+        "permissions" -> "权限与后台运行"
         "models" -> "模型服务"
         "voice" -> "语音与 API 模型"
         "account" -> "账户与已登录设备"
@@ -132,6 +134,8 @@ internal fun SettingsSubPageRouter(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (page) {
+                "profile" -> ProfileSubPage(state)
+                "permissions" -> PermissionsAndBackgroundSubPage(state)
                 "models" -> ModelsSettingsSubPage(state)
                 "voice" -> VoiceSettingsSubPage(state)
                 "account" -> AccountDevicesSubPage(state)

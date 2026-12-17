@@ -4,14 +4,17 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.memoweft.weftmate.mobile.core.RuntimeLog
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.ui.WeftAppRoot
+import com.memoweft.weftmate.mobile.widget.WeftWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +37,14 @@ class NativeActivity : ComponentActivity() {
         }
     }
 
+    private val pickAvatarLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null && ::appState.isInitialized) {
+            appState.updateAvatarFromUri(uri)
+        }
+    }
+
     private val pickVoiceAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -45,8 +56,21 @@ class NativeActivity : ComponentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (::appState.isInitialized && granted) {
-            appState.showNotice("系统通知已开启")
+        if (::appState.isInitialized) {
+            appState.refreshPermissions(probeRoot = false)
+            if (granted) appState.showNotice("系统通知已开启")
+        }
+    }
+
+    private val multiPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        if (::appState.isInitialized) {
+            appState.refreshPermissions(probeRoot = false)
+            val grantedCount = results.values.count { it }
+            if (grantedCount > 0) {
+                appState.showNotice("已授予 $grantedCount 项权限")
+            }
         }
     }
 
@@ -55,6 +79,9 @@ class NativeActivity : ComponentActivity() {
     ) { granted ->
         val action = pendingAudioAction
         pendingAudioAction = null
+        if (::appState.isInitialized) {
+            appState.refreshPermissions(probeRoot = false)
+        }
         if (granted) {
             action?.invoke()
         } else if (::appState.isInitialized) {
@@ -66,6 +93,7 @@ class NativeActivity : ComponentActivity() {
         val saved = savedAppearance(this)
         SystemBars.prepare(this, saved)
         super.onCreate(savedInstanceState)
+        RuntimeLog.init(applicationContext)
 
         appState = WeftAppState(applicationContext, appScope)
         appState.onRequestNotificationPermission = {
@@ -86,8 +114,17 @@ class NativeActivity : ComponentActivity() {
         appState.onPickVoiceAudio = {
             pickVoiceAudioLauncher.launch(arrayOf("audio/*"))
         }
+        appState.onPickAvatar = {
+            pickAvatarLauncher.launch("image/*")
+        }
+        appState.onRequestRuntimePermissions = { perms ->
+            multiPermissionLauncher.launch(perms)
+        }
+        appState.onPickAttachmentAction = {
+            pickAttachmentLauncher.launch(arrayOf("image/*", "text/*", "application/json", "application/pdf"))
+        }
         appState.bootstrap()
-        appState.handleNotificationIntent(intent)
+        dispatchIncomingIntent(intent)
 
         setContent {
             WeftAppRoot(
@@ -98,6 +135,8 @@ class NativeActivity : ComponentActivity() {
                 onVoiceInput = { appState.startVoiceCall() },
                 onShareDiagnostics = { RunDiagnostics.share(this) },
                 onApplySystemBars = { dark, modeKey -> SystemBars.apply(this, dark, modeKey) },
+                onMoveToBackground = { moveTaskToBack(true) },
+                onExitApp = { finish() },
             )
         }
     }
@@ -113,9 +152,53 @@ class NativeActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (::appState.isInitialized) {
-            appState.handleNotificationIntent(intent)
+            dispatchIncomingIntent(intent)
         }
     }
+
+    private fun dispatchIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val widgetAction = intent.getStringExtra(WeftWidgetUpdater.EXTRA_WIDGET_ACTION)
+        if (!widgetAction.isNullOrBlank()) {
+            appState.handleWidgetAction(widgetAction)
+            intent.removeExtra(WeftWidgetUpdater.EXTRA_WIDGET_ACTION)
+            return
+        }
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                val combined = listOfNotNull(
+                    subject?.takeIf { it.isNotBlank() },
+                    text?.takeIf { it.isNotBlank() },
+                ).joinToString("\n")
+                val streamUri = readStreamUri(intent)
+                appState.handleIncomingShare(
+                    sharedText = combined.ifBlank { null },
+                    sharedUris = listOfNotNull(streamUri),
+                )
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                val uris = readMultipleStreamUris(intent)
+                appState.handleIncomingShare(sharedText = text, sharedUris = uris)
+            }
+            else -> appState.handleNotificationIntent(intent)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readStreamUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+
+    @Suppress("DEPRECATION")
+    private fun readMultipleStreamUris(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)

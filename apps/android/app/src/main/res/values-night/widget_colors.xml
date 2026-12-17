@@ -1,0 +1,11 @@
+<resources>
+    <color name="widget_surface">#141821</color>
+    <color name="widget_card">#1C222E</color>
+    <color name="widget_stroke">#2C3446</color>
+    <color name="widget_ink">#EFF2F8</color>
+    <color name="widget_muted">#A4AEBE</color>
+    <color name="widget_pill_bg">#1E2C4A</color>
+    <color name="widget_pill_ink">#93B4FF</color>
+    <color name="widget_primary_bg">#2E7DFF</color>
+    <color name="widget_primary_ink">#FFFFFF</color>
+</resources>

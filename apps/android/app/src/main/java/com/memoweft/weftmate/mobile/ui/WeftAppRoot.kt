@@ -30,6 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,9 +72,12 @@ fun WeftAppRoot(
     onVoiceInput: () -> Unit,
     onShareDiagnostics: () -> Unit,
     onApplySystemBars: (Boolean, String) -> Unit,
+    onMoveToBackground: () -> Unit = {},
+    onExitApp: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    var lastBackPressAt by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(state.isDark, state.appearanceMode) {
         onApplySystemBars(state.isDark, state.appearanceMode.key)
@@ -93,19 +100,30 @@ fun WeftAppRoot(
     WeftTheme(dark = state.isDark, fontSize = state.fontSize) {
         val scheme = MaterialTheme.colorScheme
 
-        BackHandler(
-            enabled = state.voiceCallActive ||
-                state.voiceBarActive ||
-                state.drawerOpen ||
-                state.settingsPage.isNotBlank() ||
-                state.currentTab != AppTab.Chat,
-        ) {
+        BackHandler(enabled = true) {
             when {
+                state.showExitConfirmDialog -> state.showExitConfirmDialog = false
+                state.showUpdateDialog -> state.dismissAppUpdateDialog()
+                state.showVoiceDownloadDialog -> state.showVoiceDownloadDialog = false
+                state.showVoiceImportDialog -> state.showVoiceImportDialog = false
+                state.showModelSheet -> state.showModelSheet = false
+                state.showAddServiceSheet -> state.showAddServiceSheet = false
+                state.showConnectSheet -> state.showConnectSheet = false
                 state.voiceCallActive -> state.endVoiceCall()
                 state.voiceBarActive -> state.cancelVoiceBar()
                 state.drawerOpen -> state.drawerOpen = false
                 state.settingsPage.isNotBlank() -> state.closeSettingsPage()
                 state.currentTab != AppTab.Chat -> state.currentTab = AppTab.Chat
+                state.hasActiveBackgroundWork -> state.showExitConfirmDialog = true
+                else -> {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackPressAt <= 2_000L) {
+                        onExitApp()
+                    } else {
+                        lastBackPressAt = now
+                        state.showNotice("再按一次返回退出 M-Weft")
+                    }
+                }
             }
         }
 
@@ -192,6 +210,46 @@ fun WeftAppRoot(
 
             if (state.showUpdateDialog && state.availableUpdate != null) {
                 AppUpdateDialog(state = state)
+            }
+
+            if (state.showExitConfirmDialog) {
+                AlertDialog(
+                    onDismissRequest = { state.showExitConfirmDialog = false },
+                    title = {
+                        Text(
+                            text = "后台任务正在运行",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "M-Weft 当前有进行中的对话、语音或后台保活服务。你可以退至后台继续运行，或停止后退出。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                state.showExitConfirmDialog = false
+                                onMoveToBackground()
+                            },
+                        ) {
+                            Text("后台继续运行")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                state.stopAllAndPrepareExit()
+                                onExitApp()
+                            },
+                        ) {
+                            Text("停止并退出", color = scheme.error)
+                        }
+                    },
+                )
             }
 
             state.noticeMessage?.let { message ->

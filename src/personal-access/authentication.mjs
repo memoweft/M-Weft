@@ -11,7 +11,7 @@ import {
   SINGLE_ACCOUNT_VERSION
 } from './constants.mjs';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { avatarImage, displayName, publicProfile } from './profile.mjs';
+import { avatarImage, displayName, publicProfile, EXTENDED_PROFILE_FIELDS, cleanExtendedField } from './profile.mjs';
 import { hashPassword, normalizeUsername, validPassword, verifyPassword } from './password.mjs';
 import { createPersonalSyncStore } from '../personal-sync/index.mjs';
 import { createAttachmentStore } from '../personal-sync/attachments.mjs';
@@ -394,12 +394,18 @@ export function createAuthenticationOperations(context) {
   }
 
   async function updateAccountProfile(request, body) {
-    exactKeys(body, ['expectedRevision', 'displayName', 'avatar'], ['expectedRevision']);
-    if (!Object.hasOwn(body, 'displayName') && !Object.hasOwn(body, 'avatar')) throw failure('INVALID_REQUEST');
+    const allowed = ['expectedRevision', 'displayName', 'avatar', ...EXTENDED_PROFILE_FIELDS];
+    exactKeys(body, allowed, ['expectedRevision']);
+    const mutable = allowed.filter(k => k !== 'expectedRevision' && Object.hasOwn(body, k));
+    if (mutable.length === 0) throw failure('INVALID_REQUEST');
     if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0 ||
         body.expectedRevision >= Number.MAX_SAFE_INTEGER - 1) throw failure('INVALID_REQUEST');
     const nickname = Object.hasOwn(body, 'displayName') ? displayName(body.displayName) : undefined;
     const avatar = Object.hasOwn(body, 'avatar') ? avatarImage(body.avatar) : undefined;
+    const extraPatch = {};
+    for (const field of EXTENDED_PROFILE_FIELDS) {
+      if (Object.hasOwn(body, field)) extraPatch[field] = cleanExtendedField(field, body[field]);
+    }
     const current = authenticate(request, 'account:manage');
     return context.serial(() => context.mutate(current.ownerId, (next) => {
       const latest = authenticate(request, 'account:manage');
@@ -407,6 +413,7 @@ export function createAuthenticationOperations(context) {
       if ((next.account.profileRevision ?? 0) !== body.expectedRevision) throw failure('REQUEST_CONFLICT', 409);
       next.account.displayName = nickname ?? next.account.displayName ?? next.account.username;
       next.account.avatar = avatar === undefined ? next.account.avatar ?? null : avatar;
+      for (const [k, v] of Object.entries(extraPatch)) next.account[k] = v;
       next.account.profileRevision = body.expectedRevision + 1;
       return publicProfile(next.account);
     }));

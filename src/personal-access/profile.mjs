@@ -1,7 +1,39 @@
 const MAX_AVATAR_BYTES = 128 * 1024;
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const GENDERS = new Set(['', 'male', 'female', 'other']);
+export const EXTENDED_PROFILE_FIELDS = ['bio', 'aiCallName', 'gender', 'birthday', 'region', 'occupation', 'phone', 'website', 'timezone', 'language'];
 
 const invalid = () => { const error = new Error('INVALID_REQUEST'); error.code = 'INVALID_REQUEST'; error.status = 400; throw error; };
+
+function cleanOptionalText(value, maxLen, allowNewlines = false) {
+  if (value === null || value === '') return '';
+  if (typeof value !== 'string') invalid();
+  const normalized = value.normalize('NFKC').trim();
+  const control = allowNewlines ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+  if (control.test(normalized) || Array.from(normalized).length > maxLen) invalid();
+  return normalized;
+}
+
+export function cleanExtendedField(key, value) {
+  switch (key) {
+    case 'bio': return cleanOptionalText(value, 280, true);
+    case 'aiCallName': return cleanOptionalText(value, 40);
+    case 'gender': { const g = cleanOptionalText(value, 16).toLowerCase(); if (!GENDERS.has(g)) invalid(); return g; }
+    case 'birthday': {
+      const text = cleanOptionalText(value, 16);
+      if (!text) return '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) invalid();
+      return text;
+    }
+    case 'region': return cleanOptionalText(value, 80);
+    case 'occupation': return cleanOptionalText(value, 80);
+    case 'phone': return cleanOptionalText(value, 32);
+    case 'website': return cleanOptionalText(value, 200);
+    case 'timezone': return cleanOptionalText(value, 64);
+    case 'language': return cleanOptionalText(value, 24);
+    default: invalid();
+  }
+}
 
 export function displayName(value) {
   if (typeof value !== 'string') invalid();
@@ -29,8 +61,12 @@ export function avatarImage(value) {
 }
 
 export function publicProfile(account) {
+  const extra = {};
+  for (const field of EXTENDED_PROFILE_FIELDS) {
+    if (typeof account[field] === 'string' && account[field].length > 0) extra[field] = account[field];
+  }
   return { username: account.username, displayName: account.displayName ?? account.username,
-    avatar: account.avatar ?? null, profileRevision: account.profileRevision ?? 0 };
+    avatar: account.avatar ?? null, profileRevision: account.profileRevision ?? 0, ...extra };
 }
 
 export function validStoredProfile(account) {

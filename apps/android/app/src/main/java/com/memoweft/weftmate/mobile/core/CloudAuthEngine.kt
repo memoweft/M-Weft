@@ -547,6 +547,18 @@ class CloudAuthEngine(
         identity
     }
 
+    /** Fetch the user's cloud profile (display name, avatar, bio, and extended fields). */
+    suspend fun fetchCloudProfile(): UserProfile = withContext(Dispatchers.IO) {
+        val res = cloudAuthorizedRequest("/profile", method = "GET")
+        UserProfile.fromJson(res.optJSONObject("profile"))
+    }
+
+    /** Update the user's cloud profile (POST is accepted alongside PATCH for HttpURLConnection compatibility). */
+    suspend fun updateCloudProfile(patch: JSONObject): UserProfile = withContext(Dispatchers.IO) {
+        val res = cloudAuthorizedRequest("/profile", method = "POST", body = patch)
+        UserProfile.fromJson(res.optJSONObject("profile"))
+    }
+
     suspend fun signOutCloud() = withContext(Dispatchers.IO) {
         runCatching { cloudAuthorizedRequest("/auth/logout", method = "POST", body = JSONObject()) }
         clearCloudSession()

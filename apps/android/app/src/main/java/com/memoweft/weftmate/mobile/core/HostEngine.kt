@@ -27,6 +27,7 @@ data class HostChatBootstrap(
     val replyWait: Boolean,
     val workAndChat: Boolean,
     val modelServices: Boolean,
+    val profileRevision: Long = 0L,
 )
 
 data class HostChatMeta(
@@ -190,12 +191,16 @@ class HostEngine(
     suspend fun fetchBootstrap(host: HostIdentity): HostChatBootstrap = withContext(Dispatchers.IO) {
         val status = api.status(host)
         val caps = status.optJSONObject("personalCapabilities")
+        val profileRev = runCatching {
+            api.me(host).optJSONObject("account")?.optLong("profileRevision", 0L) ?: 0L
+        }.getOrDefault(0L)
         HostChatBootstrap(
             hostId = status.optString("hostId", host.hostId),
             hostName = status.optString("hostName").ifBlank { "这台电脑" },
             replyWait = caps?.optInt("replyWait") == 1,
             workAndChat = caps?.optInt("workAndChat") == 1,
             modelServices = caps?.optInt("modelServices") == 1,
+            profileRevision = profileRev,
         )
     }
 

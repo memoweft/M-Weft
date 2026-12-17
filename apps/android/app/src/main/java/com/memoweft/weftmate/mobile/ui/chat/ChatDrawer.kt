@@ -65,6 +65,7 @@ import com.memoweft.weftmate.mobile.core.HostProject
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.ui.components.WeftActionPill
 import com.memoweft.weftmate.mobile.ui.components.WeftStatusDot
+import com.memoweft.weftmate.mobile.ui.settings.WeftAvatarView
 
 private data class DrawerProjectGroup(
     val key: String,
@@ -427,20 +428,20 @@ fun ChatDrawerSheet(
                 Spacer(Modifier.height(10.dp))
 
                 // Pinned bottom Account / Host / Settings footer (Claude / ChatGPT mobile pattern)
-                val preferredName = state.personalizationSettings.optString("preferredName").trim()
-                val avatarChar = preferredName.firstOrNull()?.toString()
-                    ?: state.cloudSession?.email?.firstOrNull()?.uppercaseChar()?.toString()
-                    ?: "W"
+                val drawerDisplayName = state.userProfile.effectiveName(
+                    state.cloudSession?.email?.takeIf { it.isNotBlank() }
+                        ?: state.personalizationSettings.optString("preferredName").trim(),
+                )
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable {
                             onClose()
                             state.currentTab = AppTab.Settings
                         },
-                    shape = RoundedCornerShape(14.dp),
-                    color = scheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(16.dp),
+                    color = scheme.surfaceVariant.copy(alpha = 0.6f),
                     border = BorderStroke(1.dp, scheme.outlineVariant),
                 ) {
                     Row(
@@ -448,24 +449,15 @@ fun ChatDrawerSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(scheme.secondary),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = avatarChar,
-                                color = scheme.onSecondary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
+                        WeftAvatarView(
+                            bitmap = state.avatarBitmap,
+                            name = drawerDisplayName,
+                            size = 38.dp,
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = state.connection.hostName,
+                                    text = drawerDisplayName,
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -474,14 +466,8 @@ fun ChatDrawerSheet(
                             }
                             Text(
                                 text = when {
-                                    state.connection.isComputerConnected -> {
-                                        val email = state.cloudSession?.email?.takeIf { it.isNotBlank() }
-                                        when {
-                                            email != null -> "$email · 已连接"
-                                            state.connection.hostOrigin.contains("weftmate.com", ignoreCase = true) -> "云端加密中继 · 已连接"
-                                            else -> state.connection.hostOrigin
-                                        }
-                                    }
+                                    state.connection.isComputerConnected -> "${state.connection.hostName} · 已连接"
+                                    state.userProfile.bio.isNotBlank() -> state.userProfile.bio
                                     state.cloudSession != null -> "已登录 ${state.cloudSession!!.email}"
                                     else -> "点击连接 M-Weft 电脑"
                                 },

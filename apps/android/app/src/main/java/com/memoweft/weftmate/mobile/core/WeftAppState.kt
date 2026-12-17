@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import com.memoweft.weftmate.mobile.WeftKeepAliveService
+import com.memoweft.weftmate.mobile.widget.WeftWidgetUpdater
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -72,8 +75,32 @@ class WeftAppState(
     var showConnectSheet by mutableStateOf(false)
     var showModelSheet by mutableStateOf(false)
     var showAddServiceSheet by mutableStateOf(false)
+    var showExitConfirmDialog by mutableStateOf(false)
     var noticeMessage by mutableStateOf<String?>(null)
         private set
+
+    // User Profile (3-tier synced: local cache <-> Cloud API <-> Windows host)
+    var userProfile by mutableStateOf(prefs.userProfile())
+        private set
+    var avatarBitmap by mutableStateOf<Bitmap?>(UserProfile.decodeAvatarBitmap(prefs.userProfile().avatarBase64))
+        private set
+    var profileBusy by mutableStateOf(false)
+        private set
+    var profileError by mutableStateOf("")
+        private set
+
+    // Permissions, Background Keep-Alive & Root Silent Update
+    var permissionStatus by mutableStateOf(PermissionsCenter.inspectSync(context))
+        private set
+    var permissionProbing by mutableStateOf(false)
+        private set
+    var keepAliveEnabled by mutableStateOf(prefs.keepAliveEnabled())
+        private set
+    var rootSilentUpdateEnabled by mutableStateOf(prefs.rootSilentUpdateEnabled())
+        private set
+
+    val hasActiveBackgroundWork: Boolean
+        get() = isRunning || voiceCallActive || voiceBarActive || updateDownloadBusy || keepAliveEnabled
 
     // Local Voice Bar (Hold-to-Talk) & Full-Screen Voice Call
     var voiceBarActive by mutableStateOf(false)
@@ -331,6 +358,9 @@ class WeftAppState(
     var onRequestNotificationPermission: (() -> Unit)? = null
     var onRequestRecordAudioPermission: ((() -> Unit) -> Unit)? = null
     var onPickVoiceAudio: (() -> Unit)? = null
+    var onPickAvatar: (() -> Unit)? = null
+    var onRequestRuntimePermissions: ((Array<String>) -> Unit)? = null
+    var onPickAttachmentAction: (() -> Unit)? = null
     private var hostCursor = ""
     private var hostOlderCursor = ""
     private var hostLiveRevision = 0L
@@ -373,9 +403,15 @@ class WeftAppState(
     }
 
     fun bootstrap() {
+        RuntimeLog.init(context)
+        RuntimeLog.i("App", "启动 M-Weft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
+        if (keepAliveEnabled) {
+            WeftKeepAliveService.start(context)
+        }
         scope.launch {
             refreshVoicePackStatus()
             launch { checkAppUpdate(silent = true) }
+            launch { refreshPermissions(probeRoot = false) }
             if (voiceCloneUrl.isNotBlank()) {
                 launch { refreshClonedVoices(silent = true) }
             }
@@ -383,6 +419,7 @@ class WeftAppState(
             cloudSession = cloudAuthEngine.savedCloudSession()
             if (cloudSession != null) {
                 launch { refreshCloudComputers(silent = true) }
+                launch { loadUserProfile(silent = true) }
             }
             val savedHost = hostEngine.savedHost()
             if (savedHost != null) {
@@ -405,6 +442,7 @@ class WeftAppState(
             } else {
                 enterPhoneLocalMode()
             }
+            syncWidgets()
         }
     }
 
@@ -564,6 +602,11 @@ class WeftAppState(
     }
 
     fun onAppResumed() {
+        permissionStatus = PermissionsCenter.inspectSync(
+            context,
+            previousRoot = permissionStatus.rootAvailable,
+            previousRootDetail = permissionStatus.rootDetail,
+        )
         if (chatTarget == ChatTarget.Computer && activeHost != null && !connection.isOnline && !isLoadingChat) {
             retryComputerConnection()
         }
@@ -2354,6 +2397,20 @@ class WeftAppState(
 
     fun installDownloadedUpdate() {
         val apk = downloadedUpdateApk ?: return
+        if (rootSilentUpdateEnabled && permissionStatus.rootAvailable) {
+            scope.launch {
+                updateDownloadLabel = "正在通过 Root 静默覆盖安装…"
+                val (ok, msg) = PermissionsCenter.installApkSilentlyWithRoot(apk)
+                if (ok) {
+                    showNotice("Root 静默更新成功，即将生效")
+                } else {
+                    showNotice("Root 静默安装失败（$msg），已切回系统安装器")
+                    val launched = runCatching { appUpdateEngine.launchApkInstaller(apk) }.getOrDefault(false)
+                    if (!launched) showNotice("请先允许 M-Weft「安装未知应用」，返回后再点「立即安装」")
+                }
+            }
+            return
+        }
         val launched = runCatching { appUpdateEngine.launchApkInstaller(apk) }.getOrDefault(false)
         if (!launched) {
             showNotice("请先允许 M-Weft「安装未知应用」，返回后再点「立即安装」")
@@ -2465,6 +2522,14 @@ class WeftAppState(
     }
 
     fun loadSettingsPage(page: String) {
+        if (page == "profile") {
+            loadUserProfile(silent = false)
+            return
+        }
+        if (page == "permissions") {
+            refreshPermissions(probeRoot = true)
+            return
+        }
         val host = activeHost
         if (page in setOf("appearance", "voice")) return
         if (page == "models" && host == null) return
@@ -2859,7 +2924,304 @@ class WeftAppState(
         showConnectSheet = false
         refreshPhoneModels(resolvedPhoneScope())
         refreshHostSession(identity)
+        launchProfileSyncAfterConnect()
+        syncWidgets()
         showNotice("已连接到 ${computer.name}")
+    }
+
+    private fun launchProfileSyncAfterConnect() {
+        if (cloudSession != null) {
+            scope.launch { loadUserProfile(silent = true) }
+        }
+    }
+
+    // ---- Full User Profile (Cloud + Windows Host + Local 3-tier Sync) ----
+
+    fun loadUserProfile(silent: Boolean = false) {
+        scope.launch {
+            if (!silent) {
+                profileBusy = true
+                profileError = ""
+            }
+            try {
+                if (cloudSession != null) {
+                    val cloudProfile = cloudAuthEngine.fetchCloudProfile()
+                    applyLocalProfile(cloudProfile)
+                    RuntimeLog.i("Profile", "已从云端同步资料 rev=${cloudProfile.revision}")
+                }
+            } catch (e: Exception) {
+                RuntimeLog.w("Profile", "拉取云端资料失败: ${e.message}")
+                if (!silent) profileError = friendlyError(e)
+            } finally {
+                if (!silent) profileBusy = false
+            }
+        }
+    }
+
+    private fun applyLocalProfile(profile: UserProfile) {
+        userProfile = profile
+        avatarBitmap = UserProfile.decodeAvatarBitmap(profile.avatarBase64)
+        prefs.setUserProfile(profile)
+        syncWidgets()
+    }
+
+    fun saveUserProfile(
+        displayName: String,
+        aiCallName: String,
+        bio: String,
+        gender: String,
+        birthday: String,
+        region: String,
+        occupation: String,
+        phone: String,
+        website: String,
+        timezone: String,
+        language: String,
+    ) {
+        val trimmedName = displayName.trim()
+        if (trimmedName.isEmpty()) {
+            profileError = "昵称不能为空"
+            return
+        }
+        if (birthday.isNotBlank() && !Regex("""^\d{4}-\d{2}-\d{2}$""").matches(birthday.trim())) {
+            profileError = "生日格式请填写 YYYY-MM-DD（例如 1998-05-20）"
+            return
+        }
+        scope.launch {
+            profileBusy = true
+            profileError = ""
+            try {
+                val patch = org.json.JSONObject()
+                    .put("displayName", trimmedName)
+                    .put("aiCallName", aiCallName.trim())
+                    .put("bio", bio.trim())
+                    .put("gender", gender.trim())
+                    .put("birthday", birthday.trim())
+                    .put("region", region.trim())
+                    .put("occupation", occupation.trim())
+                    .put("phone", phone.trim())
+                    .put("website", website.trim())
+                    .put("timezone", timezone.trim())
+                    .put("language", language.trim())
+
+                var saved = userProfile.copy(
+                    displayName = trimmedName,
+                    aiCallName = aiCallName.trim(),
+                    bio = bio.trim(),
+                    gender = gender.trim(),
+                    birthday = birthday.trim(),
+                    region = region.trim(),
+                    occupation = occupation.trim(),
+                    phone = phone.trim(),
+                    website = website.trim(),
+                    timezone = timezone.trim(),
+                    language = language.trim(),
+                )
+                var cloudSynced = false
+                if (cloudSession != null) {
+                    saved = cloudAuthEngine.updateCloudProfile(patch)
+                    cloudSynced = true
+                }
+                applyLocalProfile(saved)
+
+                val host = activeHost
+                if (host != null) {
+                    runCatching {
+                        val boot = withContext(Dispatchers.IO) { hostEngine.fetchBootstrap(host) }
+                        withContext(Dispatchers.IO) {
+                            api.updateProfile(
+                                host = host,
+                                expectedRevision = boot.profileRevision,
+                                displayName = saved.displayName,
+                                avatar = if (saved.hasAvatar) org.json.JSONObject()
+                                    .put("mimeType", saved.avatarMimeType)
+                                    .put("dataBase64", saved.avatarBase64) else null,
+                                includeAvatar = saved.hasAvatar,
+                            )
+                        }
+                    }.onFailure { RuntimeLog.w("Profile", "同步资料到电脑宿主失败: ${it.message}") }
+                }
+
+                RuntimeLog.i("Profile", "资料已保存 (cloud=$cloudSynced, rev=${saved.revision})")
+                showNotice(if (cloudSynced) "个人资料已保存并同步至云端" else "个人资料已保存到本机（登录云账号后自动多端同步）")
+            } catch (e: Exception) {
+                RuntimeLog.e("Profile", "保存个人资料失败", e)
+                profileError = friendlyError(e)
+            } finally {
+                profileBusy = false
+            }
+        }
+    }
+
+    fun updateAvatarFromUri(uri: Uri) {
+        scope.launch {
+            profileBusy = true
+            profileError = ""
+            try {
+                val (mime, base64) = UserProfile.encodeAvatarFromUri(context, uri)
+                val avatarJson = org.json.JSONObject().put("mimeType", mime).put("dataBase64", base64)
+                var saved = userProfile.copy(avatarMimeType = mime, avatarBase64 = base64)
+                if (cloudSession != null) {
+                    saved = cloudAuthEngine.updateCloudProfile(org.json.JSONObject().put("avatar", avatarJson))
+                }
+                applyLocalProfile(saved)
+                val host = activeHost
+                if (host != null) {
+                    runCatching {
+                        val boot = withContext(Dispatchers.IO) { hostEngine.fetchBootstrap(host) }
+                        withContext(Dispatchers.IO) {
+                            api.updateProfile(host, boot.profileRevision, null, avatarJson, includeAvatar = true)
+                        }
+                    }
+                }
+                RuntimeLog.i("Profile", "头像已更新 (${base64.length * 3 / 4 / 1024} KB)")
+                showNotice("头像已更新")
+            } catch (e: Exception) {
+                RuntimeLog.e("Profile", "更新头像失败", e)
+                profileError = e.message?.ifBlank { "头像上传失败" } ?: "头像上传失败"
+            } finally {
+                profileBusy = false
+            }
+        }
+    }
+
+    fun clearAvatar() {
+        scope.launch {
+            profileBusy = true
+            profileError = ""
+            try {
+                var saved = userProfile.copy(avatarMimeType = "", avatarBase64 = "")
+                if (cloudSession != null) {
+                    saved = cloudAuthEngine.updateCloudProfile(org.json.JSONObject().put("avatar", org.json.JSONObject.NULL))
+                }
+                applyLocalProfile(saved)
+                val host = activeHost
+                if (host != null) {
+                    runCatching {
+                        val boot = withContext(Dispatchers.IO) { hostEngine.fetchBootstrap(host) }
+                        withContext(Dispatchers.IO) {
+                            api.updateProfile(host, boot.profileRevision, null, null, includeAvatar = true)
+                        }
+                    }
+                }
+                showNotice("已清除头像")
+            } catch (e: Exception) {
+                profileError = friendlyError(e)
+            } finally {
+                profileBusy = false
+            }
+        }
+    }
+
+    // ---- Permissions Center, Keep-Alive & Root Silent Update ----
+
+    fun refreshPermissions(probeRoot: Boolean = false) {
+        scope.launch {
+            if (probeRoot) permissionProbing = true
+            try {
+                permissionStatus = if (probeRoot) {
+                    PermissionsCenter.inspectWithPrivileges(context)
+                } else {
+                    PermissionsCenter.inspectSync(
+                        context,
+                        previousRoot = permissionStatus.rootAvailable,
+                        previousRootDetail = permissionStatus.rootDetail,
+                    )
+                }
+            } finally {
+                permissionProbing = false
+            }
+        }
+    }
+
+    fun setKeepAlive(enabled: Boolean) {
+        keepAliveEnabled = enabled
+        prefs.setKeepAliveEnabled(enabled)
+        if (enabled) {
+            val status = if (connection.isComputerConnected) {
+                "已连接 ${connection.hostName} · 后台保活运行中"
+            } else {
+                "M-Weft 后台运行中 · 随时响应任务"
+            }
+            WeftKeepAliveService.start(context, status)
+            showNotice("已开启后台保活服务")
+        } else {
+            WeftKeepAliveService.stop(context)
+            showNotice("已关闭后台保活服务")
+        }
+    }
+
+    fun setRootSilentUpdate(enabled: Boolean) {
+        rootSilentUpdateEnabled = enabled
+        prefs.setRootSilentUpdateEnabled(enabled)
+        showNotice(if (enabled) "已开启 Root 静默自动更新" else "已切回系统安装器更新")
+    }
+
+    // ---- System Share Intent & Home-Screen Widgets ----
+
+    fun handleIncomingShare(sharedText: String?, sharedUris: List<Uri>) {
+        currentTab = AppTab.Chat
+        drawerOpen = false
+        val cleanText = sharedText?.trim().orEmpty()
+        if (cleanText.isNotEmpty()) {
+            draft = if (draft.isBlank()) cleanText else "${draft.trimEnd()}\n\n$cleanText"
+        }
+        for (uri in sharedUris.take(6)) {
+            attachUri(uri)
+        }
+        val summary = when {
+            cleanText.isNotEmpty() && sharedUris.isNotEmpty() -> "已接收分享的文字与 ${sharedUris.size} 个附件"
+            cleanText.isNotEmpty() -> "已接收分享内容，可直接发送给 M-Weft"
+            sharedUris.isNotEmpty() -> "已接收 ${sharedUris.size} 个分享文件"
+            else -> ""
+        }
+        if (summary.isNotEmpty()) {
+            RuntimeLog.i("Share", summary)
+            showNotice(summary)
+        }
+    }
+
+    fun handleWidgetAction(action: String) {
+        RuntimeLog.i("Widget", "触发桌面卡片动作: $action")
+        currentTab = AppTab.Chat
+        drawerOpen = false
+        when (action) {
+            WeftWidgetUpdater.ACTION_NEW_CHAT -> createNewChat()
+            WeftWidgetUpdater.ACTION_START_VOICE -> startVoiceCall()
+            WeftWidgetUpdater.ACTION_PICK_ATTACH -> onPickAttachmentAction?.invoke()
+            else -> Unit
+        }
+    }
+
+    fun syncWidgets() {
+        val displayName = userProfile.effectiveName(cloudSession?.email.orEmpty())
+        val hostSummary = when {
+            connection.isComputerConnected && connection.isOnline -> "${connection.hostName} · 在线"
+            connection.isComputerConnected -> "${connection.hostName} · 重连中"
+            else -> "手机直连模式"
+        }
+        val recent = conversations.firstOrNull()
+        WeftWidgetUpdater.saveAndRefresh(
+            context = context,
+            displayName = displayName,
+            hostSummary = hostSummary,
+            recentTitle = recent?.title?.ifBlank { "最近对话" } ?: "开始一段新对话",
+            recentPreview = recent?.preview?.ifBlank { "点击打开 M-Weft 继续对话或随时发问。" }
+                ?: "点击打开 M-Weft 随时提问、语音或操控任务。",
+        )
+    }
+
+    fun stopAllAndPrepareExit() {
+        stopReply()
+        if (voiceCallActive) endVoiceCall()
+        if (voiceBarActive) cancelVoiceBar()
+        if (updateDownloadBusy) cancelAppUpdateDownload()
+        if (keepAliveEnabled) {
+            keepAliveEnabled = false
+            prefs.setKeepAliveEnabled(false)
+            WeftKeepAliveService.stop(context)
+        }
+        showExitConfirmDialog = false
     }
 
     fun signOutCloudAccount() {

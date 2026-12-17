@@ -65,7 +65,7 @@ export function accountLifecycle({ database: db, accounts, relay }) {
         db.prepare("DELETE FROM oidc_records WHERE uid IN (SELECT json_extract(context,'$.uid') FROM email_challenges WHERE account_id=?) OR (model='Interaction' AND id IN (SELECT json_extract(context,'$.uid') FROM email_challenges WHERE account_id=?))").run(account.id, account.id);
         db.prepare('DELETE FROM interaction_forms WHERE uid IN (SELECT uid FROM oidc_records WHERE account_id=?)').run(account.id);
         accounts.revoke(account.id);
-        for (const table of ['email_challenges','password_tickets','device_host_links','host_device_status','cloud_revocations','cloud_devices','host_memberships'])
+        for (const table of ['cloud_user_profiles','email_challenges','password_tickets','device_host_links','host_device_status','cloud_revocations','cloud_devices','host_memberships'])
           db.prepare(`DELETE FROM ${table} WHERE account_id=?`).run(account.id);
         for (const h of hosts) {
           // Removing an installation owner also removes every sharing membership on that installation.

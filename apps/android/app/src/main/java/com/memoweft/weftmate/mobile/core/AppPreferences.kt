@@ -115,4 +115,31 @@ class AppPreferences(context: Context) {
     fun setEdgeVoiceId(id: String) {
         app.edit().putString("edge_voice_id", id.trim()).apply()
     }
+
+    fun userProfile(): UserProfile {
+        val raw = app.getString("user_profile_json", null) ?: return UserProfile()
+        return runCatching { UserProfile.fromJson(org.json.JSONObject(raw)) }.getOrDefault(UserProfile())
+    }
+
+    fun setUserProfile(profile: UserProfile) {
+        app.edit().putString("user_profile_json", profile.toJson().toString()).apply()
+    }
+
+    fun keepAliveEnabled(): Boolean = app.getBoolean("keep_alive_enabled", false)
+
+    fun setKeepAliveEnabled(enabled: Boolean) {
+        app.edit().putBoolean("keep_alive_enabled", enabled).apply()
+    }
+
+    fun rootSilentUpdateEnabled(): Boolean = app.getBoolean("root_silent_update_enabled", false)
+
+    fun setRootSilentUpdateEnabled(enabled: Boolean) {
+        app.edit().putBoolean("root_silent_update_enabled", enabled).apply()
+    }
+
+    fun widgetSnapshotJson(): String = app.getString("widget_snapshot_json", "").orEmpty()
+
+    fun setWidgetSnapshotJson(json: String) {
+        app.edit().putString("widget_snapshot_json", json).apply()
+    }
 }

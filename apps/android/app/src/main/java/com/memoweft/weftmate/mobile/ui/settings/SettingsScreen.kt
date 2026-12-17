@@ -71,40 +71,49 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Top Account & Connected Computer Hero Card
+            // Top Account, Profile & Connected Computer Hero Card
+            val displayName = state.userProfile.effectiveName(state.cloudSession?.email.orEmpty())
+            val bioPreview = state.userProfile.bio.takeIf { it.isNotBlank() }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = scheme.surface,
                 border = BorderStroke(1.dp, scheme.outlineVariant),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { state.openSettingsPage("profile") },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(if (connected) R.drawable.wm_pc else R.drawable.wm_phone),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = scheme.onSurface,
+                        WeftAvatarView(
+                            bitmap = state.avatarBitmap,
+                            name = displayName,
+                            size = 50.dp,
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(state.connection.hostName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 WeftStatusDot(online = state.connection.isOnline)
                             }
                             Text(
                                 text = when {
+                                    bioPreview != null -> bioPreview
                                     connected -> {
                                         val accountLabel = state.cloudSession?.email?.takeIf { it.isNotBlank() }
                                             ?: state.connection.username.takeIf { it.isNotBlank() && it != "local-owner" }
                                             ?: "云端直连"
-                                        "$accountLabel · 已连接电脑"
+                                        "$accountLabel · 已连接 ${state.connection.hostName}"
                                     }
-                                    state.cloudSession != null -> "已登录 ${state.cloudSession!!.email}，点击选择在线电脑"
-                                    else -> "登录 M-Weft 账号，免扫码自动连接电脑"
+                                    state.cloudSession != null -> "已登录 ${state.cloudSession!!.email} · 点击编辑资料"
+                                    else -> "点击编辑个人资料，或登录 M-Weft 云账号"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
@@ -112,11 +121,17 @@ fun SettingsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Icon(
+                            painter = painterResource(R.drawable.wm_right),
+                            contentDescription = "编辑资料",
+                            modifier = Modifier.size(16.dp),
+                            tint = scheme.onSurfaceVariant,
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { state.showConnectSheet = true },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                         ) {
                             Text(
                                 when {
@@ -126,12 +141,18 @@ fun SettingsScreen(
                                 },
                             )
                         }
+                        OutlinedButton(
+                            onClick = { state.openSettingsPage("profile") },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("编辑资料")
+                        }
                         if (connected) {
                             OutlinedButton(
                                 onClick = { state.disconnectComputer() },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                             ) {
-                                Text("断开连接")
+                                Text("断开")
                             }
                         }
                     }
@@ -140,6 +161,17 @@ fun SettingsScreen(
 
             // Group 1: Models, Account & Workspace
             SettingsGroupContainer(title = "账户与模型") {
+                SettingsNavRow(
+                    iconRes = R.drawable.wm_user,
+                    title = "个人资料与账号",
+                    subtitle = buildString {
+                        append(displayName)
+                        if (state.userProfile.region.isNotBlank()) append(" · ${state.userProfile.region}")
+                        if (state.cloudSession != null) append(" · 云端已同步")
+                    },
+                    onClick = { state.openSettingsPage("profile") },
+                )
+                HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
                 SettingsNavRow(
                     iconRes = R.drawable.wm_model,
                     title = "模型服务",
@@ -228,7 +260,18 @@ fun SettingsScreen(
             }
 
             // Group 3: Local Appearance & System
-            SettingsGroupContainer(title = "通用") {
+            SettingsGroupContainer(title = "通用与权限") {
+                SettingsNavRow(
+                    iconRes = R.drawable.wm_shield,
+                    title = "权限与后台运行",
+                    subtitle = buildString {
+                        append(if (state.keepAliveEnabled) "后台保活已开启" else "后台保活未开启")
+                        append(" · ")
+                        append(if (state.permissionStatus.rootAvailable) "已获 Root" else "无障碍/权限管理")
+                    },
+                    onClick = { state.openSettingsPage("permissions") },
+                )
+                HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
                 SettingsNavRow(
                     iconRes = R.drawable.wm_mic,
                     title = "本地离线语音模型",

@@ -17,6 +17,7 @@ import { deviceProof } from './device-proof.mjs';
 import { appAuthorization, widenAppResumeCookies } from './app-authorization.mjs';
 import { accountLifecycle } from './account-lifecycle.mjs';
 import { createCloudBackups, BACKUP_LIMITS } from './cloud-backups.mjs';
+import { createCloudProfiles } from './profiles.mjs';
 
 export const CLOUD_PATH = '/personal/v1/cloud';
 const OIDC_PATH = `${CLOUD_PATH}/oidc`;
@@ -354,6 +355,7 @@ export async function createIdentity({ database, config, mailer, logger, now = D
     [`${CLOUD_PATH}/auth/email/change/request`, 'appEmailRequest'],
     [`${CLOUD_PATH}/auth/email/change/confirm`, 'appEmailConfirm'],
     [`${CLOUD_PATH}/account`, 'account'],
+    [`${CLOUD_PATH}/profile`, 'profile'],
     [`${CLOUD_PATH}/auth/devices/revoke`, 'deviceRevoke'],
     [`${CLOUD_PATH}/auth/registration/request`, 'appRegisterRequest'],
     [`${CLOUD_PATH}/auth/registration/verify`, 'appRegisterVerify'],
@@ -378,6 +380,7 @@ export async function createIdentity({ database, config, mailer, logger, now = D
   const hosts = createHosts({ database, config, keys, authenticate, now, relay, provider, accounts, replicas });
   const backups = createCloudBackups({ database, config, authenticate, accounts, now });
   const feedback = createFeedback({ config, limiter: new FailureLimiter(database, keys.cookieSecret, now), fetch: feedbackFetch });
+  const profiles = createCloudProfiles({ database, now });
   const authorizeInApp = appAuthorization({ config });
   const allowedOrigin = origin => origin === new URL(config.issuer).origin || config.clients
     .some(c => c.redirect_uris.some(uri => new URL(uri).origin !== 'null' && new URL(uri).origin === origin));
@@ -406,7 +409,7 @@ export async function createIdentity({ database, config, mailer, logger, now = D
         res.setHeader('access-control-expose-headers', 'Location,DPoP-Nonce,Retry-After');
         res.setHeader('vary', 'Origin');
         if (req.method === 'OPTIONS') {
-          res.writeHead(204, { 'access-control-allow-methods': 'GET,POST,OPTIONS',
+          res.writeHead(204, { 'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
             'access-control-allow-headers': 'Content-Type,Authorization,DPoP' }); res.end(); return true;
         }
       }
@@ -483,6 +486,22 @@ export async function createIdentity({ database, config, mailer, logger, now = D
           if (req.method !== 'GET') throw new CloudError(405, 'METHOD_NOT_ALLOWED');
           reply(res, 200, { account: accounts.public(await authenticate(req)) });
           return true;
+        }
+        if (route === 'profile') {
+          if (url.search) throw new CloudError(400, 'INVALID_REQUEST');
+          if (req.method === 'GET') {
+            reply(res, 200, profiles.read(await authenticate(req, true)));
+            return true;
+          }
+          if (req.method === 'PATCH' || req.method === 'POST') {
+            if (req.headers.origin && !allowedOrigin(req.headers.origin))
+              throw new CloudError(403, 'ORIGIN_NOT_ALLOWED');
+            const account = await authenticate(req, true);
+            const body = await bodyOf(req, 256 * 1024);
+            reply(res, 200, profiles.update(account, body));
+            return true;
+          }
+          throw new CloudError(405, 'METHOD_NOT_ALLOWED');
         }
         if (route === 'push/registration') {
           if (url.search) throw new CloudError(400, 'INVALID_REQUEST');
