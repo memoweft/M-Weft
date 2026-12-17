@@ -402,4 +402,30 @@ class PureNativeCoreUnitTest {
         assertEquals("image", classifyPhoneModelKind("flux-1-dev"))
         assertEquals("embedding", classifyPhoneModelKind("text-embedding-3-large"))
     }
+
+    @Test
+    fun autoChatGuardAllowsWeChatAndSoulSendWhileAlwaysBlockingMoneyAndDeletes() {
+        assertTrue(SensitiveActionGuard.isAutoChatAuthorized("帮我打开微信自动回复张三的消息"))
+        assertTrue(SensitiveActionGuard.isAutoChatAuthorized("去 Soul 匹配聊天"))
+        assertEquals(false, SensitiveActionGuard.isAutoChatAuthorized("帮我打开网易云音乐"))
+
+        // When user explicitly authorized auto-chat, sending messages in WeChat/Soul passes
+        val wechatAuto = SensitiveActionGuard.evaluate("tap", "发送", "com.tencent.mm", allowCommsSend = true)
+        assertEquals(false, wechatAuto.requiresConfirmation)
+        val soulAuto = SensitiveActionGuard.evaluate("tap", "发送", "cn.soulapp.android", allowCommsSend = true)
+        assertEquals(false, soulAuto.requiresConfirmation)
+
+        // Payments, red packets, and deletions ALWAYS require confirmation even when allowCommsSend=true
+        val redPacket = SensitiveActionGuard.evaluate("tap", "发红包", "com.tencent.mm", allowCommsSend = true)
+        assertTrue(redPacket.requiresConfirmation)
+        assertEquals("资金/支付", redPacket.category)
+
+        val deleteChat = SensitiveActionGuard.evaluate("tap", "清空聊天记录", "com.tencent.mm", allowCommsSend = true)
+        assertTrue(deleteChat.requiresConfirmation)
+        assertEquals("删除/卸载", deleteChat.category)
+
+        // Soul fuzzy alias resolves cleanly
+        val apps = listOf("cn.soulapp.android" to "Soul", "com.tencent.mm" to "微信")
+        assertEquals("cn.soulapp.android", matchLaunchableApp(apps, appName = "soul")?.first)
+    }
 }

@@ -163,7 +163,7 @@ object PhoneBridgeWorker {
         var summary = ""
         var resultObj: JSONObject? = null
         var errorText: String? = null
-        val isInteractive = action in setOf("launch_app", "observe_screen", "tap", "long_press", "swipe", "type_text", "press_key", "wait")
+        val isInteractive = action in setOf("launch_app", "observe_screen", "tap", "long_press", "swipe", "type_text", "press_key", "wait", "wait_for_change")
 
         try {
             if (isInteractive && !prefs.phoneControlEnabled()) {
@@ -172,16 +172,25 @@ object PhoneBridgeWorker {
                 errorText = "手机端「启用手机自动化控机」已关闭，请在手机 M-Weft 的自动化设置中打开。"
                 resultObj = JSONObject().put("ok", false).put("reason", "control_disabled")
             } else {
+                val explicitAutoComms = args.optBoolean("autoComms", false)
                 if (isInteractive && !PhoneControlEngine.isSessionActive) {
                     val root = cachedRoot ?: PermissionsCenter.probeRoot().first.also { cachedRoot = it }
                     val label = when (action) {
-                        "launch_app" -> "电脑指令 · 打开 ${args.optString("appName").ifBlank { args.optString("packageName") }}"
-                        "tap" -> "电脑指令 · ${args.optString("label").ifBlank { "点击屏幕" }}"
-                        "type_text" -> "电脑指令 · 输入文字"
-                        "observe_screen" -> "电脑指令 · 查看屏幕"
-                        else -> "电脑指令 · 操控手机"
+                        "launch_app" -> "打开 ${args.optString("appName").ifBlank { args.optString("packageName") }}"
+                        "tap" -> args.optString("label").ifBlank { "点击屏幕" }
+                        "type_text" -> "输入文字"
+                        "observe_screen" -> "查看屏幕"
+                        "wait_for_change" -> "等待新消息"
+                        else -> "操控手机"
                     }
-                    PhoneControlEngine.startSession(context, label, rootAvailable = root)
+                    PhoneControlEngine.startSession(
+                        context = context,
+                        goalSummary = label,
+                        rootAvailable = root,
+                        allowAutoComms = if (explicitAutoComms) true else null,
+                    )
+                } else if (explicitAutoComms && prefs.autoCommsDelegateEnabled()) {
+                    PhoneControlEngine.setSessionAutoComms(true)
                 }
 
                 when (action) {
@@ -201,8 +210,22 @@ object PhoneBridgeWorker {
                         if (!ok) errorText = res.summary
                     }
                     "observe_screen" -> {
-                        val mapped = JSONObject().put("screenshot", args.optBoolean("includeScreenshot", false))
+                        val wantShot = args.optBoolean("includeScreenshot", false) || args.optBoolean("screenshot", false)
+                        val mapped = JSONObject()
+                            .put("screenshot", wantShot)
+                            .put("returnBase64", true)
                         val res = tools.execute("phone_observe_screen", mapped)
+                        ok = res.status != "failed" && res.status != "denied"
+                        summary = res.summary
+                        resultObj = res.result
+                        if (!ok) errorText = res.summary
+                    }
+                    "wait_for_change" -> {
+                        val mapped = JSONObject()
+                            .put("timeoutMs", args.optLong("timeoutMs", 8000L))
+                            .put("screenshot", args.optBoolean("includeScreenshot", false) || args.optBoolean("screenshot", false))
+                            .put("returnBase64", true)
+                        val res = tools.execute("phone_wait_for_change", mapped)
                         ok = res.status != "failed" && res.status != "denied"
                         summary = res.summary
                         resultObj = res.result
@@ -300,13 +323,14 @@ object PhoneBridgeWorker {
         lastCommandSummary = "$action · $summary"
         RuntimeLog.i("PhoneBridge", "回传电脑指令结果：$action ok=$ok ($summary)")
 
-        // Auto-dismiss floating capsule after idle period so one-shot commands (like launch_app) finish cleanly
+        // Update capsule subtitle and finish session cleanly (capsule stays expandable / folds to translucent orb)
         if (isInteractive && PhoneControlEngine.isSessionActive) {
-            val autoCloseMs = if (action == "launch_app") 4500L else 12_000L
+            PhoneControlEngine.updateSubtitle(summary)
+            val autoCloseMs = if (action == "launch_app") 4000L else 18_000L
             idleCapsuleJob = scope.launch {
                 delay(autoCloseMs)
                 if (PhoneControlEngine.isSessionActive) {
-                    PhoneControlEngine.finishSession(context, "电脑指令已完成")
+                    PhoneControlEngine.finishSession(context, summary.take(22).ifBlank { "已完成" })
                 }
             }
         }

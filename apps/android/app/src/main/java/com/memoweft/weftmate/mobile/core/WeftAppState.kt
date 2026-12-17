@@ -24,6 +24,7 @@ import com.memoweft.weftmate.mobile.AttachmentStore
 import com.memoweft.weftmate.mobile.BuildConfig
 import com.memoweft.weftmate.mobile.ChatAttachment
 import com.memoweft.weftmate.mobile.Endpoints
+import com.memoweft.weftmate.mobile.FloatingCapsuleService
 import com.memoweft.weftmate.mobile.HostIdentity
 import com.memoweft.weftmate.mobile.LocalStore
 import com.memoweft.weftmate.mobile.ModelCancelled
@@ -165,6 +166,12 @@ class WeftAppState(
     var sensitiveActionConfirm by mutableStateOf(prefs.sensitiveActionConfirmEnabled())
         private set
     var remotePhoneBridgeEnabled by mutableStateOf(prefs.remotePhoneBridgeEnabled())
+        private set
+    var persistentFloatingOrbEnabled by mutableStateOf(prefs.persistentFloatingOrbEnabled())
+        private set
+    var autoCommsDelegateEnabled by mutableStateOf(prefs.autoCommsDelegateEnabled())
+        private set
+    var capsuleVoiceListening by mutableStateOf(false)
         private set
     var controlActionBusy by mutableStateOf(false)
         private set
@@ -502,10 +509,16 @@ class WeftAppState(
             phoneEngine.stopActiveReply()
             isRunning = false
         }
+        PhoneControlEngine.onToggleCapsuleVoice = {
+            toggleCapsuleVoiceListening()
+        }
         RuntimeLog.i("App", "启动 M-Weft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
         registerNetworkMonitor()
         if (keepAliveEnabled) {
             WeftKeepAliveService.start(context)
+        }
+        if (persistentFloatingOrbEnabled && PermissionsCenter.hasOverlayPermission(context)) {
+            FloatingCapsuleService.show(context, expanded = false)
         }
         scope.launch {
             refreshVoicePackStatus()
@@ -1930,6 +1943,12 @@ class WeftAppState(
                         var spokenCharsSoFar = 0
                         for ((chunkText, deferredClip) in prefetchQueue) {
                             if (!voiceCallActive || gen != localVoiceEngine.currentSpeakGeneration()) break
+                            if (PhoneControlEngine.isSessionActive) {
+                                // Silent visual mode while controlling phone: never speak over music/WeChat/Soul
+                                localVoiceEngine.stopSpeaking()
+                                PhoneControlEngine.updateSubtitle(stripMarkdownForSpeech(chunkText))
+                                continue
+                            }
                             val clip = deferredClip.await() ?: continue
                             if (!voiceCallActive || gen != localVoiceEngine.currentSpeakGeneration()) break
                             voiceCallPhase = VoiceCallPhase.Speaking
@@ -3789,6 +3808,134 @@ class WeftAppState(
         }
     }
 
+    fun updatePersistentFloatingOrbEnabled(enabled: Boolean) {
+        persistentFloatingOrbEnabled = enabled
+        prefs.setPersistentFloatingOrbEnabled(enabled)
+        if (enabled) {
+            if (PermissionsCenter.hasOverlayPermission(context)) {
+                FloatingCapsuleService.show(context, expanded = false)
+                showNotice("已开启常驻半透明悬浮开关")
+            } else {
+                showNotice("请先开启「悬浮窗权限」")
+                PermissionsCenter.openOverlaySettings(context)
+            }
+        } else {
+            if (capsuleVoiceListening) stopCapsuleVoiceListening()
+            if (!PhoneControlEngine.isSessionActive) {
+                FloatingCapsuleService.hide(context)
+            }
+            showNotice("已关闭常驻悬浮开关")
+        }
+    }
+
+    fun updateAutoCommsDelegateEnabled(enabled: Boolean) {
+        autoCommsDelegateEnabled = enabled
+        prefs.setAutoCommsDelegateEnabled(enabled)
+        showNotice(if (enabled) "明确代聊指令将自动放行发送（支付/删除仍强拦截）" else "已切回每条消息均需二次确认")
+    }
+
+    /**
+     * 1-tap toggle for hands-free voice listening right from the Floating Orb / Capsule.
+     * Supports "边说边操作": stays listening even while the agent is controlling apps,
+     * with TTS muted so speech never clashes with screen actions or music/WeChat audio.
+     */
+    fun toggleCapsuleVoiceListening() {
+        if (capsuleVoiceListening) {
+            stopCapsuleVoiceListening()
+            return
+        }
+        val useApiStt = isVoiceSttApiConfigured
+        if (!useApiStt && !voicePackInstalled && !localVoiceEngine.isVoicePackReady()) {
+            PhoneControlEngine.updateSubtitle("请先在 M-Weft 语音设置中下载离线语音包或配置 STT API")
+            showNotice("请先下载离线语音包或配置语音识别 API")
+            return
+        }
+        if (voiceCallActive) endVoiceCall()
+        localVoiceEngine.stopSpeaking()
+        capsuleVoiceListening = true
+        PhoneControlEngine.updateVoiceOverlayState(true, "正在准备麦克风…")
+        WeftKeepAliveService.startForVoice(context)
+
+        scope.launch {
+            val ready = if (useApiStt) {
+                if (localVoiceEngine.isBundledAvailable()) localVoiceEngine.ensureAsrReady()
+                true
+            } else {
+                coroutineScope {
+                    val a = async { localVoiceEngine.ensureAsrReady() }
+                    val v = async { localVoiceEngine.ensureVadReady() }
+                    a.await() && v.await()
+                }
+            }
+            if (!capsuleVoiceListening) return@launch
+            if (!ready) {
+                stopCapsuleVoiceListening()
+                PhoneControlEngine.updateSubtitle("语音引擎未就绪，请检查麦克风权限或离线语音包")
+                return@launch
+            }
+            PhoneControlEngine.updateVoiceOverlayState(true, "")
+            localVoiceEngine.startVoiceCallListening(
+                shouldListen = { capsuleVoiceListening },
+                remoteTranscriber = buildRemoteTranscriberOrNull(),
+                onAmplitude = { amp -> if (capsuleVoiceListening) voiceAmplitude = amp },
+                onLivePartial = { partial ->
+                    if (capsuleVoiceListening) {
+                        PhoneControlEngine.updateVoiceOverlayState(true, partial)
+                    }
+                },
+                onUtteranceFinal = { text ->
+                    if (capsuleVoiceListening) {
+                        submitCapsuleVoiceUtterance(text)
+                    }
+                },
+                onError = { msg ->
+                    stopCapsuleVoiceListening()
+                    PhoneControlEngine.updateSubtitle("语音监听暂停：$msg")
+                },
+            )
+        }
+    }
+
+    fun stopCapsuleVoiceListening() {
+        if (!capsuleVoiceListening) return
+        capsuleVoiceListening = false
+        voiceAmplitude = 0f
+        localVoiceEngine.stopVoiceCallListening()
+        PhoneControlEngine.updateVoiceOverlayState(false, "")
+        if (!keepAliveEnabled && !voiceCallActive) {
+            WeftKeepAliveService.stop(context)
+        }
+    }
+
+    private fun submitCapsuleVoiceUtterance(rawText: String) {
+        val clean = rawText.trim()
+        if (clean.isEmpty()) return
+        RuntimeLog.i("CapsuleVoice", "收到悬浮胶囊语音指令：$clean")
+        PhoneControlEngine.updateVoiceOverlayState(capsuleVoiceListening, "")
+        PhoneControlEngine.updateSubtitle("你：$clean")
+        localVoiceEngine.stopSpeaking()
+
+        if (autoCommsDelegateEnabled && SensitiveActionGuard.isAutoChatAuthorized(clean)) {
+            PhoneControlEngine.setSessionAutoComms(true)
+        }
+
+        // Live mid-task steering ("一边说它一边操作"):
+        if (PhoneControlEngine.isSessionActive && !isUsingComputer) {
+            PhoneControlEngine.enqueueLiveSteer(clean)
+            return
+        }
+
+        // Dispatch to active brain (Computer Brain via Phone Bridge OR Phone-Direct) without TTS playback
+        val prompt = if (isUsingComputer) {
+            // Ensure computer brain unambiguously routes capsule voice instructions to the phone!
+            if (clean.contains("电脑")) clean else "【来自手机悬浮窗实时语音指令，请直接操控我的手机】$clean"
+        } else {
+            clean
+        }
+        draft = prompt
+        sendDraft()
+    }
+
     fun enableAccessibilityWithRoot() {
         if (controlActionBusy) return
         scope.launch {
@@ -4320,6 +4467,7 @@ class WeftAppState(
         notificationPollJob?.cancel()
         voiceReplyWatchJob?.cancel()
         sendJob?.cancel()
+        stopCapsuleVoiceListening()
         PhoneBridgeWorker.stop()
         hostEngine.cancelPoll()
         phoneEngine.stopActiveReply()

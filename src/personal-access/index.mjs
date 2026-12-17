@@ -18,7 +18,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { digest, failure, plainObject, withDeadline } from './common.mjs';
 import { ensurePrivateDirectory, ensurePrivateFile } from '../private-host-storage.mjs';
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import {
   CLOSE_TIMEOUT_MS,
   DISPATCH_TIMEOUT_MS,
@@ -1158,7 +1158,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
       const ownerId = sessions.executionOwnerForSession(input.sessionId);
       const session = accountState(ownerId).sessions[input.sessionId];
       if (session?.origin !== 'personal-remote') throw failure('SESSION_READ_ONLY', 409);
-      return phoneBridge.invoke({
+      const response = await phoneBridge.invoke({
         ownerId,
         phoneAction: input.phoneAction,
         args: input.phoneArgs ?? {},
@@ -1166,6 +1166,23 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
         timeoutMs: input.timeoutMs,
         signal: closingController.signal,
       });
+      // Save annotated Set-of-Mark phone screenshot to session workspace so read_image can inspect it visually
+      const b64 = response?.result?.screenshotBase64;
+      if (typeof b64 === 'string' && b64.length > 64 && b64.length <= 3 * 1024 * 1024) {
+        try {
+          const jpgBuf = Buffer.from(b64, 'base64');
+          const dir = path.join(sessionWorkspace(path.join(path.dirname(root), 'conversations'), ownerId, input.sessionId), '.weftmate-phone-screens');
+          await mkdir(dir, { recursive: true });
+          const imagePath = path.join(dir, `phone-${randomUUID()}.jpg`);
+          await writeFile(imagePath, jpgBuf, { flag: 'wx' });
+          const { screenshotBase64: _stripped, ...restResult } = response.result;
+          return { ...response, result: { ...restResult, imagePath } };
+        } catch {
+          const { screenshotBase64: _stripped, ...restResult } = response.result;
+          return { ...response, result: restResult };
+        }
+      }
+      return response;
     },
     close() {
       if (closePromise) return closePromise;

@@ -51,13 +51,27 @@ object SensitiveActionGuard {
         "com.oplus.dialer",
         "org.telegram.messenger",
         "com.whatsapp",
+        "cn.soulapp.android",
+        "com.soulapp.android",
+        "com.xingin.xhs",
+        "com.ss.android.ugc.aweme",
     )
+
+    private val autoChatIntentRegex = Regex(
+        "(自动回复|自动聊天|帮我回|替我回|代聊|去\\s*soul|soul.*(匹配|聊)|回复消息|回一下消息|发个?消息|给他发|给她发|自动发|帮我聊|陪聊|匹配聊天|auto[-\\s]?reply|reply\\s+to)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** True when the user's own instruction explicitly delegates chatting/replying in social apps. */
+    fun isAutoChatAuthorized(userInstruction: String): Boolean =
+        userInstruction.isNotBlank() && autoChatIntentRegex.containsMatchIn(userInstruction)
 
     fun evaluate(
         action: String,
         targetLabel: String,
         foregroundPackage: String = "",
         extraText: String = "",
+        allowCommsSend: Boolean = false,
     ): SensitiveRiskEvaluation {
         val combined = "$targetLabel $extraText".trim()
         if (paymentRegex.containsMatchIn(combined)) {
@@ -81,7 +95,7 @@ object SensitiveActionGuard {
                 reason = "检测到系统安全或权限变更「${targetLabel.ifBlank { combined.take(24) }}」",
             )
         }
-        if (foregroundPackage in commsPackages && sendCommsRegex.containsMatchIn(combined)) {
+        if (!allowCommsSend && foregroundPackage in commsPackages && sendCommsRegex.containsMatchIn(combined)) {
             return SensitiveRiskEvaluation(
                 requiresConfirmation = true,
                 category = "对外发送",

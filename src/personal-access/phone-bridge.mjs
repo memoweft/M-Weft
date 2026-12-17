@@ -12,6 +12,7 @@ export const PHONE_BRIDGE_ACTIONS = new Set([
   'type_text',
   'press_key',
   'wait',
+  'wait_for_change',
   'get_location',
   'read_notifications',
   'get_verification_code',
@@ -25,6 +26,7 @@ const INTERACTIVE_PHONE_ACTIONS = new Set([
   'swipe',
   'type_text',
   'press_key',
+  'wait_for_change',
 ]);
 
 const DEFAULT_STALE_MS = 45_000;

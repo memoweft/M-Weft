@@ -225,8 +225,12 @@ internal fun businessHttpResponseLimit(path: String): Int = when {
     else -> 1024 * 1024
 }
 
-private fun requestByteLimit(url: URL): Int = if (url.path == "/personal/v1/health/records/batch") 1280 * 1024 else if (url.path.endsWith("/chat/completions"))
-    14 * 1024 * 1024 else 256 * 1024
+private fun requestByteLimit(url: URL): Int = when {
+    url.path == "/personal/v1/health/records/batch" -> 1280 * 1024
+    url.path == "/personal/v1/phone-bridge/result" -> 2 * 1024 * 1024
+    url.path.endsWith("/chat/completions") -> 14 * 1024 * 1024
+    else -> 256 * 1024
+}
 
 object Endpoints {
     fun allowedProtocol(url: URL): Boolean = url.protocol == "https" ||

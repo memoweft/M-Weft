@@ -1,9 +1,11 @@
 package com.memoweft.weftmate.mobile
 
 import android.content.Context
+import android.util.Base64
 import com.memoweft.weftmate.mobile.core.AppPreferences
 import com.memoweft.weftmate.mobile.core.ControlPhase
 import com.memoweft.weftmate.mobile.core.PhoneControlEngine
+import com.memoweft.weftmate.mobile.core.SensitiveActionGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -73,7 +75,7 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
         if (attachments.any { it.kind == "image" } && !supportsAttachmentImage(settings))
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content",
-            "你是手机上的 M-Weft（织忆）智能体助手。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户明确要求操控手机时通过 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key 逐步完成手机操作。操控手机前先用 phone_observe_screen 读取屏幕元素坐标，每次只执行清晰的一步；涉及支付、删除、发送消息时系统会自动弹窗由用户确认；不要盲目重复无效动作。"))
+            "你是手机上的 M-Weft（织忆）自主控机智能体。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户要求操控手机（如打开美团/网易云、微信自动回复消息、去 Soul 匹配聊天）时通过 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key / phone_wait_for_change 连续自主完成任务。规范：1) 操控前先 phone_observe_screen 读屏幕；每个控件带 ref 编号和 side（left=对方消息，right=自己消息），点击优先传 ref 编号更精准；遇到 Soul 等自定义绘制界面可传 screenshot=true 看带编号截屏；2) 微信/Soul 自动回复或匹配聊天时，根据 left/right 气泡判断对方最新消息，发完消息后可用 phone_wait_for_change 等待对方回复或匹配成功，持续多轮自然互动直到完成目标或用户急停；3) 支付/转账/删除永远受二次确认保护；被用户急停时立即停止；4) 最终回复简洁自然（1-2 句），方便直接显示在顶部悬浮胶囊里。"))
         val prefs = AppPreferences(appContext)
         val serviceCtx = settings.serviceId?.let { prefs.phoneServiceContextTokens(it) } ?: 0
         val contextTokens = (if (serviceCtx > 0) serviceCtx else prefs.phoneContextTokens()).coerceIn(8_192, 512_000)
@@ -109,15 +111,27 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
             } else message.text
             messages.put(JSONObject().put("role", message.role).put("content", content))
         }
+        val latestUserText = history.lastOrNull { it.role == "user" }?.text.orEmpty()
+        if (prefs.autoCommsDelegateEnabled() && SensitiveActionGuard.isAutoChatAuthorized(latestUserText)) {
+            PhoneControlEngine.setSessionAutoComms(true)
+        }
         val seen = mutableMapOf<String, Int>()
         val dispatched = mutableSetOf<String>()
         val definitions = toolDefinitions()
+        var injectedVisionScreens = 0
         try {
-            repeat(18) {
+            repeat(40) {
                 checkActive()
                 if (PhoneControlEngine.isSessionActive) {
                     if (PhoneControlEngine.isKilled()) throw ModelCancelled()
-                    PhoneControlEngine.updateStep(ControlPhase.Thinking, "规划下一步操作")
+                    val steers = PhoneControlEngine.drainLiveSteers()
+                    if (steers.isNotEmpty()) {
+                        val combinedSteer = steers.joinToString("；")
+                        messages.put(JSONObject().put("role", "user").put("content", "【用户实时语音插话指示，请立刻按此调整】：$combinedSteer"))
+                        PhoneControlEngine.updateStep(ControlPhase.Thinking, "按新指示调整")
+                    } else {
+                        PhoneControlEngine.updateStep(ControlPhase.Thinking, "规划下一步操作")
+                    }
                 }
                 val payload = JSONObject().put("model", requestModelId(settings)).put("messages", messages)
                     .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
@@ -161,7 +175,8 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     if (text.isBlank()) throw ApiFailure(502, "MODEL_EMPTY_REPLY")
                     if (text.length > 16_384) throw ModelNotCompleted(text.take(16_384), "MODEL_OUTPUT_LIMIT")
                     if (PhoneControlEngine.isSessionActive) {
-                        PhoneControlEngine.finishSession(appContext, "任务已完成")
+                        PhoneControlEngine.updateSubtitle(text)
+                        PhoneControlEngine.finishSession(appContext, text.take(22).ifBlank { "任务已完成" })
                     }
                     onProgress(text)
                     return text
@@ -180,7 +195,7 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     val signature = "$name|${args}"
                     val count = (seen[signature] ?: 0) + 1
                     seen[signature] = count
-                    val repeatCap = if (name.startsWith("phone_")) 5 else 2
+                    val repeatCap = if (name.startsWith("phone_")) 10 else 2
                     if (count > repeatCap || (!name.startsWith("phone_") && signature in dispatched)) throw ModelLimitReached()
                     val localCallId = "tool-${UUID.randomUUID()}"
                     val result = try { tools.execute(name, args) }
@@ -189,6 +204,18 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     if (result.status == "dispatched") dispatched += signature
                     messages.put(JSONObject().put("role", "tool").put("tool_call_id", providerId)
                         .put("content", result.result.toString()))
+                    // Attach Set-of-Mark annotated screenshot as a real vision block for VLM models
+                    if (name in setOf("phone_observe_screen", "phone_wait_for_change") && supportsAttachmentImage(settings)) {
+                        val shotBytes = PhoneControlEngine.consumeLastScreenshotJpeg()
+                        if (shotBytes != null && shotBytes.isNotEmpty() && injectedVisionScreens < 8) {
+                            injectedVisionScreens += 1
+                            val dataUri = "data:image/jpeg;base64," + Base64.encodeToString(shotBytes, Base64.NO_WRAP)
+                            val blocks = JSONArray()
+                                .put(JSONObject().put("type", "text").put("text", "这是当前手机屏幕带 [ref] 编号标注的截图，请结合上面的控件树决定下一步（点击优先传 ref 或精确坐标）。"))
+                                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUri)))
+                            messages.put(JSONObject().put("role", "user").put("content", blocks))
+                        }
+                    }
                 }
             }
             if (PhoneControlEngine.isSessionActive) {
@@ -227,24 +254,24 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     .put("category", JSONObject().put("type", "string").put("description", "可选分类：otp/delivery/chat/general"))
                     .put("limit", JSONObject().put("type", "integer").put("description", "返回条数，默认15"))))
             .put(tool("get_latest_verification_code", "获取最近15分钟内收到的短信或App验证码"))
-            .put(tool("phone_observe_screen", "读取当前手机前台应用包名与界面元素树(含中心坐标cx/cy与文本)，控机前必须调用",
-                JSONObject().put("screenshot", JSONObject().put("type", "boolean").put("description", "是否同时截屏，默认false"))))
-            .put(tool("phone_launch_app", "通过应用名称（如网易云音乐、微信）或包名启动应用并等待进入前台",
+            .put(tool("phone_observe_screen", "读取当前手机前台应用包名与带 ref 编号、side(left对方/right自己) 的界面元素树；遇到 Soul 等自定义图标界面请传 screenshot=true 获取带编号截屏",
+                JSONObject().put("screenshot", JSONObject().put("type", "boolean").put("description", "是否附带编号截屏用于视觉识别，自定义界面建议 true"))))
+            .put(tool("phone_launch_app", "通过应用名称（如美团、网易云音乐、微信、Soul）或包名启动应用并等待进入前台",
                 JSONObject()
-                    .put("appName", JSONObject().put("type", "string").put("description", "应用名称，如 网易云音乐、微信"))
+                    .put("appName", JSONObject().put("type", "string").put("description", "应用名称，如 微信、Soul、美团、网易云音乐"))
                     .put("packageName", JSONObject().put("type", "string").put("description", "可选精确包名"))))
-            .put(tool("phone_tap", "点击屏幕指定坐标(cx,cy)，需提供目标控件标签label用于安全检查",
+            .put(tool("phone_tap", "点击屏幕元素：优先传 observe_screen 返回的 ref 编号，或直接传 (x, y) 像素坐标；提供 label 说明目标文字",
                 JSONObject()
+                    .put("ref", JSONObject().put("type", "integer").put("description", "优先传 observe_screen 中的元素编号 ref"))
                     .put("x", JSONObject().put("type", "integer"))
                     .put("y", JSONObject().put("type", "integer"))
-                    .put("label", JSONObject().put("type", "string").put("description", "点击目标的按钮文字或说明")),
-                JSONArray().put("x").put("y")))
-            .put(tool("phone_long_press", "长按屏幕指定坐标",
+                    .put("label", JSONObject().put("type", "string").put("description", "点击目标的按钮文字或说明"))))
+            .put(tool("phone_long_press", "长按屏幕元素（支持 ref 或 x/y）",
                 JSONObject()
+                    .put("ref", JSONObject().put("type", "integer"))
                     .put("x", JSONObject().put("type", "integer"))
                     .put("y", JSONObject().put("type", "integer"))
-                    .put("label", JSONObject().put("type", "string")),
-                JSONArray().put("x").put("y")))
+                    .put("label", JSONObject().put("type", "string"))))
             .put(tool("phone_swipe", "在屏幕上滑动（用于翻页、滚动列表或下拉刷新）",
                 JSONObject()
                     .put("x1", JSONObject().put("type", "integer"))
@@ -262,5 +289,9 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                 JSONObject().put("key", JSONObject().put("type", "string")), JSONArray().put("key")))
             .put(tool("phone_wait", "等待界面加载完成（200-6000毫秒）",
                 JSONObject().put("ms", JSONObject().put("type", "integer"))))
+            .put(tool("phone_wait_for_change", "等待屏幕变化或对方回复新消息（最多15秒，一旦有变化立刻返回最新界面树）",
+                JSONObject()
+                    .put("timeoutMs", JSONObject().put("type", "integer").put("description", "最长等待毫秒数，默认8000"))
+                    .put("screenshot", JSONObject().put("type", "boolean"))))
     }
 }

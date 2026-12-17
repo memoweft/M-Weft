@@ -3,8 +3,13 @@ package com.memoweft.weftmate.mobile
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -54,14 +59,15 @@ class WeftAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun dumpUiTree(maxNodes: Int = 85): JSONObject {
+    fun dumpUiTree(maxNodes: Int = 130): JSONObject {
         val root = rootInActiveWindow
         val nodes = JSONArray()
-        val pkg = root?.packageName?.toString()?.ifBlank { currentPackageName } ?: currentPackageName
-        if (root != null) {
-            collectNodes(root, nodes, maxNodes, depth = 0)
-        }
         val dm = resources.displayMetrics
+        val pkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() && it != packageName }
+            ?: currentPackageName
+        if (root != null && root.packageName?.toString() != packageName) {
+            collectNodes(root, nodes, maxNodes, depth = 0, screenW = dm.widthPixels.coerceAtLeast(1))
+        }
         return JSONObject()
             .put("packageName", pkg)
             .put("activityName", currentActivityName)
@@ -71,8 +77,15 @@ class WeftAccessibilityService : AccessibilityService() {
             .put("nodes", nodes)
     }
 
-    private fun collectNodes(node: AccessibilityNodeInfo, out: JSONArray, maxNodes: Int, depth: Int) {
-        if (out.length() >= maxNodes || depth > 22) return
+    private fun collectNodes(
+        node: AccessibilityNodeInfo,
+        out: JSONArray,
+        maxNodes: Int,
+        depth: Int,
+        screenW: Int,
+    ) {
+        if (out.length() >= maxNodes || depth > 24) return
+        if (node.packageName?.toString() == packageName) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         val text = node.text?.toString()?.trim().orEmpty()
@@ -85,12 +98,21 @@ class WeftAccessibilityService : AccessibilityService() {
 
         val meaningful = visible && (text.isNotEmpty() || desc.isNotEmpty() || clickable || editable || scrollable)
         if (meaningful) {
+            val refId = out.length() + 1
+            val cx = rect.centerX()
+            val side = when {
+                cx < (screenW * 0.42f) -> "left"
+                cx > (screenW * 0.58f) -> "right"
+                else -> "center"
+            }
             val obj = JSONObject()
-                .put("cx", rect.centerX())
+                .put("ref", refId)
+                .put("cx", cx)
                 .put("cy", rect.centerY())
+                .put("side", side)
                 .put("bounds", "[${rect.left},${rect.top},${rect.right},${rect.bottom}]")
-            if (text.isNotEmpty()) obj.put("text", text.take(80))
-            if (desc.isNotEmpty() && desc != text) obj.put("desc", desc.take(80))
+            if (text.isNotEmpty()) obj.put("text", text.take(120))
+            if (desc.isNotEmpty() && desc != text) obj.put("desc", desc.take(100))
             if (resId.isNotEmpty()) obj.put("id", resId.take(48))
             if (clickable) obj.put("clickable", true)
             if (editable) obj.put("editable", true)
@@ -101,7 +123,7 @@ class WeftAccessibilityService : AccessibilityService() {
         for (i in 0 until count) {
             if (out.length() >= maxNodes) break
             val child = node.getChild(i) ?: continue
-            collectNodes(child, out, maxNodes, depth + 1)
+            collectNodes(child, out, maxNodes, depth + 1, screenW)
         }
     }
 
@@ -203,42 +225,44 @@ class WeftAccessibilityService : AccessibilityService() {
     }
 
     suspend fun captureScreenshotJpeg(maxEdge: Int = 1080): ByteArray? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return suspendCancellableCoroutine { cont ->
-            takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                mainExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        val bytes = runCatching {
-                            val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                            screenshot.hardwareBuffer.close()
-                            if (hw == null) return@runCatching null
-                            val sw = hw.copy(Bitmap.Config.ARGB_8888, false)
-                            hw.recycle()
-                            val scale = minOf(1f, maxEdge.toFloat() / maxOf(sw.width, sw.height).coerceAtLeast(1))
-                            val outBmp = if (scale < 0.99f) {
-                                Bitmap.createScaledBitmap(
-                                    sw,
-                                    (sw.width * scale).toInt().coerceAtLeast(1),
-                                    (sw.height * scale).toInt().coerceAtLeast(1),
-                                    true,
-                                ).also { sw.recycle() }
-                            } else sw
-                            ByteArrayOutputStream().use { bos ->
-                                outBmp.compress(Bitmap.CompressFormat.JPEG, 78, bos)
-                                outBmp.recycle()
-                                bos.toByteArray()
-                            }
-                        }.getOrNull()
-                        if (cont.isActive) cont.resume(bytes)
-                    }
+        val dm = resources.displayMetrics
+        suspend fun captureBitmap(): Bitmap? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+            return suspendCancellableCoroutine { cont ->
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val bmp = runCatching {
+                                val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                screenshot.hardwareBuffer.close()
+                                hw?.copy(Bitmap.Config.ARGB_8888, true).also { hw?.recycle() }
+                            }.getOrNull()
+                            if (cont.isActive) cont.resume(bmp)
+                        }
 
-                    override fun onFailure(errorCode: Int) {
-                        if (cont.isActive) cont.resume(null)
-                    }
-                },
-            )
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    },
+                )
+            }
+        }
+        val raw = captureBitmap() ?: return null
+        val scale = minOf(1f, maxEdge.toFloat() / maxOf(raw.width, raw.height).coerceAtLeast(1))
+        val scaled = if (scale < 0.99f) {
+            Bitmap.createScaledBitmap(
+                raw,
+                (raw.width * scale).toInt().coerceAtLeast(1),
+                (raw.height * scale).toInt().coerceAtLeast(1),
+                true,
+            ).also { raw.recycle() }
+        } else raw
+        return ByteArrayOutputStream().use { bos ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 76, bos)
+            scaled.recycle()
+            bos.toByteArray()
         }
     }
 
@@ -258,5 +282,67 @@ class WeftAccessibilityService : AccessibilityService() {
         @Volatile
         var currentActivityName: String = ""
             private set
+
+        /**
+         * Set-of-Mark (SoM) overlay: draws compact numbered [ref] badges onto interactive UI elements
+         * so multimodal VLMs can accurately see and target custom-drawn apps like Soul and WeChat.
+         */
+        fun annotateBitmapWithNodes(
+            bitmap: Bitmap,
+            nodes: JSONArray,
+            screenWidth: Int,
+            screenHeight: Int,
+        ) {
+            if (nodes.length() == 0 || screenWidth <= 0 || screenHeight <= 0) return
+            val canvas = Canvas(bitmap)
+            val sx = bitmap.width.toFloat() / screenWidth.toFloat()
+            val sy = bitmap.height.toFloat() / screenHeight.toFloat()
+            val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f
+                color = Color.argb(170, 31, 111, 235)
+            }
+            val editBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f
+                color = Color.argb(200, 16, 185, 129)
+            }
+            val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.argb(220, 20, 23, 31)
+            }
+            val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = (bitmap.width * 0.024f).coerceIn(18f, 28f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val boundsRegex = Regex("\\[(-?\\d+),(-?\\d+),(-?\\d+),(-?\\d+)]")
+            var drawn = 0
+            for (i in 0 until nodes.length()) {
+                if (drawn >= 55) break
+                val item = nodes.optJSONObject(i) ?: continue
+                val clickable = item.optBoolean("clickable", false)
+                val editable = item.optBoolean("editable", false)
+                if (!clickable && !editable) continue
+                val ref = item.optInt("ref", 0)
+                if (ref <= 0) continue
+                val m = boundsRegex.matchEntire(item.optString("bounds")) ?: continue
+                val left = m.groupValues[1].toFloat() * sx
+                val top = m.groupValues[2].toFloat() * sy
+                val right = m.groupValues[3].toFloat() * sx
+                val bottom = m.groupValues[4].toFloat() * sy
+                if (right - left < 8f || bottom - top < 8f) continue
+                canvas.drawRect(left, top, right, bottom, if (editable) editBoxPaint else boxPaint)
+                val label = "$ref"
+                val tw = badgeText.measureText(label)
+                val th = badgeText.textSize
+                val bx = left.coerceIn(2f, (bitmap.width - tw - 12f).coerceAtLeast(2f))
+                val by = top.coerceIn(2f, (bitmap.height - th - 10f).coerceAtLeast(2f))
+                val pill = RectF(bx, by, bx + tw + 10f, by + th + 6f)
+                canvas.drawRoundRect(pill, 6f, 6f, badgeBg)
+                canvas.drawText(label, bx + 5f, by + th, badgeText)
+                drawn++
+            }
+        }
     }
 }

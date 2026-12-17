@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -16,8 +17,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -65,19 +69,74 @@ object PhoneControlEngine {
         private set
     var stepIndex by mutableIntStateOf(0)
         private set
-    var maxSteps by mutableIntStateOf(18)
+    var maxSteps by mutableIntStateOf(40)
         private set
     var statusText by mutableStateOf("待机中")
+        private set
+    var subtitleText by mutableStateOf("")
+        private set
+    var voiceListening by mutableStateOf(false)
+        private set
+    var voicePartialText by mutableStateOf("")
+        private set
+    var autoCommsAllowed by mutableStateOf(false)
         private set
     var activeTier by mutableStateOf(ControlTier.Unavailable)
         private set
     var pendingConfirm by mutableStateOf<SensitiveConfirmRequest?>(null)
         private set
 
+    private val lastRefMap = ConcurrentHashMap<Int, Triple<Int, Int, String>>()
+    private val liveSteerQueue = ConcurrentLinkedQueue<String>()
+
+    @Volatile
+    var lastScreenshotJpeg: ByteArray? = null
+        private set
+
     @Volatile
     var onCapsuleStateChanged: (() -> Unit)? = null
     @Volatile
     var onStopActiveTask: (() -> Unit)? = null
+    @Volatile
+    var onToggleCapsuleVoice: (() -> Unit)? = null
+
+    fun setSessionAutoComms(allowed: Boolean) {
+        autoCommsAllowed = allowed
+    }
+
+    fun updateSubtitle(text: String) {
+        subtitleText = text.replace(Regex("\\s+"), " ").trim().take(120)
+        onCapsuleStateChanged?.invoke()
+    }
+
+    fun updateVoiceOverlayState(listening: Boolean, partialText: String = "") {
+        voiceListening = listening
+        voicePartialText = partialText.trim().take(80)
+        onCapsuleStateChanged?.invoke()
+    }
+
+    fun enqueueLiveSteer(instruction: String) {
+        val clean = instruction.trim()
+        if (clean.isEmpty()) return
+        liveSteerQueue.add(clean)
+        updateSubtitle("收到插话：$clean")
+        RuntimeLog.i("Control", "收到实时语音插话：$clean")
+    }
+
+    fun drainLiveSteers(): List<String> {
+        val items = mutableListOf<String>()
+        while (true) {
+            val next = liveSteerQueue.poll() ?: break
+            items += next
+        }
+        return items
+    }
+
+    fun consumeLastScreenshotJpeg(): ByteArray? {
+        val bytes = lastScreenshotJpeg
+        lastScreenshotJpeg = null
+        return bytes
+    }
 
     fun isKilled(): Boolean = killed.get()
 
@@ -114,7 +173,7 @@ object PhoneControlEngine {
         }
     }
 
-    fun startSession(context: Context, goalSummary: String, rootAvailable: Boolean) {
+    fun startSession(context: Context, goalSummary: String, rootAvailable: Boolean, allowAutoComms: Boolean? = null) {
         killed.set(false)
         pausedFlag = false
         isPaused = false
@@ -123,12 +182,20 @@ object PhoneControlEngine {
         phase = ControlPhase.Thinking
         activeTier = detectBestTier(rootAvailable)
         statusText = goalSummary.take(28).ifBlank { "准备接管任务" }
+        subtitleText = ""
         pendingConfirm = null
+        liveSteerQueue.clear()
+        val prefs = AppPreferences(context)
+        if (allowAutoComms != null) {
+            autoCommsAllowed = allowAutoComms && prefs.autoCommsDelegateEnabled()
+        } else if (prefs.autoCommsDelegateEnabled() && SensitiveActionGuard.isAutoChatAuthorized(goalSummary)) {
+            autoCommsAllowed = true
+        }
         if (PermissionsCenter.hasOverlayPermission(context)) {
-            FloatingCapsuleService.show(context)
+            FloatingCapsuleService.show(context, expanded = true)
         }
         onCapsuleStateChanged?.invoke()
-        RuntimeLog.i("Control", "启动控机任务 [${activeTier.label}]: $statusText")
+        RuntimeLog.i("Control", "启动控机任务 [${activeTier.label}] autoComms=$autoCommsAllowed: $statusText")
     }
 
     fun updateStep(phase: ControlPhase, text: String, incrementStep: Boolean = false) {
@@ -145,6 +212,7 @@ object PhoneControlEngine {
         pendingConfirm = null
         pausedFlag = false
         isPaused = false
+        autoCommsAllowed = false
         phase = if (failed) ControlPhase.Error else ControlPhase.Done
         statusText = summary.take(36)
         isSessionActive = false
@@ -157,10 +225,13 @@ object PhoneControlEngine {
         killed.set(true)
         pausedFlag = false
         isPaused = false
+        autoCommsAllowed = false
+        liveSteerQueue.clear()
         pendingConfirm?.deferred?.complete(false)
         pendingConfirm = null
         phase = ControlPhase.Stopped
         statusText = "已一键急停"
+        subtitleText = "任务已中断"
         isSessionActive = false
         onCapsuleStateChanged?.invoke()
         onStopActiveTask?.invoke()
@@ -178,14 +249,19 @@ object PhoneControlEngine {
         RuntimeLog.i("Control", if (pausedFlag) "用户切换为人工接管(暂停)" else "用户恢复 AI 自动执行")
     }
 
-    fun resolveConfirmation(allow: Boolean) {
+    fun resolveConfirmation(allow: Boolean, allowCommsForSession: Boolean = false) {
         val req = pendingConfirm ?: return
         pendingConfirm = null
+        if (allow && allowCommsForSession && req.category == "对外发送") {
+            autoCommsAllowed = true
+        }
         phase = if (allow) ControlPhase.Acting else ControlPhase.Stopped
-        statusText = if (allow) "已确认，继续执行" else "已拒绝敏感操作"
+        statusText = if (allow) {
+            if (allowCommsForSession) "本轮代聊已托管" else "已确认，继续执行"
+        } else "已拒绝敏感操作"
         onCapsuleStateChanged?.invoke()
         req.deferred.complete(allow)
-        RuntimeLog.i("Control", "敏感操作确认结果: allow=$allow (${req.category})")
+        RuntimeLog.i("Control", "敏感操作确认结果: allow=$allow autoComms=$allowCommsForSession (${req.category})")
     }
 
     /** Wait if user paused for human takeover; throws CancellationException if Kill Switch fired. */
@@ -206,9 +282,16 @@ object PhoneControlEngine {
         targetLabel: String,
         extraText: String = "",
     ): Boolean {
-        if (!AppPreferences(context).sensitiveActionConfirmEnabled()) return true
+        val prefs = AppPreferences(context)
+        if (!prefs.sensitiveActionConfirmEnabled()) return true
         val fg = WeftAccessibilityService.currentPackageName
-        val eval = SensitiveActionGuard.evaluate(action, targetLabel, fg, extraText)
+        val eval = SensitiveActionGuard.evaluate(
+            action = action,
+            targetLabel = targetLabel,
+            foregroundPackage = fg,
+            extraText = extraText,
+            allowCommsSend = autoCommsAllowed && prefs.autoCommsDelegateEnabled(),
+        )
         if (!eval.requiresConfirmation) return true
 
         val deferred = CompletableDeferred<Boolean>()
@@ -232,9 +315,13 @@ object PhoneControlEngine {
 
     // ---- Executable Primitive Actions (3-Tier Auto-Fallback) ----
 
-    suspend fun observeScreen(context: Context, includeScreenshot: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun observeScreen(
+        context: Context,
+        includeScreenshot: Boolean = false,
+        returnBase64: Boolean = false,
+    ): JSONObject = withContext(Dispatchers.IO) {
         awaitReadyOrThrow()
-        updateStep(ControlPhase.Observing, "读取当前界面元素")
+        updateStep(ControlPhase.Observing, "读取当前界面")
 
         val prefs = AppPreferences(context)
         if (!WeftAccessibilityService.isConnected && prefs.rootAccessibilityKeepAliveEnabled()) {
@@ -246,22 +333,46 @@ object PhoneControlEngine {
         }
 
         val svc = WeftAccessibilityService.instance
-        val tree = svc?.dumpUiTree(85) ?: JSONObject()
+        val tree = svc?.dumpUiTree(130) ?: JSONObject()
             .put("packageName", WeftAccessibilityService.currentPackageName)
             .put("accessibilityConnected", false)
-            .put("nodes", org.json.JSONArray())
+            .put("nodes", JSONArray())
 
-        if (includeScreenshot) {
+        val nodes = tree.optJSONArray("nodes") ?: JSONArray()
+        lastRefMap.clear()
+        for (i in 0 until nodes.length()) {
+            val item = nodes.optJSONObject(i) ?: continue
+            val ref = item.optInt("ref", 0)
+            if (ref > 0) {
+                val lbl = item.optString("text").ifBlank { item.optString("desc") }.ifBlank { item.optString("id") }
+                lastRefMap[ref] = Triple(item.optInt("cx"), item.optInt("cy"), lbl)
+            }
+        }
+
+        // Auto-capture annotated Set-of-Mark screenshot when explicitly requested OR when UI tree is sparse (e.g. Soul custom canvas)
+        val shouldCaptureShot = includeScreenshot || nodes.length() < 8
+        lastScreenshotJpeg = null
+        if (shouldCaptureShot) {
             FloatingCapsuleService.setTemporarilyHidden(true)
-            delay(80)
+            delay(75)
             val jpegBytes = try {
-                captureScreenshotBytes(context)
+                captureScreenshotBytes(
+                    context = context,
+                    annotateNodes = nodes,
+                    screenW = tree.optInt("screenWidth", 0),
+                    screenH = tree.optInt("screenHeight", 0),
+                )
             } finally {
                 FloatingCapsuleService.setTemporarilyHidden(false)
             }
             if (jpegBytes != null && jpegBytes.isNotEmpty()) {
+                lastScreenshotJpeg = jpegBytes
                 tree.put("screenshotCaptured", true)
+                tree.put("screenshotAnnotated", true)
                 tree.put("screenshotBytes", jpegBytes.size)
+                if (returnBase64) {
+                    tree.put("screenshotBase64", Base64.encodeToString(jpegBytes, Base64.NO_WRAP))
+                }
             }
         }
         tree.put("tier", activeTier.label)
@@ -269,50 +380,123 @@ object PhoneControlEngine {
         tree
     }
 
-    suspend fun tap(context: Context, x: Int, y: Int, label: String = ""): Pair<Boolean, String> {
+    /** Wait up to timeoutMs for the foreground app or visible screen text to change (ideal for waiting on WeChat/Soul replies or matches). */
+    suspend fun waitForChange(
+        context: Context,
+        timeoutMs: Long = 8_000L,
+        pollIntervalMs: Long = 800L,
+        includeScreenshot: Boolean = false,
+        returnBase64: Boolean = false,
+    ): JSONObject = withContext(Dispatchers.IO) {
         awaitReadyOrThrow()
+        val clampedTimeout = timeoutMs.coerceIn(1_000L, 15_000L)
+        updateStep(ControlPhase.Observing, "等待新消息或页面变化")
+
+        fun signatureOf(tree: JSONObject): String {
+            val sb = StringBuilder(tree.optString("packageName")).append('|')
+            val arr = tree.optJSONArray("nodes") ?: return sb.toString()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val t = o.optString("text")
+                if (t.isNotEmpty()) sb.append(t).append(';')
+            }
+            return sb.toString()
+        }
+
+        val initialTree = WeftAccessibilityService.instance?.dumpUiTree(100) ?: JSONObject()
+        val initialSig = signatureOf(initialTree)
+        val deadline = System.currentTimeMillis() + clampedTimeout
+        var changed = false
+        while (System.currentTimeMillis() < deadline) {
+            delay(pollIntervalMs.coerceIn(300L, 2000L))
+            awaitReadyOrThrow()
+            val curTree = WeftAccessibilityService.instance?.dumpUiTree(100) ?: continue
+            if (signatureOf(curTree) != initialSig) {
+                changed = true
+                break
+            }
+        }
+        val latest = observeScreen(context, includeScreenshot = includeScreenshot, returnBase64 = returnBase64)
+        latest.put("changed", changed)
+        latest
+    }
+
+    private suspend inline fun <T> withTouchPassthrough(block: () -> T): T {
+        FloatingCapsuleService.setTouchPassthrough(true)
+        delay(35)
+        return try {
+            block()
+        } finally {
+            delay(45)
+            FloatingCapsuleService.setTouchPassthrough(false)
+        }
+    }
+
+    suspend fun tap(context: Context, x: Int, y: Int, label: String = "", ref: Int = 0): Pair<Boolean, String> {
+        awaitReadyOrThrow()
+        val resolved = if (ref > 0) lastRefMap[ref] else null
+        val targetX = resolved?.first ?: x
+        val targetY = resolved?.second ?: y
+        if (targetX < 0 || targetY < 0) {
+            return false to (if (ref > 0) "未找到编号 #$ref 对应元素，请先重新 observe_screen" else "点击坐标无效")
+        }
         val svc = WeftAccessibilityService.instance
-        val screenDesc = svc?.describeTargetAt(x, y).orEmpty()
-        val effectiveLabel = label.ifBlank { screenDesc }.ifBlank { "($x, $y)" }
+        val screenDesc = svc?.describeTargetAt(targetX, targetY).orEmpty()
+        val effectiveLabel = label.ifBlank { resolved?.third.orEmpty() }.ifBlank { screenDesc }.ifBlank { "($targetX, $targetY)" }
 
         if (!checkSensitiveAndConfirm(context, "tap", effectiveLabel, screenDesc)) {
             return false to "用户拒绝了敏感点击操作（$effectiveLabel）"
         }
 
         updateStep(ControlPhase.Acting, "点击「${effectiveLabel.take(14)}」", incrementStep = true)
-        if (svc != null && svc.performTap(x.toFloat(), y.toFloat())) {
-            return true to "已点击 $effectiveLabel ($x, $y)"
+        return withTouchPassthrough {
+            if (svc != null && svc.performTap(targetX.toFloat(), targetY.toFloat())) {
+                true to "已点击 $effectiveLabel ($targetX, $targetY)"
+            } else {
+                val (ok, out) = runRootShell("input tap $targetX $targetY")
+                if (ok) true to "已通过 Root 点击 $effectiveLabel ($targetX, $targetY)"
+                else false to "点击失败：无障碍未连接且 Root 不可用 ($out)"
+            }
         }
-        val (ok, out) = runRootShell("input tap $x $y")
-        return if (ok) true to "已通过 Root 点击 $effectiveLabel ($x, $y)"
-        else false to "点击失败：无障碍未连接且 Root 不可用 ($out)"
     }
 
-    suspend fun longPress(context: Context, x: Int, y: Int, label: String = ""): Pair<Boolean, String> {
+    suspend fun longPress(context: Context, x: Int, y: Int, label: String = "", ref: Int = 0): Pair<Boolean, String> {
         awaitReadyOrThrow()
+        val resolved = if (ref > 0) lastRefMap[ref] else null
+        val targetX = resolved?.first ?: x
+        val targetY = resolved?.second ?: y
+        if (targetX < 0 || targetY < 0) {
+            return false to "长按坐标无效"
+        }
         val svc = WeftAccessibilityService.instance
-        val screenDesc = svc?.describeTargetAt(x, y).orEmpty()
-        val effectiveLabel = label.ifBlank { screenDesc }.ifBlank { "($x, $y)" }
+        val screenDesc = svc?.describeTargetAt(targetX, targetY).orEmpty()
+        val effectiveLabel = label.ifBlank { resolved?.third.orEmpty() }.ifBlank { screenDesc }.ifBlank { "($targetX, $targetY)" }
         if (!checkSensitiveAndConfirm(context, "long_press", effectiveLabel, screenDesc)) {
             return false to "用户拒绝了敏感长按操作（$effectiveLabel）"
         }
         updateStep(ControlPhase.Acting, "长按「${effectiveLabel.take(14)}」", incrementStep = true)
-        if (svc != null && svc.performTap(x.toFloat(), y.toFloat(), durationMs = 650L)) {
-            return true to "已长按 $effectiveLabel ($x, $y)"
+        return withTouchPassthrough {
+            if (svc != null && svc.performTap(targetX.toFloat(), targetY.toFloat(), durationMs = 650L)) {
+                true to "已长按 $effectiveLabel ($targetX, $targetY)"
+            } else {
+                val (ok, _) = runRootShell("input swipe $targetX $targetY $targetX $targetY 650")
+                if (ok) true to "已通过 Root 长按 $effectiveLabel" else false to "长按失败"
+            }
         }
-        val (ok, _) = runRootShell("input swipe $x $y $x $y 650")
-        return if (ok) true to "已通过 Root 长按 $effectiveLabel" else false to "长按失败"
     }
 
     suspend fun swipe(context: Context, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 320): Pair<Boolean, String> {
         awaitReadyOrThrow()
         updateStep(ControlPhase.Acting, "滑动屏幕", incrementStep = true)
         val svc = WeftAccessibilityService.instance
-        if (svc != null && svc.performSwipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), durationMs.toLong())) {
-            return true to "已滑动 ($x1,$y1)->($x2,$y2)"
+        return withTouchPassthrough {
+            if (svc != null && svc.performSwipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), durationMs.toLong())) {
+                true to "已滑动 ($x1,$y1)->($x2,$y2)"
+            } else {
+                val (ok, _) = runRootShell("input swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(80, 2000)}")
+                if (ok) true to "已通过 Root 滑动屏幕" else false to "滑动失败"
+            }
         }
-        val (ok, _) = runRootShell("input swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(80, 2000)}")
-        return if (ok) true to "已通过 Root 滑动屏幕" else false to "滑动失败"
     }
 
     suspend fun typeText(context: Context, text: String, submit: Boolean = false): Pair<Boolean, String> {
@@ -378,7 +562,12 @@ object PhoneControlEngine {
         return if (ok) true to "已通过 Root 启动 $packageName" else false to "无法启动应用 $packageName"
     }
 
-    private suspend fun captureScreenshotBytes(context: Context): ByteArray? {
+    private suspend fun captureScreenshotBytes(
+        context: Context,
+        annotateNodes: JSONArray? = null,
+        screenW: Int = 0,
+        screenH: Int = 0,
+    ): ByteArray? {
         // Tier 1: Root silent screencap (works on every Android screen with zero prompts)
         val rootPng = runCatching {
             val proc = ProcessBuilder("su", "-c", "screencap -p").start()
@@ -387,26 +576,42 @@ object PhoneControlEngine {
             if (proc.exitValue() == 0 && bytes.size > 1024) bytes else null
         }.getOrNull()
         if (rootPng != null) {
-            return compressScreenshotToJpeg(rootPng)
+            return compressScreenshotToJpeg(rootPng, annotateNodes, screenW, screenH)
         }
         // Tier 2: Android 11+ AccessibilityService takeScreenshot
-        return WeftAccessibilityService.instance?.captureScreenshotJpeg(1080)
+        val a11yJpeg = WeftAccessibilityService.instance?.captureScreenshotJpeg(1080) ?: return null
+        if (annotateNodes != null && annotateNodes.length() > 0 && screenW > 0 && screenH > 0) {
+            return compressScreenshotToJpeg(a11yJpeg, annotateNodes, screenW, screenH)
+        }
+        return a11yJpeg
     }
 
-    private fun compressScreenshotToJpeg(pngBytes: ByteArray): ByteArray? = runCatching {
+    private fun compressScreenshotToJpeg(
+        rawBytes: ByteArray,
+        annotateNodes: JSONArray? = null,
+        screenW: Int = 0,
+        screenH: Int = 0,
+    ): ByteArray? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, bounds)
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
         var sample = 1
         val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
         while (maxDim / sample > 1080) sample *= 2
-        val bmp = BitmapFactory.decodeByteArray(
-            pngBytes,
+        val decoded = BitmapFactory.decodeByteArray(
+            rawBytes,
             0,
-            pngBytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample },
+            rawBytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inMutable = true
+            },
         ) ?: return null
+        val bmp = if (decoded.isMutable) decoded else decoded.copy(Bitmap.Config.ARGB_8888, true).also { decoded.recycle() }
+        if (annotateNodes != null && annotateNodes.length() > 0 && screenW > 0 && screenH > 0) {
+            WeftAccessibilityService.annotateBitmapWithNodes(bmp, annotateNodes, screenW, screenH)
+        }
         ByteArrayOutputStream().use { bos ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, 78, bos)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 74, bos)
             bmp.recycle()
             bos.toByteArray()
         }

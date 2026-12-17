@@ -188,17 +188,31 @@ internal fun ControlCenterSubPage(state: WeftAppState) {
     }
 
     // 2) Safety Net & ColorOS Keep-Alive
-    WeftSectionCard(title = "安全网与防失控保护") {
+    WeftSectionCard(title = "悬浮窗交互与安全网") {
         SettingsSwitchRow(
             title = "启用手机自动化控机",
-            subtitle = "允许手机直连 AI 按你的指令读取屏幕并执行点击、滑动与输入",
+            subtitle = "允许 AI 按你的指令读取屏幕、看图识别并执行点击、滑动与输入",
             checked = state.phoneControlEnabled,
             onCheckedChange = { state.updatePhoneControlEnabled(it) },
         )
         HorizontalDivider(color = scheme.outlineVariant)
         SettingsSwitchRow(
+            title = "常驻半透明悬浮开关（边说边干）",
+            subtitle = "空闲时收起为半透明小圆球贴边常驻，点一下直接语音追问；控机点击自动穿透悬浮窗不误触，文字实时同步不播报语音",
+            checked = state.persistentFloatingOrbEnabled,
+            onCheckedChange = { state.updatePersistentFloatingOrbEnabled(it) },
+        )
+        HorizontalDivider(color = scheme.outlineVariant)
+        SettingsSwitchRow(
+            title = "代聊指令自动放行发送（微信 / Soul）",
+            subtitle = "当你明确说「帮我自动回复」「去 Soul 匹配聊天」时直接放行发消息；支付、转账、删除等高危操作依然强制弹窗确认",
+            checked = state.autoCommsDelegateEnabled,
+            onCheckedChange = { state.updateAutoCommsDelegateEnabled(it) },
+        )
+        HorizontalDivider(color = scheme.outlineVariant)
+        SettingsSwitchRow(
             title = "敏感操作胶囊二次确认（强烈推荐）",
-            subtitle = "涉及支付、转账、删除/卸载、微信/短信对外发送时强制弹出胶囊确认",
+            subtitle = "涉及支付、转账、发红包、删除/卸载与系统安全修改时强制弹出胶囊确认",
             checked = state.sensitiveActionConfirm,
             onCheckedChange = { state.updateSensitiveActionConfirm(it) },
         )

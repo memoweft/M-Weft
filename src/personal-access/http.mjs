@@ -394,7 +394,7 @@ export function createHttpHandler(context) {
       }
       if (pathname === '/personal/v1/phone-bridge/result' && request.method === 'POST') {
         if (url.search) throw failure('INVALID_REQUEST');
-        const body = await context.readJson(request, 512 * 1024);
+        const body = await context.readJson(request, 2 * 1024 * 1024);
         const result = context.phoneBridge.submitResult({
           ownerId,
           deviceId,

@@ -207,6 +207,18 @@ class AppPreferences(context: Context) {
         app.edit().putBoolean("remote_phone_bridge_enabled", enabled).apply()
     }
 
+    fun persistentFloatingOrbEnabled(): Boolean = app.getBoolean("persistent_floating_orb", true)
+
+    fun setPersistentFloatingOrbEnabled(enabled: Boolean) {
+        app.edit().putBoolean("persistent_floating_orb", enabled).apply()
+    }
+
+    fun autoCommsDelegateEnabled(): Boolean = app.getBoolean("auto_comms_delegate", true)
+
+    fun setAutoCommsDelegateEnabled(enabled: Boolean) {
+        app.edit().putBoolean("auto_comms_delegate", enabled).apply()
+    }
+
     // ---- Phone-Direct Model Context & Generation Settings ----
 
     /** Context window budget in tokens for phone-direct chat (0 = auto / 64K default). */

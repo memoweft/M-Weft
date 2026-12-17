@@ -50,6 +50,12 @@ internal fun matchLaunchableApp(
         "淘宝" to "com.taobao.taobao",
         "京东" to "com.jingdong.app.mall",
         "美团" to "com.sankuai.meituan",
+        "饿了么" to "me.ele",
+        "滴滴" to "com.sdu.didi.psnger",
+        "soul" to "cn.soulapp.android",
+        "soulapp" to "cn.soulapp.android",
+        "qq" to "com.tencent.mobileqq",
+        "快手" to "com.smile.gifmaker",
         "高德" to "com.autonavi.minimap",
         "高德地图" to "com.autonavi.minimap",
         "百度地图" to "com.baidu.BaiduMap",
@@ -239,26 +245,37 @@ class DeviceTools(private val context: Context) : DeviceToolExecutor {
             }
         }
         "phone_observe_screen" -> runPhoneControlTool("读取屏幕") {
-            val withShot = arguments.optBoolean("screenshot", false)
-            val tree = PhoneControlEngine.observeScreen(context, includeScreenshot = withShot)
+            val withShot = arguments.optBoolean("screenshot", false) || arguments.optBoolean("includeScreenshot", false)
+            val returnBase64 = arguments.optBoolean("returnBase64", false)
+            val tree = PhoneControlEngine.observeScreen(
+                context = context,
+                includeScreenshot = withShot,
+                returnBase64 = returnBase64,
+            )
             val nodeCount = tree.optInt("nodeCount", 0)
             val pkg = tree.optString("packageName").ifBlank { "未知界面" }
             ToolResult("observed", "已读取 $pkg（$nodeCount 个界面元素）", tree.put("ok", true))
         }
         "phone_tap" -> runPhoneControlTool("点击屏幕") {
+            val ref = arguments.optInt("ref", 0)
             val x = arguments.optInt("x", -1)
             val y = arguments.optInt("y", -1)
             val label = arguments.optString("label", "")
-            if (x < 0 || y < 0) return@runPhoneControlTool ToolResult("failed", "点击坐标无效", JSONObject().put("ok", false))
-            val (ok, msg) = PhoneControlEngine.tap(context, x, y, label)
+            if (ref <= 0 && (x < 0 || y < 0)) {
+                return@runPhoneControlTool ToolResult("failed", "请提供元素编号 ref 或有效坐标 (x, y)", JSONObject().put("ok", false))
+            }
+            val (ok, msg) = PhoneControlEngine.tap(context, x, y, label, ref = ref)
             ToolResult(if (ok) "dispatched" else "failed", msg, JSONObject().put("ok", ok).put("message", msg))
         }
         "phone_long_press" -> runPhoneControlTool("长按屏幕") {
+            val ref = arguments.optInt("ref", 0)
             val x = arguments.optInt("x", -1)
             val y = arguments.optInt("y", -1)
             val label = arguments.optString("label", "")
-            if (x < 0 || y < 0) return@runPhoneControlTool ToolResult("failed", "长按坐标无效", JSONObject().put("ok", false))
-            val (ok, msg) = PhoneControlEngine.longPress(context, x, y, label)
+            if (ref <= 0 && (x < 0 || y < 0)) {
+                return@runPhoneControlTool ToolResult("failed", "请提供元素编号 ref 或有效坐标", JSONObject().put("ok", false))
+            }
+            val (ok, msg) = PhoneControlEngine.longPress(context, x, y, label, ref = ref)
             ToolResult(if (ok) "dispatched" else "failed", msg, JSONObject().put("ok", ok).put("message", msg))
         }
         "phone_swipe" -> runPhoneControlTool("滑动屏幕") {
@@ -318,6 +335,23 @@ class DeviceTools(private val context: Context) : DeviceToolExecutor {
             delay(ms)
             PhoneControlEngine.awaitReadyOrThrow()
             ToolResult("observed", "已等待 ${ms}ms", JSONObject().put("ok", true))
+        }
+        "phone_wait_for_change" -> runPhoneControlTool("等待变化") {
+            val timeoutMs = arguments.optLong("timeoutMs", 8000L).coerceIn(1000L, 15000L)
+            val withShot = arguments.optBoolean("screenshot", false) || arguments.optBoolean("includeScreenshot", false)
+            val returnBase64 = arguments.optBoolean("returnBase64", false)
+            val tree = PhoneControlEngine.waitForChange(
+                context = context,
+                timeoutMs = timeoutMs,
+                includeScreenshot = withShot,
+                returnBase64 = returnBase64,
+            )
+            val changed = tree.optBoolean("changed", false)
+            ToolResult(
+                "observed",
+                if (changed) "检测到新消息或界面变化" else "等待 ${timeoutMs}ms 未检测到变化",
+                tree.put("ok", true),
+            )
         }
         else -> ToolResult("failed", "不支持该手机动作", JSONObject().put("ok", false))
     }

@@ -90,3 +90,37 @@ test('phone bridge isolates owners and cleans up on close', async () => {
   assert.equal(polled.command, null);
   assert.equal(polled.closing, true);
 });
+
+test('phone bridge supports wait_for_change and autoComms args', async () => {
+  const bridge = createPhoneBridge();
+  try {
+    const pollPromise = bridge.poll({
+      ownerId: 'owner-2',
+      deviceId: 'phone-soul',
+      deviceName: 'OnePlus 13',
+      waitMs: 5_000,
+    });
+    const invokePromise = bridge.invoke({
+      ownerId: 'owner-2',
+      phoneAction: 'wait_for_change',
+      args: { timeoutMs: 8000, includeScreenshot: true, autoComms: true },
+      timeoutMs: 5_000,
+    });
+    const polled = await pollPromise;
+    assert.equal(polled.command.action, 'wait_for_change');
+    assert.equal(polled.command.args.autoComms, true);
+    bridge.submitResult({
+      ownerId: 'owner-2',
+      deviceId: 'phone-soul',
+      callId: polled.command.callId,
+      ok: true,
+      summary: '检测到新消息',
+      result: { changed: true, nodeCount: 18 },
+    });
+    const res = await invokePromise;
+    assert.equal(res.ok, true);
+    assert.equal(res.result.changed, true);
+  } finally {
+    bridge.close();
+  }
+});
