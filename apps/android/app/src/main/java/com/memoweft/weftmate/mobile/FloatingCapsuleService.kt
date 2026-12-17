@@ -110,8 +110,11 @@ class FloatingCapsuleService : Service() {
             return START_NOT_STICKY
         }
         val expandReq = intent?.getBooleanExtra(EXTRA_EXPANDED, false) == true
+        val allowInAppReq = intent?.getBooleanExtra(EXTRA_ALLOW_IN_APP, false) == true
         if (expandReq) isExpanded = true
+        if (allowInAppReq) allowInAppOverride = true
         ensureOverlayAttached()
+        applyVisibilityForForeground()
         refreshUi()
         return START_STICKY
     }
@@ -304,7 +307,7 @@ class FloatingCapsuleService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             background = solidRounded(Color.parseColor("#EF4444"), radiusDp = 999f)
-            setPadding(dp(9), dp(4), dp(9), dp(4))
+            setPadding(dp(11), dp(5), dp(11), dp(5))
             text = "急停"
             setOnClickListener {
                 if (PhoneControlEngine.isSessionActive || PhoneControlEngine.pendingConfirm != null) {
@@ -597,8 +600,13 @@ class FloatingCapsuleService : Service() {
             windowManager?.addView(container, params)
             rootLayout = container
             layoutParams = params
-            container.alpha = 0f
-            container.animate().alpha(1f).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
+            if (appInForeground && !allowInAppOverride) {
+                container.alpha = 0f
+                container.visibility = View.GONE
+            } else {
+                container.alpha = 0f
+                container.animate().alpha(1f).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
+            }
             RuntimeLog.i("Capsule", "纯净悬浮开关与双层通透胶囊已挂载")
         }.onFailure {
             RuntimeLog.e("Capsule", "显示悬浮窗失败", it)
@@ -720,12 +728,48 @@ class FloatingCapsuleService : Service() {
 
     private fun collapseToOrb() {
         autoCollapseRunnable?.let { mainHandler.removeCallbacks(it) }
+        allowInAppOverride = false
+        PhoneControlEngine.dismissAwaitingReply()
         if (!AppPreferences(applicationContext).persistentFloatingOrbEnabled()) {
             fadeOutAndRemoveOverlay()
             return
         }
         isExpanded = false
+        applyVisibilityForForeground()
         refreshUi()
+    }
+
+    private fun applyVisibilityForForeground() {
+        val root = rootLayout ?: return
+        val shouldHide = appInForeground && !allowInAppOverride
+        if (shouldHide) {
+            if (root.visibility == View.VISIBLE) {
+                root.animate().cancel()
+                root.animate()
+                    .alpha(0f)
+                    .setDuration(180L)
+                    .setListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (appInForeground && !allowInAppOverride) {
+                                root.visibility = View.GONE
+                            }
+                        }
+                    })
+                    .start()
+            }
+        } else {
+            if (root.visibility != View.VISIBLE) {
+                root.animate().cancel()
+                root.alpha = 0f
+                root.visibility = View.VISIBLE
+                root.animate()
+                    .alpha(if (touchPassthrough) 0.32f else 1f)
+                    .setDuration(220L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .setListener(null)
+                    .start()
+            }
+        }
     }
 
     private fun applyLayoutMode(expanded: Boolean) {
@@ -931,17 +975,40 @@ class FloatingCapsuleService : Service() {
         const val ACTION_SHOW = "com.memoweft.weftmate.action.SHOW_CAPSULE"
         const val ACTION_HIDE = "com.memoweft.weftmate.action.HIDE_CAPSULE"
         const val EXTRA_EXPANDED = "expanded"
+        const val EXTRA_ALLOW_IN_APP = "allow_in_app"
 
         @Volatile
         private var instance: FloatingCapsuleService? = null
 
+        @Volatile
+        private var appInForeground: Boolean = true
+
+        @Volatile
+        private var allowInAppOverride: Boolean = false
+
         val isShowing: Boolean get() = instance?.rootLayout != null
 
-        fun show(context: Context, expanded: Boolean = false) {
+        fun setAppInForeground(inForeground: Boolean) {
+            appInForeground = inForeground
+            if (!inForeground) allowInAppOverride = false
+            instance?.let { svc ->
+                svc.mainHandler.post { svc.applyVisibilityForForeground() }
+            }
+        }
+
+        fun clearInAppOverride() {
+            allowInAppOverride = false
+            instance?.let { svc ->
+                svc.mainHandler.post { svc.applyVisibilityForForeground() }
+            }
+        }
+
+        fun show(context: Context, expanded: Boolean = false, allowInApp: Boolean = false) {
             if (!Settings.canDrawOverlays(context)) return
             val intent = Intent(context, FloatingCapsuleService::class.java).apply {
                 action = ACTION_SHOW
                 putExtra(EXTRA_EXPANDED, expanded)
+                putExtra(EXTRA_ALLOW_IN_APP, allowInApp)
             }
             runCatching { context.startService(intent) }
         }

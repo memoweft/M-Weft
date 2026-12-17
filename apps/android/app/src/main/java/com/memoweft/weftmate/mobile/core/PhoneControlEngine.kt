@@ -118,6 +118,11 @@ object PhoneControlEngine {
         onCapsuleStateChanged?.invoke()
     }
 
+    fun dismissAwaitingReply() {
+        awaitingUserReply = false
+        subtitleText = ""
+    }
+
     /** Displays an AI question or final reply clearly inside the floating capsule (with fade animation). */
     fun showAiReplyOnCapsule(context: Context, replyText: String, finishActiveSession: Boolean = false) {
         val clean = replyText

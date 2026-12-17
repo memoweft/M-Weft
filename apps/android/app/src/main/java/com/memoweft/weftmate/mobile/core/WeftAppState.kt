@@ -4006,6 +4006,7 @@ class WeftAppState(
             return
         }
         scope.launch {
+            FloatingCapsuleService.show(context, expanded = true, allowInApp = true)
             PhoneControlEngine.startSession(
                 context = context,
                 goalSummary = "控机安全演示 · 读取当前屏幕",

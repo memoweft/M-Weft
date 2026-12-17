@@ -201,9 +201,20 @@ class NativeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        FloatingCapsuleService.setAppInForeground(true)
         if (::appState.isInitialized) {
             appState.onAppResumed()
         }
+    }
+
+    override fun onPause() {
+        FloatingCapsuleService.setAppInForeground(false)
+        if (::appState.isInitialized && appState.persistentFloatingOrbEnabled &&
+            com.memoweft.weftmate.mobile.core.PermissionsCenter.hasOverlayPermission(this)
+        ) {
+            FloatingCapsuleService.show(this, expanded = false)
+        }
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
