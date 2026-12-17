@@ -213,6 +213,7 @@ class WeftAppState(
     private var updateDownloadJob: Job? = null
     private var updateDownloadCancelled = false
     private var dismissedUpdateKey = ""
+    private var lastUpdateCheckAtMs = 0L
 
     // Host Settings Sub-page States
     var settingsLoading by mutableStateOf(false)
@@ -565,6 +566,10 @@ class WeftAppState(
     fun onAppResumed() {
         if (chatTarget == ChatTarget.Computer && activeHost != null && !connection.isOnline && !isLoadingChat) {
             retryComputerConnection()
+        }
+        val now = System.currentTimeMillis()
+        if (!updateDownloadBusy && !updateCheckBusy && now - lastUpdateCheckAtMs >= 10 * 60_000L) {
+            checkAppUpdate(silent = true)
         }
     }
 
@@ -2273,6 +2278,7 @@ class WeftAppState(
             return
         }
         scope.launch {
+            lastUpdateCheckAtMs = System.currentTimeMillis()
             updateCheckBusy = true
             if (!silent) updateError = ""
             try {
