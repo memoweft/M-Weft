@@ -1,0 +1,430 @@
+package com.memoweft.weftmate.mobile.core
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.memoweft.weftmate.mobile.FloatingCapsuleService
+import com.memoweft.weftmate.mobile.WeftAccessibilityService
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+enum class ControlTier(val label: String) {
+    RootShell("Root Shell + 无障碍"),
+    Accessibility("无障碍服务"),
+    Unavailable("未就绪"),
+}
+
+enum class ControlPhase(val label: String) {
+    Idle("待机"),
+    Observing("观察屏幕"),
+    Thinking("思考下一步"),
+    Acting("正在操作"),
+    Paused("已暂停 · 人工接管"),
+    Confirming("等待敏感操作确认"),
+    Done("任务已完成"),
+    Stopped("已急停"),
+    Error("执行异常"),
+}
+
+data class SensitiveConfirmRequest(
+    val id: String,
+    val category: String,
+    val reason: String,
+    val actionSummary: String,
+    val deferred: CompletableDeferred<Boolean>,
+)
+
+/**
+ * Shared live state + 3-tier phone automation control engine (Root Shell + Shizuku + Accessibility).
+ * Drives the top Floating Status Capsule, Kill Switch, Human Takeover pause/resume,
+ * Sensitive Action secondary confirmation, and ColorOS Root Accessibility auto-keepalive.
+ */
+object PhoneControlEngine {
+    private val killed = AtomicBoolean(false)
+    @Volatile
+    private var pausedFlag = false
+
+    var isSessionActive by mutableStateOf(false)
+        private set
+    var isPaused by mutableStateOf(false)
+        private set
+    var phase by mutableStateOf(ControlPhase.Idle)
+        private set
+    var stepIndex by mutableIntStateOf(0)
+        private set
+    var maxSteps by mutableIntStateOf(18)
+        private set
+    var statusText by mutableStateOf("待机中")
+        private set
+    var activeTier by mutableStateOf(ControlTier.Unavailable)
+        private set
+    var pendingConfirm by mutableStateOf<SensitiveConfirmRequest?>(null)
+        private set
+
+    @Volatile
+    var onCapsuleStateChanged: (() -> Unit)? = null
+    @Volatile
+    var onStopActiveTask: (() -> Unit)? = null
+
+    fun isKilled(): Boolean = killed.get()
+
+    fun detectBestTier(rootAvailable: Boolean): ControlTier = when {
+        rootAvailable -> ControlTier.RootShell
+        WeftAccessibilityService.isConnected -> ControlTier.Accessibility
+        else -> ControlTier.Unavailable
+    }
+
+    /**
+     * ColorOS / OEM aggressive kill defense: uses Root `su` to ensure M-Weft's
+     * AccessibilityService is listed in secure settings and enabled.
+     */
+    suspend fun ensureAccessibilityViaRoot(context: Context): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val component = "${context.packageName}/${WeftAccessibilityService::class.java.name}"
+        val cmd = """
+            CUR=$(settings get secure enabled_accessibility_services 2>/dev/null)
+            case "${'$'}CUR" in
+              *"$component"*) NEXT="${'$'}CUR" ;;
+              ""|"null") NEXT="$component" ;;
+              *) NEXT="${'$'}CUR:$component" ;;
+            esac
+            settings put secure enabled_accessibility_services "${'$'}NEXT"
+            settings put secure accessibility_enabled 1
+            echo "OK"
+        """.trimIndent()
+        val (ok, output) = runRootShell(cmd, timeoutSec = 6)
+        if (ok && output.contains("OK")) {
+            RuntimeLog.i("Control", "已通过 Root 自动拉起并保活无障碍服务")
+            true to "已通过 Root 激活无障碍服务"
+        } else {
+            RuntimeLog.w("Control", "Root 拉起无障碍失败: $output")
+            false to output.ifBlank { "Root 命令未返回成功" }
+        }
+    }
+
+    fun startSession(context: Context, goalSummary: String, rootAvailable: Boolean) {
+        killed.set(false)
+        pausedFlag = false
+        isPaused = false
+        isSessionActive = true
+        stepIndex = 0
+        phase = ControlPhase.Thinking
+        activeTier = detectBestTier(rootAvailable)
+        statusText = goalSummary.take(28).ifBlank { "准备接管任务" }
+        pendingConfirm = null
+        if (PermissionsCenter.hasOverlayPermission(context)) {
+            FloatingCapsuleService.show(context)
+        }
+        onCapsuleStateChanged?.invoke()
+        RuntimeLog.i("Control", "启动控机任务 [${activeTier.label}]: $statusText")
+    }
+
+    fun updateStep(phase: ControlPhase, text: String, incrementStep: Boolean = false) {
+        if (killed.get()) return
+        if (incrementStep) stepIndex += 1
+        this.phase = phase
+        this.statusText = text.take(40)
+        onCapsuleStateChanged?.invoke()
+    }
+
+    fun finishSession(context: Context, summary: String = "已完成", failed: Boolean = false) {
+        if (killed.get()) return
+        pendingConfirm?.deferred?.complete(false)
+        pendingConfirm = null
+        pausedFlag = false
+        isPaused = false
+        phase = if (failed) ControlPhase.Error else ControlPhase.Done
+        statusText = summary.take(36)
+        isSessionActive = false
+        onCapsuleStateChanged?.invoke()
+        RuntimeLog.i("Control", "控机任务结束: $summary")
+    }
+
+    /** One-tap Kill Switch (一键急停) from the floating capsule or in-app button. */
+    fun triggerKillSwitch(context: Context) {
+        killed.set(true)
+        pausedFlag = false
+        isPaused = false
+        pendingConfirm?.deferred?.complete(false)
+        pendingConfirm = null
+        phase = ControlPhase.Stopped
+        statusText = "已一键急停"
+        isSessionActive = false
+        onCapsuleStateChanged?.invoke()
+        onStopActiveTask?.invoke()
+        RuntimeLog.w("Control", "用户触发一键急停 (Kill Switch)")
+    }
+
+    /** Toggle Pause / Human Takeover (暂停 / 人工接管). */
+    fun togglePauseTakeover() {
+        if (!isSessionActive || killed.get()) return
+        pausedFlag = !pausedFlag
+        isPaused = pausedFlag
+        phase = if (pausedFlag) ControlPhase.Paused else ControlPhase.Thinking
+        statusText = if (pausedFlag) "已暂停 · 请手动操作，点继续交回 AI" else "已恢复 · 继续执行"
+        onCapsuleStateChanged?.invoke()
+        RuntimeLog.i("Control", if (pausedFlag) "用户切换为人工接管(暂停)" else "用户恢复 AI 自动执行")
+    }
+
+    fun resolveConfirmation(allow: Boolean) {
+        val req = pendingConfirm ?: return
+        pendingConfirm = null
+        phase = if (allow) ControlPhase.Acting else ControlPhase.Stopped
+        statusText = if (allow) "已确认，继续执行" else "已拒绝敏感操作"
+        onCapsuleStateChanged?.invoke()
+        req.deferred.complete(allow)
+        RuntimeLog.i("Control", "敏感操作确认结果: allow=$allow (${req.category})")
+    }
+
+    /** Wait if user paused for human takeover; throws CancellationException if Kill Switch fired. */
+    suspend fun awaitReadyOrThrow() {
+        while (pausedFlag && !killed.get()) {
+            delay(150)
+        }
+        if (killed.get()) throw ControlKilledException()
+    }
+
+    /**
+     * Checks SensitiveActionGuard; if confirmation is required and enabled in preferences,
+     * pops the confirmation card on the floating capsule and suspends until user taps Allow/Deny.
+     */
+    suspend fun checkSensitiveAndConfirm(
+        context: Context,
+        action: String,
+        targetLabel: String,
+        extraText: String = "",
+    ): Boolean {
+        if (!AppPreferences(context).sensitiveActionConfirmEnabled()) return true
+        val fg = WeftAccessibilityService.currentPackageName
+        val eval = SensitiveActionGuard.evaluate(action, targetLabel, fg, extraText)
+        if (!eval.requiresConfirmation) return true
+
+        val deferred = CompletableDeferred<Boolean>()
+        pendingConfirm = SensitiveConfirmRequest(
+            id = "confirm-${System.currentTimeMillis()}",
+            category = eval.category,
+            reason = eval.reason,
+            actionSummary = targetLabel.ifBlank { action },
+            deferred = deferred,
+        )
+        phase = ControlPhase.Confirming
+        statusText = "需确认 · ${eval.category}"
+        if (PermissionsCenter.hasOverlayPermission(context)) {
+            FloatingCapsuleService.show(context)
+        }
+        onCapsuleStateChanged?.invoke()
+        val allowed = deferred.await()
+        if (killed.get()) throw ControlKilledException()
+        return allowed
+    }
+
+    // ---- Executable Primitive Actions (3-Tier Auto-Fallback) ----
+
+    suspend fun observeScreen(context: Context, includeScreenshot: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+        awaitReadyOrThrow()
+        updateStep(ControlPhase.Observing, "读取当前界面元素")
+
+        val prefs = AppPreferences(context)
+        if (!WeftAccessibilityService.isConnected && prefs.rootAccessibilityKeepAliveEnabled()) {
+            val (hasRoot, _) = PermissionsCenter.probeRoot()
+            if (hasRoot) {
+                ensureAccessibilityViaRoot(context)
+                delay(450)
+            }
+        }
+
+        val svc = WeftAccessibilityService.instance
+        val tree = svc?.dumpUiTree(85) ?: JSONObject()
+            .put("packageName", WeftAccessibilityService.currentPackageName)
+            .put("accessibilityConnected", false)
+            .put("nodes", org.json.JSONArray())
+
+        if (includeScreenshot) {
+            FloatingCapsuleService.setTemporarilyHidden(true)
+            delay(80)
+            val jpegBytes = try {
+                captureScreenshotBytes(context)
+            } finally {
+                FloatingCapsuleService.setTemporarilyHidden(false)
+            }
+            if (jpegBytes != null && jpegBytes.isNotEmpty()) {
+                tree.put("screenshotCaptured", true)
+                tree.put("screenshotBytes", jpegBytes.size)
+            }
+        }
+        tree.put("tier", activeTier.label)
+        tree.put("accessibilityConnected", WeftAccessibilityService.isConnected)
+        tree
+    }
+
+    suspend fun tap(context: Context, x: Int, y: Int, label: String = ""): Pair<Boolean, String> {
+        awaitReadyOrThrow()
+        val svc = WeftAccessibilityService.instance
+        val screenDesc = svc?.describeTargetAt(x, y).orEmpty()
+        val effectiveLabel = label.ifBlank { screenDesc }.ifBlank { "($x, $y)" }
+
+        if (!checkSensitiveAndConfirm(context, "tap", effectiveLabel, screenDesc)) {
+            return false to "用户拒绝了敏感点击操作（$effectiveLabel）"
+        }
+
+        updateStep(ControlPhase.Acting, "点击「${effectiveLabel.take(14)}」", incrementStep = true)
+        if (svc != null && svc.performTap(x.toFloat(), y.toFloat())) {
+            return true to "已点击 $effectiveLabel ($x, $y)"
+        }
+        val (ok, out) = runRootShell("input tap $x $y")
+        return if (ok) true to "已通过 Root 点击 $effectiveLabel ($x, $y)"
+        else false to "点击失败：无障碍未连接且 Root 不可用 ($out)"
+    }
+
+    suspend fun longPress(context: Context, x: Int, y: Int, label: String = ""): Pair<Boolean, String> {
+        awaitReadyOrThrow()
+        val svc = WeftAccessibilityService.instance
+        val screenDesc = svc?.describeTargetAt(x, y).orEmpty()
+        val effectiveLabel = label.ifBlank { screenDesc }.ifBlank { "($x, $y)" }
+        if (!checkSensitiveAndConfirm(context, "long_press", effectiveLabel, screenDesc)) {
+            return false to "用户拒绝了敏感长按操作（$effectiveLabel）"
+        }
+        updateStep(ControlPhase.Acting, "长按「${effectiveLabel.take(14)}」", incrementStep = true)
+        if (svc != null && svc.performTap(x.toFloat(), y.toFloat(), durationMs = 650L)) {
+            return true to "已长按 $effectiveLabel ($x, $y)"
+        }
+        val (ok, _) = runRootShell("input swipe $x $y $x $y 650")
+        return if (ok) true to "已通过 Root 长按 $effectiveLabel" else false to "长按失败"
+    }
+
+    suspend fun swipe(context: Context, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 320): Pair<Boolean, String> {
+        awaitReadyOrThrow()
+        updateStep(ControlPhase.Acting, "滑动屏幕", incrementStep = true)
+        val svc = WeftAccessibilityService.instance
+        if (svc != null && svc.performSwipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), durationMs.toLong())) {
+            return true to "已滑动 ($x1,$y1)->($x2,$y2)"
+        }
+        val (ok, _) = runRootShell("input swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(80, 2000)}")
+        return if (ok) true to "已通过 Root 滑动屏幕" else false to "滑动失败"
+    }
+
+    suspend fun typeText(context: Context, text: String, submit: Boolean = false): Pair<Boolean, String> {
+        awaitReadyOrThrow()
+        if (submit && !checkSensitiveAndConfirm(context, "type_submit", "输入并发送：$text", text)) {
+            return false to "用户拒绝了输入并发送操作"
+        }
+        updateStep(ControlPhase.Acting, "输入「${text.take(14)}」", incrementStep = true)
+        val svc = WeftAccessibilityService.instance
+        var typed = svc?.setFocusedEditableText(text) == true
+        if (!typed) {
+            // Fallback: copy to clipboard and dispatch KEYCODE_PASTE (279) via Root
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("M-Weft Input", text))
+                }
+            }
+            val (ok, _) = runRootShell("input keyevent 279")
+            typed = ok
+        }
+        if (typed && submit) {
+            delay(150)
+            runRootShell("input keyevent 66")
+        }
+        return if (typed) true to "已输入文本「${text.take(30)}」" else false to "未找到可输入的焦点框"
+    }
+
+    suspend fun pressKey(context: Context, key: String): Pair<Boolean, String> {
+        awaitReadyOrThrow()
+        updateStep(ControlPhase.Acting, "按键：$key", incrementStep = true)
+        val svc = WeftAccessibilityService.instance
+        if (svc != null && svc.performNavKey(key)) {
+            return true to "已执行系统按键 $key"
+        }
+        val keyCode = when (key.lowercase()) {
+            "back" -> 4
+            "home" -> 3
+            "recents", "overview" -> 187
+            "enter" -> 66
+            else -> return false to "不支持的按键：$key"
+        }
+        val (ok, _) = runRootShell("input keyevent $keyCode")
+        return if (ok) true to "已通过 Root 执行按键 $key" else false to "按键执行失败"
+    }
+
+    suspend fun launchApp(context: Context, packageName: String): Pair<Boolean, String> {
+        awaitReadyOrThrow()
+        updateStep(ControlPhase.Acting, "打开应用", incrementStep = true)
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+        if (intent != null) {
+            val ok = runCatching {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                delay(650)
+                return true to "已启动应用 $packageName"
+            }
+        }
+        val (ok, _) = runRootShell("monkey -p $packageName -c android.intent.category.LAUNCHER 1")
+        if (ok) delay(650)
+        return if (ok) true to "已通过 Root 启动 $packageName" else false to "无法启动应用 $packageName"
+    }
+
+    private suspend fun captureScreenshotBytes(context: Context): ByteArray? {
+        // Tier 1: Root silent screencap (works on every Android screen with zero prompts)
+        val rootPng = runCatching {
+            val proc = ProcessBuilder("su", "-c", "screencap -p").start()
+            val bytes = proc.inputStream.use { it.readBytes() }
+            proc.waitFor(5, TimeUnit.SECONDS)
+            if (proc.exitValue() == 0 && bytes.size > 1024) bytes else null
+        }.getOrNull()
+        if (rootPng != null) {
+            return compressScreenshotToJpeg(rootPng)
+        }
+        // Tier 2: Android 11+ AccessibilityService takeScreenshot
+        return WeftAccessibilityService.instance?.captureScreenshotJpeg(1080)
+    }
+
+    private fun compressScreenshotToJpeg(pngBytes: ByteArray): ByteArray? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, bounds)
+        var sample = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        while (maxDim / sample > 1080) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(
+            pngBytes,
+            0,
+            pngBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: return null
+        ByteArrayOutputStream().use { bos ->
+            bmp.compress(Bitmap.CompressFormat.JPEG, 78, bos)
+            bmp.recycle()
+            bos.toByteArray()
+        }
+    }.getOrNull()
+
+    suspend fun runRootShell(command: String, timeoutSec: Long = 8): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val proc = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+            val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+            val output = proc.inputStream.bufferedReader().readText().trim()
+            if (!finished) {
+                proc.destroyForcibly()
+                false to "命令超时"
+            } else {
+                (proc.exitValue() == 0) to output
+            }
+        }.getOrElse { false to (it.message ?: "无法执行 Root 命令") }
+    }
+}
+
+class ControlKilledException : Exception("CONTROL_KILLED")

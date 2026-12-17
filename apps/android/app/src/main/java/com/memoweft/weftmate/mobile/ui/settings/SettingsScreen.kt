@@ -295,6 +295,16 @@ fun SettingsScreen(
             // Group 3: Local Appearance & System
             SettingsGroupContainer(title = "通用与权限") {
                 SettingsNavRow(
+                    iconRes = R.drawable.wm_phone,
+                    title = "手机自动化与控机",
+                    subtitle = buildString {
+                        append(if (state.permissionStatus.rootAvailable) "Root + 无障碍" else "无障碍控机")
+                        append(" · 状态胶囊 · 一键急停 · 敏感确认")
+                    },
+                    onClick = { state.openSettingsPage("control") },
+                )
+                HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
+                SettingsNavRow(
                     iconRes = R.drawable.wm_bell,
                     title = "手机感知与连接",
                     subtitle = buildString {

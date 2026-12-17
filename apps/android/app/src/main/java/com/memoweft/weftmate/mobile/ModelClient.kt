@@ -1,6 +1,8 @@
 package com.memoweft.weftmate.mobile
 
 import android.content.Context
+import com.memoweft.weftmate.mobile.core.ControlPhase
+import com.memoweft.weftmate.mobile.core.PhoneControlEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -39,8 +41,8 @@ internal fun supportsAttachmentImage(settings: ModelSettings): Boolean {
 }
 
 /** Phone-owned model loop. A provider decides language; the tool set alone defines executable power. */
-class ModelClient(context: Context, private val http: JsonTransport = JsonHttp(),
-    private val tools: DeviceToolExecutor = DeviceTools(context)) {
+class ModelClient(private val appContext: Context, private val http: JsonTransport = JsonHttp(),
+    private val tools: DeviceToolExecutor = DeviceTools(appContext)) {
     private val cancelled = AtomicBoolean(false)
     private val active = AtomicReference<HttpURLConnection?>()
 
@@ -70,7 +72,7 @@ class ModelClient(context: Context, private val http: JsonTransport = JsonHttp()
         if (attachments.any { it.kind == "image" } && !supportsAttachmentImage(settings))
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content",
-            "你是手机上的 M-Weft（织忆）助手。你可以按需调用手机原生工具查询当前定位、健康摘要、系统通知、最新验证码，或启动应用/打开系统设置。打开应用后只能说明请求已派发，不能声称目标页面已核对。不要重复无进展动作。"))
+            "你是手机上的 M-Weft（织忆）智能体助手。你可以按需查询定位、健康摘要、系统通知、最新验证码，并可在用户明确要求操控手机时通过 phone_launch_app / phone_observe_screen / phone_tap / phone_swipe / phone_type_text / phone_press_key 逐步完成手机操作。操控手机前先用 phone_observe_screen 读取屏幕元素坐标，每次只执行清晰的一步；涉及支付、删除、发送消息时系统会自动弹窗由用户确认；不要盲目重复无效动作。"))
         val selected = mutableListOf<LocalMessage>()
         var contextBytes = 0
         for (message in history.asReversed()) {
@@ -100,75 +102,98 @@ class ModelClient(context: Context, private val http: JsonTransport = JsonHttp()
         val seen = mutableMapOf<String, Int>()
         val dispatched = mutableSetOf<String>()
         val definitions = toolDefinitions()
-        repeat(6) {
-            checkActive()
-            val payload = JSONObject().put("model", requestModelId(settings)).put("messages", messages)
-                .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
-            val payloadLimit = if (attachments.any { it.kind == "image" }) 14 * 1024 * 1024 else 240 * 1024
-            if (payload.toString().toByteArray(Charsets.UTF_8).size > payloadLimit)
-                throw ApiFailure(413, if (attachments.any { it.kind == "image" })
-                    "ATTACHMENT_TOO_LARGE" else "MODEL_CONTEXT_TOO_LARGE")
-            val headers = if (settings.apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${settings.apiKey}")
-            onPhase("waiting")
-            val requestUrl = Endpoints.modelUrl(settings.endpoint)
-            onRequestStart(requestUrl, payload.getString("model"))
-            val (answer, finishReason) = if (http is SseTransport) {
-                val collector = SseMessageCollector(onProgress, onPhase)
-                try {
-                    val full = http.streamRequest(requestUrl, payload, headers,
-                        active, 300_000, collector::accept)
-                    if (cancelled.get()) throw ModelCancelled(collector.partialText)
-                    if (full != null) {
-                        val choice = full.getJSONArray("choices").getJSONObject(0)
-                        choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
-                            choice.optString("finish_reason").takeIf { it.isNotEmpty() })
-                    } else collector.message() to collector.finishReason
-                } catch (error: Exception) {
-                    if (cancelled.get() || error is ModelCancelled) throw ModelCancelled(collector.partialText)
-                    throw error
-                }
-            } else {
-                val reply = try { http.request(requestUrl, "POST", payload, headers, active, 300_000).body }
-                    catch (error: Exception) { checkActive(); throw error }
-                val choice = reply.getJSONArray("choices").getJSONObject(0)
-                choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
-                    choice.optString("finish_reason").takeIf { it.isNotEmpty() })
-            }
-            checkActive()
-            checkFinish(finishReason, answer)
-            val calls = answer.optJSONArray("tool_calls")
-            if (calls == null || calls.length() == 0) {
-                val text = (if (answer.isNull("content")) "" else answer.optString("content", "")).trim()
-                if (text.isBlank()) throw ApiFailure(502, "MODEL_EMPTY_REPLY")
-                if (text.length > 16_384) throw ModelNotCompleted(text.take(16_384), "MODEL_OUTPUT_LIMIT")
-                onProgress(text)
-                return text
-            }
-            if (calls.length() > 3) throw ModelLimitReached()
-            messages.put(answer)
-            for (index in 0 until calls.length()) {
+        try {
+            repeat(18) {
                 checkActive()
-                val call = calls.getJSONObject(index)
-                val providerId = call.optString("id")
-                if (providerId.isBlank() || providerId.length > 128) throw ApiFailure(502, "MODEL_TOOL_CALL_INVALID")
-                val function = call.getJSONObject("function")
-                val name = function.getString("name")
-                val args = try { JSONObject(function.optString("arguments", "{}")) }
-                    catch (_: Exception) { throw ApiFailure(502, "MODEL_TOOL_CALL_INVALID") }
-                val signature = "$name|${args}"
-                val count = (seen[signature] ?: 0) + 1
-                seen[signature] = count
-                if (count > 2 || signature in dispatched) throw ModelLimitReached()
-                val localCallId = "tool-${UUID.randomUUID()}"
-                val result = try { tools.execute(name, args) }
-                    catch (error: ModelCancelled) { throw ModelCancelled(answer.optString("content", "")) }
-                receipt(localCallId, name, result.status, result.summary)
-                if (result.status == "dispatched") dispatched += signature
-                messages.put(JSONObject().put("role", "tool").put("tool_call_id", providerId)
-                    .put("content", result.result.toString()))
+                if (PhoneControlEngine.isSessionActive) {
+                    if (PhoneControlEngine.isKilled()) throw ModelCancelled()
+                    PhoneControlEngine.updateStep(ControlPhase.Thinking, "规划下一步操作")
+                }
+                val payload = JSONObject().put("model", requestModelId(settings)).put("messages", messages)
+                    .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
+                val payloadLimit = if (attachments.any { it.kind == "image" }) 14 * 1024 * 1024 else 240 * 1024
+                if (payload.toString().toByteArray(Charsets.UTF_8).size > payloadLimit)
+                    throw ApiFailure(413, if (attachments.any { it.kind == "image" })
+                        "ATTACHMENT_TOO_LARGE" else "MODEL_CONTEXT_TOO_LARGE")
+                val headers = if (settings.apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${settings.apiKey}")
+                onPhase("waiting")
+                val requestUrl = Endpoints.modelUrl(settings.endpoint)
+                onRequestStart(requestUrl, payload.getString("model"))
+                val (answer, finishReason) = if (http is SseTransport) {
+                    val collector = SseMessageCollector(onProgress, onPhase)
+                    try {
+                        val full = http.streamRequest(requestUrl, payload, headers,
+                            active, 300_000, collector::accept)
+                        if (cancelled.get()) throw ModelCancelled(collector.partialText)
+                        if (full != null) {
+                            val choice = full.getJSONArray("choices").getJSONObject(0)
+                            choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
+                                choice.optString("finish_reason").takeIf { it.isNotEmpty() })
+                        } else collector.message() to collector.finishReason
+                    } catch (error: Exception) {
+                        if (cancelled.get() || error is ModelCancelled) throw ModelCancelled(collector.partialText)
+                        throw error
+                    }
+                } else {
+                    val reply = try { http.request(requestUrl, "POST", payload, headers, active, 300_000).body }
+                        catch (error: Exception) { checkActive(); throw error }
+                    val choice = reply.getJSONArray("choices").getJSONObject(0)
+                    choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
+                        choice.optString("finish_reason").takeIf { it.isNotEmpty() })
+                }
+                checkActive()
+                checkFinish(finishReason, answer)
+                val calls = answer.optJSONArray("tool_calls")
+                if (calls == null || calls.length() == 0) {
+                    val text = (if (answer.isNull("content")) "" else answer.optString("content", "")).trim()
+                    if (text.isBlank()) throw ApiFailure(502, "MODEL_EMPTY_REPLY")
+                    if (text.length > 16_384) throw ModelNotCompleted(text.take(16_384), "MODEL_OUTPUT_LIMIT")
+                    if (PhoneControlEngine.isSessionActive) {
+                        PhoneControlEngine.finishSession(appContext, "任务已完成")
+                    }
+                    onProgress(text)
+                    return text
+                }
+                if (calls.length() > 4) throw ModelLimitReached()
+                messages.put(answer)
+                for (index in 0 until calls.length()) {
+                    checkActive()
+                    val call = calls.getJSONObject(index)
+                    val providerId = call.optString("id")
+                    if (providerId.isBlank() || providerId.length > 128) throw ApiFailure(502, "MODEL_TOOL_CALL_INVALID")
+                    val function = call.getJSONObject("function")
+                    val name = function.getString("name")
+                    val args = try { JSONObject(function.optString("arguments", "{}")) }
+                        catch (_: Exception) { throw ApiFailure(502, "MODEL_TOOL_CALL_INVALID") }
+                    val signature = "$name|${args}"
+                    val count = (seen[signature] ?: 0) + 1
+                    seen[signature] = count
+                    val repeatCap = if (name.startsWith("phone_")) 5 else 2
+                    if (count > repeatCap || (!name.startsWith("phone_") && signature in dispatched)) throw ModelLimitReached()
+                    val localCallId = "tool-${UUID.randomUUID()}"
+                    val result = try { tools.execute(name, args) }
+                        catch (error: ModelCancelled) { throw ModelCancelled(answer.optString("content", "")) }
+                    receipt(localCallId, name, result.status, result.summary)
+                    if (result.status == "dispatched") dispatched += signature
+                    messages.put(JSONObject().put("role", "tool").put("tool_call_id", providerId)
+                        .put("content", result.result.toString()))
+                }
             }
+            if (PhoneControlEngine.isSessionActive) {
+                PhoneControlEngine.finishSession(appContext, "已达最大步数上限", failed = true)
+            }
+            throw ModelLimitReached()
+        } catch (cancelledErr: ModelCancelled) {
+            if (PhoneControlEngine.isSessionActive) {
+                PhoneControlEngine.finishSession(appContext, "已停止", failed = true)
+            }
+            throw cancelledErr
+        } catch (err: Exception) {
+            if (PhoneControlEngine.isSessionActive) {
+                PhoneControlEngine.finishSession(appContext, "执行中断", failed = true)
+            }
+            throw err
         }
-        throw ModelLimitReached()
     }
 
     private fun toolDefinitions(): JSONArray {
@@ -178,10 +203,10 @@ class ModelClient(context: Context, private val http: JsonTransport = JsonHttp()
                     .put("properties", properties).put("required", required).put("additionalProperties", false)))
         return JSONArray()
             .put(tool("list_launchable_apps", "列出这台手机当前可启动的应用，只在需要选择应用时使用"))
-            .put(tool("open_app", "请求Android打开指定已安装应用；结果仅表示派发，不能证明已显示",
+            .put(tool("open_app", "请求Android打开指定已安装应用",
                 JSONObject().put("packageName", JSONObject().put("type", "string")), JSONArray().put("packageName")))
-            .put(tool("open_settings", "请求Android打开系统设置；结果仅表示派发"))
-            .put(tool("get_current_location", "按需获取用户手机当前位置与反地理编码地址（仅在用户询问附近/天气/位置时调用）"))
+            .put(tool("open_settings", "请求Android打开系统设置"))
+            .put(tool("get_current_location", "按需获取用户手机当前位置与反地理编码地址"))
             .put(tool("get_health_summary", "读取手机 Health Connect 最近的步数、睡眠、心率、血氧和运动摘要",
                 JSONObject().put("days", JSONObject().put("type", "integer").put("description", "最近天数，1到14，默认3"))))
             .put(tool("read_recent_notifications", "检索手机本地捕获的系统通知（如快递进度、微信/钉钉消息、系统提醒）",
@@ -190,5 +215,38 @@ class ModelClient(context: Context, private val http: JsonTransport = JsonHttp()
                     .put("category", JSONObject().put("type", "string").put("description", "可选分类：otp/delivery/chat/general"))
                     .put("limit", JSONObject().put("type", "integer").put("description", "返回条数，默认15"))))
             .put(tool("get_latest_verification_code", "获取最近15分钟内收到的短信或App验证码"))
+            .put(tool("phone_observe_screen", "读取当前手机前台应用包名与界面元素树(含中心坐标cx/cy与文本)，控机前必须调用",
+                JSONObject().put("screenshot", JSONObject().put("type", "boolean").put("description", "是否同时截屏，默认false"))))
+            .put(tool("phone_launch_app", "启动指定包名的应用并等待进入前台",
+                JSONObject().put("packageName", JSONObject().put("type", "string")), JSONArray().put("packageName")))
+            .put(tool("phone_tap", "点击屏幕指定坐标(cx,cy)，需提供目标控件标签label用于安全检查",
+                JSONObject()
+                    .put("x", JSONObject().put("type", "integer"))
+                    .put("y", JSONObject().put("type", "integer"))
+                    .put("label", JSONObject().put("type", "string").put("description", "点击目标的按钮文字或说明")),
+                JSONArray().put("x").put("y")))
+            .put(tool("phone_long_press", "长按屏幕指定坐标",
+                JSONObject()
+                    .put("x", JSONObject().put("type", "integer"))
+                    .put("y", JSONObject().put("type", "integer"))
+                    .put("label", JSONObject().put("type", "string")),
+                JSONArray().put("x").put("y")))
+            .put(tool("phone_swipe", "在屏幕上滑动（用于翻页、滚动列表或下拉刷新）",
+                JSONObject()
+                    .put("x1", JSONObject().put("type", "integer"))
+                    .put("y1", JSONObject().put("type", "integer"))
+                    .put("x2", JSONObject().put("type", "integer"))
+                    .put("y2", JSONObject().put("type", "integer"))
+                    .put("durationMs", JSONObject().put("type", "integer")),
+                JSONArray().put("x1").put("y1").put("x2").put("y2")))
+            .put(tool("phone_type_text", "向当前获得焦点的输入框输入文字（支持中文），可选submit回车",
+                JSONObject()
+                    .put("text", JSONObject().put("type", "string"))
+                    .put("submit", JSONObject().put("type", "boolean")),
+                JSONArray().put("text")))
+            .put(tool("phone_press_key", "按下系统导航键：back / home / recents / enter",
+                JSONObject().put("key", JSONObject().put("type", "string")), JSONArray().put("key")))
+            .put(tool("phone_wait", "等待界面加载完成（200-6000毫秒）",
+                JSONObject().put("ms", JSONObject().put("type", "integer"))))
     }
 }

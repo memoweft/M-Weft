@@ -65,6 +65,7 @@ internal fun SettingsSubPageRouter(
         "profile" -> "个人资料与账号"
         "permissions" -> "权限与后台运行"
         "sensing" -> "手机感知与连接"
+        "control" -> "手机自动化与控机"
         "models" -> "模型服务"
         "voice" -> "语音与 API 模型"
         "account" -> "账户与已登录设备"
@@ -138,6 +139,7 @@ internal fun SettingsSubPageRouter(
                 "profile" -> ProfileSubPage(state)
                 "permissions" -> PermissionsAndBackgroundSubPage(state)
                 "sensing" -> SensingCenterSubPage(state)
+                "control" -> ControlCenterSubPage(state)
                 "models" -> ModelsSettingsSubPage(state)
                 "voice" -> VoiceSettingsSubPage(state)
                 "account" -> AccountDevicesSubPage(state)

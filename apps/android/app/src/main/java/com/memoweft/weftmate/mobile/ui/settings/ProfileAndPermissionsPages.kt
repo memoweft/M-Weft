@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.memoweft.weftmate.mobile.R
+import com.memoweft.weftmate.mobile.WeftAccessibilityService
 import com.memoweft.weftmate.mobile.WeftNotificationListenerService
 import com.memoweft.weftmate.mobile.core.HealthEngine
 import com.memoweft.weftmate.mobile.core.PermissionsCenter
@@ -493,11 +494,17 @@ internal fun PermissionsAndBackgroundSubPage(state: WeftAppState) {
         )
         HorizontalDivider(color = scheme.outlineVariant)
         PermissionRowItem(
-            title = "无障碍服务（批次 C 接入）",
-            subtitle = "将在下一阶段接入控机服务后自动出现在系统无障碍列表中",
-            granted = perm.accessibilityEnabled,
-            actionLabel = "去查看",
-            onAction = { PermissionsCenter.openAccessibilitySettings(context) },
+            title = "无障碍服务（控机与界面识别）",
+            subtitle = "读取当前屏幕控件坐标并执行点击、滑动与中文输入（支持 Root 自动保活）",
+            granted = perm.accessibilityEnabled || WeftAccessibilityService.isConnected,
+            actionLabel = if (perm.rootAvailable) "Root 拉起" else "去开启",
+            onAction = {
+                if (perm.rootAvailable) {
+                    state.enableAccessibilityWithRoot()
+                } else {
+                    PermissionsCenter.openAccessibilitySettings(context)
+                }
+            },
         )
         HorizontalDivider(color = scheme.outlineVariant)
         PermissionRowItem(

@@ -157,6 +157,16 @@ class WeftAppState(
     var nearbyScanning by mutableStateOf(false)
         private set
 
+    // Batch C: Phone Automation Control & Floating Capsule
+    var phoneControlEnabled by mutableStateOf(prefs.phoneControlEnabled())
+        private set
+    var rootAccessibilityKeepAlive by mutableStateOf(prefs.rootAccessibilityKeepAliveEnabled())
+        private set
+    var sensitiveActionConfirm by mutableStateOf(prefs.sensitiveActionConfirmEnabled())
+        private set
+    var controlActionBusy by mutableStateOf(false)
+        private set
+
     // Local Voice Bar (Hold-to-Talk) & Full-Screen Voice Call
     var voiceBarActive by mutableStateOf(false)
         private set
@@ -476,6 +486,10 @@ class WeftAppState(
         RuntimeLog.init(context)
         NotificationVault.init(context)
         ChatImageCache.init(context)
+        PhoneControlEngine.onStopActiveTask = {
+            phoneEngine.stopActiveReply()
+            isRunning = false
+        }
         RuntimeLog.i("App", "启动 M-Weft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
         registerNetworkMonitor()
         if (keepAliveEnabled) {
@@ -2682,6 +2696,10 @@ class WeftAppState(
             refreshPermissions(probeRoot = true)
             return
         }
+        if (page == "control") {
+            refreshPermissions(probeRoot = true)
+            return
+        }
         if (page == "sensing") {
             refreshPermissions(probeRoot = false)
             if (HealthEngine.hasAnyHealthPermission(context) && healthDays.isEmpty()) {
@@ -3651,6 +3669,82 @@ class WeftAppState(
     fun updateAllowAiHealth(enabled: Boolean) {
         allowAiHealth = enabled
         prefs.setAllowAiHealth(enabled)
+    }
+
+    // ---- Batch C: Phone Automation Control Actions ----
+
+    fun updatePhoneControlEnabled(enabled: Boolean) {
+        phoneControlEnabled = enabled
+        prefs.setPhoneControlEnabled(enabled)
+        showNotice(if (enabled) "已允许手机自动化控机" else "已关闭手机自动化控机")
+    }
+
+    fun updateRootAccessibilityKeepAlive(enabled: Boolean) {
+        rootAccessibilityKeepAlive = enabled
+        prefs.setRootAccessibilityKeepAliveEnabled(enabled)
+        showNotice(if (enabled) "已开启 Root 无障碍自动保活" else "已关闭 Root 无障碍自动保活")
+    }
+
+    fun updateSensitiveActionConfirm(enabled: Boolean) {
+        sensitiveActionConfirm = enabled
+        prefs.setSensitiveActionConfirmEnabled(enabled)
+        showNotice(if (enabled) "已开启敏感操作二次确认保护" else "已关闭敏感操作二次确认")
+    }
+
+    fun enableAccessibilityWithRoot() {
+        if (controlActionBusy) return
+        scope.launch {
+            controlActionBusy = true
+            try {
+                val (ok, msg) = PhoneControlEngine.ensureAccessibilityViaRoot(context)
+                delay(400)
+                refreshPermissions(probeRoot = true)
+                showNotice(msg)
+            } finally {
+                controlActionBusy = false
+            }
+        }
+    }
+
+    /**
+     * Launches a safe interactive live preview of the top Floating Status Capsule
+     * including Pause/Takeover, Kill Switch, and a simulated Sensitive Action confirmation card.
+     */
+    fun runCapsuleSafetyDemo() {
+        if (!PermissionsCenter.hasOverlayPermission(context)) {
+            showNotice("请先开启「悬浮窗权限」，再体验顶部状态胶囊")
+            PermissionsCenter.openOverlaySettings(context)
+            return
+        }
+        scope.launch {
+            PhoneControlEngine.startSession(
+                context = context,
+                goalSummary = "控机安全演示 · 读取当前屏幕",
+                rootAvailable = permissionStatus.rootAvailable,
+            )
+            try {
+                delay(1_200)
+                PhoneControlEngine.awaitReadyOrThrow()
+                PhoneControlEngine.updateStep(ControlPhase.Acting, "定位目标按钮（可点接管或急停）", incrementStep = true)
+                delay(1_500)
+                PhoneControlEngine.awaitReadyOrThrow()
+                val allowed = PhoneControlEngine.checkSensitiveAndConfirm(
+                    context = context,
+                    action = "tap",
+                    targetLabel = "立即支付 ¥0.01（演示）",
+                    extraText = "模拟支付二次确认拦截测试",
+                )
+                if (allowed) {
+                    PhoneControlEngine.finishSession(context, "演示完成（已放行测试）")
+                    showNotice("胶囊二次确认演示通过")
+                } else {
+                    PhoneControlEngine.finishSession(context, "已安全拦截（演示）", failed = true)
+                    showNotice("已安全拦截敏感操作")
+                }
+            } catch (_: ControlKilledException) {
+                showNotice("已通过顶部胶囊一键急停")
+            }
+        }
     }
 
     fun clearCapturedNotifications() {

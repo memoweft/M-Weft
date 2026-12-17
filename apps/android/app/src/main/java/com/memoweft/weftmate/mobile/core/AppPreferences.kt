@@ -180,4 +180,24 @@ class AppPreferences(context: Context) {
     fun setLastHealthSyncAtMs(ts: Long) {
         app.edit().putLong("last_health_sync_at_ms", ts).apply()
     }
+
+    // ---- Batch C: Phone Automation Control & Safety Net ----
+
+    fun phoneControlEnabled(): Boolean = app.getBoolean("phone_control_enabled", true)
+
+    fun setPhoneControlEnabled(enabled: Boolean) {
+        app.edit().putBoolean("phone_control_enabled", enabled).apply()
+    }
+
+    fun rootAccessibilityKeepAliveEnabled(): Boolean = app.getBoolean("root_a11y_keepalive", true)
+
+    fun setRootAccessibilityKeepAliveEnabled(enabled: Boolean) {
+        app.edit().putBoolean("root_a11y_keepalive", enabled).apply()
+    }
+
+    fun sensitiveActionConfirmEnabled(): Boolean = app.getBoolean("sensitive_action_confirm", true)
+
+    fun setSensitiveActionConfirmEnabled(enabled: Boolean) {
+        app.edit().putBoolean("sensitive_action_confirm", enabled).apply()
+    }
 }

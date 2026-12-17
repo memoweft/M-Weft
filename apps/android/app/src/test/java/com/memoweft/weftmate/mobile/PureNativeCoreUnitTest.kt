@@ -8,6 +8,7 @@ import com.memoweft.weftmate.mobile.core.EDGE_VOICE_SPEAKERS
 import com.memoweft.weftmate.mobile.core.EdgeTtsClient
 import com.memoweft.weftmate.mobile.core.HostTimelineBuffer
 import com.memoweft.weftmate.mobile.core.NotificationVault
+import com.memoweft.weftmate.mobile.core.SensitiveActionGuard
 import com.memoweft.weftmate.mobile.core.SpeechActivityStats
 import com.memoweft.weftmate.mobile.core.ThinkingEffort
 import com.memoweft.weftmate.mobile.core.TimelineRow
@@ -346,5 +347,23 @@ class PureNativeCoreUnitTest {
         assertEquals(ThinkingEffort.Medium, ThinkingEffort.fromKey("medium"))
         assertEquals(ThinkingEffort.Low, ThinkingEffort.fromKey("low"))
         assertEquals(ThinkingEffort.Off, ThinkingEffort.fromKey("off"))
+    }
+
+    @Test
+    fun sensitiveActionGuardBlocksPaymentsDeletesAndCommsSends() {
+        val pay = SensitiveActionGuard.evaluate("tap", "立即支付 ¥199", "com.eg.android.AlipayGphone")
+        assertTrue(pay.requiresConfirmation)
+        assertEquals("资金/支付", pay.category)
+
+        val del = SensitiveActionGuard.evaluate("tap", "彻底删除聊天记录", "com.tencent.mm")
+        assertTrue(del.requiresConfirmation)
+        assertEquals("删除/卸载", del.category)
+
+        val wechatSend = SensitiveActionGuard.evaluate("tap", "发送", "com.tencent.mm")
+        assertTrue(wechatSend.requiresConfirmation)
+        assertEquals("对外发送", wechatSend.category)
+
+        val benign = SensitiveActionGuard.evaluate("tap", "搜索", "com.tencent.mm")
+        assertEquals(false, benign.requiresConfirmation)
     }
 }

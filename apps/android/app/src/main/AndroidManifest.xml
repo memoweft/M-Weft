@@ -95,6 +95,18 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <service android:name=".WeftAccessibilityService"
+            android:exported="true"
+            android:label="M-Weft 控机无障碍服务"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/weft_accessibility_config" />
+        </service>
+        <service android:name=".FloatingCapsuleService" android:exported="false" />
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" tools:node="remove" />
         <provider android:name=".ComposerFileProvider" android:authorities="${applicationId}.composer-camera"
             android:exported="false" android:grantUriPermissions="true">

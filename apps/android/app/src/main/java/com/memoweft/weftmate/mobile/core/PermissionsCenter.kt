@@ -85,6 +85,10 @@ object PermissionsCenter {
         )
     }
 
+    fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+    suspend fun probeRoot(): Pair<Boolean, String> = probeRootAccess()
+
     suspend fun inspectWithPrivileges(context: Context): PermissionStatusSnapshot = withContext(Dispatchers.IO) {
         val base = inspectSync(context)
         val (hasRoot, detail) = probeRootAccess()
