@@ -49,7 +49,7 @@
   "memory": "<path d=\"M6.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16l-5.5-3.6-5.5 3.6z\"/>",
   "mic": "<rect x=\"9\" y=\"3.5\" width=\"6\" height=\"10.5\" rx=\"3\"/><path d=\"M5.8 11.5a6.2 6.2 0 0 0 12.4 0\"/><path d=\"M12 17.7v2.8M9.2 20.5h5.6\"/>",
   "minus": "<path d=\"M5.2 12h13.6\"/>",
-  "model": "<path d=\"M14.13 6.5A5.6 5.6 0 1 1 10.4 9.12\"/><path d=\"M9.87 17.5A5.6 5.6 0 1 1 13.6 14.88\"/><circle fill=\"currentColor\" stroke=\"none\" cx=\"12\" cy=\"12\" r=\"1.25\"/>",
+  "model": "<path d=\"M12 3.6 19.3 7.8v8.4L12 20.4 4.7 16.2V7.8z\"/><path d=\"M4.7 7.8 12 12l7.3-4.2M12 12v8.4\"/>",
   "moon": "<path d=\"M19.2 14.2a7.4 7.4 0 1 1-9.4-9.4 5.9 5.9 0 0 0 9.4 9.4z\"/>",
   "more": "<circle fill=\"currentColor\" stroke=\"none\" cx=\"6\" cy=\"12\" r=\"1.45\"/><circle fill=\"currentColor\" stroke=\"none\" cx=\"12\" cy=\"12\" r=\"1.45\"/><circle fill=\"currentColor\" stroke=\"none\" cx=\"18\" cy=\"12\" r=\"1.45\"/>",
   "offline": "<path d=\"M7.5 18.2h9.2a3.6 3.6 0 0 0 .5-7.2 5.4 5.4 0 0 0-10.4-1.3A3.8 3.8 0 0 0 7.5 18.2z\"/><path d=\"m4.2 4.2 15.6 15.6\"/>",
