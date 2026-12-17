@@ -9,8 +9,10 @@ import com.memoweft.weftmate.mobile.core.EdgeTtsClient
 import com.memoweft.weftmate.mobile.core.HostTimelineBuffer
 import com.memoweft.weftmate.mobile.core.NotificationVault
 import com.memoweft.weftmate.mobile.core.SpeechActivityStats
+import com.memoweft.weftmate.mobile.core.ThinkingEffort
 import com.memoweft.weftmate.mobile.core.TimelineRow
 import com.memoweft.weftmate.mobile.core.VoiceApiClient
+import com.memoweft.weftmate.mobile.core.shortModelLabel
 import com.memoweft.weftmate.mobile.core.cleanAsrOutput
 import com.memoweft.weftmate.mobile.core.encodePcm16ToWav
 import com.memoweft.weftmate.mobile.core.evaluateSpeechActivity
@@ -333,5 +335,16 @@ class PureNativeCoreUnitTest {
         val empty = DailyHealthSummary(day = "2026-12-16")
         assertEquals(false, empty.hasAnyData)
         assertEquals("unavailable", empty.toHostBatchItem().getJSONObject("health").getString("status"))
+    }
+
+    @Test
+    fun shortModelLabelAndThinkingEffortParseCleanly() {
+        assertEquals("Qwen4 35B-A3B", shortModelLabel("主力全能 · Qwen4 35B-A3B UD-IQ4_XS (Strata DFlash2)"))
+        assertEquals("DeepSeek-V4-Pro", shortModelLabel("DeepSeek-V4-Pro"))
+        assertEquals(ThinkingEffort.High, ThinkingEffort.fromKey("high"))
+        assertEquals(ThinkingEffort.High, ThinkingEffort.fromKey("xhigh"))
+        assertEquals(ThinkingEffort.Medium, ThinkingEffort.fromKey("medium"))
+        assertEquals(ThinkingEffort.Low, ThinkingEffort.fromKey("low"))
+        assertEquals(ThinkingEffort.Off, ThinkingEffort.fromKey("off"))
     }
 }

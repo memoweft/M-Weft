@@ -92,9 +92,11 @@ import com.memoweft.weftmate.mobile.core.ChatTarget
 import com.memoweft.weftmate.mobile.core.HostProject
 import com.memoweft.weftmate.mobile.core.MessageImageItem
 import com.memoweft.weftmate.mobile.core.QuestionItem
+import com.memoweft.weftmate.mobile.core.ThinkingEffort
 import com.memoweft.weftmate.mobile.core.TimelineRow
 import com.memoweft.weftmate.mobile.core.VoiceBarZone
 import com.memoweft.weftmate.mobile.core.WeftAppState
+import com.memoweft.weftmate.mobile.core.shortModelLabel
 import com.memoweft.weftmate.mobile.ui.components.WeftActionPill
 import com.memoweft.weftmate.mobile.ui.components.WeftMarkdown
 import com.memoweft.weftmate.mobile.ui.components.WeftStatusDot
@@ -294,18 +296,26 @@ fun ChatScreen(
 private fun ChatTopBar(state: WeftAppState) {
     val scheme = MaterialTheme.colorScheme
     val usingComputer = state.isUsingComputer
-    val modelLabel = state.selectedModel?.displayName?.ifBlank { null }
-        ?: if (usingComputer) "选择电脑模型" else "添加手机模型"
-    val convTitle = state.activeConversation?.title?.takeIf { it.isNotBlank() && it != "新对话" }
+    val activeProjectName = state.activeConversation?.projectName?.takeIf { it.isNotBlank() }
+    val convTitle = state.activeConversation?.title?.takeIf { it.isNotBlank() }
+    val headerTitle = when {
+        convTitle != null && convTitle != "新对话" -> convTitle
+        activeProjectName != null -> activeProjectName
+        else -> "M-Weft"
+    }
     val subtitleLabel = when {
         usingComputer && state.connection.isOnline -> {
-            if (convTitle != null) "${state.connection.hostName} · $convTitle" else "${state.connection.hostName} · 在线"
+            if (activeProjectName != null && activeProjectName != headerTitle) {
+                "${state.connection.hostName} · $activeProjectName"
+            } else {
+                "${state.connection.hostName} · 在线"
+            }
         }
         usingComputer -> "${state.connection.hostName} · 离线"
-        convTitle != null -> "手机直连 · $convTitle"
-        state.connection.isComputerConnected -> "手机直连 · ${state.connection.hostName} 后台在线"
+        state.connection.isComputerConnected -> "手机直连 · ${state.connection.hostName} 在线"
         else -> "手机直连"
     }
+    var projectMenuOpen by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -335,54 +345,118 @@ private fun ChatTopBar(state: WeftAppState) {
             }
         }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable { state.showModelSheet = true }
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        if (usingComputer && state.projects.isNotEmpty()) {
+                            projectMenuOpen = true
+                        } else {
+                            state.drawerOpen = true
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    text = modelLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    painter = painterResource(R.drawable.wm_down),
-                    contentDescription = "切换模型或运行端",
-                    modifier = Modifier.size(14.dp),
-                    tint = scheme.onSurfaceVariant,
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (usingComputer) {
-                    WeftStatusDot(online = state.connection.isOnline)
-                } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = headerTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     Icon(
-                        painter = painterResource(R.drawable.wm_phone),
-                        contentDescription = null,
-                        modifier = Modifier.size(11.dp),
-                        tint = scheme.secondary,
+                        painter = painterResource(R.drawable.wm_down),
+                        contentDescription = "切换对话或项目",
+                        modifier = Modifier.size(14.dp),
+                        tint = scheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = subtitleLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (usingComputer) {
+                        WeftStatusDot(online = state.connection.isOnline)
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.wm_phone),
+                            contentDescription = null,
+                            modifier = Modifier.size(11.dp),
+                            tint = scheme.secondary,
+                        )
+                    }
+                    Text(
+                        text = subtitleLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = projectMenuOpen,
+                onDismissRequest = { projectMenuOpen = false },
+                containerColor = scheme.surface,
+                tonalElevation = 0.dp,
+                shadowElevation = 6.dp,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                DropdownMenuItem(
+                    text = { Text("全部对话列表", fontWeight = FontWeight.Medium) },
+                    leadingIcon = {
+                        Icon(painterResource(R.drawable.wm_menu), null, modifier = Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                    },
+                    onClick = {
+                        projectMenuOpen = false
+                        state.drawerOpen = true
+                    },
                 )
+                DropdownMenuItem(
+                    text = { Text("新建普通对话", fontWeight = FontWeight.Medium) },
+                    leadingIcon = {
+                        Icon(painterResource(R.drawable.wm_plus), null, modifier = Modifier.size(16.dp), tint = scheme.secondary)
+                    },
+                    onClick = {
+                        projectMenuOpen = false
+                        state.createNewChat()
+                    },
+                )
+                if (state.projects.isNotEmpty()) {
+                    HorizontalDivider(color = scheme.outlineVariant)
+                    state.projects.forEach { proj ->
+                        val isCurrentProj = state.activeConversation?.projectId == proj.id
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = proj.name,
+                                    fontWeight = if (isCurrentProj) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isCurrentProj) scheme.secondary else scheme.onSurface,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    painterResource(R.drawable.wm_folder),
+                                    null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = scheme.secondary,
+                                )
+                            },
+                            onClick = {
+                                projectMenuOpen = false
+                                state.startProjectWorkChat(proj)
+                            },
+                        )
+                    }
+                }
             }
         }
 
@@ -1524,10 +1598,79 @@ private fun ChatComposerBar(
                     }
 
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // 1) Compact Model Picker Pill right inside the composer bar
+                        val compactModel = shortModelLabel(
+                            state.selectedModel?.displayName.orEmpty(),
+                            fallback = if (isComputerChat) "选模型" else "手机模型",
+                        )
+                        WeftActionPill(
+                            label = compactModel,
+                            iconRes = if (isComputerChat) R.drawable.wm_model else R.drawable.wm_phone,
+                            selected = !isComputerChat,
+                            onClick = { state.showModelSheet = true },
+                        )
+
+                        // 2) Thinking Mode Pill (Off / Low / Medium / High) when supported
+                        if (state.canToggleThinking) {
+                            var thinkingMenuOpen by remember { mutableStateOf(false) }
+                            val isThinkingOn = state.thinkingEffort != ThinkingEffort.Off
+                            Box {
+                                WeftActionPill(
+                                    label = if (isThinkingOn) "思考·${state.thinkingEffort.shortLabel}" else "思考·关",
+                                    selected = isThinkingOn,
+                                    accent = isThinkingOn,
+                                    onClick = { thinkingMenuOpen = true },
+                                )
+                                DropdownMenu(
+                                    expanded = thinkingMenuOpen,
+                                    onDismissRequest = { thinkingMenuOpen = false },
+                                    containerColor = scheme.surface,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 6.dp,
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    ThinkingEffort.entries.forEach { level ->
+                                        val chosen = state.thinkingEffort == level
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = when (level) {
+                                                        ThinkingEffort.Off -> "关闭思考（快速回复）"
+                                                        ThinkingEffort.Low -> "低 · 轻度思考"
+                                                        ThinkingEffort.Medium -> "中 · 均衡思考"
+                                                        ThinkingEffort.High -> "高 · 深度思考"
+                                                    },
+                                                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (chosen) scheme.secondary else scheme.onSurface,
+                                                )
+                                            },
+                                            trailingIcon = if (chosen) {
+                                                {
+                                                    Icon(
+                                                        painterResource(R.drawable.wm_check),
+                                                        null,
+                                                        modifier = Modifier.size(16.dp),
+                                                        tint = scheme.secondary,
+                                                    )
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                thinkingMenuOpen = false
+                                                state.setSessionThinkingEffort(level)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3) Approval Mode Pill (Computer chat only)
                         if (isComputerChat) {
                             Box {
                                 val isPlan = state.approvalMode == ApprovalMode.Plan
@@ -1581,52 +1724,6 @@ private fun ChatComposerBar(
                                     }
                                 }
                             }
-
-                            if (state.projects.isNotEmpty()) {
-                                var projectMenuOpen by remember { mutableStateOf(false) }
-                                val activeProjName = state.activeConversation?.projectName?.takeIf { it.isNotBlank() }
-                                Box {
-                                    WeftActionPill(
-                                        label = activeProjName ?: "项目",
-                                        iconRes = R.drawable.wm_folder,
-                                        selected = activeProjName != null,
-                                        onClick = { projectMenuOpen = true },
-                                    )
-                                    DropdownMenu(
-                                        expanded = projectMenuOpen,
-                                        onDismissRequest = { projectMenuOpen = false },
-                                        containerColor = scheme.surface,
-                                        tonalElevation = 0.dp,
-                                        shadowElevation = 6.dp,
-                                        shape = RoundedCornerShape(14.dp),
-                                    ) {
-                                        state.projects.forEach { proj ->
-                                            DropdownMenuItem(
-                                                text = { Text(proj.name, fontWeight = FontWeight.Medium) },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        painterResource(R.drawable.wm_folder),
-                                                        null,
-                                                        modifier = Modifier.size(16.dp),
-                                                        tint = scheme.secondary,
-                                                    )
-                                                },
-                                                onClick = {
-                                                    projectMenuOpen = false
-                                                    state.startProjectWorkChat(proj)
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            WeftActionPill(
-                                label = "手机直连",
-                                iconRes = R.drawable.wm_phone,
-                                selected = true,
-                                onClick = { state.showModelSheet = true },
-                            )
                         }
                     }
 

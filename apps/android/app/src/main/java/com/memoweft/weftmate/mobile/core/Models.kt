@@ -37,6 +37,38 @@ enum class ApprovalMode(val key: String, val label: String, val shortLabel: Stri
     }
 }
 
+enum class ThinkingEffort(val key: String, val shortLabel: String, val label: String) {
+    Off("off", "关", "关闭"),
+    Low("low", "低", "低"),
+    Medium("medium", "中", "中"),
+    High("high", "高", "高");
+
+    companion object {
+        fun fromKey(key: String?): ThinkingEffort = when (key?.lowercase()) {
+            "low" -> Low
+            "medium" -> Medium
+            "high", "xhigh" -> High
+            else -> Off
+        }
+    }
+}
+
+fun shortModelLabel(rawName: String, fallback: String = "模型"): String {
+    val clean = rawName.trim()
+    if (clean.isEmpty()) return fallback
+    // Strip verbose leading tags like "主力全能 · " or "会话固定 · 编程主力 · "
+    val tail = clean.substringAfterLast("·").trim().ifBlank { clean }
+    // Strip trailing quantization / parenthetical notes like "(Strata DFlash2)" or "UD-IQ4_XS"
+    val noParen = tail.substringBefore('(').substringBefore('（').trim().ifBlank { tail }
+    val compact = noParen
+        .replace(Regex("""\s+(UD-)?I?Q\d[_A-Za-z0-9-]*$""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s+Abliterated$""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s+Uncensored$""", RegexOption.IGNORE_CASE), "")
+        .trim()
+        .ifBlank { noParen }
+    return if (compact.length > 18) compact.take(17) + "…" else compact
+}
+
 @Immutable
 data class ConnectionSummary(
     val isComputerConnected: Boolean = false,

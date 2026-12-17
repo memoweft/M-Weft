@@ -355,6 +355,12 @@ class WeftAppState(
         private set
     var approvalMode by mutableStateOf(ApprovalMode.Auto)
         private set
+    var thinkingEffort by mutableStateOf(ThinkingEffort.Off)
+        private set
+    var thinkingSupported by mutableStateOf(false)
+        private set
+    val canToggleThinking: Boolean
+        get() = isUsingComputer && (thinkingSupported || selectedModel?.supportsThinking == true)
     var projects by mutableStateOf<List<HostProject>>(emptyList())
         private set
     var selectedProject by mutableStateOf<HostProject?>(null)
@@ -428,6 +434,7 @@ class WeftAppState(
     private var hostOlderCursor = ""
     private var hostLiveRevision = 0L
     private var pendingOptimisticRow: TimelineRow.UserMessage? = null
+    private var optimisticPreSendUserCount = 0
     private var awaitingHostReply = false
     private var activeReplyWait = false
     private var noticeJob: Job? = null
@@ -797,7 +804,10 @@ class WeftAppState(
             loadingOlder = false
             hostLiveRevision = 0L
             pendingOptimisticRow = null
+            optimisticPreSendUserCount = 0
             awaitingHostReply = false
+            thinkingEffort = ThinkingEffort.Off
+            thinkingSupported = selectedModel?.supportsThinking == true
             cachedApprovals = emptyList()
             cachedQuestions = emptyList()
             // Show cached messages instantly (0ms) while syncing latest delta in background
@@ -836,8 +846,13 @@ class WeftAppState(
     private fun mergeOptimistic(projected: List<TimelineRow>): List<TimelineRow> {
         val pending = pendingOptimisticRow
         val base = if (pending != null) {
-            val seen = projected.lastOrNull { it is TimelineRow.UserMessage } as? TimelineRow.UserMessage
-            if (seen != null && seen.text.trim() == pending.text.trim()) {
+            val userRows = projected.filterIsInstance<TimelineRow.UserMessage>()
+            val seen = userRows.lastOrNull()
+            val textMatched = seen != null && seen.text.trim() == pending.text.trim()
+            val imageMatched = seen != null && pending.images.isNotEmpty() && seen.images.isNotEmpty() &&
+                (seen.text.isBlank() || pending.text.trim() in setOf("[图片]", "[附件]"))
+            val countAdvanced = userRows.size > optimisticPreSendUserCount
+            if (countAdvanced || textMatched || imageMatched) {
                 pendingOptimisticRow = null
                 projected
             } else {
@@ -883,6 +898,9 @@ class WeftAppState(
                 lastKnownHostRunning = (meta?.running == true) || page.running
                 isRunning = lastKnownHostRunning || awaitingHostReply || pendingOptimisticRow != null
                 approvalMode = meta?.approvalMode ?: page.approvalMode
+                if (meta != null) {
+                    thinkingEffort = meta.thinkingEffort
+                }
                 val resolvedSession = meta?.sessionId?.ifBlank { null }
                     ?: page.sessionId.ifBlank { conv.sessionId }
                 val resolvedModelProfile = meta?.selectedModelProfileId?.ifBlank { null }
@@ -897,6 +915,16 @@ class WeftAppState(
                 }
                 if (resolvedModelProfile.isNotBlank()) {
                     syncSelectedHostModelForProfile(resolvedModelProfile)
+                }
+                if (resolvedSession.isNotBlank()) {
+                    scope.launch {
+                        hostEngine.fetchSessionThinking(host, resolvedSession)?.let { ts ->
+                            thinkingSupported = ts.supported
+                            thinkingEffort = ts.effort
+                        }
+                    }
+                } else {
+                    thinkingSupported = selectedModel?.supportsThinking == true
                 }
                 // Project events off the main thread and render immediately without waiting for approvals/questions
                 val initialProjected = withContext(Dispatchers.Default) {
@@ -1187,6 +1215,11 @@ class WeftAppState(
             pending = true,
         )
         pendingOptimisticRow = optimisticRow
+        optimisticPreSendUserCount = if (conv == null || conv.kind == "main") {
+            0
+        } else {
+            hostTimeline.project().count { it is TimelineRow.UserMessage }
+        }
         awaitingHostReply = true
         timeline = mergeOptimistic(if (conv == null || conv.kind == "main") emptyList() else hostTimeline.project())
         val hostId = connection.hostId.ifBlank { host.hostId }
@@ -1425,6 +1458,26 @@ class WeftAppState(
     fun togglePlanMode() {
         val next = if (approvalMode == ApprovalMode.Plan) ApprovalMode.Auto else ApprovalMode.Plan
         setHostApprovalMode(next)
+    }
+
+    fun setSessionThinkingEffort(effort: ThinkingEffort) {
+        thinkingEffort = effort
+        val host = activeHost
+        val sid = activeConversation?.takeIf { !it.isPhone }?.sessionId.orEmpty()
+        if (host == null || sid.isBlank()) {
+            showNotice(if (effort == ThinkingEffort.Off) "已关闭深度思考" else "已设为深度思考：${effort.label}")
+            return
+        }
+        scope.launch {
+            try {
+                val res = hostEngine.setSessionThinking(host, sid, effort)
+                thinkingSupported = res.supported
+                thinkingEffort = res.effort
+                showNotice(if (res.effort == ThinkingEffort.Off) "已关闭深度思考" else "思考模式：${res.effort.label}")
+            } catch (e: Exception) {
+                showNotice("思考模式切换失败：${friendlyError(e)}")
+            }
+        }
     }
 
     fun decideApproval(
@@ -2536,6 +2589,8 @@ class WeftAppState(
         if (option.source == "host") {
             chatTarget = ChatTarget.Computer
             hostModels = hostModels.map { it.copy(selected = it.id == option.id) }
+            thinkingSupported = option.supportsThinking
+            if (!option.supportsThinking) thinkingEffort = ThinkingEffort.Off
             if (activeConversation?.isPhone == true) {
                 phoneEngine.stopActiveReply()
                 activeConversation = null
@@ -2543,6 +2598,8 @@ class WeftAppState(
             }
         } else {
             chatTarget = ChatTarget.Phone
+            thinkingSupported = false
+            thinkingEffort = ThinkingEffort.Off
             phoneModels = phoneModels.map { it.copy(selected = it.serviceId == option.serviceId && it.id == option.id) }
             if (activeConversation?.isPhone == false) {
                 hostPollJob?.cancel()

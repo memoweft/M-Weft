@@ -4,16 +4,20 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,7 +48,9 @@ import com.memoweft.weftmate.mobile.core.BUILTIN_MODEL_PRESETS
 import com.memoweft.weftmate.mobile.core.ChatTarget
 import com.memoweft.weftmate.mobile.core.ModelOption
 import com.memoweft.weftmate.mobile.core.ParsedPairingInfo
+import com.memoweft.weftmate.mobile.core.ThinkingEffort
 import com.memoweft.weftmate.mobile.core.WeftAppState
+import com.memoweft.weftmate.mobile.core.shortModelLabel
 import com.memoweft.weftmate.mobile.ui.components.WeftActionPill
 import com.memoweft.weftmate.mobile.ui.components.WeftStatusDot
 
@@ -167,22 +173,106 @@ fun ModelPickerBottomSheet(
 
             if (activeSection == ChatTarget.Computer) {
                 if (state.connection.isComputerConnected && state.hostModels.isNotEmpty()) {
-                    val grouped = state.hostModels.groupBy { it.providerName }
-                    grouped.forEach { (provider, items) ->
-                        if (grouped.size > 1) {
-                            Text(
-                                text = provider,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
+                    // Thinking Mode selector right inside the sheet when supported
+                    if (state.canToggleThinking) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, scheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "深度思考",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ThinkingEffort.entries.forEach { level ->
+                                        val chosen = state.thinkingEffort == level
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable { state.setSessionThinkingEffort(level) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (chosen) scheme.secondary else scheme.surface,
+                                            border = BorderStroke(1.dp, if (chosen) scheme.secondary else scheme.outlineVariant),
+                                        ) {
+                                            Text(
+                                                text = level.shortLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (chosen) scheme.onSecondary else scheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        items.forEach { option ->
-                            ModelOptionRow(
-                                option = option.copy(selected = state.isUsingComputer && option.selected),
-                                onSelect = { state.selectModel(option) },
+                    }
+
+                    val providers = remember(state.hostModels) {
+                        state.hostModels.map { it.providerName }.distinct()
+                    }
+                    var selectedProvider by remember(providers) {
+                        mutableStateOf(
+                            state.hostModels.firstOrNull { it.selected }?.providerName
+                                ?: providers.firstOrNull().orEmpty(),
+                        )
+                    }
+                    if (providers.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            WeftActionPill(
+                                label = "全部 (${state.hostModels.size})",
+                                selected = selectedProvider.isEmpty(),
+                                onClick = { selectedProvider = "" },
                             )
+                            providers.forEach { p ->
+                                val count = state.hostModels.count { it.providerName == p }
+                                WeftActionPill(
+                                    label = "$p ($count)",
+                                    selected = selectedProvider == p,
+                                    onClick = { selectedProvider = p },
+                                )
+                            }
+                        }
+                    }
+
+                    val visibleModels = remember(state.hostModels, selectedProvider) {
+                        if (selectedProvider.isEmpty()) state.hostModels
+                        else state.hostModels.filter { it.providerName == selectedProvider }
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.background,
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            visibleModels.forEachIndexed { idx, option ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        color = scheme.outlineVariant.copy(alpha = 0.65f),
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                    )
+                                }
+                                ModelOptionRow(
+                                    option = option.copy(selected = state.isUsingComputer && option.selected),
+                                    showProvider = selectedProvider.isEmpty() && providers.size > 1,
+                                    onSelect = { state.selectModel(option) },
+                                )
+                            }
                         }
                     }
                 } else {
@@ -254,11 +344,27 @@ fun ModelPickerBottomSheet(
                         }
                     }
                 } else {
-                    state.phoneModels.forEach { option ->
-                        ModelOptionRow(
-                            option = option.copy(selected = !state.isUsingComputer && option.selected),
-                            onSelect = { state.selectModel(option) },
-                        )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.background,
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            state.phoneModels.forEachIndexed { idx, option ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        color = scheme.outlineVariant.copy(alpha = 0.65f),
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                    )
+                                }
+                                ModelOptionRow(
+                                    option = option.copy(selected = !state.isUsingComputer && option.selected),
+                                    showProvider = true,
+                                    onSelect = { state.selectModel(option) },
+                                )
+                            }
+                        }
                     }
                     OutlinedButton(
                         onClick = { state.testActivePhoneModel() },
@@ -293,46 +399,88 @@ fun ModelPickerBottomSheet(
 @Composable
 private fun ModelOptionRow(
     option: ModelOption,
+    showProvider: Boolean = false,
     onSelect: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
-        shape = RoundedCornerShape(12.dp),
-        color = if (option.selected) scheme.primaryContainer else scheme.background,
-        border = BorderStroke(1.dp, if (option.selected) scheme.primary.copy(alpha = 0.4f) else scheme.outlineVariant),
+    val rolePrefix = option.displayName.substringBefore('·', "").trim()
+        .takeIf { it.isNotBlank() && option.displayName.contains('·') }
+    val primaryTitle = if (rolePrefix != null) {
+        option.displayName.substringAfter('·').trim().ifBlank { option.displayName }
+    } else {
+        option.displayName
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                painter = painterResource(if (option.source == "host") R.drawable.wm_pc else R.drawable.wm_model),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = scheme.onSurfaceVariant,
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = primaryTitle,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (option.selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (option.selected) scheme.secondary else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(option.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = buildString {
-                    append(option.providerName)
-                    val modelSlug = option.endpoint.ifBlank { option.id }
-                    if (modelSlug.isNotBlank() && !modelSlug.startsWith("private-model-") && modelSlug != option.displayName) {
-                        append(" · ")
-                        append(modelSlug)
-                    }
-                    if (option.supportsVision) append(" · 识图")
-                    if (option.supportsThinking) append(" · 思考")
+            val sub = buildList {
+                if (rolePrefix != null) add(rolePrefix)
+                if (showProvider && option.providerName.isNotBlank()) add(option.providerName)
+                val slug = option.endpoint.ifBlank { option.id }
+                if (rolePrefix == null && slug.isNotBlank() && !slug.startsWith("private-model-") && slug != primaryTitle) {
+                    add(slug)
                 }
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }.joinToString(" · ")
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (option.supportsVision) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = scheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = "识图",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (option.supportsThinking) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = scheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = "思考",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.secondary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
             if (option.selected) {
                 Icon(
                     painter = painterResource(R.drawable.wm_check),
                     contentDescription = "已选中",
-                    modifier = Modifier.size(18.dp),
-                    tint = scheme.primary,
+                    modifier = Modifier.size(17.dp),
+                    tint = scheme.secondary,
                 )
             }
         }

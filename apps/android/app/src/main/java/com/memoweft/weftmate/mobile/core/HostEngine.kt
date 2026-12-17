@@ -36,6 +36,14 @@ data class HostChatMeta(
     val approvalMode: ApprovalMode,
     val lastOutcome: String = "",
     val selectedModelProfileId: String = "",
+    val deepThinking: Boolean = false,
+    val thinkingEffort: ThinkingEffort = ThinkingEffort.Off,
+)
+
+data class HostThinkingState(
+    val supported: Boolean,
+    val enabled: Boolean,
+    val effort: ThinkingEffort,
 )
 
 data class HostChatEventsPage(
@@ -396,6 +404,10 @@ class HostEngine(
         val chat = res.optJSONObject("chat") ?: res
         val sessionId = chat.cleanString("activeSessionId").ifBlank { chat.cleanString("sessionId") }
         val approval = chat.cleanString("approvalMode")
+        val deepThinking = chat.optBoolean("deepThinking", false)
+        val rawEffort = chat.cleanString("thinkingEffort")
+        val effort = if (rawEffort.isNotBlank()) ThinkingEffort.fromKey(rawEffort)
+        else if (deepThinking) ThinkingEffort.High else ThinkingEffort.Off
         HostChatMeta(
             running = chat.optBoolean("running", false),
             sessionId = sessionId,
@@ -403,6 +415,8 @@ class HostEngine(
             lastOutcome = chat.cleanString("lastOutcome"),
             selectedModelProfileId = chat.cleanString("selectedModelProfileId")
                 .ifBlank { chat.cleanString("modelProfileId") },
+            deepThinking = deepThinking,
+            thinkingEffort = effort,
         )
     }
 
@@ -672,6 +686,8 @@ class HostEngine(
                     .ifBlank { modelName }
                     .ifBlank { pid }
                 if (label.startsWith("private-model-") && modelName.isBlank()) continue
+                val caps = m.optJSONObject("capabilities")
+                val deep = m.optJSONObject("deepThinking")
                 result += ModelOption(
                     id = pid,
                     displayName = if (label.startsWith("private-model-") && modelName.isNotBlank()) modelName else label,
@@ -679,6 +695,8 @@ class HostEngine(
                     source = "host",
                     endpoint = modelName,
                     selected = pid == currentProfile || m.optBoolean("selected", false),
+                    supportsVision = caps?.optBoolean("vision", false) == true,
+                    supportsThinking = deep?.optBoolean("supported", false) == true,
                 )
             }
             if (result.isNotEmpty()) return@withContext result
@@ -692,6 +710,8 @@ class HostEngine(
             if (pid.isBlank()) return@mapNotNull null
             val modelName = m.optString("model").ifBlank { m.optString("modelId") }
             val name = m.optString("name").ifBlank { m.optString("displayName") }.ifBlank { modelName }.ifBlank { pid }
+            val caps = m.optJSONObject("capabilities")
+            val deep = m.optJSONObject("deepThinking")
             ModelOption(
                 id = pid,
                 displayName = if (name.startsWith("private-model-") && modelName.isNotBlank()) modelName else name,
@@ -699,9 +719,36 @@ class HostEngine(
                 source = "host",
                 endpoint = modelName,
                 selected = pid == selectedId || m.optBoolean("selected", false),
+                supportsVision = caps?.optBoolean("vision", false) == true,
+                supportsThinking = deep?.optBoolean("supported", false) == true,
             )
         }
     }
+
+    suspend fun fetchSessionThinking(host: HostIdentity, sessionId: String): HostThinkingState? = withContext(Dispatchers.IO) {
+        if (sessionId.isBlank()) return@withContext null
+        val res = runCatching {
+            api.business(host, "/personal/v1/sessions/$sessionId/thinking", "GET", null)
+        }.getOrNull() ?: return@withContext null
+        HostThinkingState(
+            supported = res.optBoolean("supported", false),
+            enabled = res.optBoolean("enabled", false),
+            effort = ThinkingEffort.fromKey(res.cleanString("effort")),
+        )
+    }
+
+    suspend fun setSessionThinking(host: HostIdentity, sessionId: String, effort: ThinkingEffort): HostThinkingState =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+                .put("effort", effort.key)
+                .put("enabled", effort != ThinkingEffort.Off)
+            val res = api.business(host, "/personal/v1/sessions/$sessionId/thinking", "PATCH", body)
+            HostThinkingState(
+                supported = res.optBoolean("supported", effort != ThinkingEffort.Off),
+                enabled = res.optBoolean("enabled", effort != ThinkingEffort.Off),
+                effort = ThinkingEffort.fromKey(res.cleanString("effort").ifBlank { effort.key }),
+            )
+        }
 
     suspend fun selectHostModel(
         host: HostIdentity,

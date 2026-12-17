@@ -6,8 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -59,7 +61,7 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -82,8 +84,9 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
             OutlinedButton(
                 onClick = { PermissionsCenter.openNotificationListenerSettings(context) },
                 shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                Text(if (listenerReady) "系统设置" else "去开启")
+                Text(if (listenerReady) "系统设置" else "去开启", maxLines = 1, softWrap = false)
             }
         }
 
@@ -318,28 +321,38 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
             if (!healthGranted && healthSupported) {
                 Button(
                     onClick = { state.onRequestRuntimePermissions?.invoke(HealthEngine.HEALTH_PERMISSIONS) },
+                    modifier = Modifier.weight(1f).height(42.dp),
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                 ) {
-                    Text("授权健康读取")
+                    Text("授权健康读取", maxLines = 1, softWrap = false)
                 }
             } else {
                 Button(
                     onClick = { state.refreshHealth(syncToHost = true) },
                     enabled = !state.healthBusy,
+                    modifier = Modifier.weight(1f).height(42.dp),
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                 ) {
                     if (state.healthBusy) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
                     } else {
-                        Text(if (state.connection.isComputerConnected) "刷新并同步到电脑" else "刷新健康数据")
+                        Text(
+                            if (state.connection.isComputerConnected) "刷新并同步电脑" else "刷新健康数据",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
             OutlinedButton(
                 onClick = { HealthEngine.openHealthConnectSettings(context) },
+                modifier = Modifier.weight(1f).height(42.dp),
                 shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             ) {
-                Text("Health Connect 设置")
+                Text("健康权限设置", maxLines = 1, softWrap = false)
             }
         }
     }
@@ -380,7 +393,7 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
         if (state.locationError.isNotBlank()) {
             Text(state.locationError, style = MaterialTheme.typography.bodySmall, color = scheme.error)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = {
                     if (!hasLocPerm) {
@@ -392,12 +405,13 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
                     }
                 },
                 enabled = !state.locationBusy,
+                modifier = Modifier.fillMaxWidth().height(42.dp),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 if (state.locationBusy) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
                 } else {
-                    Text(if (hasLocPerm) "获取当前位置" else "授权位置权限")
+                    Text(if (hasLocPerm) "获取当前位置" else "授权位置权限", maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -408,11 +422,15 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 WeftStatusDot(online = state.networkConnected)
-                Column {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("当前网络：${state.networkLabel}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     Text(
                         text = "切 Wi-Fi / 5G 或进出电梯恢复后自动重连电脑对话流",
@@ -425,11 +443,12 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
                 onClick = { state.scanNearbyComputers() },
                 enabled = !state.nearbyScanning,
                 shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 if (state.nearbyScanning) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                 } else {
-                    Text("扫描局域网")
+                    Text("扫描局域网", maxLines = 1, softWrap = false)
                 }
             }
         }
