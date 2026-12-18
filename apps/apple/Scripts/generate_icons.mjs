@@ -95,12 +95,12 @@ try {
     if (platform === 'Mac') {
       for (const size of [16, 32, 128, 256, 512]) for (const scale of [1, 2]) {
         const filename = `icon-${size}@${scale}x.png`;
-        await put(join(folder, filename), await raster(tile(light, '#FAF9F6', true), size * scale));
+        await put(join(folder, filename), await raster(tile(light, '#FFFFFF', true), size * scale));
         images.push({ idiom: 'mac', size: `${size}x${size}`, scale: `${scale}x`, filename });
       }
     } else {
       const filename = 'icon-1024.png';
-      await put(join(folder, filename), await raster(tile(light, '#FAF9F6'), 1024, true));
+      await put(join(folder, filename), await raster(tile(light, '#FFFFFF'), 1024, true));
       images.push({ idiom: 'universal', platform: platform === 'Phone' ? 'ios' : 'watchos', size: '1024x1024', filename });
       if (platform === 'Phone') for (const [value, svg] of [['dark', dark], ['tinted', mono.replaceAll('currentColor', '#FFFFFF')]]) {
         const filename = `icon-${value}-1024.png`;

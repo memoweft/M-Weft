@@ -98,9 +98,10 @@ for (const [id, svg] of [['color-light', light], ['color-dark', dark], ['monochr
 await put('apps/mobile-ui/www/brand/weftmate-mark.svg', mono);
 await put('src/personal-access-ui/favicon.svg', light);
 await put(`${res}/drawable/weftmate_foreground.xml`, vector(light, { size: 108, viewport: 108, transform: 'android:translateX="22" android:translateY="22"' }));
+await put(`${res}/drawable/widget_brand_mark.xml`, vector(light, { size: 24, viewport: 64 }));
 await put(`${res}/drawable/weftmate_monochrome.xml`, vector(mono, { size: 108, viewport: 108, transform: 'android:translateX="22" android:translateY="22"' }));
 await put(`${res}/drawable/ic_stat_weftmate.xml`, vector(mono, { size: 24, viewport: 64 }));
-await put(`${res}/drawable/weftmate_background.xml`, '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:pathData="M0,0h108v108H0z" android:fillColor="#FAF9F6"/></vector>\n');
+await put(`${res}/drawable/weftmate_background.xml`, '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:pathData="M0,0h108v108H0z" android:fillColor="#FFFFFF"/></vector>\n');
 
 // Use Chromium's SVG renderer shipped with the existing Electron dependency.
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
@@ -110,7 +111,7 @@ try {
     await globalThis.iconRendererReady;
     return globalThis.iconRenderer.webContents.executeJavaScript(`new Promise((resolve, reject) => { const image = new Image(); image.onload = () => { const canvas = document.createElement('canvas'); canvas.width = canvas.height = ${size}; canvas.getContext('2d').drawImage(image, 0, 0, ${size}, ${size}); resolve(canvas.toDataURL('image/png').split(',')[1]); }; image.onerror = reject; image.src = ${JSON.stringify('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'))}; })`);
   }, { svg, size }), 'base64');
-  const tile = light.replace(/(<svg[^>]*>)/, '$1<rect width="64" height="64" rx="13" fill="#FAF9F6"/>');
+  const tile = light.replace(/(<svg[^>]*>)/, '$1<rect width="64" height="64" rx="13" fill="#FFFFFF"/>');
   const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
   const pngs = [];
   for (const size of sizes) { const png = await raster(tile, size); pngs.push(png); await put(`src/assets/icons/app-${size}.png`, png); }

@@ -71,7 +71,7 @@ fun WeftAvatarView(
     val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "M"
     val gradient = remember {
         Brush.linearGradient(
-            listOf(Color(0xFF1D3688), Color(0xFF1173F0), Color(0xFFF0765F)),
+            listOf(Color(0xFF223596), Color(0xFF2563EB), Color(0xFF0EA5E9), Color(0xFF2DD4BF)),
         )
     }
     Box(

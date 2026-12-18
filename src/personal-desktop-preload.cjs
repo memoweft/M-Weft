@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('weftmateDesktop', {
   setModelName: (name) => ipcRenderer.invoke('wm:desktop:model', name),
   setAutoStart: (enabled) => ipcRenderer.invoke('wm:desktop:auto-start', enabled),
   artifact: (artifactId, action) => ipcRenderer.invoke('wm:desktop:artifact', { artifactId, action }),
+  openSessionFile: payload => ipcRenderer.invoke('wm:desktop:session-file', payload),
   exportMemories: (format, ownerId) => ipcRenderer.invoke('wm:desktop:memory-export', { format, ownerId }),
   previewHistoryImport: app => ipcRenderer.invoke('wm:desktop:history-import', app),
   exportAllData: id => ipcRenderer.invoke('wm:desktop:data-export', { id }),

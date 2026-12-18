@@ -1,8 +1,8 @@
 {
   "images": {
     "og-image.png": {
-      "sha256": "b94fd032ba496f56ea6647376d69a941dfe21078b38235b6ae81bfd5bd4fb046",
-      "text": "M-Weft 织忆 · MemoWeft 本地优先的个人桌面助手 在自己的电脑上执行文件与命令行任务，保留可核对的长期记忆，支持跨设备审批。 数据留在本地 · 自带模型 · 无需会员 Windows 1.0.0",
+      "sha256": "84c26381087b5809e34ceb78f93f5b5d5455624b6be284b2b0af8f2d723566ad",
+      "text": "M-Weft 织忆 · MemoWeft 本地优先的个人桌面助手 在自己的电脑上执行文件与命令行任务，保留可核对的长期记忆，支持跨设备审批。 数据留在本地 · 自带模型 · 无需会员 Windows 1.2.1",
       "source": "Rendered 1200x630 OpenGraph share image for M-Weft (MemoWeft / 织忆); visually reviewed."
     }
   }

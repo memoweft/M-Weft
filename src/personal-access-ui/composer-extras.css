@@ -57,6 +57,12 @@
 .subagent-message-box { border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--surface); flex-shrink:0; }
 .subagent-message-box.is-live { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); }
 .subagent-message-label { font-size:11.5px; font-weight:600; color:var(--accent); margin-bottom:6px; }
+.resource-image-stage { margin:12px 0 10px; padding:12px; border:1px solid var(--line); border-radius:12px; background-color:var(--surface-soft); background-image:linear-gradient(45deg, color-mix(in srgb,var(--ink) 4%,transparent) 25%, transparent 25%), linear-gradient(-45deg, color-mix(in srgb,var(--ink) 4%,transparent) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, color-mix(in srgb,var(--ink) 4%,transparent) 75%), linear-gradient(-45deg, transparent 75%, color-mix(in srgb,var(--ink) 4%,transparent) 75%); background-size:16px 16px; background-position:0 0, 0 8px, 8px -8px, -8px 0; display:flex; justify-content:center; align-items:center; }
+.resource-image-trigger { border:0; padding:0; background:transparent; cursor:zoom-in; display:flex; justify-content:center; align-items:center; max-width:100%; border-radius:8px; }
+.resource-image-preview { display:block; max-width:100%; max-height:420px; width:auto; height:auto; object-fit:contain; border-radius:8px; }
+.resource-image-missing { margin:16px 0; font-size:13px; text-align:center; }
+.resource-file-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 14px; }
+.resource-file-actions a.button { text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
 .subtasks-trigger:focus-visible,.subtasks-popover button:focus-visible { outline:var(--wm-space-2) solid var(--accent); outline-offset:var(--wm-space-2); }
 
 /* The input is the quiet continuation of the reading column. */

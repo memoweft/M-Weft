@@ -472,6 +472,19 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     else { const error = await shell.openPath(file); if (error) throw new Error('Default application unavailable'); }
     return { opened: true };
   });
+  handle('wm:desktop:session-file', async ({ sessionId, seq, action } = {}) => {
+    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId) || !Number.isSafeInteger(seq) || seq < 0 || !['open', 'show'].includes(action)) {
+      throw new Error('Invalid session file request');
+    }
+    const data = await jsonLocal(`/sessions/${encodeURIComponent(sessionId)}/events/${seq}/file-path`);
+    const filePath = typeof data?.path === 'string' ? data.path.trim() : '';
+    if (!filePath) throw new Error('Session file unavailable');
+    const info = await stat(filePath).catch(() => null);
+    if (!info?.isFile()) throw new Error('Session file missing');
+    if (action === 'show') shell.showItemInFolder(filePath);
+    else { const error = await shell.openPath(filePath); if (error) throw new Error('Default application unavailable'); }
+    return { opened: true, path: filePath };
+  });
   handle('wm:desktop:conversation-export', async ({ contentType, bytes, ownerId } = {}) => {
     if (!['text/markdown', 'image/png'].includes(contentType) || typeof ownerId !== 'string' ||
         !(bytes instanceof Uint8Array)) throw new Error('Invalid conversation export');
@@ -748,7 +761,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
     ipcMain.removeHandler('wm:desktop:system-export');
     for(const channel of ['wm:desktop:data-export','wm:desktop:data-status','wm:desktop:data-show-export'])ipcMain.removeHandler(channel);
     for (const request of networkRequests.values()) request.abort();
-    for (const channel of ['wm:desktop:install-account-key', 'wm:desktop:cloud-credentials-present', 'wm:desktop:open-logs', 'wm:desktop:history-import', 'wm:desktop:recovery-export', 'wm:desktop:memory-export', 'wm:desktop:notification-permission','wm:desktop:notification-settings','wm:desktop:capture-region', 'wm:desktop:clipboard-image', 'wm:desktop:project-choice', 'wm:desktop:project-create', 'wm:desktop:project-relocate', 'wm:desktop:project-info', 'wm:desktop:project-show', 'wm:desktop:project-drop', 'wm:desktop:project-folder', 'wm:desktop:settings', 'wm:desktop:identity', 'wm:desktop:credentials', 'wm:desktop:key', 'wm:desktop:key-reset', 'wm:desktop:proof', 'wm:desktop:connect-host', 'wm:desktop:activate-host', 'wm:desktop:fetch', 'wm:desktop:fetch-abort', 'wm:desktop:clear-sessions', 'wm:desktop:theme', 'wm:desktop:model', 'wm:desktop:auto-start', 'wm:desktop:artifact']) ipcMain.removeHandler(channel);
+    for (const channel of ['wm:desktop:install-account-key', 'wm:desktop:cloud-credentials-present', 'wm:desktop:open-logs', 'wm:desktop:history-import', 'wm:desktop:recovery-export', 'wm:desktop:memory-export', 'wm:desktop:notification-permission','wm:desktop:notification-settings','wm:desktop:capture-region', 'wm:desktop:clipboard-image', 'wm:desktop:project-choice', 'wm:desktop:project-create', 'wm:desktop:project-relocate', 'wm:desktop:project-info', 'wm:desktop:project-show', 'wm:desktop:project-drop', 'wm:desktop:project-folder', 'wm:desktop:settings', 'wm:desktop:identity', 'wm:desktop:credentials', 'wm:desktop:key', 'wm:desktop:key-reset', 'wm:desktop:proof', 'wm:desktop:connect-host', 'wm:desktop:activate-host', 'wm:desktop:fetch', 'wm:desktop:fetch-abort', 'wm:desktop:clear-sessions', 'wm:desktop:theme', 'wm:desktop:model', 'wm:desktop:auto-start', 'wm:desktop:artifact', 'wm:desktop:session-file']) ipcMain.removeHandler(channel);
     await save(); await desktopSession.cookies.flushStore(); desktopSession.flushStorageData();
   } };
 }

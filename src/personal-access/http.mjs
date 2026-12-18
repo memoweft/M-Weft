@@ -1954,6 +1954,41 @@ export function createHttpHandler(context) {
         }
         return context.json(response, 200, detail);
       }
+      const extractStepFilePath = (detail) => {
+        let foundPath = '';
+        const textCandidates = [detail?.output, detail?.text].filter(v => typeof v === 'string');
+        for (const t of textCandidates) {
+          const m = /<path>([^<\r\n]+)<\/path>/i.exec(t);
+          if (m?.[1]?.trim()) { foundPath = m[1].trim(); break; }
+        }
+        if (!foundPath && typeof detail?.text === 'string') {
+          try {
+            const parsed = JSON.parse(detail.text);
+            const a = typeof parsed?.arguments === 'string' ? JSON.parse(parsed.arguments) : (parsed?.arguments || parsed);
+            const candidate = a?.file_path || a?.filePath || a?.path;
+            if (typeof candidate === 'string' && candidate.trim()) foundPath = candidate.trim();
+          } catch {}
+        }
+        return foundPath;
+      };
+      const stepFilePathMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/events\/(\d+)\/file-path$/.exec(pathname);
+      if (request.method === 'GET' && stepFilePathMatch) {
+        if (url.search) throw failure('INVALID_REQUEST');
+        if (!context.libraryDesktopToken || request.headers['x-weftmate-desktop'] !== context.libraryDesktopToken) throw failure('FORBIDDEN', 403);
+        const sessionId = id(stepFilePathMatch[1]), seq = Number(stepFilePathMatch[2]);
+        if (!Number.isSafeInteger(seq)) throw failure('INVALID_REQUEST');
+        if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+        if (typeof context.backend.readEventDetail !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
+        if (state.sessions[sessionId].forgottenSeqs?.includes(seq)) throw failure('SOURCE_UNAVAILABLE', 404);
+        const detail = await context.callBackend(() => context.backend.readEventDetail({ sessionId, seq, ownerId }));
+        const current = context.authenticate(request, 'sessions:read');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        const latest = context.accountState(ownerId).sessions[sessionId];
+        if (!latest || latest.forgottenSeqs?.includes(seq)) throw failure('SOURCE_UNAVAILABLE', 404);
+        const filePath = extractStepFilePath(detail);
+        if (!filePath) throw failure('NOT_FOUND', 404);
+        return context.json(response, 200, { path: filePath });
+      }
       const stepImageMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/events\/(\d+)\/image$/.exec(pathname);
       if (request.method === 'GET' && stepImageMatch) {
         if (url.search) throw failure('INVALID_REQUEST');
@@ -1967,20 +2002,7 @@ export function createHttpHandler(context) {
         if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
         const latest = context.accountState(ownerId).sessions[sessionId];
         if (!latest || latest.forgottenSeqs?.includes(seq)) throw failure('SOURCE_UNAVAILABLE', 404);
-        let imgPath = '';
-        const textCandidates = [detail?.output, detail?.text].filter(v => typeof v === 'string');
-        for (const t of textCandidates) {
-          const m = /<path>([^<\r\n]+)<\/path>/i.exec(t);
-          if (m?.[1]?.trim()) { imgPath = m[1].trim(); break; }
-        }
-        if (!imgPath && typeof detail?.text === 'string') {
-          try {
-            const parsed = JSON.parse(detail.text);
-            const a = typeof parsed?.arguments === 'string' ? JSON.parse(parsed.arguments) : (parsed?.arguments || parsed);
-            const candidate = a?.file_path || a?.filePath || a?.path;
-            if (typeof candidate === 'string' && candidate.trim()) imgPath = candidate.trim();
-          } catch {}
-        }
+        const imgPath = extractStepFilePath(detail);
         const ext = extname(imgPath).toLowerCase();
         const mimeMap = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp' };
         const contentType = mimeMap[ext];
