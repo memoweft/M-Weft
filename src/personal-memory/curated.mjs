@@ -1,16 +1,26 @@
-/** Per-owner curated memory store: manual memories, pins, tags, edits, and "AI 眼中的你" portrait. */
+/** Per-owner layered curated memory store: profile/task items, topic versioning, revision history, TTL expiry, and portrait. */
 import { randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { durableWrite } from '../personal-access/store.mjs';
 import { ensurePrivateDirectory, ensurePrivateFile } from '../private-host-storage.mjs';
+import {
+  MEMORY_LAYERS,
+  LAYER_DEFAULT_TTL_DAYS,
+  deriveTopicFromText,
+  inferMemoryLayer,
+  normalizeTopicKey,
+  stripInternalPromptPrefixes,
+} from './quality-filter.mjs';
 
 const MAX_MANUAL_ITEMS = 500;
 const MAX_TEXT_LENGTH = 2000;
 const MAX_TAGS_PER_ITEM = 8;
 const MAX_TAG_LENGTH = 24;
 const MAX_PORTRAIT_BULLETS = 8;
-const MAX_BULLET_LENGTH = 200;
+const MAX_BULLET_LENGTH = 160;
+const MAX_REVISIONS = 10;
+const DAY_MS = 86_400_000;
 
 const failure = (code, status = 400) => Object.assign(new Error(code), { code, status });
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -34,7 +44,7 @@ export function normalizeTags(tags) {
 
 export function normalizeText(text) {
   if (typeof text !== 'string') throw failure('INVALID_REQUEST', 400);
-  const trimmed = text.trim();
+  const trimmed = stripInternalPromptPrefixes(text).trim();
   if (!trimmed || trimmed.length > MAX_TEXT_LENGTH) throw failure('INVALID_REQUEST', 400);
   return trimmed;
 }
@@ -45,7 +55,7 @@ export function normalizePortraitBullets(bullets) {
   const result = [];
   for (const raw of bullets) {
     if (typeof raw !== 'string') continue;
-    const cleaned = raw.replace(/^[\s\-*•·0-9.、]+/, '').trim().slice(0, MAX_BULLET_LENGTH);
+    const cleaned = stripInternalPromptPrefixes(raw).replace(/^[\s\-*•·0-9.、]+/, '').trim().slice(0, MAX_BULLET_LENGTH);
     if (!cleaned) continue;
     const key = cleaned.normalize('NFKC').toLocaleLowerCase();
     if (seen.has(key)) continue;
@@ -56,23 +66,87 @@ export function normalizePortraitBullets(bullets) {
   return result;
 }
 
+function sanitizeSource(raw, fallbackTime) {
+  if (!isObject(raw)) {
+    return { sessionId: null, messageId: null, channel: 'manual', capturedAt: fallbackTime };
+  }
+  return {
+    sessionId: typeof raw.sessionId === 'string' && raw.sessionId.trim() ? raw.sessionId.trim().slice(0, 128) : null,
+    messageId: typeof raw.messageId === 'string' && raw.messageId.trim() ? raw.messageId.trim().slice(0, 160) : null,
+    channel: typeof raw.channel === 'string' && raw.channel.trim() ? raw.channel.trim().slice(0, 32) : 'manual',
+    capturedAt: typeof raw.capturedAt === 'string' && Number.isFinite(Date.parse(raw.capturedAt)) ? raw.capturedAt : fallbackTime,
+  };
+}
+
+function sanitizeRevisions(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(r => isObject(r) && typeof r.text === 'string' && r.text.trim())
+    .map(r => ({
+      version: Number.isSafeInteger(r.version) && r.version >= 1 ? r.version : 1,
+      text: r.text.trim().slice(0, MAX_TEXT_LENGTH),
+      updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : new Date().toISOString(),
+      reason: typeof r.reason === 'string' ? r.reason.slice(0, 64) : 'updated',
+      ...(isObject(r.source) ? { source: sanitizeSource(r.source, typeof r.updatedAt === 'string' ? r.updatedAt : new Date().toISOString()) } : {}),
+    }))
+    .slice(-MAX_REVISIONS);
+}
+
+function computeExpiresAt({ layer, pinned, ttlDays, explicitExpiresAt, baseMs = Date.now() }) {
+  if (pinned === true) return null;
+  if (explicitExpiresAt === null) return null;
+  if (typeof explicitExpiresAt === 'string' && Number.isFinite(Date.parse(explicitExpiresAt))) {
+    return new Date(Date.parse(explicitExpiresAt)).toISOString();
+  }
+  if (ttlDays === 0 || ttlDays === null) return null;
+  if (Number.isInteger(ttlDays) && ttlDays > 0 && ttlDays <= 3650) {
+    return new Date(baseMs + ttlDays * DAY_MS).toISOString();
+  }
+  const defaultDays = LAYER_DEFAULT_TTL_DAYS[layer] ?? null;
+  return defaultDays ? new Date(baseMs + defaultDays * DAY_MS).toISOString() : null;
+}
+
 function emptyStore() {
-  return { version: 1, manualItems: [], annotations: {}, portrait: null };
+  return { version: 2, manualItems: [], annotations: {}, portrait: null };
 }
 
 function sanitizeStore(raw) {
   if (!isObject(raw)) return emptyStore();
   const manualItems = Array.isArray(raw.manualItems)
     ? raw.manualItems.filter(item => isObject(item) && typeof item.id === 'string' && typeof item.text === 'string' && item.text.trim())
-      .map(item => ({
-        id: item.id,
-        text: item.text.trim().slice(0, MAX_TEXT_LENGTH),
-        tags: normalizeTags(item.tags),
-        pinned: item.pinned === true,
-        muted: item.muted === true,
-        createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
-        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
-      }))
+      .map(item => {
+        const text = item.text.trim().slice(0, MAX_TEXT_LENGTH);
+        const createdAt = typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString();
+        const updatedAt = typeof item.updatedAt === 'string' ? item.updatedAt : createdAt;
+        const layer = MEMORY_LAYERS.includes(item.layer) && item.layer !== 'episode'
+          ? item.layer : inferMemoryLayer(text, 'manual');
+        const derived = deriveTopicFromText(text, layer, typeof item.topic === 'string' ? item.topic : '');
+        const pinned = item.pinned === true;
+        const expiresAt = pinned
+          ? null
+          : typeof item.expiresAt === 'string' && Number.isFinite(Date.parse(item.expiresAt))
+            ? item.expiresAt
+            : null;
+        return {
+          id: item.id,
+          text,
+          layer,
+          topic: typeof item.topic === 'string' && item.topic.trim() ? item.topic.trim().slice(0, 40) : derived.topic,
+          topicKey: typeof item.topicKey === 'string' && item.topicKey.trim()
+            ? item.topicKey.trim().slice(0, 64)
+            : derived.topicKey,
+          version: Number.isSafeInteger(item.version) && item.version >= 1 ? item.version : 1,
+          corrected: item.corrected === true,
+          revisions: sanitizeRevisions(item.revisions),
+          source: sanitizeSource(item.source, createdAt),
+          tags: normalizeTags(item.tags),
+          pinned,
+          muted: item.muted === true,
+          expiresAt,
+          createdAt,
+          updatedAt,
+        };
+      })
     : [];
   const annotations = {};
   if (isObject(raw.annotations)) {
@@ -84,6 +158,12 @@ function sanitizeStore(raw) {
         ...(Array.isArray(value.tags) && value.tags.length ? { tags: normalizeTags(value.tags) } : {}),
         ...(value.muted === true ? { muted: true } : value.muted === false ? { muted: false } : {}),
         ...(typeof value.editedText === 'string' && value.editedText.trim() ? { editedText: value.editedText.trim().slice(0, MAX_TEXT_LENGTH) } : {}),
+        ...(MEMORY_LAYERS.includes(value.layer) ? { layer: value.layer } : {}),
+        ...(typeof value.topic === 'string' && value.topic.trim() ? { topic: value.topic.trim().slice(0, 40) } : {}),
+        ...(typeof value.topicKey === 'string' && value.topicKey.trim() ? { topicKey: value.topicKey.trim().slice(0, 64) } : {}),
+        ...(Number.isSafeInteger(value.version) && value.version >= 1 ? { version: value.version } : {}),
+        ...(Array.isArray(value.revisions) && value.revisions.length ? { revisions: sanitizeRevisions(value.revisions) } : {}),
+        ...(typeof value.expiresAt === 'string' && Number.isFinite(Date.parse(value.expiresAt)) ? { expiresAt: value.expiresAt } : {}),
         ...(typeof value.updatedAt === 'string' ? { updatedAt: value.updatedAt } : {}),
       };
       if (Object.keys(annotations[key]).length === 0) delete annotations[key];
@@ -97,28 +177,47 @@ function sanitizeStore(raw) {
       ...(typeof raw.portrait.fingerprint === 'string' ? { fingerprint: raw.portrait.fingerprint } : {}),
     }
     : null;
-  return { version: 1, manualItems, annotations, portrait };
+  return { version: 2, manualItems, annotations, portrait };
 }
 
-export function manualItemView(item) {
+export function manualItemView(item, now = Date.now()) {
+  const layer = MEMORY_LAYERS.includes(item.layer) && item.layer !== 'episode'
+    ? item.layer : inferMemoryLayer(item.text, 'manual');
+  const derived = deriveTopicFromText(item.text, layer, item.topic || '');
+  const pinned = item.pinned === true;
+  const muted = item.muted === true;
+  const expiresAt = pinned ? null : (item.expiresAt ?? null);
+  const expired = Boolean(expiresAt && Date.parse(expiresAt) <= now);
+  const status = muted ? 'muted' : expired ? 'expired' : item.corrected ? 'corrected' : 'active';
   return {
     id: item.id,
     kind: 'manual',
+    layer,
     origin: 'manual',
+    topic: item.topic || derived.topic,
+    topicKey: item.topicKey || derived.topicKey,
+    version: item.version ?? 1,
+    corrected: item.corrected === true,
+    revisions: Array.isArray(item.revisions) ? item.revisions : [],
+    source: item.source ?? { sessionId: null, messageId: null, channel: 'manual', capturedAt: item.createdAt },
     text: item.text,
     truncated: false,
-    pinned: item.pinned === true,
+    pinned,
     tags: normalizeTags(item.tags),
-    currentState: item.muted ? 'not_current' : 'current',
+    status,
+    expired,
+    currentState: (muted || expired) ? 'not_current' : 'current',
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    expiresAt,
     lifecycle: {
       invalidAt: null,
-      archivedAt: null,
-      mutedAt: item.muted ? item.updatedAt : null,
+      archivedAt: expired ? expiresAt : null,
+      mutedAt: muted ? item.updatedAt : null,
+      expiresAt,
     },
-    sourceCount: 0,
-    sourceConversationIds: [],
+    sourceCount: item.source?.sessionId ? 1 : 0,
+    sourceConversationIds: item.source?.sessionId ? [item.source.sessionId] : [],
   };
 }
 
@@ -160,42 +259,150 @@ export function createCuratedMemoryStore({ root }) {
 
   return {
     read,
-    async addManual(ownerId, { text, tags = [], pinned = false }) {
+    async addManual(ownerId, {
+      text, tags = [], pinned = false, layer = null, topic = '', ttlDays = undefined, expiresAt: requestedExpiresAt = undefined, source = null,
+    } = {}) {
       const normalized = normalizeText(text);
-      const cleanTags = normalizeTags(tags);
+      const resolvedLayer = MEMORY_LAYERS.includes(layer) && layer !== 'episode'
+        ? layer : inferMemoryLayer(normalized, 'manual');
+      const explicitTopic = typeof topic === 'string' ? topic.trim().slice(0, 40) : '';
+      const topicInfo = deriveTopicFromText(normalized, resolvedLayer, explicitTopic);
+      const cleanTags = normalizeTags([...(tags ?? []), ...topicInfo.tags]);
+      const nowMs = Date.now();
+      const now = new Date(nowMs).toISOString();
+      const sourceRecord = sanitizeSource(source, now);
+      const expiresAt = computeExpiresAt({
+        layer: resolvedLayer,
+        pinned: pinned === true,
+        ttlDays,
+        explicitExpiresAt: requestedExpiresAt,
+        baseMs: nowMs,
+      });
+
       return update(ownerId, data => {
-        const now = new Date().toISOString();
-        const existing = data.manualItems.find(row => !row.muted && row.text === normalized);
-        if (existing) {
-          existing.tags = normalizeTags([...(existing.tags ?? []), ...cleanTags]);
-          if (pinned === true) existing.pinned = true;
-          existing.updatedAt = now;
-          return manualItemView(existing);
+        // 1. Exact duplicate match -> refresh metadata without creating duplicates.
+        const exact = data.manualItems.find(row => !row.muted && row.text === normalized);
+        if (exact) {
+          exact.tags = normalizeTags([...(exact.tags ?? []), ...cleanTags]);
+          if (pinned === true) { exact.pinned = true; exact.expiresAt = null; }
+          if (explicitTopic) {
+            exact.topic = topicInfo.topic;
+            exact.topicKey = topicInfo.topicKey;
+          }
+          exact.source = sourceRecord;
+          exact.updatedAt = now;
+          return manualItemView(exact, nowMs);
+        }
+        // 2. Same-topic aggregation with version bump when caller specifies a concrete topic.
+        if (explicitTopic && !topicInfo.topicKey.endsWith(':general')) {
+          const sameTopic = data.manualItems.find(row =>
+            !row.muted && row.layer === resolvedLayer && row.topicKey === topicInfo.topicKey);
+          if (sameTopic) {
+            sameTopic.revisions = sanitizeRevisions([
+              ...(sameTopic.revisions ?? []),
+              {
+                version: sameTopic.version ?? 1,
+                text: sameTopic.text,
+                updatedAt: sameTopic.updatedAt,
+                reason: 'topic_updated',
+                source: sameTopic.source,
+              },
+            ]);
+            sameTopic.version = (sameTopic.version ?? 1) + 1;
+            sameTopic.corrected = true;
+            sameTopic.text = normalized;
+            sameTopic.tags = normalizeTags([...(sameTopic.tags ?? []), ...cleanTags]);
+            if (pinned === true) sameTopic.pinned = true;
+            sameTopic.expiresAt = sameTopic.pinned ? null : expiresAt;
+            sameTopic.source = sourceRecord;
+            sameTopic.updatedAt = now;
+            return manualItemView(sameTopic, nowMs);
+          }
         }
         if (data.manualItems.length >= MAX_MANUAL_ITEMS) throw failure('MEMORY_LIMIT_REACHED', 409);
         const item = {
           id: `manual-${randomUUID()}`,
           text: normalized,
+          layer: resolvedLayer,
+          topic: topicInfo.topic,
+          topicKey: topicInfo.topicKey,
+          version: 1,
+          corrected: false,
+          revisions: [],
+          source: sourceRecord,
           tags: cleanTags,
           pinned: pinned === true,
           muted: false,
+          expiresAt,
           createdAt: now,
           updatedAt: now,
         };
         data.manualItems.unshift(item);
-        return manualItemView(item);
+        return manualItemView(item, nowMs);
       });
     },
     async updateManual(ownerId, id, patch = {}) {
       return update(ownerId, data => {
         const item = data.manualItems.find(row => row.id === id);
         if (!item) throw failure('NOT_FOUND', 404);
-        if (patch.text !== undefined) item.text = normalizeText(patch.text);
+        const nowMs = Date.now();
+        const now = new Date(nowMs).toISOString();
+        if (patch.layer !== undefined && MEMORY_LAYERS.includes(patch.layer) && patch.layer !== 'episode') {
+          item.layer = patch.layer;
+        }
+        if (patch.text !== undefined) {
+          const nextText = normalizeText(patch.text);
+          if (nextText !== item.text) {
+            item.revisions = sanitizeRevisions([
+              ...(item.revisions ?? []),
+              { version: item.version ?? 1, text: item.text, updatedAt: item.updatedAt, reason: 'edited', source: item.source },
+            ]);
+            item.version = (item.version ?? 1) + 1;
+            item.corrected = true;
+            item.text = nextText;
+          }
+        }
+        if (typeof patch.topic === 'string' && patch.topic.trim()) {
+          item.topic = patch.topic.trim().slice(0, 40);
+          item.topicKey = normalizeTopicKey(item.topic, item.layer);
+        }
         if (patch.tags !== undefined) item.tags = normalizeTags(patch.tags);
-        if (typeof patch.pinned === 'boolean') item.pinned = patch.pinned;
+        if (typeof patch.pinned === 'boolean') {
+          item.pinned = patch.pinned;
+          if (item.pinned) item.expiresAt = null;
+        }
         if (typeof patch.muted === 'boolean') item.muted = patch.muted;
-        item.updatedAt = new Date().toISOString();
-        return manualItemView(item);
+        if (patch.ttlDays !== undefined || patch.expiresAt !== undefined) {
+          item.expiresAt = computeExpiresAt({
+            layer: item.layer,
+            pinned: item.pinned,
+            ttlDays: patch.ttlDays,
+            explicitExpiresAt: patch.expiresAt,
+            baseMs: nowMs,
+          });
+        }
+        item.updatedAt = now;
+        return manualItemView(item, nowMs);
+      });
+    },
+    async restoreRevision(ownerId, id, targetVersion) {
+      return update(ownerId, data => {
+        const item = data.manualItems.find(row => row.id === id);
+        if (!item) throw failure('NOT_FOUND', 404);
+        const rev = (item.revisions ?? []).find(r => r.version === targetVersion);
+        if (!rev) throw failure('NOT_FOUND', 404);
+        const nowMs = Date.now();
+        const now = new Date(nowMs).toISOString();
+        item.revisions = sanitizeRevisions([
+          ...(item.revisions ?? []),
+          { version: item.version ?? 1, text: item.text, updatedAt: item.updatedAt, reason: 'restored_from', source: item.source },
+        ]);
+        item.version = (item.version ?? 1) + 1;
+        item.text = rev.text;
+        item.corrected = true;
+        item.muted = false;
+        item.updatedAt = now;
+        return manualItemView(item, nowMs);
       });
     },
     async deleteManual(ownerId, id) {
@@ -210,9 +417,12 @@ export function createCuratedMemoryStore({ root }) {
       const key = `${kind}:${id}`;
       return update(ownerId, data => {
         const current = { ...(data.annotations[key] ?? {}) };
+        const now = new Date().toISOString();
         if (typeof patch.pinned === 'boolean') {
-          if (patch.pinned) current.pinned = true;
-          else {
+          if (patch.pinned) {
+            current.pinned = true;
+            delete current.expiresAt;
+          } else {
             delete current.pinned;
             delete current.pinnedText;
           }
@@ -226,15 +436,41 @@ export function createCuratedMemoryStore({ root }) {
           else delete current.tags;
         }
         if (typeof patch.muted === 'boolean') current.muted = patch.muted;
+        if (patch.layer !== undefined && MEMORY_LAYERS.includes(patch.layer)) {
+          current.layer = patch.layer;
+        }
+        if (typeof patch.topic === 'string' && patch.topic.trim()) {
+          current.topic = patch.topic.trim().slice(0, 40);
+          current.topicKey = normalizeTopicKey(current.topic, current.layer ?? 'profile');
+        }
         if (patch.editedText !== undefined) {
-          if (patch.editedText === null || patch.editedText === '') delete current.editedText;
-          else current.editedText = normalizeText(patch.editedText);
+          if (patch.editedText === null || patch.editedText === '') {
+            delete current.editedText;
+          } else {
+            const nextText = normalizeText(patch.editedText);
+            if (current.editedText && current.editedText !== nextText) {
+              current.revisions = sanitizeRevisions([
+                ...(current.revisions ?? []),
+                { version: current.version ?? 1, text: current.editedText, updatedAt: current.updatedAt ?? now, reason: 'edited' },
+              ]);
+              current.version = (current.version ?? 1) + 1;
+            } else if (!current.version) {
+              current.version = 2;
+            }
+            current.editedText = nextText;
+          }
+        }
+        if (patch.expiresAt !== undefined) {
+          if (patch.expiresAt === null || current.pinned) delete current.expiresAt;
+          else if (typeof patch.expiresAt === 'string' && Number.isFinite(Date.parse(patch.expiresAt))) {
+            current.expiresAt = patch.expiresAt;
+          }
         }
         if (Object.keys(current).filter(k => k !== 'updatedAt').length === 0) {
           delete data.annotations[key];
           return {};
         }
-        current.updatedAt = new Date().toISOString();
+        current.updatedAt = now;
         data.annotations[key] = current;
         return current;
       });
@@ -262,25 +498,43 @@ export function createCuratedMemoryStore({ root }) {
         await rm(filePath(ownerId), { force: true }).catch(() => {});
       });
     },
-    applyOverlayToAutoItem(item, store) {
+    applyOverlayToAutoItem(item, store, now = Date.now()) {
       const ann = store?.annotations?.[`${item.kind}:${item.id}`];
       const mutedAt = ann?.muted === true
         ? (item.lifecycle?.mutedAt ?? ann.updatedAt ?? new Date().toISOString())
         : ann?.muted === false
           ? null
           : (item.lifecycle?.mutedAt ?? null);
-      const effectiveText = ann?.editedText || item.text;
-      const effectiveCurrent = !mutedAt && !item.lifecycle?.invalidAt && !item.lifecycle?.archivedAt && item.currentState === 'current';
+      const effectiveText = stripInternalPromptPrefixes(ann?.editedText || item.text || '');
+      const layer = ann?.layer ?? inferMemoryLayer(effectiveText, item.kind);
+      const derived = deriveTopicFromText(effectiveText, layer, ann?.topic ?? '');
+      const pinned = ann?.pinned === true;
+      const expiresAt = pinned ? null : (ann?.expiresAt ?? item.lifecycle?.expiresAt ?? null);
+      const expired = Boolean(expiresAt && Date.parse(expiresAt) <= now);
+      const corrected = Boolean(ann?.editedText || item.corrected);
+      const effectiveCurrent = !mutedAt && !expired && !item.lifecycle?.invalidAt && !item.lifecycle?.archivedAt && item.currentState === 'current';
+      const status = mutedAt ? 'muted'
+        : (item.lifecycle?.invalidAt ? 'corrected' : expired ? 'expired' : corrected ? 'corrected' : (effectiveCurrent ? 'active' : 'expired'));
       return {
         ...item,
         origin: 'auto',
+        layer,
+        topic: ann?.topic || derived.topic,
+        topicKey: ann?.topicKey || derived.topicKey,
+        version: ann?.version ?? item.version ?? 1,
+        corrected,
+        revisions: ann?.revisions ?? [],
         text: effectiveText,
-        pinned: ann?.pinned === true,
-        tags: normalizeTags(ann?.tags ?? []),
+        pinned,
+        tags: normalizeTags([...(ann?.tags ?? []), ...(derived.tags ?? [])]),
+        status,
+        expired,
+        expiresAt,
         currentState: effectiveCurrent ? 'current' : 'not_current',
         lifecycle: {
           ...(item.lifecycle ?? {}),
           mutedAt,
+          expiresAt,
         },
         ...(ann?.editedText ? { originalText: item.text } : {}),
       };

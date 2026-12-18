@@ -34,7 +34,8 @@ const LEGACY_BROWSER_OPEN_TOOL = 'personal_browser_open';
 const LEGACY_BROWSER_FOLLOW_TOOL = 'personal_browser_follow';
 const LEGACY_BROWSER_SEGMENT_TOOL = 'personal_browser_read_segment';
 const NATIVE_SESSION_TOOLS = new Set(['get_goal', 'create_goal', 'update_goal', 'todo_write', 'ask_user_question',
-  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone', 'read_conversation']);
+  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone', 'read_conversation',
+  'memory_query', 'memory_remember', 'memory_forget', 'memory_correct', 'memory_batch_cleanup', 'memory_search_history']);
 const desktopAllowAllByCall = new Map();
 const PLAN_MODE_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
@@ -64,7 +65,7 @@ const SAFE_TOOL_ERRORS = new Set(['PERSONAL_TOOL_UNAVAILABLE', 'PERSONAL_TOOL_TI
   'PROJECT_LINE_TOO_LONG', 'PROJECT_READER_INVALID', 'BROWSER_UNAVAILABLE',
   'BROWSER_BUSY', 'BROWSER_CANCELLED', 'BROWSER_EMPTY_PAGE', 'BROWSER_HTTP_ERROR',
   'BROWSER_LOGIN_REQUIRED', 'BROWSER_NETWORK_ERROR', 'BROWSER_NETWORK_LIMIT',
-  'BROWSER_RENDERER_FAILED', 'BROWSER_TARGET_BLOCKED', 'BROWSER_URL_INVALID',
+  'BROWSER_RENDERER_FAILED', 'BROWSER_RECONNECTING', 'BROWSER_TARGET_BLOCKED', 'BROWSER_URL_INVALID',
   'BROWSER_LINK_UNAVAILABLE', 'BROWSER_SOURCE_UNVERIFIED', 'BROWSER_DNS_TIMEOUT',
   'BROWSER_DOWNGRADE_BLOCKED', 'BROWSER_PAGE_CHANGED', 'BROWSER_CLEANUP_FAILED',
   'BROWSER_URL_REQUIRED', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_UPLOAD_FILE_NOT_FOUND',

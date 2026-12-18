@@ -125,6 +125,34 @@
 .memory-health-popover .memory-device-cleanup > div { flex:1; min-width:0; }
 .memory-health-popover .memory-device-cleanup strong { display:block; font-size:13px; color:var(--ink); }
 .memory-health-popover .memory-device-cleanup p { margin:2px 0 0; font-size:12px; color:var(--ink-secondary); }
+/* Readable Capability Diagnostics & Cleanup Queue panels */
+.memory-diagnostics-panel, .memory-cleanup-queue-panel { margin:0 0 18px; padding:14px 16px; border-radius:14px; border:1px solid color-mix(in srgb,#f59e0b 32%,var(--line)); background:color-mix(in srgb,#f59e0b 4.5%,var(--surface)); display:grid; gap:10px; }
+.memory-cleanup-queue-panel { border-color:color-mix(in srgb,var(--accent) 26%,var(--line)); background:color-mix(in srgb,var(--accent) 3.5%,var(--surface)); }
+.memory-diag-head, .memory-queue-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.memory-diag-head strong, .memory-queue-head strong { font-size:13.5px; color:var(--ink); margin-right:8px; }
+.memory-diag-head span, .memory-queue-stats { font-size:12px; }
+.memory-diag-list, .memory-queue-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.memory-diag-row, .memory-queue-item { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:10px 12px; border-radius:10px; background:var(--surface); border:1px solid var(--line); }
+.memory-diag-body, .memory-queue-item-main { flex:1; min-width:0; display:grid; gap:3px; }
+.memory-diag-title-row { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+.memory-diag-level, .memory-queue-badge { display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; font-size:11px; font-weight:600; background:var(--surface-soft); color:var(--ink-secondary); }
+.memory-diag-level.is-degraded, .memory-queue-badge.is-failed_retryable, .memory-queue-badge.is-awaiting_approval { background:color-mix(in srgb,#f59e0b 16%,transparent); color:#b45309; }
+.memory-diag-level.is-blocked, .memory-diag-level.is-unavailable, .memory-queue-badge.is-failed_terminal { background:var(--danger-soft); color:var(--danger); }
+.memory-queue-badge.is-succeeded { background:color-mix(in srgb,#10b981 16%,transparent); color:#047857; }
+.memory-queue-badge.is-running, .memory-queue-badge.is-queued { background:var(--accent-soft); color:var(--accent); }
+.memory-diag-cap { font-size:13px; color:var(--ink); }
+.memory-diag-reason, .memory-diag-recovery, .memory-queue-error { margin:0; font-size:12px; line-height:1.5; color:var(--ink-secondary); }
+.memory-diag-recovery { color:var(--ink-muted); }
+.memory-queue-text { font-size:13px; color:var(--ink); word-break:break-word; }
+.memory-queue-error { color:var(--danger); }
+.memory-diag-actions, .memory-queue-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex:none; }
+.memory-drawer-revisions { display:grid; gap:8px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.memory-revisions-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.memory-revision-row { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding-top:8px; border-top:1px solid var(--line); }
+.memory-revision-row:first-child { padding-top:0; border-top:0; }
+.memory-revision-info { flex:1; min-width:0; }
+.memory-revision-ver { display:block; font-size:11.5px; color:var(--ink-muted); margin-bottom:2px; }
+.memory-revision-text { margin:0; font-size:13px; line-height:1.55; color:var(--ink-secondary); }
 /* Portrait card ("AI 眼中的你") */
 .memory-portrait-card { position:relative; margin-bottom:22px; padding:18px 20px; border-radius:16px; border:1px solid color-mix(in srgb,var(--accent) 20%,var(--line)); background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 6.5%,var(--surface)) 0%,var(--surface) 68%); box-shadow:0 2px 12px rgba(15,23,42,.035); }
 .memory-portrait-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }

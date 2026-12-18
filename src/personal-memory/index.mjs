@@ -14,7 +14,10 @@ import { recallQuestions,recallEntries,isEnglishRecall } from './recall-question
 import { createMemoryActions } from './actions.mjs';
 import { classifyForgetRequest, scopedForgetPlan, checkForgetCompletion, forgetSourceText } from './forget-model.mjs';
 import { createCuratedMemoryStore, manualItemView, normalizePortraitBullets } from './curated.mjs';
-import { assessMemoryQuality } from './quality-filter.mjs';
+import { createConversationTimelineStore } from './timeline-store.mjs';
+import { createMemoryCleanupQueue, cleanupReasonMessage } from './cleanup-queue.mjs';
+import { buildMemoryDiagnostics } from './diagnostics.mjs';
+import { assessMemoryQuality, containsSecretMaterial, stripInternalPromptPrefixes } from './quality-filter.mjs';
 import { openAICompatibleEndpoint } from '../openai-compatible-client.ts';
 
 const OWNER = /^owner-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -79,6 +82,15 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
   }
   const healthStore = createPersonalHealthStore({ root, onChange: flushObserved });
   const curated = createCuratedMemoryStore({ root });
+  const timeline = createConversationTimelineStore({ root });
+  const cleanupQueue = createMemoryCleanupQueue({
+    root,
+    executeItem: (ownerId, item) => manager.fastDeleteItem(ownerId, {
+      kind: item.kind,
+      id: item.targetId,
+      deleteConversationSnippets: item.deleteConversationSnippets === true,
+    }),
+  });
   const entries = new Map();
   const erasingOwners=new Set();
   const failures = new Map();
@@ -651,6 +663,9 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       if (command.operation === 'delete_world_item') {
         await curated.removeAnnotation(ownerId, command.target_kind, command.target_id).catch(() => {});
       }
+      if (marker?.cleanup?.sourceTexts?.length) {
+        await timeline.eraseMatchingTexts(ownerId, marker.cleanup.sourceTexts).catch(() => {});
+      }
       return result;
     }
     catch (cause) {
@@ -690,10 +705,10 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
     const bullets = [];
     for (const item of ordered) {
-      let text = String(item.text ?? '').trim();
-      if (!text) continue;
+      let text = stripInternalPromptPrefixes(String(item.text ?? '')).replace(/\s+/g, ' ').trim();
+      if (!text || containsSecretMaterial(text)) continue;
       if (text.startsWith('用户') && text.length > 4) text = text.slice(2).trim();
-      if (text.length > 60) text = `${text.slice(0, 58)}…`;
+      if (text.length > 36) text = `${text.slice(0, 35)}…`;
       if (text && !bullets.includes(text)) bullets.push(text);
       if (bullets.length >= 5) break;
     }
@@ -705,7 +720,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     if (!route?.baseUrl || !route?.credential) return null;
     const endpoint = openAICompatibleEndpoint(route.baseUrl, 'chat/completions');
     const lines = items.slice(0, 24).map((item, idx) =>
-      `${idx + 1}. ${item.pinned ? '[置顶] ' : ''}${item.text}`).join('\n');
+      `${idx + 1}. ${item.pinned ? '[置顶] ' : ''}[${item.topic || '画像'}] ${item.text}`).join('\n');
     const response = await fetch(endpoint, {
       method: 'POST',
       signal: AbortSignal.timeout(12_000),
@@ -721,7 +736,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
         messages: [
           {
             role: 'system',
-            content: '你是用户的个人记忆整理助手。请根据用户的有效记忆，总结 3 到 5 条简洁、温暖、克制的中文要点，构成「AI 眼中的你」画像卡。要求：只基于给定记忆，不要编造；去掉生硬的“用户”开头，直接用自然短句（每条不超过 36 字）；置顶记忆必须优先保留；只输出 JSON 数组，例如 ["希望被称呼为…", "偏好简洁直观的回答"]，不要输出其他任何文字。',
+            content: '你是用户的个人记忆整理助手。请只根据给定的「用户画像层」有效记忆，提炼 3 到 5 条简洁、克制、可读的中文要点。严格规则：只基于给定记忆，不要编造；严禁输出任何密码、密钥、Token、一次性任务指令、界面吐槽或口语碎片；去掉生硬的“用户”开头，直接用自然短句（每条不超过 34 字）；置顶记忆必须优先保留；只输出 JSON 数组，例如 ["希望被称呼为…", "偏好简洁直观的回答"]，不要输出其他任何文字。',
           },
           { role: 'user', content: lines },
         ],
@@ -766,62 +781,310 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     return score;
   }
 
-  function curatedRecallContext(store, query, budget) {
+  function curatedRecallContext(store, query, budget, { episodes = [], layer = 'all', includeExpired = false } = {}) {
+    const now = Date.now();
     const pinnedLines = [];
     const pinnedMemories = [];
     const seenTexts = new Set();
-    const pushPinned = (kind, id, text) => {
-      const clean = String(text ?? '').trim();
+    const seenTopics = new Map();
+    const formatMeta = (item) => {
+      const bits = [];
+      if (item.layer === 'task') bits.push('任务');
+      if (item.topic && item.topic !== '个人情况' && item.topic !== '任务上下文') bits.push(item.topic);
+      if ((item.version ?? 1) > 1) bits.push(`v${item.version}`);
+      if (item.corrected) bits.push('已纠正');
+      if (item.expired) bits.push('已过期');
+      return bits.length ? `[${bits.join(' · ')}] ` : '';
+    };
+    const pushPinned = (kind, id, text, extra = {}) => {
+      const clean = stripInternalPromptPrefixes(String(text ?? '')).trim();
       if (!clean || seenTexts.has(clean)) return;
       seenTexts.add(clean);
-      pinnedLines.push(`- ${clean}`);
-      pinnedMemories.push({ kind, id, summary: clean.slice(0, 600), pinned: true });
+      const prefix = formatMeta(extra);
+      pinnedLines.push(`- ${prefix}${clean}`);
+      pinnedMemories.push({
+        kind, id, summary: clean.slice(0, 600), pinned: true,
+        ...(extra.layer ? { layer: extra.layer } : {}),
+        ...(extra.topic ? { topic: extra.topic, topicKey: extra.topicKey } : {}),
+        ...(extra.version ? { version: extra.version } : {}),
+        ...(extra.status ? { status: extra.status } : {}),
+      });
     };
-    for (const item of store.manualItems) {
-      if (!item.muted && item.pinned) pushPinned('manual', item.id, item.text);
+    const manualViews = store.manualItems.map(item => manualItemView(item, now));
+    // Aggregate by concrete topicKey (keep highest version / most recent updatedAt)
+    const aggregatedManual = [];
+    for (const view of manualViews) {
+      if (view.lifecycle?.mutedAt) continue;
+      if (view.expired && !includeExpired) continue;
+      if (layer !== 'all' && view.layer !== layer) continue;
+      if (view.topicKey && !view.topicKey.endsWith(':general')) {
+        const prevIdx = seenTopics.get(view.topicKey);
+        if (prevIdx !== undefined) {
+          const prev = aggregatedManual[prevIdx];
+          if ((view.version ?? 1) > (prev.version ?? 1) ||
+              ((view.version ?? 1) === (prev.version ?? 1) && String(view.updatedAt).localeCompare(String(prev.updatedAt)) > 0)) {
+            aggregatedManual[prevIdx] = view;
+          }
+          continue;
+        }
+        seenTopics.set(view.topicKey, aggregatedManual.length);
+      }
+      aggregatedManual.push(view);
     }
-    for (const [key, ann] of Object.entries(store.annotations ?? {})) {
-      if (ann?.pinned === true && ann?.muted !== true) {
-        const sep = key.indexOf(':');
-        const kind = sep > 0 ? key.slice(0, sep) : 'cognition';
-        const id = sep > 0 ? key.slice(sep + 1) : key;
-        const text = ann.editedText || ann.pinnedText;
-        if (text) pushPinned(kind, id, text);
+    for (const item of aggregatedManual) {
+      if (item.pinned) pushPinned('manual', item.id, item.text, item);
+    }
+    if (layer === 'all' || layer === 'profile') {
+      for (const [key, ann] of Object.entries(store.annotations ?? {})) {
+        if (ann?.pinned === true && ann?.muted !== true) {
+          const sep = key.indexOf(':');
+          const kind = sep > 0 ? key.slice(0, sep) : 'cognition';
+          const id = sep > 0 ? key.slice(sep + 1) : key;
+          const text = ann.editedText || ann.pinnedText;
+          if (text) pushPinned(kind, id, text, { layer: ann.layer ?? 'profile', topic: ann.topic, version: ann.version, corrected: Boolean(ann.editedText) });
+        }
       }
     }
-    const manualLines = [];
+    const profileLines = [];
+    const taskLines = [];
     const manualMemories = [];
-    const unpinnedManual = store.manualItems.filter(item => !item.muted && !item.pinned);
+    const unpinnedManual = aggregatedManual.filter(item => !item.pinned);
     const ranked = unpinnedManual
       .map((item, idx) => ({ item, idx, score: scoreManualMemoryMatch(item, query) }))
-      .sort((a, b) => b.score - a.score || a.idx - b.idx);
+      .sort((a, b) => b.score - a.score || Number(b.item.layer === 'profile') - Number(a.item.layer === 'profile') || a.idx - b.idx);
     for (const { item, score } of ranked) {
       if (score <= 0 && unpinnedManual.length > 6) continue;
       if (seenTexts.has(item.text)) continue;
       seenTexts.add(item.text);
       const tagSuffix = item.tags?.length ? ` [${item.tags.join(' / ')}]` : '';
-      manualLines.push(`- ${item.text}${tagSuffix}`);
-      manualMemories.push({ kind: 'manual', id: item.id, summary: item.text.slice(0, 600), ...(item.tags?.length ? { tags: item.tags } : {}) });
-      if (manualLines.length >= 8) break;
+      const line = `- ${formatMeta(item)}${item.text}${tagSuffix}`;
+      if (item.layer === 'task') taskLines.push(line);
+      else profileLines.push(line);
+      manualMemories.push({
+        kind: 'manual', id: item.id, layer: item.layer, topic: item.topic, topicKey: item.topicKey,
+        version: item.version, status: item.status, expired: item.expired, corrected: item.corrected,
+        summary: item.text.slice(0, 600), ...(item.tags?.length ? { tags: item.tags } : {}),
+      });
+      if (manualMemories.length >= 10) break;
+    }
+    const episodeLines = [];
+    const episodeMemories = [];
+    if ((layer === 'all' || layer === 'episode') && Array.isArray(episodes) && episodes.length) {
+      for (const ep of episodes.slice(0, 4)) {
+        const day = typeof ep.occurredAt === 'string' ? ep.occurredAt.slice(0, 10) : '';
+        const statusTag = ep.expired ? ' · 已过期' : '';
+        episodeLines.push(`- [${day}${ep.topic ? ` · ${ep.topic}` : ''}${statusTag}] ${ep.text}`);
+        episodeMemories.push({
+          kind: 'episode', id: ep.id, layer: 'episode', topic: ep.topic,
+          occurredAt: ep.occurredAt, status: ep.status, summary: ep.text.slice(0, 240),
+        });
+      }
     }
     const sections = [];
     if (pinnedLines.length) {
-      sections.push(`【核心记忆（用户置顶，每次对话必须遵守）】\n${pinnedLines.join('\n')}`);
+      sections.push(`【核心画像（用户置顶，每次对话必须遵守）】\n${pinnedLines.join('\n')}`);
     }
-    if (manualLines.length) {
-      sections.push(`【已保存的个人记忆】\n${manualLines.join('\n')}`);
+    if (profileLines.length) {
+      sections.push(`【用户画像与偏好（按主题聚合最新版本）】\n${profileLines.join('\n')}`);
+    }
+    if (taskLines.length) {
+      sections.push(`【当前任务记忆（阶段上下文）】\n${taskLines.join('\n')}`);
+    }
+    if (episodeLines.length) {
+      sections.push(`【相关对话事件时间线（过往讨论记录，可继续检索完整历史）】\n${episodeLines.join('\n')}`);
     }
     let text = sections.join('\n\n');
     if (text.length > budget) text = text.slice(0, budget);
-    return { text, memories: [...pinnedMemories, ...manualMemories], hasPinned: pinnedLines.length > 0, hasAny: pinnedLines.length > 0 || manualLines.length > 0 };
+    return {
+      text,
+      memories: [...pinnedMemories, ...manualMemories, ...episodeMemories],
+      hasPinned: pinnedLines.length > 0,
+      hasAny: pinnedLines.length > 0 || manualMemories.length > 0 || episodeMemories.length > 0,
+    };
   }
 
   const manager = {
     enabled,
     curated,
+    timeline,
+    cleanupQueue,
+    async fastDeleteItem(ownerId, { kind, id, deleteConversationSnippets = false } = {}) {
+      owner(ownerId);
+      if (kind === 'manual') {
+        const res = await curated.deleteManual(ownerId, id);
+        return res.deleted ? { ok: true, code: 'APPLIED', message: '已删除记忆。' } : { ok: true, code: 'NOT_FOUND', message: '记忆已不存在。' };
+      }
+      if (kind === 'episode') {
+        const res = await timeline.deleteEpisode(ownerId, id);
+        return res.deleted ? { ok: true, code: 'APPLIED', message: '已删除对话事件记录。' } : { ok: true, code: 'NOT_FOUND', message: '记录已不存在。' };
+      }
+      if (!enabled || closing || erasingOwners.has(ownerId)) {
+        return { ok: false, code: 'MEMORY_UNAVAILABLE', message: cleanupReasonMessage('MEMORY_UNAVAILABLE') };
+      }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const preview = await this.query(ownerId, 'preview_forget', { target_kind: kind, target_id: id });
+          const requestId = `cq-del-${randomUUID()}`;
+          const operation = kind === 'evidence' ? 'delete_evidence' : 'delete_world_item';
+          const result = await this.submitCommand(ownerId, {
+            requestId,
+            expectedWorldRevision: preview.world_revision,
+            operation,
+            targetKind: kind,
+            targetId: id,
+            deleteConversationSnippets: deleteConversationSnippets === true,
+            payload: {
+              ...(deleteConversationSnippets === true ? { delete_conversation_snippets: true } : {}),
+              ...(typeof preview.forget_scope === 'string' ? { forget_scope: preview.forget_scope } : {}),
+            },
+          });
+          const receipt = result?.receipt ?? result;
+          if (['applied', 'no_change'].includes(receipt?.result_state)) {
+            return { ok: true, code: 'APPLIED', message: '已删除记忆。', worldRevision: receipt.after_revision };
+          }
+          if (receipt?.result_state === 'revision_conflict' || ['forget_scope_changed', 'forget_scope_required'].includes(receipt?.rejection_code)) {
+            if (attempt === 0) continue;
+            return { ok: false, code: 'MEMORY_REVISION_CHANGED', message: cleanupReasonMessage('MEMORY_REVISION_CHANGED') };
+          }
+          const code = receipt?.rejection_code === 'formation_in_progress' ? 'MEMORY_FORMATION_PENDING'
+            : ['shared_source', 'source_evidence_shared', 'source_origin_reused', 'world_item_has_dependents'].includes(receipt?.rejection_code)
+              ? 'MEMORY_DELETE_CONFLICT'
+              : 'MEMORY_COMMAND_REJECTED';
+          return { ok: false, code, message: cleanupReasonMessage(code) };
+        } catch (cause) {
+          if (cause?.code === 'world_item_not_found' || cause?.code === 'evidence_not_found' || cause?.code === 'NOT_FOUND') {
+            return { ok: true, code: 'NOT_FOUND', message: '记忆已不存在。' };
+          }
+          const code = cause?.code === 'formation_in_progress' ? 'MEMORY_FORMATION_PENDING' : (cause?.code ?? 'MEMORY_UNAVAILABLE');
+          return { ok: false, code, message: cleanupReasonMessage(code) };
+        }
+      }
+      return { ok: false, code: 'MEMORY_REVISION_CHANGED', message: cleanupReasonMessage('MEMORY_REVISION_CHANGED') };
+    },
+    async skipBlockedBoundaries(ownerId) {
+      owner(ownerId);
+      let skipped = 0;
+      await queueOutbox(ownerId, async () => {
+        const state = await readOutbox(ownerId);
+        const before = state.items.length;
+        state.items = state.items.filter(item => item.blocked !== true);
+        skipped = before - state.items.length;
+        if (skipped > 0) {
+          state.discardedBoundaryCount += skipped;
+          state.lastFailureCode = state.items.length ? state.lastFailureCode : null;
+          await writeOutbox(ownerId, state);
+        }
+      });
+      const backlog = await outboxStatus(ownerId);
+      const entry = entries.get(ownerId);
+      if (entry) entry.backlogCount = backlog.pendingBoundaryCount;
+      if (backlog.pendingBoundaryCount === 0) boundaryFailures.delete(ownerId);
+      return { skipped, status: await this.status(ownerId) };
+    },
+    async retryBlockedBoundaries(ownerId) {
+      owner(ownerId);
+      let retried = 0;
+      await queueOutbox(ownerId, async () => {
+        const state = await readOutbox(ownerId);
+        for (const item of state.items) {
+          if (item.blocked || item.lastFailureCode) {
+            item.blocked = false;
+            item.lastFailureCode = null;
+            retried++;
+          }
+        }
+        if (retried > 0) {
+          state.lastFailureCode = null;
+          await writeOutbox(ownerId, state);
+        }
+      });
+      retryCounts.delete(ownerId);
+      boundaryFailures.delete(ownerId);
+      scheduleRetry(ownerId, true);
+      return { retried, status: await this.status(ownerId) };
+    },
+    async searchHistory(ownerId, { query = '', from = null, to = null, limit = 8, accountHits = [], modelTier = 'local' } = {}) {
+      owner(ownerId);
+      const safeLimit = Math.max(1, Math.min(20, Number.isInteger(limit) ? limit : 8));
+      const episodeHits = await timeline.search(ownerId, { query, from, to, limit: safeLimit, includeExpired: true }).catch(() => []);
+      const results = [];
+      const seen = new Set();
+      const pushHit = (hit) => {
+        const dedupeKey = `${hit.sessionId || ''}|${(hit.quote || hit.summary || '').slice(0, 60)}`;
+        if (seen.has(dedupeKey)) return;
+        seen.add(dedupeKey);
+        results.push(hit);
+      };
+      for (const ep of episodeHits) {
+        pushHit({
+          source: 'episode_timeline',
+          id: ep.id,
+          sessionId: ep.source?.sessionId ?? '',
+          sessionTitle: ep.source?.sessionTitle ?? '',
+          topic: ep.topic,
+          occurredAt: ep.occurredAt,
+          summary: ep.text,
+          quote: ep.userQuote || ep.text,
+          assistantOutcome: ep.assistantOutcome || '',
+          expired: ep.expired === true,
+          score: (ep.matchScore ?? 1) + 4,
+        });
+      }
+      for (const row of Array.isArray(accountHits) ? accountHits : []) {
+        const ts = row.occurredAt || row.at || '';
+        if (from && ts && Date.parse(ts) < Date.parse(from)) continue;
+        if (to && ts && Date.parse(ts) > Date.parse(to)) continue;
+        pushHit({
+          source: 'conversation_history',
+          id: row.messageId || `${row.sessionId}:${row.seq ?? 0}`,
+          sessionId: row.sessionId || '',
+          sessionTitle: row.sessionTitle || '',
+          topic: row.sessionTitle || '历史对话',
+          occurredAt: ts,
+          summary: String(row.snippet || row.text || '').slice(0, 180),
+          quote: String(row.text || row.snippet || '').slice(0, 280),
+          role: row.role || 'user',
+          expired: false,
+          score: 6,
+        });
+      }
+      if (enabled && !closing && !erasingOwners.has(ownerId) && query.trim()) {
+        try {
+          const inter = await this.query(ownerId, 'query_interactions', {
+            query: query.trim().slice(0, 500),
+            projection: 'history',
+            search_mode: 'history_search',
+            model_tier: modelTier,
+          });
+          for (const item of inter?.items ?? []) {
+            const userTurn = (item.turns ?? []).find(t => t.role === 'user');
+            const quote = String(userTurn?.content ?? item.summary ?? '').trim();
+            if (!quote) continue;
+            const occurredAt = item.created_at || item.updated_at || '';
+            if (from && occurredAt && Date.parse(occurredAt) < Date.parse(from)) continue;
+            if (to && occurredAt && Date.parse(occurredAt) > Date.parse(to)) continue;
+            pushHit({
+              source: 'core_interaction',
+              id: item.id || `inter-${results.length}`,
+              sessionId: item.conversation_id || '',
+              sessionTitle: '',
+              topic: '对话记录',
+              occurredAt,
+              summary: quote.slice(0, 160),
+              quote: quote.slice(0, 280),
+              expired: false,
+              score: 5,
+            });
+          }
+        } catch { /* Core interaction search is best-effort alongside timeline & account index. */ }
+      }
+      results.sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || (b.score - a.score));
+      return { hits: results.slice(0, safeLimit), total: results.length };
+    },
     async generatePortrait(ownerId, { force = false } = {}) {
       owner(ownerId);
       const store = await curated.read(ownerId);
+      const now = Date.now();
       const autoItems = [];
       if (enabled && !closing && !erasingOwners.has(ownerId)) {
         for (const kind of ['cognition', 'entity', 'relationship', 'event']) {
@@ -842,17 +1105,23 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
                   mutedAt: raw.lifecycle?.muted_at ?? null,
                 },
               };
-              autoItems.push(curated.applyOverlayToAutoItem(base, store));
+              autoItems.push(curated.applyOverlayToAutoItem(base, store, now));
             }
           } catch { /* World may be unavailable; continue with manual items. */ }
         }
       }
+      const portraitEligible = item =>
+        item.currentState === 'current' &&
+        !item.expired &&
+        item.layer === 'profile' &&
+        !containsSecretMaterial(item.text) &&
+        (item.pinned || !assessMemoryQuality(item).suspect);
       const allActive = [
-        ...store.manualItems.filter(item => !item.muted).map(manualItemView),
-        ...autoItems.filter(item => item.currentState === 'current' && (item.pinned || !assessMemoryQuality(item).suspect)),
+        ...store.manualItems.map(item => manualItemView(item, now)).filter(portraitEligible),
+        ...autoItems.filter(portraitEligible),
       ];
       const fingerprint = createHash('sha256')
-        .update(JSON.stringify(allActive.map(item => [item.kind, item.id, item.pinned === true, item.text])))
+        .update(JSON.stringify(allActive.map(item => [item.kind, item.id, item.pinned === true, item.version ?? 1, item.text])))
         .digest('hex').slice(0, 16);
       if (!force && store.portrait && (store.portrait.manual || store.portrait.fingerprint === fingerprint)) {
         return { ...store.portrait, sourceCount: allActive.length };
@@ -872,8 +1141,42 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     async smartCleanScan(ownerId) {
       owner(ownerId);
       const store = await curated.read(ownerId);
+      const now = Date.now();
       const candidates = [];
       let scannedCount = 0;
+      for (const raw of store.manualItems ?? []) {
+        const item = manualItemView(raw, now);
+        scannedCount++;
+        if (item.pinned) continue;
+        if (item.expired) {
+          candidates.push({
+            kind: 'manual',
+            id: item.id,
+            layer: item.layer,
+            topic: item.topic,
+            text: item.text,
+            reason: '任务/临时记忆已超过有效期，建议清理归档',
+            suggestedText: null,
+            updatedAt: item.updatedAt,
+            currentState: item.currentState,
+          });
+          continue;
+        }
+        const verdict = assessMemoryQuality(item);
+        if (verdict.suspect) {
+          candidates.push({
+            kind: 'manual',
+            id: item.id,
+            layer: item.layer,
+            topic: item.topic,
+            text: item.text,
+            reason: verdict.reason,
+            suggestedText: verdict.suggestedText ?? null,
+            updatedAt: item.updatedAt,
+            currentState: item.currentState,
+          });
+        }
+      }
       if (enabled && !closing && !erasingOwners.has(ownerId)) {
         for (const kind of ['cognition', 'entity', 'relationship', 'event']) {
           const world = await this.query(ownerId, 'query_world', { operation: 'list', object_kind: kind, include_history: true });
@@ -891,7 +1194,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
                 archivedAt: raw.lifecycle?.archived_at ?? null,
                 mutedAt: raw.lifecycle?.muted_at ?? null,
               },
-            }, store);
+            }, store, now);
             scannedCount++;
             if (item.pinned) continue;
             const verdict = assessMemoryQuality(item);
@@ -899,6 +1202,8 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
               candidates.push({
                 kind: item.kind,
                 id: item.id,
+                layer: item.layer,
+                topic: item.topic,
                 text: item.text,
                 reason: verdict.reason,
                 suggestedText: verdict.suggestedText ?? null,
@@ -1019,6 +1324,8 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       await flushFlights.get(ownerId)?.catch(() => {});
       await actions.clear(ownerId);
       await curated.clearOwner(ownerId);
+      await timeline.clearOwner(ownerId);
+      await cleanupQueue.clearOwner(ownerId);
       await this.invalidateOwnerRoute(ownerId);
       formationOwners.delete(ownerId);
       await queueOutbox(ownerId, async () => { const state = await readOutbox(ownerId); state.items = []; await writeOutbox(ownerId, state); });
@@ -1095,9 +1402,13 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     },
     async status(ownerId) {
       owner(ownerId);
-      if (!enabled) return { state: 'disabled', worldRevision: null, capabilities: capabilities(null),
-        pendingBoundaryCount: 0, blockedBoundaryCount: 0, discardedBoundaryCount: 0,
-        lastFailureCode: null };
+      const cleanupSummary = await cleanupQueue.summary(ownerId).catch(() => null);
+      if (!enabled) {
+        const disabledStatus = { state: 'disabled', worldRevision: null, capabilities: capabilities(null),
+          pendingBoundaryCount: 0, blockedBoundaryCount: 0, discardedBoundaryCount: 0,
+          lastFailureCode: null, ...(cleanupSummary ? { cleanupQueue: cleanupSummary } : {}) };
+        return { ...disabledStatus, diagnostics: buildMemoryDiagnostics(disabledStatus, { cleanupQueue: cleanupSummary }) };
+      }
       let pendingCleanup = [];
       try {
         pendingCleanup = await journal.pendingCleanup(ownerId);
@@ -1131,13 +1442,14 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
           }
           const recovering = recoveringFormationCount > 0 && entry.routeReady && routeState === 'ready'
             && !backlog.pendingBoundaryCount && !failedFormationCount && !formationIssues.length;
-          return { state: ready ? 'ready' : recovering ? 'recovering' : 'degraded',
+          const statusPayload = { state: ready ? 'ready' : recovering ? 'recovering' : 'degraded',
             ...(health?.runtime && Object.hasOwn(health.runtime, 'semantic_recall')
               ? { semanticRecall: semanticRecallStatus(health.runtime.semantic_recall) } : {}),
             version: health?.version ?? health?.runtime?.version ?? await readSourceVersion(),
             worldRevision: Number.isSafeInteger(revision) ? revision : null,
             capabilities: { ...capabilities(entry), inject: entry.routeReady && backlog.pendingBoundaryCount === 0 && !pendingCleanup.length }, ...backlog,
             pendingFormationCount, recoveringFormationCount, failedFormationCount, failedCorrectionCount, formationIssues, pendingCleanup,
+            ...(cleanupSummary ? { cleanupQueue: cleanupSummary } : {}),
             ...(!entry.routeReady || routeState === 'unavailable' ? { reasonCode: 'MEMORY_MODEL_UNAVAILABLE' }
               : routeState === 'waiting' ? { reasonCode: 'MEMORY_MODEL_WAITING' }
               : formationIssues.length || failedFormationCount ? { reasonCode: 'MEMORY_FORMATION_FAILED' }
@@ -1145,19 +1457,22 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
               : pendingFormationCount ? { reasonCode: 'MEMORY_FORMATION_PENDING' }
               : backlog.pendingBoundaryCount ? { reasonCode: backlog.lastFailureCode === 'MEMORY_SOURCE_DELETED'
                 ? 'MEMORY_BOUNDARY_PENDING' : backlog.lastFailureCode ?? 'MEMORY_BOUNDARY_PENDING' } : {}) };
+          return { ...statusPayload, diagnostics: buildMemoryDiagnostics(statusPayload, { cleanupQueue: cleanupSummary }) };
         });
       } catch (cause) {
         const code = cause?.code ?? failures.get(ownerId) ?? 'MEMORY_UNAVAILABLE';
         const backlog = await outboxStatus(ownerId).catch(() => ({ pendingBoundaryCount: null, blockedBoundaryCount: null, discardedBoundaryCount: null }));
-        return { state: 'unavailable', worldRevision: null, capabilities: capabilities(null),
-          ...backlog, pendingCleanup,
+        const unavailableStatus = { state: 'unavailable', worldRevision: null, capabilities: capabilities(null),
+          ...backlog, pendingCleanup, ...(cleanupSummary ? { cleanupQueue: cleanupSummary } : {}),
           lastFailureCode: code, reasonCode: code };
+        return { ...unavailableStatus, diagnostics: buildMemoryDiagnostics(unavailableStatus, { cleanupQueue: cleanupSummary }) };
       }
     },
     async eraseConversationContext(ownerId, sessionId) {
       const result = await withOwner(ownerId, entry => entry.rpc.request('erase_conversation_context', { conversation_id: sessionId }));
       const ids = result.affected_ids ?? [];
       await actions.redact(ownerId, { affectedIds: ids, sessionId });
+      await timeline.eraseBySession(ownerId, sessionId).catch(() => {});
       // This is a source-scoped withdrawal, not a request to forget every
       // source/correction sharing one of Core's affected target IDs.
       await journal.redactTargets(ownerId, [], { sessionId });
@@ -1170,15 +1485,20 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       }
       return entry.rpc.request(method, params);
     }); },
-    async recall(ownerId, { query, sessionId, modelTier }) {
+    async recall(ownerId, { query, sessionId, modelTier, layer = 'all', includeExpired = false }) {
       owner(ownerId);
       if (!enabled) throw error('MEMORY_DISABLED');
       if (typeof query !== 'string' || !query.trim() || query.length > 500 ||
           typeof sessionId !== 'string' || sessionId.length > 128 ||
           modelTier !== undefined && !['local', 'cloud'].includes(modelTier)) throw error('MEMORY_REQUEST_INVALID');
       const curatedStore = await curated.read(ownerId);
-      const hasCuratedData = curatedStore.manualItems.length > 0 || Object.keys(curatedStore.annotations ?? {}).length > 0;
-      const curatedBlock = hasCuratedData ? curatedRecallContext(curatedStore, query, Math.max(1600, Math.floor(recallMaxChars * 1.5))) : { text: '', memories: [], hasPinned: false, hasAny: false };
+      const episodeHits = (layer === 'all' || layer === 'episode')
+        ? await timeline.search(ownerId, { query, limit: 4, includeExpired }).catch(() => [])
+        : [];
+      const hasCuratedData = curatedStore.manualItems.length > 0 || Object.keys(curatedStore.annotations ?? {}).length > 0 || episodeHits.length > 0;
+      const curatedBlock = hasCuratedData
+        ? curatedRecallContext(curatedStore, query, Math.max(1800, Math.floor(recallMaxChars * 1.6)), { episodes: episodeHits, layer, includeExpired })
+        : { text: '', memories: [], hasPinned: false, hasAny: false };
       const fallbackPinnedResult = () => ({
         state: 'ready',
         contextText: curatedBlock.text,
@@ -1605,6 +1925,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       await Promise.allSettled([...repairFlights.values()]);
       await Promise.all([...outboxQueues.values()].map((pending) => pending.catch(() => {})));
       await Promise.all([...commandFlights.values()].map((pending) => pending.catch(() => {})));
+      await cleanupQueue.close();
       await actions.close();
       await journal.close();
       await Promise.all([...entries.values()].map((entry) => entry.rpc.close().catch(() => {})));

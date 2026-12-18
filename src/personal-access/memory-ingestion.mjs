@@ -22,8 +22,19 @@ export function createMemoryIngestion(context) {
       if (context.dataControls?.isLocked(ownerId)) return { state: 'skipped', reasonCode: 'MEMORY_SOURCE_EXCLUDED' };
       const account = context.accountState(ownerId), key = keyFor(sessionId, turn);
       if (account.memoryCleanupPending) throw failure('MEMORY_BUSY', 503);
-      if (!permitted(account.sessions[sessionId], { ...row, turn })) return { state: 'skipped', reasonCode: 'MEMORY_SOURCE_EXCLUDED' };
+      const sessionRecord = account.sessions[sessionId];
+      if (!permitted(sessionRecord, { ...row, turn })) return { state: 'skipped', reasonCode: 'MEMORY_SOURCE_EXCLUDED' };
       if (account.memoryDeliveredTurns?.[key]) return { state: 'accepted', duplicate: true };
+      // Always index substantive conversation turns into the structured "episode" timeline
+      // so "我之前说过什么" can be answered reliably even when a turn isn't a profile fact.
+      if (context.memoryManager?.timeline?.recordBoundary) {
+        await context.memoryManager.timeline.recordBoundary(ownerId, {
+          sessionId,
+          sessionTitle: sessionRecord?.title ?? '',
+          turn,
+          boundary,
+        }).catch(() => {});
+      }
       const quality = shouldIngestBoundary(boundary);
       if (!quality.accept) {
         await context.serial(() => context.mutate(ownerId, next => {

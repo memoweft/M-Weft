@@ -69,19 +69,84 @@ export function canonicalPublicUrl(input, syntheticFixture = null) {
   return url.toString();
 }
 
+const LITERAL_LOOPBACK_URL = /^(?:https?|wss?):\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?(?:[/?#]|$)/i;
+
+export function isLoopbackHostname(hostname) {
+  if (typeof hostname !== 'string') return false;
+  const lower = hostname.toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1';
+}
+
+export function loopbackPortOf(input) {
+  try {
+    const parsed = input instanceof URL ? input : new URL(String(input));
+    if (!isLoopbackHostname(parsed.hostname)) return null;
+    const defaultPort = parsed.protocol === 'https:' || parsed.protocol === 'wss:' ? 443 : 80;
+    const port = Number(parsed.port || defaultPort);
+    return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveForbiddenPorts(source) {
+  const out = new Set();
+  const raw = typeof source === 'function' ? source() : source;
+  if (!raw) return out;
+  for (const item of raw) {
+    const port = Number(item);
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) out.add(port);
+  }
+  return out;
+}
+
+/**
+ * Interactive browser URL validator. Preserves canonicalPublicUrl() strictness
+ * for public targets while optionally allowing explicit local loopback origins
+ * (localhost / 127.0.0.1 / [::1]) except protected M-Weft internal ports.
+ */
+export function canonicalBrowserUrl(input, { syntheticFixture = null, allowLoopback = false, forbiddenLoopbackPorts = null } = {}) {
+  if (typeof input !== 'string' || Buffer.byteLength(input, 'utf8') > MAX_URL_BYTES ||
+      /[\p{Cc}\p{Cf}]/u.test(input)) throw fault('BROWSER_URL_INVALID');
+  if (allowLoopback && LITERAL_LOOPBACK_URL.test(input)) {
+    let url;
+    try { url = new URL(input); } catch { throw fault('BROWSER_URL_INVALID'); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !isLoopbackHostname(url.hostname)) {
+      throw fault('BROWSER_URL_INVALID');
+    }
+    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw fault('BROWSER_URL_INVALID');
+    const forbidden = resolveForbiddenPorts(forbiddenLoopbackPorts);
+    if (forbidden.has(port)) throw fault('BROWSER_TARGET_BLOCKED');
+    url.hash = '';
+    return url.toString();
+  }
+  return canonicalPublicUrl(input, syntheticFixture);
+}
+
 export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname, { all: true, verbatim: true }),
   dohResolver = (hostname, options) => resolveViaCloudflareDoh(hostname, options),
   connect = (options) => net.connect(options), syntheticFixture = null, signal,
-  allowInteractive = false, maxBytes = MAX_NETWORK_BYTES } = {}) {
+  allowInteractive = false, allowLoopback = false, forbiddenLoopbackPorts = null,
+  isLoopbackOriginAllowed = null, maxBytes = MAX_NETWORK_BYTES } = {}) {
   const byteLimit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_NETWORK_BYTES;
   const sockets = new Set();
   const clients = new Set();
   const requests = new Set();
   let server;
+  let listenPort = null;
   let bytes = 0;
   let violation = null;
   let selectedAddress = null;
   let closed = false;
+  const effectiveForbiddenPorts = () => {
+    const ports = resolveForbiddenPorts(forbiddenLoopbackPorts);
+    if (listenPort) ports.add(listenPort);
+    return ports;
+  };
+  const validateUrl = (rawUrl) => allowLoopback
+    ? canonicalBrowserUrl(rawUrl, { syntheticFixture, allowLoopback: true, forbiddenLoopbackPorts: effectiveForbiddenPorts })
+    : canonicalPublicUrl(rawUrl, syntheticFixture);
   const observe = (length) => {
     bytes += length;
     if (bytes > byteLimit) {
@@ -97,6 +162,18 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
   };
   const resolveTarget = async (hostname, port) => {
     if (closed || signal?.aborted) throw fault('BROWSER_CANCELLED');
+    if (allowLoopback && isLoopbackHostname(hostname)) {
+      if (effectiveForbiddenPorts().has(port)) throw fault('BROWSER_TARGET_BLOCKED');
+      if (typeof isLoopbackOriginAllowed === 'function' && !isLoopbackOriginAllowed(hostname, port)) {
+        throw fault('BROWSER_TARGET_BLOCKED');
+      }
+      const lower = hostname.toLowerCase();
+      const selected = (lower === '[::1]' || lower === '::1')
+        ? { address: '::1', family: 6 }
+        : { address: '127.0.0.1', family: 4 };
+      selectedAddress = selected.address;
+      return selected;
+    }
     const fixture = syntheticFixture && hostname.endsWith(syntheticFixture.hostnameSuffix) &&
       port === syntheticFixture.allowedPort;
     let timer;
@@ -141,28 +218,39 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
       if (closed || sockets.size + requests.size >= MAX_SOCKETS || !allowedMethods.includes(incoming.method)) {
         return blocked(outgoing, 'BROWSER_NETWORK_LIMIT');
       }
-      const target = new URL(canonicalPublicUrl(incoming.url, syntheticFixture));
+      const target = new URL(validateUrl(incoming.url));
       if (target.protocol !== 'http:') return blocked(outgoing);
       const port = Number(target.port || 80);
+      const loopbackTarget = allowLoopback && isLoopbackHostname(target.hostname);
       const resolved = await resolveTarget(target.hostname, port);
       const headers = { ...incoming.headers, host: target.host };
       delete headers['proxy-authorization'];
       delete headers['proxy-connection'];
       const upstream = http.request({ host: resolved.address, family: resolved.family,
         port, method: incoming.method, path: `${target.pathname}${target.search}`, headers,
-        agent: false, timeout: 10_000 },
+        agent: false, timeout: loopbackTarget ? 30_000 : 10_000 },
       (response) => {
+        if (loopbackTarget) upstream.setTimeout(0);
         if (Number(response.headers['content-length']) > byteLimit - bytes) {
           upstream.destroy(); return blocked(outgoing, 'BROWSER_NETWORK_LIMIT');
         }
         outgoing.writeHead(response.statusCode ?? 502, response.headers);
+        if (loopbackTarget && typeof outgoing.flushHeaders === 'function') outgoing.flushHeaders();
         response.on('data', (chunk) => { if (observe(chunk.length)) outgoing.write(chunk); });
         response.on('end', () => outgoing.end());
       });
       requests.add(upstream);
       upstream.on('close', () => requests.delete(upstream));
       upstream.on('error', () => {
-        if (!outgoing.writableEnded) blocked(outgoing, 'BROWSER_NETWORK_ERROR'); });
+        if (!outgoing.writableEnded) {
+          if (loopbackTarget) {
+            if (!outgoing.headersSent) outgoing.writeHead(502, { 'content-type': 'text/plain', connection: 'close' });
+            outgoing.end('Bad Gateway');
+          } else {
+            blocked(outgoing, 'BROWSER_NETWORK_ERROR');
+          }
+        }
+      });
       outgoing.on('close', () => upstream.destroy());
       if (allowInteractive && !['GET', 'HEAD'].includes(incoming.method)) {
         incoming.on('data', (chunk) => { if (!observe(chunk.length)) upstream.destroy(); });
@@ -179,8 +267,9 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
     try {
       if (closed || sockets.size > MAX_SOCKETS) throw fault('BROWSER_NETWORK_LIMIT');
       const target = new URL(`https://${request.url}`);
-      canonicalPublicUrl(target.toString(), syntheticFixture);
+      validateUrl(target.toString());
       const port = Number(target.port || 443);
+      const loopbackTarget = allowLoopback && isLoopbackHostname(target.hostname);
       const resolved = await resolveTarget(target.hostname, port);
       const upstream = connect({ host: resolved.address, family: resolved.family, port });
       sockets.add(upstream);
@@ -188,6 +277,7 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
       upstream.setTimeout(10_000, () => upstream.destroy());
       upstream.once('connect', () => {
         if (closed || signal?.aborted) { upstream.destroy(); client.destroy(); return; }
+        if (loopbackTarget) upstream.setTimeout(0);
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length) { if (observe(head.length)) upstream.write(head); }
         client.on('data', (chunk) => { if (!observe(chunk.length)) client.destroy(); });
@@ -201,11 +291,55 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     }
   };
+  const handleUpgrade = async (request, client, head) => {
+    sockets.add(client);
+    client.once('close', () => sockets.delete(client));
+    try {
+      if (!allowLoopback || !allowInteractive || closed || sockets.size > MAX_SOCKETS) {
+        throw fault('BROWSER_TARGET_BLOCKED');
+      }
+      const rawUrl = /^https?:\/\//i.test(String(request.url || ''))
+        ? request.url
+        : `http://${request.headers.host || ''}${request.url || '/'}`;
+      const target = new URL(validateUrl(rawUrl));
+      if (!isLoopbackHostname(target.hostname)) throw fault('BROWSER_TARGET_BLOCKED');
+      const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80));
+      const resolved = await resolveTarget(target.hostname, port);
+      const upstream = connect({ host: resolved.address, family: resolved.family, port });
+      sockets.add(upstream);
+      upstream.once('close', () => sockets.delete(upstream));
+      upstream.setTimeout(10_000, () => upstream.destroy());
+      upstream.once('connect', () => {
+        if (closed || signal?.aborted) { upstream.destroy(); client.destroy(); return; }
+        upstream.setTimeout(0);
+        const headerLines = [`${request.method || 'GET'} ${target.pathname}${target.search} HTTP/${request.httpVersion || '1.1'}`];
+        for (const [k, v] of Object.entries(request.headers)) {
+          if (k === 'proxy-authorization' || k === 'proxy-connection') continue;
+          if (Array.isArray(v)) {
+            for (const item of v) headerLines.push(`${k}: ${item}`);
+          } else if (v !== undefined) {
+            headerLines.push(`${k}: ${v}`);
+          }
+        }
+        upstream.write(`${headerLines.join('\r\n')}\r\n\r\n`);
+        if (head?.length && observe(head.length)) upstream.write(head);
+        client.on('data', (chunk) => { if (!observe(chunk.length)) client.destroy(); });
+        upstream.on('data', (chunk) => { if (!observe(chunk.length)) upstream.destroy(); });
+        client.pipe(upstream); upstream.pipe(client);
+      });
+      upstream.on('error', () => client.destroy());
+      client.on('error', () => upstream.destroy());
+    } catch (error) {
+      violation ??= error?.code ?? 'BROWSER_TARGET_BLOCKED';
+      client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    }
+  };
   return {
     async start() {
       if (server) throw fault('BROWSER_UNAVAILABLE');
       server = http.createServer((request, response) => { void handleHttp(request, response); });
       server.on('connect', (request, client, head) => { void handleConnect(request, client, head); });
+      server.on('upgrade', (request, client, head) => { void handleUpgrade(request, client, head); });
       server.on('connection', (client) => {
         if (closed || clients.size >= MAX_SOCKETS) {
           violation ??= 'BROWSER_NETWORK_LIMIT';
@@ -220,7 +354,8 @@ export function createPinnedProxy({ resolver = (hostname) => dns.lookup(hostname
         server.once('error', reject);
         server.listen(0, '127.0.0.1', resolve);
       });
-      return { port: server.address().port };
+      listenPort = server.address().port;
+      return { port: listenPort };
     },
     get violation() { return violation; },
     get selectedAddress() { return selectedAddress; },

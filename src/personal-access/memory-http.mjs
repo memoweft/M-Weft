@@ -41,7 +41,7 @@ export function createMemoryHttpHandler(context) {
   }
   async function runOperation(request,url,pathname,ownerId,readJson,beforeSubmit) {
     const mutation = request.method !== 'GET';
-    if (request.method === 'DELETE' || pathname === '/personal/v1/memory/batch-delete') await context.offline?.invalidate(ownerId);
+    if (request.method === 'DELETE' || ['/personal/v1/memory/batch-delete', '/personal/v1/memory/cleanup-queue', '/personal/v1/memory/diagnostics/recover'].includes(pathname)) await context.offline?.invalidate(ownerId);
     const match=/\/memory\/(?:items\/(?<kind>cognition|entity|relationship|event)|(?<evidence>evidence))\/(?<id>[^/]+)(?:\/(?<action>correct))?$/.exec(pathname);
     const target=match?{...match.groups,kind:match.groups.kind??'evidence'}:null;
     let body, pending;
@@ -54,8 +54,11 @@ export function createMemoryHttpHandler(context) {
       pending={requestId:body?.requestId,operation:request.method==='DELETE'?'delete':'correct',keys,at:new Date(context.timestamp()).toISOString()};
     }
     let result;
+    const memoryReq = pathname === '/personal/v1/memory/history' && typeof context.searchAccountHistory === 'function'
+      ? Object.assign(Object.create(request), { accountHistorySearch: (q, limit) => context.searchAccountHistory(ownerId, { query: q, limit }) })
+      : request;
     try{result = await handlePersonalMemoryHttp({ manager: context.memoryManager,
-      ownerId, request, pathname, url, readJson:pending?async()=>body:readJson, beforeSubmit });}
+      ownerId, request: memoryReq, pathname, url, readJson:pending?async()=>body:readJson, beforeSubmit });}
     finally{if(pending&&typeof pending.requestId==='string'&&/^[A-Za-z0-9_.:-]{1,128}$/.test(pending.requestId))await context.serial(()=>context.mutate(ownerId,next=>{
       const state=memoryDigestState(next);state.pending??={};state.pending[pending.requestId]??=pending;
     }));}
@@ -66,7 +69,7 @@ export function createMemoryHttpHandler(context) {
       if(['applied','no_change','revision_conflict','rejected'].includes(receipt.state)&&state.pending)delete state.pending[receipt.requestId];
     }));}
     if(mutation&&receipt?.state==='applied')await context.activity.refresh(ownerId);
-    if (mutation && (request.method === 'PATCH' || /\/(correct|mute|manual|portrait|batch-delete)$/.test(pathname)) && result.status < 300) await context.offline?.invalidate(ownerId);
+    if (mutation && (request.method === 'PATCH' || /\/(correct|mute|manual|portrait|batch-delete|cleanup-queue|restore-revision|recover)$/.test(pathname)) && result.status < 300) await context.offline?.invalidate(ownerId);
     if (result.body?.sources) for (const source of result.body.sources) {
       const imported = context.historyImport.source(ownerId, source.evidenceId);
       if (imported) source.importSource = imported;

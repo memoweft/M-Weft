@@ -137,7 +137,9 @@ export async function classifyForgetCandidates(route, request, candidates) {
     batch.push(candidate);
   }
   if (batch.length) batches.push(batch);
-  for (const rows of batches) {
+  const CONCURRENCY = 3;
+  let nextIdx = 0;
+  async function runBatch(rows) {
     const value = await decide(route, 'classify_forget_candidates', 'Identify the topic and every subject of each candidate; never nominate deletion by keyword alone.',
       { type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', minItems: rows.length, maxItems: rows.length, items: {
         type: 'object', additionalProperties: false, required: ['key', 'matchesTopic', 'subjects', 'targetSubjects', 'hasTargetFact', 'sourceFullyAuthorized'], properties: {
@@ -180,6 +182,14 @@ export async function classifyForgetCandidates(route, request, candidates) {
       decisions.set(item.key, item);
     }
   }
+  const workers = Array.from({ length: Math.min(CONCURRENCY, batches.length) }, async () => {
+    while (nextIdx < batches.length) {
+      const batchIndex = nextIdx++;
+      route.signal?.throwIfAborted?.();
+      await runBatch(batches[batchIndex]);
+    }
+  });
+  await Promise.all(workers);
   return decisions;
 }
 

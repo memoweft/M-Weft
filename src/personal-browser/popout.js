@@ -32,13 +32,20 @@
   const SHIELD_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 5.2 6.2v5.3c0 4.3 2.8 7.6 6.8 9 4-1.4 6.8-4.7 6.8-9V6.2z"/></svg>';
   const GLOBE_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M3.8 12h16.4"/><path d="M12 3.6c2.3 2.3 3.5 5.1 3.5 8.4s-1.2 6.1-3.5 8.4c-2.3-2.3-3.5-5.1-3.5-8.4S9.7 5.9 12 3.6z"/></svg>';
 
+  const normalizeBrowserAddress = (raw) => {
+    if (/^[a-z][a-z\d+.-]*:/i.test(raw)) return raw;
+    if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:[/?#]|$)/i.test(raw)) return `http://${raw}`;
+    return `https://${raw}`;
+  };
+
   const ERRORS = {
-    BROWSER_URL_INVALID: '网址格式不对，请输入完整的网页地址。',
-    BROWSER_TARGET_BLOCKED: '这个地址暂不支持，请打开公开网页。',
+    BROWSER_URL_INVALID: '网址格式不对，请输入完整的网页地址或本地服务地址（如 http://127.0.0.1:3000）。',
+    BROWSER_TARGET_BLOCKED: '这个地址暂不支持（已保护应用内部端口与私网地址）。',
     BROWSER_DOWNGRADE_BLOCKED: '网页跳转到了不安全的地址，请检查网址后重试。',
     BROWSER_LOGIN_REQUIRED: '这个网页需要登录或暂不允许访问。',
     BROWSER_HTTP_ERROR: '网站暂时无法打开，请稍后重试。',
-    BROWSER_RENDERER_FAILED: '网页停止响应了，请重试。',
+    BROWSER_RENDERER_FAILED: '网页渲染多次异常，请点重试恢复。',
+    BROWSER_RECONNECTING: '本地服务正在重启或页面正在自愈，请稍候自动重连…',
     BROWSER_CLOSED: '这个网页已关闭。',
   };
 
@@ -108,7 +115,7 @@
     }
 
     if (error) {
-      emptyTitle.textContent = '网页暂时打不开';
+      emptyTitle.textContent = error === 'BROWSER_RECONNECTING' ? '正在自动重连…' : '网页暂时打不开';
       explanation.textContent = ERRORS[error] || '网页没打开，请检查网络后重试。';
       shortcuts.hidden = true;
       retryBtn.hidden = Boolean(currentState.closed);
@@ -144,7 +151,7 @@
     const raw = address.value.trim();
     if (!raw) return;
     address.blur();
-    const url = /^[a-z][a-z\d+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+    const url = normalizeBrowserAddress(raw);
     void run('navigate', { url });
   });
   address.addEventListener('focus', () => address.select());

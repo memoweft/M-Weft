@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 const opening = '<tool_call>', closing = '</tool_call>';
-const memoryCall = text => /\bmemory_(?:query|remember|correct|forget)\b/.test(text);
+const memoryCall = text => /\bmemory_(?:query|remember|correct|forget|batch_cleanup|search_history)\b/.test(text);
 
 /** Only model-emitted memory call markup; native tool blocks stay executable. */
 export function withoutMemoryToolMarkup(text) {
@@ -37,10 +37,10 @@ export function memoryReplyStream() {
 }
 
 
-export const personalMemoryGuidance = 'When the user explicitly asks you to remember facts, preferences, devices, servers, or environment setup ("记住/记一下/帮我记/认个家"), call memory_remember immediately so it is saved durably before you confirm; never claim you remembered something without calling memory_remember and receiving state "applied". Natural conversational statements are also organized after a successful turn. An empty memory_query means no existing match, not a need to write files or correct a nonexistent item. A request to remember is not permission to create a file; if the user explicitly requests a file deliverable, use the normal file workflow. If memory is temporary or unavailable, do not promise it will be saved. 本轮用户新提供具体人物的可用能力或有自然未来用途的关系，且未确认过相关决定时，即使当前没有相关任务，也要简短回应并提议一次：用一句问句邀请确认，以后相关情境由你提醒用户找这个人；无需用户先说“记住”。这是澄清限制之外的非阻塞提议，直接写在回复里，不调用 ask_user_question。用户有具体任务或限定回复格式时先完成请求，不提新建议；无持续用途的泛聊只简短回应。背景记忆不触发提议；结合对话和记忆，同一事不重复，一次只提一件，闲聊、拒绝或不回应时不坚持。确认后简短确认共同决定，之后整理进记忆；条件性的“以后遇到这种事”不是定时提醒，不调用 schedule_create、不追问时间频率、不写文件。只有明确要求具体时间通知或执行任务才用调度工具。问历史人物、关系或决定时，对话和记忆均无可靠依据就说明不能确定，不为猜旧事实查工作文件或阻塞提问；用户明确要求查文件或复用当前对话经验时仍按该目标处理。纠正后采用最新理解；旧来源仅可解释以前的理解，不是当前事实。';
+export const personalMemoryGuidance = 'When the user explicitly asks you to remember facts, preferences, devices, servers, or environment setup ("记住/记一下/帮我记/认个家"), call memory_remember immediately with an appropriate layer ("profile" for durable identity/preferences/devices, "task" for project/temporary context with optional ttlDays) and concise normalized text (<= 120 chars for profile, <= 240 chars for task) and a stable topic label so same-topic updates version cleanly; never claim you remembered something without calling memory_remember and receiving state "applied". Never save raw colloquial fragments, one-off commands, or isolated URLs into profile memory. When the user asks what they said earlier or what you discussed before ("我之前说过什么/上次聊了什么"), call memory_search_history to search the cross-conversation timeline and past messages before answering rather than guessing from profile facts alone. Natural conversational statements are also organized after a successful turn. An empty memory_query means no existing match, not a need to write files or correct a nonexistent item. A request to remember is not permission to create a file; if the user explicitly requests a file deliverable, use the normal file workflow. If memory is temporary or unavailable, do not promise it will be saved. 本轮用户新提供具体人物的可用能力或有自然未来用途的关系，且未确认过相关决定时，即使当前没有相关任务，也要简短回应并提议一次：用一句问句邀请确认，以后相关情境由你提醒用户找这个人；无需用户先说“记住”。这是澄清限制之外的非阻塞提议，直接写在回复里，不调用 ask_user_question。用户有具体任务或限定回复格式时先完成请求，不提新建议；无持续用途的泛聊只简短回应。背景记忆不触发提议；结合对话和记忆，同一事不重复，一次只提一件，闲聊、拒绝或不回应时不坚持。确认后简短确认共同决定，之后整理进记忆；条件性的“以后遇到这种事”不是定时提醒，不调用 schedule_create、不追问时间频率、不写文件。只有明确要求具体时间通知或执行任务才用调度工具。问历史人物、关系或决定时，先查记忆与对话时间线，均无可靠依据再说明不能确定，不为猜旧事实查工作文件或阻塞提问；用户明确要求查文件或复用当前对话经验时仍按该目标处理。纠正后采用最新理解；旧来源仅可解释以前的理解，不是当前事实。';
 
 export const name = 'weftmate-personal-memory';
-export const personalMemoryToolsGuidance = 'In chat and work, explicit remembering uses memory_remember, explicit forgetting requires memory_forget, and corrections require memory_correct — never file tools or an empty promise to remember later. Use query with the exact user topic, or memory_query then exact kind/id (including kind "manual" for remembered items). If memory_query is unavailable, still submit the requested correction or forgetting by query so the host can retry it. The host durably retries queued writes; say its message plainly. Confirm only applied results. Withheld or partial forgetting is not complete: report the host message, preserve unrelated facts and the original conversation, and never say everything was forgotten or retry the same stopped action. Always finish this turn with a brief user-facing reply; never print tool names, ids, item types or error codes. When memory is unknown or forgotten, briefly say you do not know; do not guess, repeat old preferences, list examples, or ask the user to repeat a forgotten fact.';
+export const personalMemoryToolsGuidance = 'In chat and work, explicit remembering uses memory_remember, searching past conversations uses memory_search_history, explicit forgetting uses memory_forget, batch cleanup/retry uses memory_batch_cleanup, and corrections require memory_correct — never file tools or an empty promise to remember later. Use query with the exact user topic, or memory_query then exact kind/id (including kind "manual" for remembered items). For cleaning multiple noisy/outdated memories, call memory_batch_cleanup with the list of kind/id targets so the host runs a durable retry queue instead of repeating single memory_forget calls. If a memory tool returns queued_for_approval or a diagnostic reasonCode (such as APPROVAL_NO_ANSWERER), explain plainly what happened and tell the user they can approve or retry in the Memory page — never repeat the same blocked call in a loop. Always finish this turn with a brief user-facing reply; never print tool names, ids, item types or raw error codes. When memory is unknown or forgotten, briefly say you do not know; do not guess, repeat old preferences, list examples, or ask the user to repeat a forgotten fact.';
 export const inject = ['tools'];
 export const PERSONAL_MEMORY_PROTOCOL = 'weftmate.personal-memory.v1';
 const PRESETS = new Set(['personal-remote', 'personal-shared-chat']);
@@ -125,11 +125,16 @@ export class HostMemoryBridge {
         try { process.send({ protocol: PERSONAL_MEMORY_PROTOCOL, id, action: 'cancel' }); }
         catch { /* A disconnected child cannot cancel work in its parent. */ }
       };
+      const toolName = data?.tool?.name ?? '';
+      const timeoutMs = action === 'recall' || toolName === 'memory_forget_request' ? 360_000
+        : toolName === 'memory_forget' || toolName === 'memory_batch_cleanup' ? 180_000
+        : toolName === 'memory_search_history' ? 60_000
+        : 28_000;
       const timer = setTimeout(() => {
         if (action === 'tool') { cancel(); return; }
         if (!this.pending.delete(id)) return;
         reject(new Error('MEMORY_TIMEOUT'));
-      }, action === 'recall' || data.tool?.name === 'memory_forget_request' ? 360_000 : 18_000);
+      }, timeoutMs);
       const abort = () => {
         const entry = this.pending.get(id);
         if (!entry) return;
@@ -344,15 +349,35 @@ export function apply(ctx) {
       expectedWorldRevision: { type: 'integer', description: 'Latest worldRevision from memory_query (omit for kind "manual").' },
     };
     for (const tool of [
-      { name: 'memory_query', title: '查找记忆', description: 'Find account memories matching a topic, with ids and worldRevision. Use before forgetting or correcting. This queries memory, never computer files.',
-        parameters: { query: { type: 'string', required: true, description: 'A focused memory topic or question.' } } },
-      { name: 'memory_remember', title: '记住记忆', description: 'Durably save a clear fact, preference, device chain, server/environment setup, or explicit item the user asked you to remember so future conversations can immediately recall it. Distill into concise, readable facts. Only tell the user you remembered it after this tool returns applied.',
+      { name: 'memory_query', title: '查找记忆', description: 'Find account memories matching a topic (aggregated by topic to the latest version, marking corrected/expired states), with ids and worldRevision. Use before forgetting or correcting. This queries memory, never computer files.',
         parameters: {
-          text: { type: 'string', required: true, description: 'Clear, self-contained fact(s) to remember (<= 2000 chars).' },
+          query: { type: 'string', required: true, description: 'A focused memory topic or question.' },
+          layer: { type: 'string', enum: ['all', 'profile', 'episode', 'task'], description: 'Optional memory layer filter.' },
+          includeExpired: { type: 'boolean', description: 'Set true to also inspect expired/archived topic history.' },
+        } },
+      { name: 'memory_search_history', title: '检索对话历史', description: 'Search what the user previously said or discussed across past conversations and the conversation event timeline. Use whenever the user asks "我之前说过什么", "我们上次聊了什么", or needs exact past quotes/timestamps.',
+        parameters: {
+          query: { type: 'string', required: true, description: 'Topic, keyword, or phrase to search in past conversations.' },
+          from: { type: 'string', description: 'Optional ISO-8601 start date/time filter (e.g. 2026-12-11T00:00:00Z).' },
+          to: { type: 'string', description: 'Optional ISO-8601 end date/time filter.' },
+          limit: { type: 'integer', description: 'Maximum hits to return (1-20, default 8).' },
+        } },
+      { name: 'memory_remember', title: '记住记忆', description: 'Durably save a concise, clean fact into layered memory ("profile" <= 120 chars for stable identity/preferences/devices; "task" <= 240 chars for project context with optional ttlDays). Same-topic writes merge and bump version automatically. Only tell the user you remembered it after this tool returns applied.',
+        parameters: {
+          text: { type: 'string', required: true, description: 'Clear, self-contained distilled fact (no raw filler/one-off commands; <= 120 chars for profile, <= 240 chars for task, max 600 chars).' },
+          layer: { type: 'string', enum: ['profile', 'task'], description: 'Memory layer: "profile" (durable user facts/preferences, default) or "task" (project/temporary context).' },
+          topic: { type: 'string', description: 'Short canonical topic label (e.g. "写作风格", "称呼", "设备链", "M-Weft项目") so updates merge into one versioned record.' },
           tags: { type: 'array', items: { type: 'string' }, description: 'Optional short tags such as ["设备", "服务器", "偏好"].' },
           pinned: { type: 'boolean', description: 'Set true only for core always-needed identity/preferences.' },
+          ttlDays: { type: 'integer', description: 'Optional expiry in days for temporary/task memory (1-365; defaults to 30 for task layer, never expires for profile).' },
         } },
       { name: 'memory_forget', title: '忘掉记忆', description: 'Forget the requested topic and its sources and correction history. Prefer query with the user topic, or exact kind/id from memory_query (including kind "manual"). Only claim success for applied. Does not edit computer files.', parameters: target },
+      { name: 'memory_batch_cleanup', title: '批量清理记忆', description: 'Enqueue multiple noisy, duplicated, or outdated memories (by exact kind/id from memory_query) into the host durable batch cleanup & retry queue, or inspect/retry queue status. Prefer this over calling memory_forget repeatedly.',
+        parameters: {
+          action: { type: 'string', enum: ['enqueue', 'status', 'retry'], description: 'enqueue (default), status, or retry failed items.' },
+          items: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { kind: { type: 'string' }, id: { type: 'string' }, reason: { type: 'string' } } }, description: 'Targets to enqueue when action is enqueue.' },
+          reason: { type: 'string', description: 'Short human-readable cleanup reason.' },
+        } },
       { name: 'memory_correct', title: '纠正记忆', description: 'Correct a matching memory to the current user\'s new understanding. Use exact kind/id and latest worldRevision from memory_query (or kind "manual" + id). Only claim correction after an applied receipt.',
         parameters: { ...target, kind: { ...target.kind, enum: ['cognition', 'relationship', 'event', 'manual'] },
           text: { type: 'string', required: true, description: 'The corrected fact. It is a proposal, never the original source.' },
@@ -376,22 +401,22 @@ export function apply(ctx) {
           tool: { name: tool.name, arguments: args,
             source,
             requestId: `memory-tool:${digest(`${agent.id}|${turn}|${exec.callId}`)}` } }, exec.signal)
-          .catch(() => ({ state: 'unavailable', message: tool.name === 'memory_query'
-            ? '暂时查不到记忆。' : tool.name === 'memory_forget' ? '这次还没忘掉，请稍后再试。' : '这次还没记住，请稍后再试。' }));
-        if (tool.name === 'memory_query') {
+          .catch(() => ({ state: 'unavailable', reasonCode: 'MEMORY_UNAVAILABLE', message: tool.name === 'memory_query' || tool.name === 'memory_search_history'
+            ? '暂时查不到记忆或对话历史。' : tool.name === 'memory_forget' ? '这次还没忘掉，请稍后再试。' : tool.name === 'memory_batch_cleanup' ? '批量清理队列暂时不可用，请稍后再试。' : '这次还没记住，请稍后再试。' }));
+        if (tool.name === 'memory_query' || tool.name === 'memory_search_history') {
           const previous = agent.session[Symbol.for('weftmate.memoryRecall')];
           agent.session[Symbol.for('weftmate.memoryRecall')] = { ...(previous?.turn === turn ? previous : { turn, memories: [] }),
             dependencies: mergeRecallDependencies(previous?.turn === turn ? previous.dependencies : null,
               result.model_context_dependencies, result.items ?? []) };
         } else {
           const message = result.message ?? (['applied', 'no_change'].includes(result.receipt?.state ?? result.state)
-            ? tool.name === 'memory_forget' ? '已忘掉这件事。' : tool.name === 'memory_remember' ? '已记住这条信息。' : '已按你刚才的说法更新记忆。'
-            : tool.name === 'memory_forget' ? '这次还没忘掉，请稍后再试。' : '这次还没记住，请稍后再试。');
+            ? tool.name === 'memory_forget' ? '已忘掉这件事。' : tool.name === 'memory_remember' ? '已记住这条信息。' : tool.name === 'memory_batch_cleanup' ? '已加入批量清理队列。' : '已按你刚才的说法更新记忆。'
+            : tool.name === 'memory_forget' ? '这次还没忘掉，请稍后再试。' : tool.name === 'memory_batch_cleanup' ? '批量清理队列暂未完成。' : '这次还没记住，请稍后再试。');
           // Purely additive memory_remember already returns an applied receipt in
           // the tool result at the tail of the prompt; keep Step 1's recall
           // snapshot intact across Step 2..N of the same turn so the LLM keeps its
           // full KV prompt-cache prefix instead of re-prefilling thousands of tokens.
-          rememberReply(agent, turn, message, { requiresRecallRefresh: tool.name !== 'memory_remember' });
+          rememberReply(agent, turn, message, { requiresRecallRefresh: !['memory_remember', 'memory_batch_cleanup'].includes(tool.name) });
         }
         if (result.receipt?.storageCleanup?.state === 'pending') {
           let requests = cleanupRequests.get(agent.id);

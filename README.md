@@ -12,12 +12,12 @@
 **本地优先的个人桌面助手。**  
 在你的电脑上直接处理本地文件与任务，保留可查看、可更正的跨对话长期记忆，并支持多设备协同。
 
-[![Windows 1.2.7](https://img.shields.io/badge/Windows-v1.2.7%20正式版-2563EB?style=flat-square&logo=windows)](https://github.com/memoweft/M-Weft/releases/tag/v1.2.7)
+[![Windows 1.2.8](https://img.shields.io/badge/Windows-v1.2.8%20正式版-2563EB?style=flat-square&logo=windows)](https://github.com/memoweft/M-Weft/releases/tag/v1.2.8)
 [![Android 1.5.6](https://img.shields.io/badge/Android-v1.5.6%20预览版-0EA5E9?style=flat-square&logo=android)](https://weftmate.com/downloads/?platform=android)
 [![Official Site](https://img.shields.io/badge/官网-weftmate.com-1F2937?style=flat-square)](https://weftmate.com/)
 [![Downloads](https://img.shields.io/badge/下载页-全平台安装包-10B981?style=flat-square)](https://weftmate.com/downloads/?platform=windows)
 
-[下载 Windows 1.2.7](https://weftmate.com/downloads/?platform=windows) · [下载 Android 1.5.6](https://weftmate.com/downloads/?platform=android) · [访问官网](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
+[下载 Windows 1.2.8](https://weftmate.com/downloads/?platform=windows) · [下载 Android 1.5.6](https://weftmate.com/downloads/?platform=android) · [访问官网](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
 
 </div>
 

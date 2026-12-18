@@ -540,8 +540,50 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
       pendingConversation = null;
     }
   };
+  let uiRecoveryTimer = null;
+  let uiFailAttempts = 0;
+  const uiCrashTimestamps = [];
+  const TRANSIENT_UI_ERRORS = new Set([-100, -101, -102, -104, -118, -324]);
+  const clearUiRecovery = () => {
+    if (uiRecoveryTimer) { clearTimeout(uiRecoveryTimer); uiRecoveryTimer = null; }
+  };
+  const scheduleUiRecovery = (delayMs, reason) => {
+    if (lifecycle.stopped || isQuitting() || win.isDestroyed()) return;
+    clearUiRecovery();
+    uiRecoveryTimer = setTimeout(() => {
+      uiRecoveryTimer = null;
+      if (lifecycle.stopped || isQuitting() || win.isDestroyed()) return;
+      createHostLog(app.getPath('userData')).write('desktop.ui-recover', { reason });
+      try { win.webContents.loadURL(uiUrl); } catch {}
+    }, delayMs);
+    uiRecoveryTimer.unref?.();
+  };
   win.webContents.on('did-start-loading', () => { clientReady = false; });
-  win.webContents.on('did-finish-load', () => { clientReady = true; if (pendingConversation) show(); });
+  win.webContents.on('did-finish-load', () => {
+    clearUiRecovery();
+    uiFailAttempts = 0;
+    clientReady = true;
+    if (pendingConversation) show();
+  });
+  win.webContents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;
+    clientReady = false;
+    if (!lifecycle.stopped && !isQuitting() && !win.isDestroyed() && TRANSIENT_UI_ERRORS.has(code)
+        && String(url || '').startsWith(origin) && uiFailAttempts < 3) {
+      const waitMs = [800, 1600, 3200][uiFailAttempts++];
+      scheduleUiRecovery(waitMs, `did-fail-load:${code}`);
+    }
+  });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    clientReady = false;
+    if (lifecycle.stopped || isQuitting() || win.isDestroyed() || details?.reason === 'clean-exit') return;
+    const now = Date.now();
+    while (uiCrashTimestamps.length && now - uiCrashTimestamps[0] >= 30_000) uiCrashTimestamps.shift();
+    if (uiCrashTimestamps.length < 2) {
+      uiCrashTimestamps.push(now);
+      scheduleUiRecovery(600, `render-process-gone:${details?.reason || 'unknown'}`);
+    }
+  });
   let visibilityTimer = null;
   const publishVisibility = () => { if (!win.isDestroyed()) win.webContents.send('wm:desktop:visibility', win.isMinimized() || !win.isVisible()); };
   const publishVisibilitySoon = () => {
@@ -743,7 +785,7 @@ export function createPersonalDesktop({ browserReader = null, computerUsageServi
       if (!lifecycle.stopped && !win.isDestroyed()) return win.webContents.executeJavaScript("globalThis.WeftSettingsNavigation?.open('general')");
     }).catch(() => {});
   }, sendTo, ready, async close() {
-    lifecycle.stopped = true; clearTimeout(timer); clearTimeout(visibilityTimer);
+    lifecycle.stopped = true; clearTimeout(timer); clearTimeout(visibilityTimer); clearUiRecovery();
     await preparedWindow.close();
     browserReader?.removeListener?.('change', browserChanged);
     browserReader?.removeListener?.('screenshot', browserScreenshot);

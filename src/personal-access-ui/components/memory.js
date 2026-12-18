@@ -200,10 +200,12 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     function updateHealthPill(status) {
         const pill = maybeById('memory-health-pill');
         const textNode = maybeById('memory-health-pill-text');
+        renderDiagnosticsPanel(status);
         if (!pill || !textNode || pill === textNode || !pill.dataset) return;
         if (!status) { pill.hidden = true; return; }
         pill.hidden = false;
         const issues = status.formationIssues ?? [];
+        const diags = Array.isArray(status.diagnostics) ? status.diagnostics : [];
         const pendingCount = (status.pendingBoundaryCount ?? 0) + (status.pendingFormationCount ?? 0);
         const total = Number.isSafeInteger(core.memory.totalCount) ? core.memory.totalCount : status.formedMemoryCount;
         const countText = Number.isSafeInteger(total) ? `已记住 ${total} 条` : '记忆正常';
@@ -212,9 +214,12 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         if (status.state === 'disabled' || status.state === 'unavailable') {
             tone = 'danger';
             label = status.state === 'disabled' ? '记忆未启用' : '记忆暂不可用';
+        } else if (status.cleanupQueue?.awaitingApproval > 0) {
+            tone = 'warn';
+            label = `${status.cleanupQueue.awaitingApproval} 条清理待确认`;
         } else if (issues.length > 0 || status.failedFormationCount > 0 || status.blockedBoundaryCount > 0) {
             tone = 'warn';
-            label = issues.length ? `${issues.length} 条待重试` : '需要处理';
+            label = diags.length ? `${diags.length} 项能力受限` : (issues.length ? `${issues.length} 条待重试` : '需要处理');
         } else if (pendingCount > 0 || status.state === 'recovering') {
             tone = 'progress';
             label = `${countText} · 整理中`;
@@ -223,10 +228,227 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             label = `${countText} · ${deviceCleanupSummary.waiting} 台设备待同步`;
         } else if (status.state === 'degraded') {
             tone = 'warn';
-            label = '部分能力受限';
+            label = diags.length ? `${diags.length} 项能力受限` : '部分能力受限';
         }
         pill.dataset.tone = tone;
         textNode.textContent = label;
+    }
+
+    async function runDiagnosticRecovery(action, btn) {
+        if (btn) btn.disabled = true;
+        try {
+            if (action === 'open_model_settings') {
+                ui.openSettings?.('models');
+                return;
+            }
+            if (action === 'open_downloads') {
+                window.open?.('https://weftmate.com/downloads/', '_blank', 'noopener,noreferrer');
+                return;
+            }
+            if (action === 'repair_runtime') {
+                if (globalThis.weftmateDesktop?.repairSystem) {
+                    await globalThis.weftmateDesktop.repairSystem('memory');
+                    ui.toast?.('已重新启动记忆组件。');
+                }
+                await core.openMemory();
+                return;
+            }
+            if (action === 'retry_cleanup') {
+                await core.retryMemoryCleanup?.();
+                await refreshHealthStatus();
+                return;
+            }
+            if (action === 'open_health_popover') {
+                const popover = maybeById('memory-health-popover');
+                const pill = maybeById('memory-health-pill');
+                if (popover) popover.hidden = false;
+                if (pill) pill.setAttribute('aria-expanded', 'true');
+                return;
+            }
+            if (core.recoverMemoryDiagnostic) {
+                const res = await core.recoverMemoryDiagnostic(action);
+                if (res?.status) {
+                    core.memory.status = res.status;
+                    updateHealthPill(res.status);
+                }
+                ui.toast?.(action === 'skip_blocked_boundaries'
+                    ? '已跳过阻塞项，记忆自动注入已恢复。'
+                    : action === 'approve_cleanup_queue'
+                        ? '已批准待确认清理任务，后台正在执行。'
+                        : '已发起恢复重试。');
+                await refreshCleanupQueuePanel();
+                await core.loadMemoryPage();
+                void refreshPortraitQuietly();
+            }
+        } catch (error) {
+            ui.toast?.(core.memoryFailure(error));
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    function renderDiagnosticsPanel(status) {
+        const popover = maybeById('memory-health-popover');
+        if (!popover || !popover.parentElement) return;
+        let panel = maybeById('memory-diagnostics-panel');
+        const diags = Array.isArray(status?.diagnostics) ? status.diagnostics : [];
+        if (!diags.length || status?.state === 'disabled') {
+            if (panel) panel.hidden = true;
+            return;
+        }
+        if (!panel) {
+            panel = ui.element('section', 'memory-diagnostics-panel');
+            panel.id = 'memory-diagnostics-panel';
+            panel.setAttribute('aria-label', '记忆能力诊断');
+            popover.after(panel);
+        }
+        panel.hidden = false;
+        const head = ui.element('div', 'memory-diag-head');
+        head.append(
+            ui.element('strong', '', `能力受限诊断（${diags.length} 项）`),
+            ui.element('span', 'muted', '以下为具体受限能力、原因与一键恢复方式'),
+        );
+        const list = ui.element('ul', 'memory-diag-list');
+        for (const diag of diags) {
+            const li = ui.element('li', `memory-diag-row is-${diag.level || 'degraded'}`);
+            const body = ui.element('div', 'memory-diag-body');
+            const titleRow = ui.element('div', 'memory-diag-title-row');
+            const levelText = diag.level === 'unavailable' ? '不可用' : diag.level === 'blocked' ? '已阻塞' : '受限';
+            titleRow.append(
+                ui.element('span', `memory-diag-level is-${diag.level || 'degraded'}`, levelText),
+                ui.element('strong', 'memory-diag-cap', diag.capability || '记忆能力'),
+            );
+            body.append(
+                titleRow,
+                ui.element('p', 'memory-diag-reason', diag.reasonText || ''),
+                ui.element('p', 'memory-diag-recovery', `恢复建议：${diag.recoveryText || ''}`),
+            );
+            const actions = ui.element('div', 'memory-diag-actions');
+            if (diag.recoveryAction && diag.recoveryLabel) {
+                const primary = ui.element('button', 'button secondary small', diag.recoveryLabel);
+                primary.type = 'button';
+                primary.addEventListener('click', () => { void runDiagnosticRecovery(diag.recoveryAction, primary); });
+                actions.append(primary);
+            }
+            if (diag.secondaryAction && diag.secondaryLabel) {
+                const sec = ui.element('button', 'button quiet small', diag.secondaryLabel);
+                sec.type = 'button';
+                sec.addEventListener('click', () => { void runDiagnosticRecovery(diag.secondaryAction, sec); });
+                actions.append(sec);
+            }
+            li.append(body, actions);
+            list.append(li);
+        }
+        panel.replaceChildren(head, list);
+    }
+
+    function renderCleanupQueuePanel(queueData = core.memory.cleanupQueue) {
+        const anchor = maybeById('memory-diagnostics-panel') || maybeById('memory-health-popover');
+        if (!anchor || !anchor.parentElement) return;
+        let panel = maybeById('memory-cleanup-queue-panel');
+        const items = Array.isArray(queueData?.items) ? queueData.items : [];
+        const summary = queueData?.summary ?? null;
+        if (!items.length) {
+            if (panel) panel.hidden = true;
+            return;
+        }
+        if (!panel) {
+            panel = ui.element('section', 'memory-cleanup-queue-panel');
+            panel.id = 'memory-cleanup-queue-panel';
+            panel.setAttribute('aria-label', '批量清理与重试队列');
+            anchor.after(panel);
+        }
+        panel.hidden = false;
+        const head = ui.element('div', 'memory-queue-head');
+        const stats = [];
+        if (summary?.awaitingApproval) stats.push(`待确认 ${summary.awaitingApproval}`);
+        if (summary?.queued || summary?.running) stats.push(`处理中 ${(summary.queued || 0) + (summary.running || 0)}`);
+        if (summary?.failedRetryable || summary?.failedTerminal) stats.push(`待重试 ${(summary.failedRetryable || 0) + (summary.failedTerminal || 0)}`);
+        if (summary?.succeeded) stats.push(`已完成 ${summary.succeeded}`);
+        const titleWrap = ui.element('div');
+        titleWrap.append(
+            ui.element('strong', '', '批量清理队列'),
+            ui.element('span', 'muted memory-queue-stats', stats.join(' · ') || `共 ${items.length} 条`),
+        );
+        const btnWrap = ui.element('div', 'memory-queue-actions');
+        if (summary?.awaitingApproval > 0) {
+            const approveBtn = ui.element('button', 'button primary small', `批准清理 (${summary.awaitingApproval})`);
+            approveBtn.type = 'button';
+            approveBtn.addEventListener('click', async () => {
+                approveBtn.disabled = true;
+                try {
+                    await core.approveCleanupQueue?.();
+                    ui.toast?.('已批准待确认清理任务。');
+                    await refreshCleanupQueuePanel();
+                    await core.loadMemoryPage();
+                } catch (e) { ui.toast?.(core.memoryFailure(e)); }
+                finally { approveBtn.disabled = false; }
+            });
+            btnWrap.append(approveBtn);
+        }
+        if ((summary?.failedRetryable || 0) + (summary?.failedTerminal || 0) > 0) {
+            const retryBtn = ui.element('button', 'button secondary small', '重试失败项');
+            retryBtn.type = 'button';
+            retryBtn.addEventListener('click', async () => {
+                retryBtn.disabled = true;
+                try {
+                    await core.retryCleanupQueue?.();
+                    ui.toast?.('已重新触发失败清理项。');
+                    await refreshCleanupQueuePanel();
+                } catch (e) { ui.toast?.(core.memoryFailure(e)); }
+                finally { retryBtn.disabled = false; }
+            });
+            btnWrap.append(retryBtn);
+        }
+        if (summary?.succeeded > 0) {
+            const clearBtn = ui.element('button', 'button quiet small', '清空已完成');
+            clearBtn.type = 'button';
+            clearBtn.addEventListener('click', async () => {
+                await core.clearCompletedCleanupQueue?.().catch(() => {});
+                await refreshCleanupQueuePanel();
+            });
+            btnWrap.append(clearBtn);
+        }
+        head.append(titleWrap, btnWrap);
+
+        const statusLabelMap = {
+            queued: '排队中',
+            running: '清理中',
+            awaiting_approval: '待确认',
+            failed_retryable: '自动重试中',
+            failed_terminal: '需人工核对',
+            succeeded: '已清理',
+        };
+        const list = ui.element('ul', 'memory-queue-list');
+        for (const row of items.slice(0, 12)) {
+            const li = ui.element('li', `memory-queue-item is-${row.status}`);
+            const main = ui.element('div', 'memory-queue-item-main');
+            main.append(
+                ui.element('span', `memory-queue-badge is-${row.status}`, statusLabelMap[row.status] || row.status),
+                ui.element('span', 'memory-queue-text', row.textPreview || `${row.kind}:${row.targetId}`),
+            );
+            if (row.lastErrorMessage) {
+                main.append(ui.element('p', 'memory-queue-error', row.lastErrorMessage));
+            }
+            const rmBtn = ui.element('button', 'button quiet small', '移除');
+            rmBtn.type = 'button';
+            rmBtn.disabled = row.status === 'running';
+            rmBtn.addEventListener('click', async () => {
+                await core.removeCleanupQueueItems?.([row.id]).catch(() => {});
+                await refreshCleanupQueuePanel();
+            });
+            li.append(main, rmBtn);
+            list.append(li);
+        }
+        panel.replaceChildren(head, list);
+    }
+
+    async function refreshCleanupQueuePanel() {
+        if (!core.loadCleanupQueue || core.state.currentView !== 'memory') return;
+        try {
+            const data = await core.loadCleanupQueue();
+            renderCleanupQueuePanel(data);
+        } catch { /* Mock fixtures without /cleanup-queue degrade quietly. */ }
     }
 
     function dedupeDeviceName(raw) {
@@ -281,7 +503,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         }
     }
 
-    const listScope = () => `${core.state.identityGeneration}|${core.state.account?.ownerId ?? core.state.ownerId}|${core.memory.kind}|${core.memory.filter ?? 'all'}|${core.memory.tag ?? ''}|${core.memory.query}|${JSON.stringify(core.memory.weekFilter)}`;
+    const listScope = () => `${core.state.identityGeneration}|${core.state.account?.ownerId ?? core.state.ownerId}|${core.memory.kind}|${core.memory.layer ?? 'all'}|${core.memory.filter ?? 'all'}|${core.memory.tag ?? ''}|${core.memory.query}|${JSON.stringify(core.memory.weekFilter)}`;
 
     function mountHistoryImports() {
         const owner = core.state.account?.ownerId;
@@ -481,8 +703,10 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     function renderFilterBar() {
         const bar = maybeById('memory-filter-bar');
         if (!bar) return;
+        const activeLayer = core.memory.layer ?? 'all';
         const activeFilter = core.memory.filter ?? 'all';
         const activeTag = core.memory.tag ?? '';
+        const lc = core.memory.layerCounts ?? {};
         bar.replaceChildren();
         const makePill = (label, active, onClick, extraClass = '') => {
             const btn = ui.element('button', `memory-filter-pill${extraClass ? ' ' + extraClass : ''}`, label);
@@ -491,17 +715,38 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             btn.addEventListener('click', onClick);
             return btn;
         };
-        bar.append(
-            makePill('全部', activeFilter === 'all' && !activeTag, () => {
+        const layerDefs = [
+            { id: 'all', label: '全部', count: lc.all },
+            { id: 'profile', label: '用户画像', count: lc.profile },
+            { id: 'episode', label: '对话事件', count: lc.episode },
+            { id: 'task', label: '任务记忆', count: lc.task },
+        ];
+        for (const def of layerDefs) {
+            const text = Number.isSafeInteger(def.count) && def.count > 0 && def.id !== 'all'
+                ? `${def.label} (${def.count})` : def.label;
+            bar.append(makePill(text, activeLayer === def.id && activeFilter === 'all' && !activeTag, () => {
+                core.setMemoryLayer?.(def.id);
                 core.setMemoryViewFilter?.('all', '');
                 void core.loadMemoryPage();
-            }),
+            }, 'is-layer'));
+        }
+        const layerDivider = ui.element('span', 'memory-filter-divider');
+        layerDivider.setAttribute('aria-hidden', 'true');
+        bar.append(layerDivider);
+        bar.append(
             makePill(core.memory.pinnedCount ? `置顶 (${core.memory.pinnedCount})` : '置顶', activeFilter === 'pinned' && !activeTag, () => {
+                core.setMemoryLayer?.('all');
                 core.setMemoryViewFilter?.('pinned', '');
                 void core.loadMemoryPage();
             }),
             makePill(core.memory.mutedCount ? `已停用 (${core.memory.mutedCount})` : '已停用', activeFilter === 'muted' && !activeTag, () => {
+                core.setMemoryLayer?.('all');
                 core.setMemoryViewFilter?.('muted', '');
+                void core.loadMemoryPage();
+            }),
+            makePill(core.memory.expiredCount ? `已过期 (${core.memory.expiredCount})` : '已过期', activeFilter === 'expired' && !activeTag, () => {
+                core.setMemoryLayer?.('all');
+                core.setMemoryViewFilter?.('expired', '');
                 void core.loadMemoryPage();
             }),
         );
@@ -510,8 +755,9 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             const divider = ui.element('span', 'memory-filter-divider');
             divider.setAttribute('aria-hidden', 'true');
             bar.append(divider);
-            for (const row of tags.slice(0, 12)) {
+            for (const row of tags.slice(0, 10)) {
                 bar.append(makePill(`#${row.name}`, activeTag === row.name, () => {
+                    core.setMemoryLayer?.('all');
                     core.setMemoryViewFilter?.('all', activeTag === row.name ? '' : row.name);
                     void core.loadMemoryPage();
                 }, 'is-tag'));
@@ -599,6 +845,8 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         try {
             if (item.kind === 'manual') {
                 await core.deleteManualMemory(item.id);
+            } else if (item.kind === 'episode' && core.deleteEpisodeMemory) {
+                await core.deleteEpisodeMemory(item.id);
             } else {
                 const res = await core.batchDeleteMemories([{ kind: item.kind, id: item.id }], false);
                 if (res?.failed?.length) {
@@ -661,10 +909,14 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         button.append(textSpan);
 
         const metaParts = [];
-        metaParts.push(item.kind === 'manual' ? '手动添加' : '对话记住');
+        const layerLabel = { profile: '用户画像', episode: '对话事件', task: '任务记忆' }[item.layer] ?? null;
+        if (layerLabel) metaParts.push(layerLabel);
+        if (item.topic && !['个人情况', '对话记录', '任务上下文'].includes(item.topic)) metaParts.push(item.topic);
+        if ((item.version ?? 1) > 1) metaParts.push(`v${item.version}`);
+        metaParts.push(item.kind === 'manual' ? '手动添加' : item.kind === 'episode' ? '时间线记录' : '对话记住');
         const life = core.memoryLifecycle(item);
         if (life && life !== '当前有效') metaParts.push(life);
-        if (item.updatedAt && core.formatDate) metaParts.push(core.formatDate(item.updatedAt));
+        if ((item.occurredAt || item.updatedAt) && core.formatDate) metaParts.push(core.formatDate(item.occurredAt || item.updatedAt));
         const metaRow = ui.element('span', 'memory-item-meta', metaParts.join(' · '));
         button.append(metaRow);
 
@@ -842,7 +1094,61 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     /* ---------------- Right-Side Detail Drawer ---------------- */
     function renderDrawerCuratedControls(item) {
         const badge = maybeById('memory-drawer-origin-badge');
-        if (badge) badge.textContent = item.kind === 'manual' ? '手动添加' : '对话记住';
+        if (badge) {
+            const lText = { profile: '用户画像', episode: '对话事件', task: '任务记忆' }[item.layer] ?? '';
+            const vText = (item.version ?? 1) > 1 ? ` · v${item.version}` : '';
+            const originText = item.kind === 'manual' ? '手动添加' : item.kind === 'episode' ? '对话时间线' : '对话记住';
+            badge.textContent = `${lText ? `${lText} · ` : ''}${originText}${vText}`;
+        }
+        // Render revision history & one-click rollback for versioned memories
+        const detailBody = maybeById('memory-detail-body');
+        if (detailBody) {
+            let revWrap = maybeById('memory-drawer-revisions-wrap');
+            const revisions = Array.isArray(item.revisions) ? item.revisions : [];
+            if (item.kind === 'manual' && revisions.length > 0) {
+                if (!revWrap) {
+                    revWrap = ui.element('section', 'memory-drawer-revisions');
+                    revWrap.id = 'memory-drawer-revisions-wrap';
+                    const sourcesWrapNode = maybeById('memory-drawer-sources-wrap');
+                    if (sourcesWrapNode) sourcesWrapNode.before(revWrap);
+                    else detailBody.append(revWrap);
+                }
+                revWrap.hidden = false;
+                const heading = ui.element('h3', 'memory-drawer-section-title', `历史版本（共 ${revisions.length} 个旧版，可随时恢复）`);
+                const revList = ui.element('ul', 'memory-revisions-list');
+                for (const rev of [...revisions].reverse()) {
+                    const li = ui.element('li', 'memory-revision-row');
+                    const info = ui.element('div', 'memory-revision-info');
+                    info.append(
+                        ui.element('span', 'memory-revision-ver', `v${rev.version}${rev.updatedAt && core.formatDate ? ` · ${core.formatDate(rev.updatedAt)}` : ''}`),
+                        ui.element('p', 'memory-revision-text', maskTextView(rev.text, null).text),
+                    );
+                    const restoreBtn = ui.element('button', 'button secondary small', '恢复此版');
+                    restoreBtn.type = 'button';
+                    restoreBtn.addEventListener('click', async () => {
+                        restoreBtn.disabled = true;
+                        try {
+                            const restored = await core.restoreMemoryRevision?.(item.id, rev.version);
+                            if (restored?.item) {
+                                core.memory.selected = { ...core.memory.selected, item: restored.item };
+                                paintMemoryDetail({ item: restored.item, worldRevision: 0 });
+                                ui.toast?.(`已恢复至 v${rev.version} 内容（当前版本 v${restored.item.version}）。`);
+                                void core.loadMemoryPage();
+                                void refreshPortraitQuietly();
+                            }
+                        } catch (e) {
+                            detailError(core.memoryFailure(e));
+                            restoreBtn.disabled = false;
+                        }
+                    });
+                    li.append(info, restoreBtn);
+                    revList.append(li);
+                }
+                revWrap.replaceChildren(heading, revList);
+            } else if (revWrap) {
+                revWrap.hidden = true;
+            }
+        }
         const pinBtn = maybeById('memory-drawer-pin');
         const pinSwitch = maybeById('memory-drawer-pin-switch');
         const activeSwitch = maybeById('memory-drawer-active-switch');
@@ -1352,6 +1658,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 if (!core.memoryViewCurrent(token)) return;
                 const changed = Number.isInteger(core.memory.status?.worldRevision) && core.memory.status.worldRevision !== status.worldRevision;
                 core.memory.status = status; paint(status);
+                if (status?.cleanupQueue?.total > 0) void refreshCleanupQueuePanel();
                 if (changed && !core.memory.loading) {
                     void core.loadMemoryPage();
                     void refreshPortraitQuietly();
@@ -1460,6 +1767,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             if (core.state.currentView === 'memory') {
                 void readDeviceCleanup();
                 void refreshPortraitQuietly(false);
+                void refreshCleanupQueuePanel();
             }
             return result;
         };
@@ -1614,20 +1922,32 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         });
         maybeById('memory-batch-delete')?.addEventListener('click', async () => {
             const targets = selectedItemsList();
-            if (!targets.length || !core.batchDeleteMemories) return;
+            if (!targets.length) return;
             const btn = maybeById('memory-batch-delete');
             if (btn) btn.disabled = true;
             try {
-                const res = await core.batchDeleteMemories(targets.map(item => ({ kind: item.kind, id: item.id })), false);
-                const okCount = res?.deleted?.length ?? 0;
-                const failCount = res?.failed?.length ?? 0;
-                core.memory.selectedKeys?.clear();
-                core.memory.batchMode = false;
-                ui.toast?.(failCount
-                    ? `已忘掉 ${okCount} 条，另有 ${failCount} 条因有关联内容未删除。`
-                    : `已忘掉 ${okCount} 条记忆（原聊天已保留）。`);
-                await core.loadMemoryPage();
-                void refreshPortraitQuietly();
+                if (core.enqueueCleanupQueue) {
+                    await core.enqueueCleanupQueue(
+                        targets.map(item => ({ kind: item.kind, id: item.id, textPreview: String(item.text ?? '').slice(0, 100) })),
+                        { deleteConversationSnippets: false, reason: '手动批量清理' },
+                    );
+                    core.memory.selectedKeys?.clear();
+                    core.memory.batchMode = false;
+                    ui.toast?.(`已将 ${targets.length} 条记忆加入批量清理队列，后台按序处理并自动重试失败项。`);
+                    await refreshCleanupQueuePanel();
+                    setTimeout(() => { void refreshCleanupQueuePanel(); void core.loadMemoryPage(); void refreshPortraitQuietly(); }, 900);
+                } else if (core.batchDeleteMemories) {
+                    const res = await core.batchDeleteMemories(targets.map(item => ({ kind: item.kind, id: item.id })), false);
+                    const okCount = res?.deleted?.length ?? 0;
+                    const failCount = res?.failed?.length ?? 0;
+                    core.memory.selectedKeys?.clear();
+                    core.memory.batchMode = false;
+                    ui.toast?.(failCount
+                        ? `已忘掉 ${okCount} 条，另有 ${failCount} 条因有关联内容未删除。`
+                        : `已忘掉 ${okCount} 条记忆（原聊天已保留）。`);
+                    await core.loadMemoryPage();
+                    void refreshPortraitQuietly();
+                }
             } catch (error) {
                 ui.toast?.(core.memoryFailure(error));
             } finally { if (btn) btn.disabled = false; }
@@ -1680,20 +2000,28 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         maybeById('memory-clean-confirm')?.addEventListener('click', async () => {
             const targets = smartCleanCandidates
                 .filter(c => smartCleanSelected.has(itemKey(c.kind, c.id)))
-                .map(c => ({ kind: c.kind, id: c.id }));
-            if (!targets.length || !core.batchDeleteMemories) return;
+                .map(c => ({ kind: c.kind, id: c.id, textPreview: String(c.text ?? '').slice(0, 100), reason: c.reason || '智能清理' }));
+            if (!targets.length) return;
             const btn = maybeById('memory-clean-confirm');
-            if (btn) { btn.disabled = true; btn.textContent = '正在清理…'; }
+            if (btn) { btn.disabled = true; btn.textContent = '正在加入队列…'; }
             try {
-                const res = await core.batchDeleteMemories(targets, false);
-                const okCount = res?.deleted?.length ?? 0;
-                const failCount = res?.failed?.length ?? 0;
-                closeClean();
-                ui.toast?.(failCount
-                    ? `已清理 ${okCount} 条，另有 ${failCount} 条需在详情里确认。`
-                    : `已清理 ${okCount} 条碎片记忆（原聊天已保留）。`);
-                await core.loadMemoryPage();
-                void refreshPortraitQuietly();
+                if (core.enqueueCleanupQueue) {
+                    await core.enqueueCleanupQueue(targets, { deleteConversationSnippets: false, reason: '智能清理' });
+                    closeClean();
+                    ui.toast?.(`已将 ${targets.length} 条碎片记忆加入批量清理队列（支持自动重试）。`);
+                    await refreshCleanupQueuePanel();
+                    setTimeout(() => { void refreshCleanupQueuePanel(); void core.loadMemoryPage(); void refreshPortraitQuietly(); }, 900);
+                } else if (core.batchDeleteMemories) {
+                    const res = await core.batchDeleteMemories(targets, false);
+                    const okCount = res?.deleted?.length ?? 0;
+                    const failCount = res?.failed?.length ?? 0;
+                    closeClean();
+                    ui.toast?.(failCount
+                        ? `已清理 ${okCount} 条，另有 ${failCount} 条需在详情里确认。`
+                        : `已清理 ${okCount} 条碎片记忆（原聊天已保留）。`);
+                    await core.loadMemoryPage();
+                    void refreshPortraitQuietly();
+                }
             } catch (error) {
                 ui.toast?.(core.memoryFailure(error));
                 if (btn) { btn.disabled = false; btn.textContent = `清理已选 ${targets.length} 条`; }

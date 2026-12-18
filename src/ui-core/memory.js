@@ -216,10 +216,14 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         const labels = [];
         if (life.invalidAt)
             labels.push('已失效');
-        if (life.archivedAt)
+        if (item?.expired || item?.status === 'expired')
+            labels.push('已过期');
+        else if (life.archivedAt)
             labels.push('已归档');
         if (life.mutedAt)
             labels.push('已停用，回答时不再使用');
+        if (item?.corrected && !labels.length)
+            labels.push(`已纠正 · v${item.version ?? 2}`);
         if (labels.length)
             return labels.join(' · ');
         return item?.currentState === 'current' ? '当前有效' : '状态待确认';
@@ -263,7 +267,7 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         }
     }
     function isKnownMemoryKind(kind) {
-        return Boolean(core.memoryKinds[kind] || kind === 'manual');
+        return Boolean(core.memoryKinds[kind] || kind === 'manual' || kind === 'episode');
     }
     function memoryActionAllowed(action) {
         const global = core.memory.status?.capabilities;
@@ -524,6 +528,8 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
             if(core.memory.weekFilter){params.set('from',core.memory.weekFilter.from);params.set('to',core.memory.weekFilter.to);}
             if (core.memory.filter && core.memory.filter !== 'all')
                 params.set('filter', core.memory.filter);
+            if (core.memory.layer && core.memory.layer !== 'all')
+                params.set('layer', core.memory.layer);
             if (core.memory.tag)
                 params.set('tag', core.memory.tag);
             if (query)
@@ -546,7 +552,9 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
             if (Array.isArray(page.allTags)) core.memory.allTags = page.allTags;
             if (Number.isSafeInteger(page.pinnedCount)) core.memory.pinnedCount = page.pinnedCount;
             if (Number.isSafeInteger(page.mutedCount)) core.memory.mutedCount = page.mutedCount;
-            if (kind === 'all' && (!core.memory.filter || core.memory.filter === 'all') && !core.memory.tag && !query)
+            if (Number.isSafeInteger(page.expiredCount)) core.memory.expiredCount = page.expiredCount;
+            if (page.layerCounts && typeof page.layerCounts === 'object') core.memory.layerCounts = page.layerCounts;
+            if (kind === 'all' && (!core.memory.filter || core.memory.filter === 'all') && (!core.memory.layer || core.memory.layer === 'all') && !core.memory.tag && !query)
                 core.memory.totalCount = Number.isSafeInteger(page.totalCount) ? page.totalCount : null;
             effects.renderMemoryItems();
             effects.memoryStatus(core.memory.items.length ? (core.memory.hasMore ? '已读取部分记忆，可继续读取更多。' : '')
@@ -963,8 +971,15 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         core.memory.filter = filter || 'all';
         core.memory.tag = tag || '';
     }
-    async function addManualMemory({ text, tags = [], pinned = false }) {
-        return core.memoryRequest('/manual', { method: 'POST', body: { text, tags, pinned } });
+    function setMemoryLayer(layer = 'all') {
+        core.memory.layer = ['all', 'profile', 'episode', 'task'].includes(layer) ? layer : 'all';
+    }
+    async function addManualMemory({ text, tags = [], pinned = false, layer, topic, ttlDays }) {
+        const body = { text, tags, pinned };
+        if (layer) body.layer = layer;
+        if (topic) body.topic = topic;
+        if (Number.isInteger(ttlDays)) body.ttlDays = ttlDays;
+        return core.memoryRequest('/manual', { method: 'POST', body });
     }
     async function patchMemoryItem(kind, id, patch) {
         return core.memoryRequest(`/items/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch });
@@ -972,8 +987,52 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
     async function deleteManualMemory(id) {
         return core.memoryRequest(`/manual/${encodeURIComponent(id)}`, { method: 'DELETE' });
     }
+    async function deleteEpisodeMemory(id) {
+        return core.memoryRequest(`/items/episode/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    }
+    async function restoreMemoryRevision(id, version) {
+        return core.memoryRequest(`/items/manual/${encodeURIComponent(id)}/restore-revision`, { method: 'POST', body: { version } });
+    }
     async function batchDeleteMemories(items, deleteConversationSnippets = false) {
         return core.memoryRequest('/batch-delete', { method: 'POST', body: { items, deleteConversationSnippets } });
+    }
+    async function loadCleanupQueue() {
+        const result = await core.memoryRequest('/cleanup-queue');
+        core.memory.cleanupQueue = result ?? { items: [], summary: null };
+        return core.memory.cleanupQueue;
+    }
+    async function enqueueCleanupQueue(items, { deleteConversationSnippets = false, reason = '批量清理' } = {}) {
+        const result = await core.memoryRequest('/cleanup-queue', {
+            method: 'POST',
+            body: { action: 'enqueue', items, deleteConversationSnippets, reason },
+        });
+        core.memory.cleanupQueue = result ?? core.memory.cleanupQueue;
+        return result;
+    }
+    async function approveCleanupQueue(ids) {
+        const body = { action: 'approve', ...(Array.isArray(ids) && ids.length ? { ids } : {}) };
+        const result = await core.memoryRequest('/cleanup-queue', { method: 'POST', body });
+        core.memory.cleanupQueue = result ?? core.memory.cleanupQueue;
+        return result;
+    }
+    async function retryCleanupQueue(ids) {
+        const body = { action: 'retry', ...(Array.isArray(ids) && ids.length ? { ids } : {}) };
+        const result = await core.memoryRequest('/cleanup-queue', { method: 'POST', body });
+        core.memory.cleanupQueue = result ?? core.memory.cleanupQueue;
+        return result;
+    }
+    async function removeCleanupQueueItems(ids) {
+        const result = await core.memoryRequest('/cleanup-queue', { method: 'POST', body: { action: 'remove', ids } });
+        core.memory.cleanupQueue = result ?? core.memory.cleanupQueue;
+        return result;
+    }
+    async function clearCompletedCleanupQueue() {
+        const result = await core.memoryRequest('/cleanup-queue', { method: 'POST', body: { action: 'clear_completed' } });
+        core.memory.cleanupQueue = result ?? core.memory.cleanupQueue;
+        return result;
+    }
+    async function recoverMemoryDiagnostic(action) {
+        return core.memoryRequest('/diagnostics/recover', { method: 'POST', body: { action } });
     }
     async function loadMemoryPortrait() {
         const result = await core.memoryRequest('/portrait');
@@ -1079,5 +1138,5 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         core.memory.receiptNotice = { message, requestId, action };
         effects.paintMemoryReceipt(message, requestId, action);
     }
-    return { maskMemorySecrets, memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryViewFilter, addManualMemory, patchMemoryItem, deleteManualMemory, batchDeleteMemories, loadMemoryPortrait, refreshMemoryPortrait, saveMemoryPortrait, scanSmartCleanMemories, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
+    return { maskMemorySecrets, memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryViewFilter, setMemoryLayer, addManualMemory, patchMemoryItem, deleteManualMemory, deleteEpisodeMemory, restoreMemoryRevision, batchDeleteMemories, loadCleanupQueue, enqueueCleanupQueue, approveCleanupQueue, retryCleanupQueue, removeCleanupQueueItems, clearCompletedCleanupQueue, recoverMemoryDiagnostic, loadMemoryPortrait, refreshMemoryPortrait, saveMemoryPortrait, scanSmartCleanMemories, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
 };

@@ -104,13 +104,13 @@ export function boundedOutline(value) {
   const bytes = Buffer.from(lines.filter(Boolean).join('\n'), 'utf8');
   return bytes.subarray(0, utf8Boundary(bytes, 0, MAX_OUTLINE_BYTES)).toString('utf8');
 }
-export function boundedLinks(value, syntheticFixture) {
+export function boundedLinks(value, syntheticFixture, canonicalize = null) {
   if (!Array.isArray(value)) return [];
   const links = [], seen = new Set();
   for (const row of value) {
     if (links.length >= MAX_LINKS) break;
     let url;
-    try { url = canonicalPublicUrl(row?.url, syntheticFixture); }
+    try { url = typeof canonicalize === 'function' ? canonicalize(row?.url) : canonicalPublicUrl(row?.url, syntheticFixture); }
     catch { continue; }
     if (seen.has(url)) continue;
     seen.add(url);

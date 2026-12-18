@@ -2459,11 +2459,15 @@ export class DshWebRuntime {
     }
     // Stop preparation at the deadline, but keep the final receipt: Core may
     // already have committed a command and cancellation cannot undo that write.
+    const toolName = action === 'tool' ? String((row.tool as Record<string, unknown>).name ?? '') : ''
     entry.timer = setTimeout(() => {
       entry.controller.abort()
       if (action !== 'tool') settle({ ok: false, error: 'MEMORY_TIMEOUT' })
     }, action === 'recall' ? 365_000
-      : action === 'tool' && (row.tool as Record<string, unknown>).name === 'memory_forget_request' ? 360_000 : 20_000)
+      : toolName === 'memory_forget_request' ? 360_000
+      : toolName === 'memory_forget' || toolName === 'memory_batch_cleanup' ? 185_000
+      : toolName === 'memory_search_history' ? 65_000
+      : 30_000)
     entry.timer.unref?.()
     const request = Object.freeze({ id: row.id, action: action as 'recall' | 'ingest' | 'tool',
       sessionId: row.sessionId, turn: row.turn as number, signal: entry.controller.signal,
@@ -2477,7 +2481,7 @@ export class DshWebRuntime {
           settle({ ok: false, error: 'MEMORY_UNAVAILABLE' }); return
         }
         try {
-          if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 32 * 1024) {
+          if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 64 * 1024) {
             settle({ ok: false, error: 'MEMORY_UNAVAILABLE' }); return
           }
         } catch { settle({ ok: false, error: 'MEMORY_UNAVAILABLE' }); return }

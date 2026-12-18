@@ -357,6 +357,7 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     get phoneBridge() { return phoneBridge; },
     get desktopBridge() { return desktopBridge; },
     get memoryManager() { return memoryManager; },
+    get searchAccountHistory() { return searchAccountHistory; },
     get healthStore() { return healthStore; },
     get healthRecords() { return healthRecords; },
     get healthOperations() { return healthOperations; },
@@ -446,6 +447,35 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   }});
   const chats = createChatOperations(context);
   const chatTimeline = createChatTimeline(context);
+  async function searchAccountHistory(ownerId, { query = '', limit = 8 } = {}) {
+    const account = accountState(ownerId);
+    const q = String(query ?? '').trim();
+    const chatIds = Object.keys(account.chatIdentity?.chats ?? {});
+    if (!chatIds.length) return [];
+    const hits = [];
+    if (q && typeof chatTimeline.searchAccount === 'function') {
+      const matchedMap = await chatTimeline.searchAccount(ownerId, chatIds, q).catch(() => new Map());
+      for (const [chatId, rows] of matchedMap.entries()) {
+        const chat = account.chatIdentity?.chats?.[chatId];
+        const sid = chat?.activeSessionId || chatId;
+        const title = account.sessions?.[sid]?.title || chat?.title || '';
+        for (const row of rows.slice(0, 3)) {
+          hits.push({
+            sessionId: sid,
+            sessionTitle: title,
+            messageId: row.id || null,
+            seq: row.seq ?? 0,
+            role: row.type === 'user.message' ? 'user' : 'assistant',
+            occurredAt: row.at || '',
+            text: String(row.text || '').slice(0, 280),
+            snippet: String(row.text || '').slice(0, 180),
+          });
+        }
+      }
+    }
+    hits.sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')));
+    return hits.slice(0, Math.max(1, Math.min(20, limit)));
+  }
   const sideChats = createSideChats(context);
   const reminderChat = createReminderChat(context);
   const chatLifecycle = createChatLifecycle(context);
@@ -1263,6 +1293,18 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
         },
       );
       return { ok: true, mode: 'read', ...exported };
+    },
+    searchAccountHistory,
+    approvalAnswererState(ownerId, sessionId) {
+      const account = accountState(ownerId);
+      const session = sessionId ? account.sessions?.[sessionId] : null;
+      const mode = session?.approvalMode ?? account.approvalMode ?? 'auto';
+      const requiresApproval = mode === 'ask' || mode === 'plan';
+      const now = clock();
+      const hasAnswerer = Object.values(account.devices ?? {}).some(device =>
+        device && !device.revoked && Date.parse(device.expiresAt || '') > now &&
+        ['desktop', 'password', 'cloud'].includes(device.authKind));
+      return { mode, requiresApproval, hasAnswerer };
     },
     async invokeDesktopBridge(input) {
       const ownerId = sessions.executionOwnerForSession(input.sessionId);

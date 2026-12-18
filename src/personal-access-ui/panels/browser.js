@@ -127,13 +127,19 @@
       render();
       toastTimer = setTimeout(() => { toastText = ''; if (!disposed) render(); }, 2200);
     };
+    const normalizeBrowserAddress = (raw) => {
+      if (/^[a-z][a-z\d+.-]*:/i.test(raw)) return raw;
+      if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:[/?#]|$)/i.test(raw)) return `http://${raw}`;
+      return `https://${raw}`;
+    };
     const errors = {
-      BROWSER_URL_INVALID: '网址格式不对，请输入完整的网页地址。',
-      BROWSER_TARGET_BLOCKED: '这个地址暂不支持，请打开公开网页。',
+      BROWSER_URL_INVALID: '网址格式不对，请输入完整的网页地址或本地服务地址（如 http://127.0.0.1:3000）。',
+      BROWSER_TARGET_BLOCKED: '这个地址暂不支持（已保护应用内部端口与私网地址）。',
       BROWSER_DOWNGRADE_BLOCKED: '网页跳转到了不安全的地址，请检查网址后重试。',
       BROWSER_LOGIN_REQUIRED: '这个网页需要登录或暂不允许访问。',
       BROWSER_HTTP_ERROR: '网站暂时无法打开，请稍后重试。',
-      BROWSER_RENDERER_FAILED: '网页停止响应了，请重试。',
+      BROWSER_RENDERER_FAILED: '网页渲染多次异常，请点重试恢复。',
+      BROWSER_RECONNECTING: '本地服务正在重启或页面正在自愈，请稍候自动重连…',
       BROWSER_LOCAL_DESKTOP_REQUIRED: '请在这台电脑的 M-Weft 中打开浏览器。',
       BROWSER_CONVERSATION_UNAVAILABLE: '请先打开一个电脑上的对话。',
       BROWSER_CLOSED: '这个网页已关闭，请重新打开浏览器标签。',
@@ -200,8 +206,9 @@
         badge.dataset.icon = nextBadgeIcon;
         badge.replaceChildren(WeftIcons.create(nextBadgeIcon, 22));
       }
-      heading.textContent = error ? '网页暂时打不开' : !desktop ? '电脑端协同浏览器'
-        : detached ? '已在独立窗口中打开' : '协同浏览器';
+      heading.textContent = error === 'BROWSER_RECONNECTING' ? '正在自动重连…'
+        : error ? '网页暂时打不开' : !desktop ? '电脑端协同浏览器'
+          : detached ? '已在独立窗口中打开' : '协同浏览器';
       explanation.textContent = !desktop ? '请在电脑上的 M-Weft 中打开网页；手机暂不嵌入浏览器。'
         : error ? errorText(error)
           : !ready ? '正在准备浏览器…'
@@ -271,7 +278,7 @@
     bar.onsubmit = event => {
       event.preventDefault();
       const value = address.value.trim();
-      if (value) { address.blur(); void command('navigate', { url: /^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}` }); }
+      if (value) { address.blur(); void command('navigate', { url: normalizeBrowserAddress(value) }); }
     };
     address.onfocus = () => address.select();
     back.onclick = () => void command('back'); forward.onclick = () => void command('forward'); reload.onclick = () => void command('reload');

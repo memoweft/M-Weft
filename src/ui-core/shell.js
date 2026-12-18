@@ -132,6 +132,7 @@ globalThis.WeftUiCore.factories.shell = (core, effects, environment) => {
             case 'BROWSER_DNS_TIMEOUT': return '网页域名解析超时，本次没有取得可引用的页面正文。';
             case 'BROWSER_DOWNGRADE_BLOCKED': return '网页从 HTTPS 跳到不安全的 HTTP，已阻止继续读取。';
             case 'BROWSER_PAGE_CHANGED': return '网页读取时发生跳转或变化，本次正文不能作为来源，请重试。';
+            case 'BROWSER_RECONNECTING': return '本地服务正在重启或页面恢复中，正在自动重连。';
             case 'BROWSER_CLEANUP_FAILED': return '隔离浏览会话清理未能确认，请稍后重新核对网页任务。';
             default: return context === 'network' ? '暂时无法连接宿主，请稍后重试。' : '操作未完成，请重试。';
         }

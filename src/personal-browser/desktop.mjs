@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createPinnedProxy, canonicalPublicUrl } from './network.mjs';
+import { createPinnedProxy, canonicalBrowserUrl, loopbackPortOf } from './network.mjs';
 import { browserExtractScript, browserCaptureSegments, browserCaptureVersion,
   captureText, boundedOutline, boundedLinks } from './index.mjs';
 import { buildSnapshotScript, buildPrepareClickScript, buildTypeScript,
@@ -14,6 +14,10 @@ import { buildSnapshotScript, buildPrepareClickScript, buildTypeScript,
 const fault = code => Object.assign(new Error(code), { code });
 const sameScope = (tab, scope) => tab.ownerId === scope.ownerId && tab.conversationId === scope.conversationId;
 const INTERACTIVE_MAX_BYTES = 128 * 1024 * 1024;
+const TRANSIENT_LOCAL_NET_ERRORS = new Set([-100, -101, -102, -104, -118, -324]);
+const LOOPBACK_RECONNECT_DELAYS_MS = [1000, 2000, 4000];
+const CRASH_WINDOW_MS = 30_000;
+const MAX_CRASH_AUTO_RELOADS = 2;
 
 function parseKeySpec(rawKey) {
   const parts = String(rawKey ?? '').split('+').map(s => s.trim()).filter(Boolean);
@@ -55,10 +59,11 @@ function shortLabel(text, max = 36) {
 export class DesktopBrowser extends EventEmitter {
   constructor({ WebContentsView, BrowserWindow = null, nativeTheme = null, getIcon = null,
     applyWindowDetails = null, session, getParent, resolveScope, fallbackReader,
-    resolver, connect, syntheticFixture = null }) {
+    resolver, connect, syntheticFixture = null, forbiddenLoopbackPorts = null }) {
     super();
     Object.assign(this, { WebContentsView, BrowserWindow, nativeTheme, getIcon, applyWindowDetails,
-      session, getParent, resolveScope, fallbackReader, resolver, connect, syntheticFixture });
+      session, getParent, resolveScope, fallbackReader, resolver, connect, syntheticFixture,
+      forbiddenLoopbackPorts });
     this.tabs = new Map();
     this.ownerSessions = new Map();
     this.configuredSessions = new WeakSet();
@@ -67,7 +72,46 @@ export class DesktopBrowser extends EventEmitter {
     this.order = 0;
   }
 
-  canonicalUrl(url) { return canonicalPublicUrl(url, this.syntheticFixture); }
+  canonicalUrl(url) {
+    return canonicalBrowserUrl(url, {
+      syntheticFixture: this.syntheticFixture,
+      allowLoopback: true,
+      forbiddenLoopbackPorts: this.forbiddenLoopbackPorts,
+    });
+  }
+  isOwnerLoopbackPortAllowed(ownerId, port) {
+    for (const tab of this.tabs.values()) {
+      if (!tab.closed && tab.ownerId === ownerId && tab.loopbackPort === port) return true;
+    }
+    return false;
+  }
+  findTabByWebContentsId(webContentsId) {
+    if (!Number.isInteger(webContentsId)) return null;
+    for (const tab of this.tabs.values()) {
+      const wc = tab.view?.webContents;
+      if (!tab.closed && wc && !wc.isDestroyed?.() && wc.id === webContentsId) return tab;
+    }
+    return null;
+  }
+  clearRecoveryTimer(tab) {
+    if (tab?.reconnectTimer) {
+      clearTimeout(tab.reconnectTimer);
+      tab.reconnectTimer = null;
+    }
+  }
+  scheduleAutoRecover(tab, delayMs) {
+    if (!tab || tab.closed || !tab.url || tab.url === 'about:blank') return;
+    this.clearRecoveryTimer(tab);
+    tab.reconnecting = true;
+    tab.error = 'BROWSER_RECONNECTING';
+    this.changed(tab);
+    tab.reconnectTimer = setTimeout(() => {
+      tab.reconnectTimer = null;
+      if (tab.closed || !tab.url || !tab.parent || tab.parent.isDestroyed?.()) return;
+      void this.navigate(tab, tab.url, true, undefined, { preserveReconnectState: true }).catch(() => {});
+    }, delayMs);
+    tab.reconnectTimer.unref?.();
+  }
   scope(ownerId, id) {
     if (id === '__desktop_draft__') return { ownerId, conversationId: '__desktop_draft__' };
     return { ownerId, conversationId: this.resolveScope(ownerId, id) };
@@ -84,6 +128,8 @@ export class DesktopBrowser extends EventEmitter {
       title: live ? wc.getTitle() : '',
       loading: live && wc.isLoading(),
       error: tab.error,
+      reconnecting: Boolean(tab.reconnecting),
+      isLocal: tab.loopbackPort !== null,
       canGoBack: !!(previous && previous.url !== 'about:blank'),
       canGoForward: live && wc.navigationHistory.canGoForward(),
       closed: tab.closed,
@@ -149,6 +195,9 @@ export class DesktopBrowser extends EventEmitter {
         connect: this.connect,
         syntheticFixture: this.syntheticFixture,
         allowInteractive: true,
+        allowLoopback: true,
+        forbiddenLoopbackPorts: this.forbiddenLoopbackPorts,
+        isLoopbackOriginAllowed: (_hostname, port) => this.isOwnerLoopbackPortAllowed(ownerId, port),
         maxBytes: INTERACTIVE_MAX_BYTES,
       });
       entry = { ownerId, partition, session: ses, proxy, refs: 0, configured: false, ready: null };
@@ -166,7 +215,29 @@ export class DesktopBrowser extends EventEmitter {
           ses.on('will-download', (event, item) => { event.preventDefault(); item.cancel(); });
           ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
             try {
-              if (!/^(about:blank|data:|blob:)/.test(details.url)) this.canonicalUrl(details.url);
+              if (/^(about:blank|data:|blob:)/.test(details.url)) {
+                callback({ cancel: false });
+                return;
+              }
+              const normalizedUrl = /^wss?:/i.test(details.url)
+                ? details.url.replace(/^ws/i, 'http')
+                : details.url;
+              const canonical = this.canonicalUrl(normalizedUrl);
+              const reqLoopbackPort = loopbackPortOf(canonical);
+              if (reqLoopbackPort !== null) {
+                const ownerTab = this.findTabByWebContentsId(details.webContentsId);
+                if (ownerTab) {
+                  // Strict origin isolation: only tabs explicitly navigated to this
+                  // exact loopback port may load subresources or websockets from it.
+                  if (ownerTab.loopbackPort !== reqLoopbackPort) {
+                    callback({ cancel: true });
+                    return;
+                  }
+                } else if (!this.isOwnerLoopbackPortAllowed(ownerId, reqLoopbackPort)) {
+                  callback({ cancel: true });
+                  return;
+                }
+              }
               callback({ cancel: false });
             } catch {
               callback({ cancel: true });
@@ -228,6 +299,12 @@ export class DesktopBrowser extends EventEmitter {
       queue: Promise.resolve(),
       agentActivity: null,
       agentAutoOpen: false,
+      loopbackPort: null,
+      crashTimestamps: [],
+      reconnectTimer: null,
+      reconnectAttempts: 0,
+      reconnecting: false,
+      needsRepaint: false,
     };
     // Reserve before any asynchronous registration so immediate Agent requests
     // join the same ready promise rather than creating a second hidden browser.
@@ -262,15 +339,27 @@ export class DesktopBrowser extends EventEmitter {
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     wc.setWindowOpenHandler(({ url }) => {
-      // Keep link targets (like WeChat MP "new article" tabs) in this owned tab.
-      if (url && !/^about:blank/i.test(url)) void this.navigate(tab, url).catch(() => {});
+      // Keep link targets (like WeChat MP "new article" tabs) in this owned tab,
+      // but never let a public page open a loopback target via window.open.
+      if (url && !/^about:blank/i.test(url)) {
+        const targetPort = loopbackPortOf(url);
+        if (targetPort === null || targetPort === tab.loopbackPort) {
+          void this.navigate(tab, url).catch(() => {});
+        }
+      }
       return { action: 'deny' };
     });
     const checkNavigation = (event, url) => {
       try {
         if (url === 'about:blank' && !tab.registered) return;
-        this.canonicalUrl(url);
-        if (tab.https && new URL(url).protocol !== 'https:') throw fault('BROWSER_DOWNGRADE_BLOCKED');
+        const canonical = this.canonicalUrl(url);
+        const parsed = new URL(canonical);
+        const targetPort = loopbackPortOf(parsed);
+        if (targetPort !== null) {
+          if (tab.loopbackPort !== targetPort) throw fault('BROWSER_TARGET_BLOCKED');
+        } else if (tab.https && parsed.protocol !== 'https:') {
+          throw fault('BROWSER_DOWNGRADE_BLOCKED');
+        }
       } catch (error) {
         event.preventDefault(); tab.blocked = true; tab.error = error.code;
         this.changed(tab);
@@ -286,15 +375,35 @@ export class DesktopBrowser extends EventEmitter {
         tab.generation++; tab.blocked = false; tab.httpStatus = null;
         tab.proxy.resetDocument();
       }
-      tab.error = null;
+      if (!tab.reconnecting) tab.error = null;
       if (url !== 'about:blank') tab.url = url;
       this.changed(tab);
     });
     wc.on('did-navigate', (_event, url, code) => {
-      if (url !== 'about:blank') tab.url = url;
+      if (url !== 'about:blank') {
+        tab.url = url;
+        const landedPort = loopbackPortOf(url);
+        if (landedPort === null) tab.loopbackPort = null;
+        else tab.loopbackPort = landedPort;
+        try { tab.https = new URL(url).protocol === 'https:'; } catch {}
+      }
       tab.httpStatus = code;
       // Keep 401/403 pages visible so users can log in; treat 5xx/404 as errors.
-      if (code >= 400 && code !== 401 && code !== 403) tab.error = 'BROWSER_HTTP_ERROR';
+      if (code >= 400 && code !== 401 && code !== 403) {
+        if (tab.loopbackPort !== null && (code === 502 || code === 503 || code === 504)
+            && tab.reconnectAttempts < LOOPBACK_RECONNECT_DELAYS_MS.length) {
+          const waitMs = LOOPBACK_RECONNECT_DELAYS_MS[tab.reconnectAttempts++];
+          this.scheduleAutoRecover(tab, waitMs);
+          return;
+        }
+        tab.reconnecting = false;
+        tab.error = 'BROWSER_HTTP_ERROR';
+      } else {
+        this.clearRecoveryTimer(tab);
+        tab.reconnecting = false;
+        tab.reconnectAttempts = 0;
+        tab.error = null;
+      }
       this.changed(tab);
     });
     wc.on('did-navigate-in-page', (_event, url, mainFrame) => {
@@ -302,10 +411,56 @@ export class DesktopBrowser extends EventEmitter {
     });
     wc.on('did-fail-load', (_event, code, _description, url, mainFrame) => {
       if (!mainFrame || code === -3) return;
-      tab.url = url; tab.error = 'BROWSER_NETWORK_ERROR'; this.changed(tab);
+      if (url && url !== 'about:blank') tab.url = url;
+      if (tab.loopbackPort !== null && TRANSIENT_LOCAL_NET_ERRORS.has(code)
+          && tab.reconnectAttempts < LOOPBACK_RECONNECT_DELAYS_MS.length && tab.url) {
+        const waitMs = LOOPBACK_RECONNECT_DELAYS_MS[tab.reconnectAttempts++];
+        this.scheduleAutoRecover(tab, waitMs);
+        return;
+      }
+      this.clearRecoveryTimer(tab);
+      tab.reconnecting = false;
+      tab.error = 'BROWSER_NETWORK_ERROR';
+      this.changed(tab);
+    });
+    wc.on('dom-ready', () => {
+      if (tab.closed) return;
+      if (tab.needsRepaint) {
+        tab.needsRepaint = false;
+        try { wc.invalidate?.(); } catch {}
+        this.paint(tab);
+      }
+    });
+    wc.on('did-finish-load', () => {
+      if (tab.closed) return;
+      if (!tab.error || tab.error === 'BROWSER_RECONNECTING') {
+        this.clearRecoveryTimer(tab);
+        tab.reconnecting = false;
+        tab.reconnectAttempts = 0;
+        if (tab.error === 'BROWSER_RECONNECTING') tab.error = null;
+      }
+      if (tab.needsRepaint) {
+        tab.needsRepaint = false;
+        try { wc.invalidate?.(); } catch {}
+      }
+      this.changed(tab);
     });
     for (const event of ['did-start-loading', 'did-stop-loading', 'page-title-updated']) wc.on(event, () => this.changed(tab));
-    wc.on('render-process-gone', () => { tab.error = 'BROWSER_RENDERER_FAILED'; this.changed(tab); });
+    wc.on('render-process-gone', (_event, details) => {
+      if (tab.closed || details?.reason === 'clean-exit') return;
+      const now = Date.now();
+      tab.crashTimestamps = tab.crashTimestamps.filter(ts => now - ts < CRASH_WINDOW_MS);
+      if (tab.url && tab.url !== 'about:blank' && tab.crashTimestamps.length < MAX_CRASH_AUTO_RELOADS) {
+        tab.crashTimestamps.push(now);
+        tab.needsRepaint = true;
+        this.scheduleAutoRecover(tab, 600);
+        return;
+      }
+      this.clearRecoveryTimer(tab);
+      tab.reconnecting = false;
+      tab.error = 'BROWSER_RENDERER_FAILED';
+      this.changed(tab);
+    });
     wc.once('destroyed', () => { void this.remove(tab, false); });
     tab.onParentClosed = () => { void this.remove(tab); };
     tab.onResize = () => this.paint(tab);
@@ -358,13 +513,23 @@ export class DesktopBrowser extends EventEmitter {
     } else if (action === 'focusPopout') {
       return this.focusPopout(tab);
     } else if (action === 'navigate' || action === 'retry') {
-      await this.navigate(tab, action === 'retry' ? tab.url : input.url);
+      await this.navigate(tab, action === 'retry' ? tab.url : input.url, action === 'retry');
     } else if (action === 'back' || action === 'forward') {
       const history = tab.view.webContents.navigationHistory;
       // Agent navigations have no user gesture. Chromium's goBack may skip
       // those entries; explicit indices preserve the panel's visible history.
-      if (action === 'back' && this.state(tab).canGoBack) history.goToIndex(history.getActiveIndex() - 1);
-      if (action === 'forward' && history.canGoForward()) history.goToIndex(history.getActiveIndex() + 1);
+      if (action === 'back' && this.state(tab).canGoBack) {
+        const targetIndex = history.getActiveIndex() - 1;
+        const entry = history.getEntryAtIndex(targetIndex);
+        tab.loopbackPort = entry?.url ? loopbackPortOf(entry.url) : null;
+        history.goToIndex(targetIndex);
+      }
+      if (action === 'forward' && history.canGoForward()) {
+        const targetIndex = history.getActiveIndex() + 1;
+        const entry = history.getEntryAtIndex(targetIndex);
+        tab.loopbackPort = entry?.url ? loopbackPortOf(entry.url) : null;
+        history.goToIndex(targetIndex);
+      }
     } else if (action === 'reload') {
       await this.navigate(tab, tab.url, true);
     } else if (action === 'abortAgent') {
@@ -463,12 +628,22 @@ export class DesktopBrowser extends EventEmitter {
         if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
         if (action === 'dock') return this.dock(tab, { focusMain: true });
         if (action === 'navigate') { await this.navigate(tab, payload?.url); return this.state(tab); }
-        if (action === 'retry') { await this.navigate(tab, tab.url); return this.state(tab); }
+        if (action === 'retry') { await this.navigate(tab, tab.url, true); return this.state(tab); }
         if (action === 'reload') { await this.navigate(tab, tab.url, true); return this.state(tab); }
         if (action === 'back' || action === 'forward') {
           const history = tab.view.webContents.navigationHistory;
-          if (action === 'back' && this.state(tab).canGoBack) history.goToIndex(history.getActiveIndex() - 1);
-          if (action === 'forward' && history.canGoForward()) history.goToIndex(history.getActiveIndex() + 1);
+          if (action === 'back' && this.state(tab).canGoBack) {
+            const targetIndex = history.getActiveIndex() - 1;
+            const entry = history.getEntryAtIndex(targetIndex);
+            tab.loopbackPort = entry?.url ? loopbackPortOf(entry.url) : null;
+            history.goToIndex(targetIndex);
+          }
+          if (action === 'forward' && history.canGoForward()) {
+            const targetIndex = history.getActiveIndex() + 1;
+            const entry = history.getEntryAtIndex(targetIndex);
+            tab.loopbackPort = entry?.url ? loopbackPortOf(entry.url) : null;
+            history.goToIndex(targetIndex);
+          }
           return this.state(tab);
         }
         if (action === 'abortAgent') {
@@ -606,15 +781,23 @@ export class DesktopBrowser extends EventEmitter {
     }
     return this.state(tab);
   }
-  navigate(tab, value, reload = false, signal) {
+  navigate(tab, value, reload = false, signal, { preserveReconnectState = false } = {}) {
     const operation = async () => {
       await tab.ready;
       if (tab.closed || !tab.parent || tab.parent.isDestroyed()) throw fault('BROWSER_CLOSED');
       if (signal?.aborted) throw fault('BROWSER_CANCELLED');
       try {
-        this.canonicalUrl(value);
-        tab.url = new URL(value).href; tab.https = new URL(value).protocol === 'https:';
-        tab.error = null; tab.blocked = false; tab.proxy.resetDocument();
+        const canonical = this.canonicalUrl(value);
+        const parsed = new URL(value);
+        if (!preserveReconnectState) {
+          this.clearRecoveryTimer(tab);
+          tab.reconnectAttempts = 0;
+          tab.reconnecting = false;
+        }
+        tab.loopbackPort = loopbackPortOf(canonical);
+        tab.url = parsed.href; tab.https = parsed.protocol === 'https:';
+        if (!preserveReconnectState) tab.error = null;
+        tab.blocked = false; tab.proxy.resetDocument();
         this.changed(tab);
         const wc = tab.view.webContents;
         let timer, settleTimer, abort, onDomReady;
@@ -641,6 +824,12 @@ export class DesktopBrowser extends EventEmitter {
               }, 18_000);
             }),
           ]);
+          if (!tab.reconnectTimer && (!tab.error || tab.error === 'BROWSER_RECONNECTING')) {
+            tab.reconnecting = false;
+            tab.reconnectAttempts = 0;
+            tab.error = null;
+            this.changed(tab);
+          }
         } finally {
           clearTimeout(timer);
           clearTimeout(settleTimer);
@@ -648,7 +837,10 @@ export class DesktopBrowser extends EventEmitter {
           signal?.removeEventListener('abort', abort);
         }
       } catch (error) {
-        if (!tab.closed) { tab.error = error.code?.startsWith('BROWSER_') ? error.code : 'BROWSER_NETWORK_ERROR'; this.changed(tab); }
+        if (!tab.closed && !tab.reconnecting) {
+          tab.error = error.code?.startsWith('BROWSER_') ? error.code : 'BROWSER_NETWORK_ERROR';
+          this.changed(tab);
+        }
         throw error;
       }
     };
@@ -740,7 +932,7 @@ export class DesktopBrowser extends EventEmitter {
         versionHash: browserCaptureVersion(finalUrl, capture.bytes),
         captureTruncated: capture.truncated || extracted.rawTruncated || !!extracted.capturedFragment,
         truncated: capture.truncated || extracted.rawTruncated || segments.length > 1,
-        links: boundedLinks(extracted.links, this.syntheticFixture),
+        links: boundedLinks(extracted.links, this.syntheticFixture, (url) => this.canonicalUrl(url)),
         httpStatus: tab.httpStatus ?? 200,
         needsLogin,
         elements: Array.isArray(snap?.elements) ? snap.elements : [],
@@ -960,7 +1152,9 @@ export class DesktopBrowser extends EventEmitter {
   status() { return this.closed ? { available: false } : this.fallbackReader.status(); }
   async remove(tab, wait = true) {
     if (tab.closed) return;
-    tab.closed = true; tab.registered = false; this.tabs.delete(tab.id);
+    tab.closed = true; tab.registered = false; tab.reconnecting = false; tab.loopbackPort = null;
+    this.clearRecoveryTimer(tab);
+    this.tabs.delete(tab.id);
     if (wait) await tab.ready.catch(() => {});
     if (tab.popout) {
       const popout = tab.popout;

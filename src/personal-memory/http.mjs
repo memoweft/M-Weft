@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { memoryItemsFormedInWindow } from './world-projection.mjs';
 import { manualItemView } from './curated.mjs';
+import { evaluateMemoryWriteGate } from './quality-filter.mjs';
 const KINDS = new Set(['cognition', 'entity', 'relationship', 'event']);
-const ALL_EDITABLE_KINDS = new Set(['manual', 'cognition', 'entity', 'relationship', 'event']);
+const ALL_EDITABLE_KINDS = new Set(['manual', 'episode', 'cognition', 'entity', 'relationship', 'event']);
 const CONTEXT_KINDS = new Set(['interaction_commitment', 'interaction_context', 'evidence_context']);
 const FORGET_SCOPE = /^forget-scope-v1:[a-f0-9]{64}$/;
 const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -155,17 +156,101 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     await readJson(request, 4 * 1024).catch(() => ({}));
     return { status: 200, body: await manager.smartCleanScan(ownerId) };
   }
+  if (method === 'GET' && path === '/personal/v1/memory/cleanup-queue') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    if (!manager.cleanupQueue) throw failure('MEMORY_UNAVAILABLE', 503);
+    return { status: 200, body: await manager.cleanupQueue.list(ownerId) };
+  }
+  if (method === 'POST' && path === '/personal/v1/memory/cleanup-queue') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    if (!manager.cleanupQueue) throw failure('MEMORY_UNAVAILABLE', 503);
+    const body = await readJson(request, 64 * 1024);
+    keys(body, ['action', 'items', 'ids', 'deleteConversationSnippets', 'reason'], ['action']);
+    if (body.action === 'enqueue') {
+      if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) throw failure('INVALID_REQUEST');
+      const queued = await manager.cleanupQueue.enqueue(ownerId, {
+        items: body.items,
+        source: 'user',
+        requireApproval: false,
+        deleteConversationSnippets: body.deleteConversationSnippets === true,
+        reason: typeof body.reason === 'string' ? body.reason : '批量清理',
+      });
+      return { status: 202, body: queued };
+    }
+    if (body.action === 'approve') {
+      return { status: 200, body: await manager.cleanupQueue.approve(ownerId, { ids: body.ids }) };
+    }
+    if (body.action === 'retry') {
+      return { status: 200, body: await manager.cleanupQueue.retryFailed(ownerId, { ids: body.ids }) };
+    }
+    if (body.action === 'remove') {
+      if (!Array.isArray(body.ids) || !body.ids.length) throw failure('INVALID_REQUEST');
+      return { status: 200, body: await manager.cleanupQueue.remove(ownerId, { ids: body.ids }) };
+    }
+    if (body.action === 'clear_completed') {
+      return { status: 200, body: await manager.cleanupQueue.clearCompleted(ownerId) };
+    }
+    throw failure('INVALID_REQUEST');
+  }
+  if (method === 'POST' && path === '/personal/v1/memory/diagnostics/recover') {
+    if (url.search) throw failure('INVALID_REQUEST');
+    const body = await readJson(request, 8 * 1024);
+    keys(body, ['action'], ['action']);
+    if (body.action === 'skip_blocked_boundaries') {
+      if (typeof manager.skipBlockedBoundaries !== 'function') throw failure('MEMORY_UNAVAILABLE', 503);
+      return { status: 200, body: await manager.skipBlockedBoundaries(ownerId) };
+    }
+    if (body.action === 'retry_blocked_boundaries') {
+      if (typeof manager.retryBlockedBoundaries !== 'function') throw failure('MEMORY_UNAVAILABLE', 503);
+      return { status: 200, body: await manager.retryBlockedBoundaries(ownerId) };
+    }
+    if (body.action === 'approve_cleanup_queue') {
+      if (!manager.cleanupQueue) throw failure('MEMORY_UNAVAILABLE', 503);
+      const res = await manager.cleanupQueue.approve(ownerId);
+      return { status: 200, body: { ...res, status: await manager.status(ownerId) } };
+    }
+    if (body.action === 'retry_cleanup_queue') {
+      if (!manager.cleanupQueue) throw failure('MEMORY_UNAVAILABLE', 503);
+      const res = await manager.cleanupQueue.retryFailed(ownerId);
+      return { status: 200, body: { ...res, status: await manager.status(ownerId) } };
+    }
+    throw failure('INVALID_REQUEST');
+  }
+  if (method === 'GET' && path === '/personal/v1/memory/history') {
+    if ([...url.searchParams.keys()].some(k => !['query', 'from', 'to', 'limit'].includes(k))) throw failure('INVALID_REQUEST');
+    if (typeof manager.searchHistory !== 'function') throw failure('MEMORY_UNAVAILABLE', 503);
+    const q = (url.searchParams.get('query') ?? '').trim().slice(0, 200);
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    const limit = Number(url.searchParams.get('limit') ?? '12');
+    if (!Number.isInteger(limit) || limit < 1 || limit > 30) throw failure('INVALID_REQUEST');
+    if ((from && !Number.isFinite(Date.parse(from))) || (to && !Number.isFinite(Date.parse(to)))) throw failure('INVALID_REQUEST');
+    const accountHits = typeof request.accountHistorySearch === 'function'
+      ? await request.accountHistorySearch(q, limit).catch(() => [])
+      : [];
+    return { status: 200, body: await manager.searchHistory(ownerId, { query: q, from, to, limit, accountHits }) };
+  }
   if (method === 'POST' && path === '/personal/v1/memory/manual') {
     if (url.search) throw failure('INVALID_REQUEST');
     if (!manager.curated) throw failure('MEMORY_UNAVAILABLE', 503);
     const body = await readJson(request, 16 * 1024);
-    keys(body, ['text', 'tags', 'pinned'], ['text']);
+    keys(body, ['text', 'tags', 'pinned', 'layer', 'topic', 'ttlDays'], ['text']);
     if (body.pinned !== undefined && typeof body.pinned !== 'boolean') throw failure('INVALID_REQUEST');
     if (body.tags !== undefined && !Array.isArray(body.tags)) throw failure('INVALID_REQUEST');
+    if (body.layer !== undefined && !['profile', 'task'].includes(body.layer)) throw failure('INVALID_REQUEST');
+    if (body.topic !== undefined && (typeof body.topic !== 'string' || body.topic.length > 60)) throw failure('INVALID_REQUEST');
+    if (body.ttlDays !== undefined && body.ttlDays !== null && (!Number.isInteger(body.ttlDays) || body.ttlDays < 0 || body.ttlDays > 3650)) {
+      throw failure('INVALID_REQUEST');
+    }
+    const gate = evaluateMemoryWriteGate({ text: body.text, layer: body.layer ?? null, topic: body.topic ?? '', explicit: true });
     const item = await manager.curated.addManual(ownerId, {
-      text: body.text,
-      tags: body.tags ?? [],
+      text: gate.accept ? gate.normalizedText : body.text,
+      layer: body.layer ?? (gate.accept ? gate.layer : 'profile'),
+      topic: body.topic ?? (gate.accept ? gate.topic : ''),
+      tags: body.tags ?? (gate.accept ? gate.suggestedTags : []),
       pinned: body.pinned === true,
+      ttlDays: body.ttlDays,
+      source: { sessionId: null, messageId: null, channel: 'manual', capturedAt: new Date().toISOString() },
     });
     return { status: 201, body: { item } };
   }
@@ -195,6 +280,13 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
         const res = await manager.curated.deleteManual(ownerId, target.id);
         if (res.deleted) deleted.push({ kind: 'manual', id: target.id });
         else failed.push({ kind: 'manual', id: target.id, reasonCode: 'NOT_FOUND' });
+        continue;
+      }
+      if (target.kind === 'episode') {
+        if (!manager.timeline) { failed.push({ ...target, reasonCode: 'MEMORY_UNAVAILABLE' }); continue; }
+        const res = await manager.timeline.deleteEpisode(ownerId, target.id);
+        if (res.deleted) deleted.push({ kind: 'episode', id: target.id });
+        else failed.push({ kind: 'episode', id: target.id, reasonCode: 'NOT_FOUND' });
         continue;
       }
       try {
@@ -240,30 +332,33 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     return { status: 200, body: forgetPreviewView(result) };
   }
   if (method === 'GET' && path === '/personal/v1/memory/items') {
-    if ([...url.searchParams.keys()].some((key) => !['kind', 'query', 'limit', 'after', 'includeSources', 'from', 'to', 'filter', 'tag'].includes(key))) {
+    if ([...url.searchParams.keys()].some((key) => !['kind', 'query', 'limit', 'after', 'includeSources', 'from', 'to', 'filter', 'tag', 'layer'].includes(key))) {
       throw failure('INVALID_REQUEST');
     }
     const kind = url.searchParams.get('kind') ?? 'cognition';
     const filter = url.searchParams.get('filter') ?? 'all';
+    const layer = url.searchParams.get('layer') ?? 'all';
     const rawTag = url.searchParams.get('tag') ?? '';
     const tagKey = rawTag.replace(/^#+/, '').trim().normalize('NFKC').toLocaleLowerCase();
     const rawQuery = url.searchParams.get('query') ?? '';
     const query = rawQuery.normalize('NFKC').trim().toLocaleLowerCase();
     const from=url.searchParams.get('from'),to=url.searchParams.get('to');
     if((from||to)&&(!from||!to||!Number.isFinite(Date.parse(from))||!Number.isFinite(Date.parse(to))||Date.parse(from)>=Date.parse(to)))throw failure('INVALID_REQUEST');
-    const cursorQuery = from || filter !== 'all' || tagKey
-      ? JSON.stringify([query, from ?? null, to ?? null, filter, tagKey])
+    const cursorQuery = from || filter !== 'all' || layer !== 'all' || tagKey
+      ? JSON.stringify([query, from ?? null, to ?? null, filter, tagKey, layer])
       : query;
     const limit = Number(url.searchParams.get('limit') ?? '50');
-    if (!(KINDS.has(kind) || kind === 'all' || kind === 'manual') ||
-        !['all', 'pinned', 'muted'].includes(filter) ||
+    if (!(KINDS.has(kind) || kind === 'all' || kind === 'manual' || kind === 'episode') ||
+        !['all', 'pinned', 'muted', 'expired'].includes(filter) ||
+        !['all', 'profile', 'episode', 'task'].includes(layer) ||
         rawTag.length > 32 ||
         rawQuery.length > 120 || !Number.isInteger(limit) || limit < 1 || limit > 50 || url.searchParams.has('includeSources') && url.searchParams.get('includeSources') !== 'true') {
       throw failure('INVALID_REQUEST');
     }
+    const now = Date.now();
     const store = manager.curated ? await manager.curated.read(ownerId) : null;
     let result = { world_revision: 0, items: [] };
-    if (kind !== 'manual') {
+    if (kind !== 'manual' && kind !== 'episode') {
       const snapshots = await Promise.all([...(kind === 'all' ? KINDS : [kind])].map(object_kind => manager.query(ownerId, 'query_world', {operation:'list',object_kind,include_history:true})));
       result = {world_revision:snapshots[0]?.world_revision,items:snapshots.flatMap(snapshot => snapshot.items ?? [])};
       if (snapshots.some(snapshot => !Array.isArray(snapshot.items) || snapshot.world_revision !== result.world_revision)) throw failure('MEMORY_REVISION_CHANGED',409);
@@ -276,24 +371,34 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     const candidates = from ? memoryItemsFormedInWindow(result.items, from, to) : result.items;
     const autoEntries = candidates.map(raw => {
       const base = itemView(raw);
-      const view = store ? manager.curated.applyOverlayToAutoItem(base, store) : base;
+      const view = store ? manager.curated.applyOverlayToAutoItem(base, store, now) : base;
       const ann = store?.annotations?.[`${raw.object_kind}:${raw.item_id}`];
       const fullText = ann?.editedText ?? raw?.value?.content ?? raw?.value?.canonical_name ?? '';
       return { raw, view, fullText };
     });
     const manualEntries = (store && (kind === 'all' || kind === 'manual') && !from)
       ? store.manualItems.map(row => {
-        const view = manualItemView(row);
+        const view = manualItemView(row, now);
         return { raw: null, view, fullText: row.text };
       })
       : [];
-    const allEntries = [...manualEntries, ...autoEntries];
+    const episodeEntries = (manager.timeline && (kind === 'all' || kind === 'episode') && !from)
+      ? (await manager.timeline.list(ownerId, { includeExpired: true, limit: 200 }).catch(() => []))
+        .map(view => ({ raw: null, view, fullText: `${view.text} ${view.userQuote ?? ''} ${view.topic ?? ''}` }))
+      : [];
+    const allEntries = [...manualEntries, ...autoEntries, ...episodeEntries];
     const tagMap = new Map();
     let pinnedCount = 0;
     let mutedCount = 0;
+    let expiredCount = 0;
+    const layerCounts = { all: 0, profile: 0, episode: 0, task: 0 };
     for (const entry of allEntries) {
+      layerCounts.all++;
+      const l = entry.view.layer ?? 'profile';
+      if (l in layerCounts) layerCounts[l]++;
       if (entry.view.pinned) pinnedCount++;
       if (entry.view.lifecycle?.mutedAt) mutedCount++;
+      if (entry.view.expired || entry.view.status === 'expired') expiredCount++;
       for (const tag of entry.view.tags ?? []) {
         const key = tag.normalize('NFKC').toLocaleLowerCase();
         const existing = tagMap.get(key);
@@ -302,19 +407,22 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
       }
     }
     const filteredEntries = allEntries.filter(({ view, fullText }) => {
+      if (layer !== 'all' && (view.layer ?? 'profile') !== layer) return false;
       if (filter === 'pinned' && !view.pinned) return false;
       if (filter === 'muted' && !view.lifecycle?.mutedAt) return false;
+      if (filter === 'expired' && !(view.expired || view.status === 'expired')) return false;
       if (tagKey && !(view.tags ?? []).some(t => t.normalize('NFKC').toLocaleLowerCase() === tagKey)) return false;
       if (!query) return true;
       const textHit = typeof fullText === 'string' && fullText.normalize('NFKC').toLocaleLowerCase().includes(query);
+      const topicHit = typeof view.topic === 'string' && view.topic.normalize('NFKC').toLocaleLowerCase().includes(query);
       const tagHit = (view.tags ?? []).some(t => t.normalize('NFKC').toLocaleLowerCase().includes(query));
-      return textHit || tagHit;
+      return textHit || topicHit || tagHit;
     });
     const items = filteredEntries.map(entry => entry.view);
-    if (kind === 'all' || kind === 'manual') {
+    if (kind === 'all' || kind === 'manual' || kind === 'episode') {
       items.sort((a, b) =>
         (Number(b.pinned === true) - Number(a.pinned === true)) ||
-        b.updatedAt.localeCompare(a.updatedAt) ||
+        String(b.occurredAt || b.updatedAt).localeCompare(String(a.occurredAt || a.updatedAt)) ||
         a.kind.localeCompare(b.kind) ||
         a.id.localeCompare(b.id));
     }
@@ -324,16 +432,16 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     if (url.searchParams.get('includeSources') === 'true') {
       let jobs;
       const pageEvidenceIds = [...new Set(page
-        .filter(item => item.kind !== 'manual')
+        .filter(item => item.kind !== 'manual' && item.kind !== 'episode')
         .flatMap(item => (result.items.find(value => value.object_kind === item.kind && value.item_id === item.id)?.provenance ?? []).map(source => source.evidence_id)))];
       if (pageEvidenceIds.length) {
         try { jobs = await manager.query(ownerId,'query_jobs',{operation:'list',evidence_ids:pageEvidenceIds,projection:'evidence_sessions'}); } catch { /* Older Core versions may lack the job ledger. */ }
         if (jobs && jobs.world_revision !== result.world_revision) throw failure('MEMORY_REVISION_CHANGED',409);
       }
       for (const item of page) {
-        if (item.kind === 'manual') {
+        if (item.kind === 'manual' || item.kind === 'episode') {
           item.sourceEvidenceIds = [];
-          item.sourceConversationIds = [];
+          item.sourceConversationIds = item.source?.sessionId ? [item.source.sessionId] : [];
           continue;
         }
         const raw = result.items.find(value => value.object_kind === item.kind && value.item_id === item.id);
@@ -348,8 +456,8 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     const allTags = [...tagMap.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     return { status: 200, body: { items: page, worldRevision: result.world_revision,
       nextCursor, hasMore, searchScope: 'account_snapshot',
-      totalCount: (from || filter !== 'all' || tagKey) ? items.length : allEntries.length,
-      ...(store ? { allTags, pinnedCount, mutedCount, manualCount: manualEntries.length } : {}) } };
+      totalCount: (from || filter !== 'all' || layer !== 'all' || tagKey) ? items.length : allEntries.length,
+      ...(store ? { allTags, pinnedCount, mutedCount, expiredCount, layerCounts, manualCount: manualEntries.length } : {}) } };
   }
   if (method === 'GET' && path === '/personal/v1/memory/export') {
     keys(Object.fromEntries(url.searchParams), ['format']);
@@ -400,18 +508,53 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
     return { status: 200, body: { format, filename: `weftmate-memory.${format === 'json' ? 'json' : 'md'}`,
       contentType: format === 'json' ? 'application/json' : 'text/markdown', content, worldRevision: revision } };
   }
-  const itemMatch = /^\/personal\/v1\/memory\/items\/(manual|cognition|entity|relationship|event)\/([A-Za-z0-9._:-]+)(?:\/(sources|correct|mute))?$/.exec(path);
+  const itemMatch = /^\/personal\/v1\/memory\/items\/(manual|episode|cognition|entity|relationship|event)\/([A-Za-z0-9._:-]+)(?:\/(sources|correct|mute|restore-revision))?$/.exec(path);
   if (itemMatch) {
     const [, kind, id, action] = itemMatch;
     if (!ITEM_ID.test(id) || url.search) throw failure('INVALID_REQUEST');
+    if (kind === 'episode') {
+      if (!manager.timeline) throw failure('MEMORY_UNAVAILABLE', 503);
+      if (method === 'GET' && !action) {
+        const list = await manager.timeline.list(ownerId, { includeExpired: true, limit: 800 });
+        const found = list.find(row => row.id === id);
+        if (!found) throw failure('NOT_FOUND', 404);
+        return {
+          status: 200,
+          body: {
+            item: found,
+            worldRevision: 0,
+            availableActions: { correct: { available: false, reasonCode: 'MEMORY_ACTION_UNSUPPORTED' }, mute: { available: false, reasonCode: 'MEMORY_ACTION_UNSUPPORTED' }, delete: { available: true } },
+          },
+        };
+      }
+      if (method === 'GET' && action === 'sources') {
+        return { status: 200, body: { sources: [], worldRevision: 0 } };
+      }
+      if (method === 'DELETE' && !action) {
+        const res = await manager.timeline.deleteEpisode(ownerId, id);
+        if (!res.deleted) throw failure('NOT_FOUND', 404);
+        return { status: 200, body: { deleted: true, id } };
+      }
+      throw failure('METHOD_NOT_ALLOWED', 405);
+    }
+    if (kind === 'manual' && method === 'POST' && action === 'restore-revision') {
+      if (!manager.curated) throw failure('MEMORY_UNAVAILABLE', 503);
+      const body = await readJson(request, 4 * 1024);
+      keys(body, ['version'], ['version']);
+      if (!Number.isInteger(body.version) || body.version < 1) throw failure('INVALID_REQUEST');
+      const item = await manager.curated.restoreRevision(ownerId, id, body.version);
+      return { status: 200, body: { item, worldRevision: 0 } };
+    }
     if (method === 'PATCH' && !action) {
       if (!manager.curated) throw failure('MEMORY_UNAVAILABLE', 503);
       const body = await readJson(request, 16 * 1024);
-      keys(body, ['text', 'tags', 'pinned', 'muted']);
+      keys(body, ['text', 'tags', 'pinned', 'muted', 'layer', 'topic', 'ttlDays', 'expiresAt']);
       if (Object.keys(body).length === 0) throw failure('INVALID_REQUEST');
       if (body.pinned !== undefined && typeof body.pinned !== 'boolean') throw failure('INVALID_REQUEST');
       if (body.muted !== undefined && typeof body.muted !== 'boolean') throw failure('INVALID_REQUEST');
       if (body.tags !== undefined && !Array.isArray(body.tags)) throw failure('INVALID_REQUEST');
+      if (body.layer !== undefined && !['profile', 'task'].includes(body.layer)) throw failure('INVALID_REQUEST');
+      if (body.topic !== undefined && (typeof body.topic !== 'string' || body.topic.length > 60)) throw failure('INVALID_REQUEST');
       if (kind === 'manual') {
         const item = await manager.curated.updateManual(ownerId, id, body);
         return { status: 200, body: { item, worldRevision: 0 } };
@@ -429,6 +572,9 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
         ...(typeof body.pinned === 'boolean' ? { pinned: body.pinned } : {}),
         ...(body.tags !== undefined ? { tags: body.tags } : {}),
         ...(typeof body.muted === 'boolean' ? { muted: body.muted } : {}),
+        ...(body.layer !== undefined ? { layer: body.layer } : {}),
+        ...(body.topic !== undefined ? { topic: body.topic } : {}),
+        ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt } : {}),
         ...(body.text !== undefined ? { editedText: body.text } : {}),
         ...(willBePinned ? { pinnedText: effectiveText } : {}),
       });

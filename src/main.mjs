@@ -548,10 +548,50 @@ function showProgramNotice(view, onClosed) {
 
 function trackUserInterfaceReady(window) {
   userInterfaceReady = false;
+  const crashTimes = [];
+  let retryAttempts = 0;
+  let recoveryTimer = null;
+  const TRANSIENT_UI_NET_ERRORS = new Set([-100, -101, -102, -104, -118, -324]);
+  const clearRecovery = () => {
+    if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; }
+  };
+  const scheduleReload = (delayMs, reason) => {
+    if (isQuitting || window.isDestroyed()) return;
+    clearRecovery();
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      if (isQuitting || window.isDestroyed()) return;
+      console.warn(`[weftmate] 渲染进程自动恢复 reload (${reason})`);
+      try { window.webContents.reloadIgnoringCache(); } catch {}
+    }, delayMs);
+    recoveryTimer.unref?.();
+  };
   window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) userInterfaceReady = false; });
-  window.webContents.on('did-finish-load', () => { userInterfaceReady = true; });
-  window.webContents.on('did-fail-load', (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) userInterfaceReady = false; });
-  window.webContents.on('render-process-gone', () => { userInterfaceReady = false; });
+  window.webContents.on('did-finish-load', () => {
+    clearRecovery();
+    retryAttempts = 0;
+    userInterfaceReady = true;
+  });
+  window.webContents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    userInterfaceReady = false;
+    if (!isQuitting && !window.isDestroyed() && TRANSIENT_UI_NET_ERRORS.has(code)
+        && /^http:\/\/127\.0\.0\.1:/i.test(String(url || '')) && retryAttempts < 3) {
+      const waitMs = [800, 1600, 3200][retryAttempts++];
+      scheduleReload(waitMs, `did-fail-load:${code}`);
+    }
+  });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    userInterfaceReady = false;
+    if (isQuitting || window.isDestroyed() || details?.reason === 'clean-exit') return;
+    const now = Date.now();
+    while (crashTimes.length && now - crashTimes[0] >= 30_000) crashTimes.shift();
+    if (crashTimes.length < 2) {
+      crashTimes.push(now);
+      scheduleReload(600, `render-process-gone:${details?.reason || 'unknown'}`);
+    }
+  });
+  window.once('closed', clearRecovery);
 }
 
 function failHarnessStartup(error) {
@@ -1841,7 +1881,7 @@ async function bootstrap() {
       const foregroundProfile = settingsMod.listModelProfiles().profiles.find(profile =>
         profile.id === settingsMod.sessionModelBinding(request.sessionId));
       if (request.action === 'tool') return handlePersonalMemoryTool(personalMemoryManager, binding.ownerId,
-        request.tool, { sessionId: request.sessionId, modelTier: memoryRecallModelTier(foregroundProfile), memoryPolicy, signal: request.signal });
+        request.tool, { sessionId: request.sessionId, modelTier: memoryRecallModelTier(foregroundProfile), memoryPolicy, signal: request.signal, access: personalAccessService });
       personalMemoryIpc.recallRequests++;
       const finishMemory = modelScheduler.beginMemory(request.sessionId);
       const recalled = await personalMemoryManager.recall(binding.ownerId, { query: request.query,
@@ -2891,6 +2931,19 @@ async function bootstrap() {
   if (personalBrowserReader && desktopRequested) {
     const { DesktopBrowser } = await import('./personal-browser/desktop.mjs');
     const desktopAppId = packageInfo.desktopAppId ?? packageInfo.build?.appId ?? 'com.memoweft.weftmate';
+    const forbiddenLoopbackPorts = () => {
+      const ports = new Set();
+      if (Number.isInteger(accessPort)) ports.add(accessPort);
+      for (const candidate of [runtimeOrigin, personalAccessOrigin, modelScheduler?.url]) {
+        if (!candidate) continue;
+        try {
+          const parsed = new URL(candidate);
+          const p = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
+          if (Number.isInteger(p) && p >= 1 && p <= 65535) ports.add(p);
+        } catch {}
+      }
+      return ports;
+    };
     personalBrowserReader = new DesktopBrowser({
       WebContentsView,
       BrowserWindow,
@@ -2901,6 +2954,7 @@ async function bootstrap() {
       fallbackReader: personalBrowserReader,
       getParent: () => personalDesktop?.window,
       resolveScope: (ownerId, id, allowDeleting) => personalAccessService.browserScope(ownerId, id, allowDeleting),
+      forbiddenLoopbackPorts,
       ...syntheticBrowserFixtureSettings(process.env, userDataDir),
     });
   }
