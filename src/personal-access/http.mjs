@@ -2335,14 +2335,63 @@ export function createHttpHandler(context) {
         const body = await context.readJson(request);
         exactKeys(body, ['requestId'], ['requestId']);
         if (typeof body.requestId !== 'string' || !REQUEST_ID.test(body.requestId)) throw failure('INVALID_REQUEST');
+        let childCancelResult = null;
         await context.serial(async () => {
           const current = context.authenticate(request, 'commands:write');
           if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
           const account = context.accountState(ownerId);
-          if (queuedOnly && !account.commands[taskId]) {
-            const byReceipt = Object.values(account.commands).find(cmd =>
-              cmd?.kind === 'session.message' && cmd.rootTaskId === undefined && cmd.receiptId === requestedTaskId);
-            if (byReceipt?.commandId) taskId = byReceipt.commandId;
+          let matchedCommand = account.commands[taskId];
+          if (queuedOnly && !matchedCommand) {
+            matchedCommand = Object.values(account.commands).find(cmd =>
+              cmd?.kind === 'session.message' && cmd.rootTaskId === undefined &&
+              (cmd.receiptId === requestedTaskId || cmd.requestId === requestedTaskId))
+              ?? Object.values(account.commands).find(cmd =>
+                cmd?.kind === 'session.message' &&
+                (cmd.receiptId === requestedTaskId || cmd.requestId === requestedTaskId));
+            if (matchedCommand?.commandId) taskId = matchedCommand.commandId;
+          }
+          // Steered (next-step) messages carry rootTaskId pointing to the active parent turn.
+          // Allow cancelling that queued steer item independently without stopping the parent turn.
+          if (queuedOnly && matchedCommand?.kind === 'session.message' && matchedCommand.rootTaskId !== undefined) {
+            if (account.sessions[matchedCommand.sessionId]?.origin !== 'personal-remote') throw failure('NOT_FOUND', 404);
+            if (matchedCommand.state === 'rejected' && matchedCommand.errorCode === 'TASK_NOT_READY') {
+              childCancelResult = { cancelled: true, taskId: matchedCommand.commandId, receiptId: matchedCommand.receiptId ?? null, rootTaskId: matchedCommand.rootTaskId };
+              return;
+            }
+            if (!['pending', 'accepted_by_dsh'].includes(matchedCommand.state)) throw failure('TASK_NOT_READY', 409);
+            if (matchedCommand.state === 'pending') {
+              await context.mutate(ownerId, next => {
+                const target = next.commands[matchedCommand.commandId];
+                if (target?.state === 'pending') {
+                  target.state = 'rejected';
+                  target.errorCode = 'TASK_NOT_READY';
+                  target.updatedAt = new Date(context.timestamp()).toISOString();
+                }
+              });
+              childCancelResult = { cancelled: true, taskId: matchedCommand.commandId, receiptId: matchedCommand.receiptId ?? null, rootTaskId: matchedCommand.rootTaskId };
+              return;
+            }
+            if (!matchedCommand.receiptId || typeof context.backend.stopTask !== 'function') throw failure('TASK_NOT_READY', 409);
+            const result = await context.callBackend(() => context.backend.stopTask({
+              sessionId: matchedCommand.sessionId, ownerId, requestId: body.requestId,
+              receiptIds: [matchedCommand.receiptId], queuedOnly: true }));
+            const removed = result?.outcomes?.length === 1 && result.outcomes[0].receiptId === matchedCommand.receiptId &&
+              result.outcomes[0].status === 'queue_removed';
+            if (!removed) {
+              const outcomeStatus = result?.outcomes?.[0]?.status;
+              const alreadyExecuted = Boolean(matchedCommand.observedAt || Number.isSafeInteger(matchedCommand.observedSeq)) ||
+                ['already_running', 'already_completed', 'completed', 'running'].includes(outcomeStatus);
+              const described = !alreadyExecuted && typeof context.backend.describeSession === 'function'
+                ? await context.callBackend(() => context.backend.describeSession(matchedCommand.sessionId, ownerId)).catch(() => null)
+                : null;
+              if (!alreadyExecuted && described && described.running !== true) {
+                childCancelResult = { cancelled: true, taskId: matchedCommand.commandId, receiptId: matchedCommand.receiptId, rootTaskId: matchedCommand.rootTaskId };
+                return;
+              }
+              throw failure('TASK_NOT_READY', 409);
+            }
+            childCancelResult = { cancelled: true, taskId: matchedCommand.commandId, receiptId: matchedCommand.receiptId, rootTaskId: matchedCommand.rootTaskId };
+            return;
           }
           const source = context.taskSource(account, taskId);
           const prior = Object.values(account.commands).flatMap(command => command.taskControl?.stopRequests ?? [])
@@ -2414,6 +2463,14 @@ export function createHttpHandler(context) {
             }
           });
         });
+        if (childCancelResult) {
+          return context.json(response, 202, {
+            cancelled: true,
+            taskId: childCancelResult.taskId,
+            ...(childCancelResult.receiptId ? { receiptId: childCancelResult.receiptId } : {}),
+            task: await context.taskDetail(context.accountState(ownerId), childCancelResult.rootTaskId),
+          });
+        }
         if (context.accountState(ownerId).commands[taskId]?.taskControl?.state === 'stop_requested' &&
             context.accountState(ownerId).sessions[context.accountState(ownerId).commands[taskId].sessionId]?.workspaceKind === 'browser') {
           context.browserReader?.cancelTask(ownerId, taskId);
@@ -2500,12 +2557,27 @@ export function createHttpHandler(context) {
           body = { ...body }; delete body.waitForReceipt;
         }
         const creationReceipt = async command => {
-          if (!waitForReceipt) return command;
-          // The command is already durable and dispatch owns its deadline.
-          // Waiting outside serial() lets the terminal durable commit finish.
-          await context.activeByCommand.get(`${ownerId}|${command.commandId}`);
-          context.authenticate(request, 'commands:write');
-          return publicCommand(context.accountState(ownerId).commands[command.commandId]);
+          if (waitForReceipt) {
+            // The command is already durable and dispatch owns its deadline.
+            // Waiting outside serial() lets the terminal durable commit finish.
+            await context.activeByCommand.get(`${ownerId}|${command.commandId}`);
+            context.authenticate(request, 'commands:write');
+            return publicCommand(context.accountState(ownerId).commands[command.commandId]);
+          }
+          if (command?.kind === 'session.cancel' && ['pending', 'dispatching'].includes(command.state)) {
+            const work = context.activeByCommand.get(`${ownerId}|${command.commandId}`);
+            if (work) {
+              let timer;
+              await Promise.race([
+                work.catch(() => {}),
+                new Promise(resolve => { timer = setTimeout(resolve, 1500); timer.unref?.(); }),
+              ]);
+              clearTimeout(timer);
+            }
+            const latest = context.accountState(ownerId).commands[command.commandId];
+            return latest ? publicCommand(latest) : command;
+          }
+          return command;
         };
         if (body.kind === 'session.message') context.nextSuggestions.cancel(ownerId);
         if (temporarySessionPath) {

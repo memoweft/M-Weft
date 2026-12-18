@@ -4,8 +4,8 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
         const sessionId = core.conversationTaskContext().sessionId;
         const rows = new Map();
         const byReceipt = new Map();
-        const roots = commands.filter(row => row.kind === 'session.message' && !row.rootTaskId && row.sessionId === sessionId);
-        const root = data => roots.find(row => row.commandId === data.taskId || data.receiptId && row.receiptId === data.receiptId);
+        const sessionMessages = commands.filter(row => row.kind === 'session.message' && row.sessionId === sessionId);
+        const matchCommand = data => sessionMessages.find(row => row.commandId === data.taskId || (data.receiptId && row.receiptId === data.receiptId));
         let replying = false, nativeTurn = false;
         for (const event of [...events].sort((a, b) => a.seq - b.seq)) {
             if (event.type === 'turn.started') { replying = true; nativeTurn = true; }
@@ -23,7 +23,7 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             if (event.type === 'task.queued' && event.data?.inherited) continue;
             if (!['task.queued', 'task.started', 'task.ended'].includes(event.type)) continue;
             for (const data of event.data?.tasks || [event.data || {}]) {
-                const command = root(data);
+                const command = matchCommand(data);
                 const receiptId = data.receiptId || command?.receiptId;
                 const existingKey = receiptId ? byReceipt.get(receiptId) : undefined;
                 const taskId = command?.commandId || existingKey || data.taskId;
@@ -33,6 +33,7 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
                 const finalReceiptId = receiptId || previous.receiptId;
                 if (finalReceiptId) byReceipt.set(finalReceiptId, taskId);
                 rows.set(taskId, { ...previous, taskId, receiptId: finalReceiptId,
+                    mode: data.mode || previous.mode || command?.intent || command?.mode || 'queue',
                     text: data.text || previous.text || command?.text || command?.taskLabel || '排队任务',
                     // Native inbox acceptance also occurs before an idle turn starts.
                     // Only a message behind existing work belongs in the queue UI.
@@ -163,15 +164,18 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             if (row.requestId) core.removeOptimisticByReceipt?.(row.requestId);
             if (restoreDraft) restoreCancelledTextToComposer(row.text);
             if (!silent) effects.toast(restoreDraft && row.text && row.text !== '排队任务' ? '已取消排队，文字已放回输入框' : '已取消排队');
+            const hadWait = !!core.historyWaitAbort;
             core.historyWaitAbort?.abort();
-            void core.refreshHistory?.(false);
+            if (!hadWait && core.state.liveRefreshing) void core.refreshHistory?.(false);
             return true;
         } catch (error) {
             if (core.conversationTaskCurrent(context)) {
-                operation.notice = error.status === 409 ? '这条消息已进入执行，可以直接点停止' : error.code === 'NETWORK'
+                operation.notice = error.status === 409 ? '已经开始，可以用停止' : error.code === 'NETWORK'
                     ? '取消结果待确认，可重试核对原请求。' : '取消未完成，请重试。';
                 if (!silent) effects.toast(operation.notice);
-                void core.refreshHistory?.(false);
+                const hadWait = !!core.historyWaitAbort;
+                core.historyWaitAbort?.abort();
+                if (!hadWait && core.state.liveRefreshing) void core.refreshHistory?.(false);
             }
             return false;
         } finally {
@@ -183,6 +187,7 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             }
         }
     }
+    const activeSteers = new Set();
     async function steerQueuedTask(taskId) {
         const context = core.conversationTaskContext(), row = findQueuedRow(taskId);
         if (!core.conversationTaskCurrent(context)) return false;
@@ -191,36 +196,61 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             void core.refreshHistory?.(false);
             return false;
         }
-        const text = typeof row.text === 'string' && row.text !== '排队任务' ? row.text : '';
-        if (!text.trim()) {
-            // Attachment-only queued message: interrupt the blocking active turn so DSH starts this queued item immediately.
-            const stopped = await core.stopCurrentTurn?.({ silent: true, force: true });
-            effects.toast(stopped ? '已中断上一条回复，即将开始处理这条消息' : '正在推进当前排队消息');
-            core.historyWaitAbort?.abort();
-            void core.refreshHistory?.(false);
+        const steerKey = `${queueScopeKey(context)}:${row.taskId}`;
+        if (activeSteers.has(steerKey)) return false;
+        activeSteers.add(steerKey);
+        try {
+            const text = typeof row.text === 'string' && row.text !== '排队任务' ? row.text : '';
+            if (!text.trim()) {
+                // Attachment-only queued message: interrupt the blocking active turn so DSH starts this queued item immediately.
+                const stopped = await core.stopCurrentTurn?.({ silent: true, force: true });
+                effects.toast(stopped ? '已中断上一条回复，即将开始处理这条消息' : '正在推进当前排队消息');
+                core.historyWaitAbort?.abort();
+                void core.refreshHistory?.(false);
+                return true;
+            }
+            const cancelled = await core.cancelQueuedTask(row.taskId, { restoreDraft: false, silent: true });
+            if (!cancelled || !core.conversationTaskCurrent(context)) {
+                effects.toast('插队取消原排队项未成功，请直接点停止后重试');
+                return false;
+            }
+            // Cleanly interrupt the active turn and wait for real turn settlement (bounded 4s)
+            // instead of sleeping a hardcoded timeout that races the aborting turn.
+            const sid = context.sessionId;
+            let didStop = false;
+            if (core.conversationRunning?.(sid) || core.state.turnStatus === 'running') {
+                await core.stopCurrentTurn?.({ silent: true, force: true });
+                didStop = true;
+                const deadline = Date.now() + 4000;
+                while (core.conversationTaskCurrent(context) && Date.now() < deadline) {
+                    const stillRunning = core.conversationRunning?.(sid) === true || core.state.turnStatus === 'running';
+                    const stillLocked = core.state.submitting === true || core.state.unresolvedSubmission === true || core.state.cancelSubmitting === true;
+                    if (!stillRunning && !stillLocked) break;
+                    await Promise.allSettled([
+                        core.refreshSessions?.(),
+                        core.refreshHistory?.(false),
+                    ]);
+                    if (!core.conversationTaskCurrent(context)) return false;
+                    const settledNow = core.conversationRunning?.(sid) !== true && core.state.turnStatus !== 'running' &&
+                        !core.state.submitting && !core.state.unresolvedSubmission && !core.state.cancelSubmitting;
+                    if (settledNow) break;
+                    await new Promise(resolve => { const t = setTimeout(resolve, 150); t.unref?.(); });
+                }
+                if (!core.conversationTaskCurrent(context)) return false;
+            }
+            const intent = (didStop && !core.conversationRunning?.(sid) && core.state.turnStatus !== 'running') ? 'queue' : 'steer';
+            const result = await core.sendDraft?.(text, intent);
+            if (result?.sent === false) {
+                restoreCancelledTextToComposer(text);
+                effects.toast(result.reason || '插队发送未完成，文字已放回输入框');
+                return false;
+            }
+            effects.scrollToLatest?.();
+            effects.toast('已中断当前回复并插队发送');
             return true;
+        } finally {
+            activeSteers.delete(steerKey);
         }
-        const cancelled = await core.cancelQueuedTask(row.taskId, { restoreDraft: false, silent: true });
-        if (!cancelled || !core.conversationTaskCurrent(context)) {
-            effects.toast('插队取消原排队项未成功，请直接点停止后重试');
-            return false;
-        }
-        // Big-tech steer behavior: cleanly interrupt the active turn so the steered message starts right away instead of stalling behind a long thought.
-        const sid = context.sessionId;
-        if (core.conversationRunning?.(sid) || core.state.turnStatus === 'running') {
-            await core.stopCurrentTurn?.({ silent: true, force: true });
-            await new Promise(resolve => setTimeout(resolve, 260));
-            if (!core.conversationTaskCurrent(context)) return false;
-        }
-        const intent = core.conversationRunning?.(sid) ? 'steer' : 'queue';
-        const result = await core.sendDraft?.(text, intent);
-        if (result?.sent === false) {
-            restoreCancelledTextToComposer(text);
-            effects.toast(result.reason || '插队发送未完成，文字已放回输入框');
-            return false;
-        }
-        effects.toast('已中断当前回复并插队发送');
-        return true;
     }
     async function editQueuedTask(taskId) {
         const row = findQueuedRow(taskId);

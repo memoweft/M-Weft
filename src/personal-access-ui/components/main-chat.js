@@ -128,7 +128,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         for (const spec of visible) {
             let row = mounted.get(spec.key);
             if (!row) { row = buildRow(spec); row.dataset.eventId = spec.key; row.tabIndex = -1; mounted.set(spec.key, row); observer?.observe(row); }
-            const queueBusy = spec.kind==='progress' && spec.process?.queuedBehind ? core.isQueuedTaskBusy?.(spec.process.queueTaskId || spec.process.receiptId) === true : false;
+            const queueBusy = spec.kind==='progress' && spec.process?.queuedBehind ? core.isQueuedTaskBusy?.(spec.process.queueTaskId || spec.process.receiptId || spec.process.requestId) === true : false;
             const pendingState = spec.kind==='progress' ? [spec.process?.submission,queueBusy,[...core.conversationQuestions.entries.values()].map(entry=>[entry.row.questionRpcId,entry.row.status,entry.row.answer]),[...core.conversationApprovals.entries.values()].map(entry=>[entry.row.approvalId,entry.row.status,entry.row.outcome])] : null;
             const signature = JSON.stringify([spec.events || spec.event || spec.date || spec.text, spec.collapsed, spec.waiting, spec.processing || null, spec.thinkingOff === true, core.state.chatWindow.search.query,pendingState,spec.process?.interimSegment,spec.process?.turnStartAt,spec.process?.queuedBehind]);
             if (row.dataset.chatSignature !== signature) { updateRow(row, spec); row.dataset.chatSignature = signature; }
@@ -440,7 +440,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         const waiting = core.processingStageLabel(processing);
         const queueOpsState = core.queueOperations?.size ? [...core.queueOperations.entries()].map(([k, v]) => [k, !!v.cancelled, !!v.busy]) : [];
         const activeSessionRunning = core.state.sessions?.find(row => row.sessionId === core.state.selectedSessionId)?.running === true;
-        const config = JSON.stringify([logical(), core.state.selectedSessionId, activeSessionRunning, Boolean(timelineChat()?.running), core.state.personalization?.thinkingDisplay, optimistic, queueOpsState,
+        const reconcileBucket = activeSessionRunning ? 0 : Math.floor((Date.parse(core.state.sessionSnapshotAt) || 0) / 4000);
+        const config = JSON.stringify([logical(), core.state.selectedSessionId, activeSessionRunning, Boolean(timelineChat()?.running), core.state.turnStatus || null, reconcileBucket, core.state.personalization?.thinkingDisplay, optimistic, queueOpsState,
             core.state.chatWindow.timeZone, days.map(({date, collapsed, label}) => [date, collapsed, label]), [...core.state.chatWindow.dayCounts]]);
         const rebuild = config !== projectionConfig || source.length !== projectionSource.length || source.some((event, index) => event !== projectionSource[index]);
         if (rebuild) {

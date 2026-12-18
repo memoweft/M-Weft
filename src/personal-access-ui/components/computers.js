@@ -306,7 +306,11 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     try {
       const res = await core.invokePhoneBridge(actionName, args, phone.deviceId);
       if (!res?.ok) {
-        ui.toast?.(res?.error || res?.summary || res?.message || '手机未能完成这项操作');
+        const rawErr = String(res?.error || res?.summary || res?.message || '');
+        const friendlyErr = /不支持的手机指令|unsupported/i.test(rawErr)
+          ? '当前手机端版本较旧，不支持这项新指令，请先在手机上将 M-Weft 更新到 1.5.6 及以上版本后重试。'
+          : (rawErr || '手机未能完成这项操作');
+        ui.toast?.(friendlyErr);
         return;
       }
       await onSuccess(res, phone);

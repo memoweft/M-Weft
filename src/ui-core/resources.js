@@ -243,7 +243,17 @@ globalThis.WeftUiCore.factories.resources = (core, effects, environment) => {
                     throw { code: 'REQUEST_FAILED' };
                 core.updateFromCommand(payload.command);
                 if (chatCommand(kind)) {
-                    void core.lookupRequest(marker);
+                    const retryPending = async () => {
+                        await core.lookupRequest(marker);
+                        if (typeof setTimeout !== 'function') return;
+                        for (const delayMs of [150, 400, 900]) {
+                            if (!core.readMarkers().some(row => row.requestId === marker.requestId)) return;
+                            await new Promise(resolve => { const t = setTimeout(resolve, delayMs); t.unref?.(); });
+                            if (!core.readMarkers().some(row => row.requestId === marker.requestId)) return;
+                            await core.lookupRequest(marker);
+                        }
+                    };
+                    void retryPending();
                     void core.refreshTasks();
                 } else await core.refreshTasks();
                 return payload.command;

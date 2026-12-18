@@ -53,8 +53,10 @@ export function indexInboxTimeline(entries, cache, position) {
     const event = raw(entries[index]), data = event.data ?? {};
     if (metadata.has(event.seq)) return metadata.get(event.seq);
     let result = null;
-    if (event.type === 'agent/inbox/spliced' && data.target === 'next-turn') {
-      if (data.inserted?.length) result = { type: 'task.queued', tasks: data.inserted.map(messageMeta) };
+    if (event.type === 'agent/inbox/spliced' && ['next-turn', 'next-step'].includes(data.target)) {
+      if (data.inserted?.length) result = { type: 'task.queued',
+        ...(data.target === 'next-step' ? { mode: 'steer' } : {}),
+        tasks: data.inserted.map(messageMeta) };
       else if (data.outcome === 'canceled' && data.removedCount) result = { type: 'task.ended', reason: 'canceled',
         tasks: Array.from({ length: data.removedCount }, (_, offset) => removedMessage(entries, index, data.target, data.start + offset)).filter(Boolean) };
     }

@@ -5,44 +5,99 @@ globalThis.WeftUiComponents.factories.tasks = (core, ui) => {
         if (!list) return;
         const context = core.conversationTaskContext(), rows = core.taskQueue().filter(row => row.queued);
         const visible = rows.filter(row => row.state === 'queued');
-        const active = document.activeElement;
-        const taskId = active?.closest('[data-queued-task]')?.dataset.queuedTask, action = active?.dataset.queueAction;
-        const previous = new Map([...list.children].map(card => [card.dataset.queuedTask, card]));
-        const departing = Math.max(previous.size, visible.length) <= 20 ? [...previous].filter(([id]) => !visible.some(row => row.taskId === id)).map(([, card]) => globalThis.WeftMotion?.snapshot(card)) : [];
-        list.hidden = visible.length === 0;
-        list.replaceChildren();
-        for (const row of visible) {
-            const card = ui.element('article', 'queued-task'); card.dataset.queuedTask = row.taskId;
-            card.setAttribute('aria-label', `排队任务 ${row.text}`);
-            card.append(ui.element('strong', '', row.state === 'queued' ? '排队中' : '运行中'), ui.element('p', 'queued-task-text', row.text));
-            if (row.notice) { const notice = ui.element('p', 'queued-task-notice', row.notice); notice.setAttribute('role', 'status'); card.append(notice); }
-            if (row.state === 'queued') {
-                const actions = ui.element('div', 'conversation-task-actions');
-                for (const [action, label] of [['steer', '插队发送'], ['edit', '编辑后重新排'], ['cancel', '取消']]) {
-                    const button = ui.element('button', 'button quiet small', label); button.type = 'button';
-                    button.dataset.queueAction = action; button.disabled = row.busy;
-                    button.addEventListener('click', async () => {
-                        if (!core.conversationTaskCurrent(context)) return;
-                        if (action === 'cancel') return core.cancelQueuedTask(row.taskId);
-                        if (action === 'steer') return core.steerQueuedTask(row.taskId);
-                        if (ui.readMessageDraft().trim()) { ui.toast('请先发送或清空当前草稿，再编辑排队任务。'); return; }
-                        const text = await core.editQueuedTask(row.taskId);
-                        if (text === null || !core.conversationTaskCurrent(context)) return;
-                        ui.byId('message-text').value = text;
-                        core.setMessageMode('queue');
-                        ui.byId('message-text').focus();
-                    });
-                    actions.append(button);
-                }
-                card.append(actions);
+        const queueSignature = JSON.stringify([
+            context.ownerId, context.identity, context.sessionId,
+            visible.map(row => [row.taskId, row.state, row.text, row.notice || '', row.busy === true, row.mode || '']),
+        ]);
+        const expectedHidden = visible.length === 0;
+        if (list.dataset.queueSignature !== queueSignature || list.hidden !== expectedHidden) {
+            const active = document.activeElement;
+            const focusedTaskId = active?.closest?.('[data-queued-task]')?.dataset.queuedTask;
+            const focusedAction = active?.dataset?.queueAction;
+            const previous = new Map([...list.children].map(card => [card.dataset.queuedTask, card]));
+            const visibleIds = new Set(visible.map(row => row.taskId));
+            const departing = Math.max(previous.size, visible.length) <= 20
+                ? [...previous].filter(([id]) => !visibleIds.has(id)).map(([, card]) => globalThis.WeftMotion?.snapshot(card))
+                : [];
+            list.hidden = expectedHidden;
+            // Remove only departed cards; reuse live cards and buttons in place so streaming
+            // frames never detach a button between mousedown and mouseup.
+            for (const [id, card] of previous) {
+                if (!visibleIds.has(id)) card.remove();
             }
-            list.append(card);
-            if (!previous.has(row.taskId) && visible.length <= 20) globalThis.WeftMotion?.reveal(card, 'base');
-        }
-        for (const copy of departing) globalThis.WeftMotion?.dismiss(copy);
-        if (taskId && action && document.activeElement === document.body) {
-            const replacement = [...list.querySelectorAll('button')].find(button => button.dataset.queueAction === action && button.closest('[data-queued-task]').dataset.queuedTask === taskId);
-            if (replacement && !replacement.disabled) replacement.focus({ preventScroll: true });
+            const desiredCards = [];
+            for (const row of visible) {
+                let card = previous.get(row.taskId);
+                const isNew = !card;
+                if (!card) {
+                    card = ui.element('article', 'queued-task');
+                    card.dataset.queuedTask = row.taskId;
+                    const badge = ui.element('strong', '', '');
+                    const body = ui.element('p', 'queued-task-text', '');
+                    const actions = ui.element('div', 'conversation-task-actions');
+                    for (const [actionName, label] of [['steer', '插队发送'], ['edit', '编辑后重新排'], ['cancel', '取消']]) {
+                        const button = ui.element('button', 'button quiet small', label);
+                        button.type = 'button';
+                        button.dataset.queueAction = actionName;
+                        button.addEventListener('click', async () => {
+                            const cardContext = card._queueContext;
+                            const currentTaskId = card._queueTaskId;
+                            if (!cardContext || !core.conversationTaskCurrent(cardContext)) return;
+                            if (actionName === 'cancel') return core.cancelQueuedTask(currentTaskId);
+                            if (actionName === 'steer') return core.steerQueuedTask(currentTaskId);
+                            if (ui.readMessageDraft().trim()) { ui.toast('请先发送或清空当前草稿，再编辑排队任务。'); return; }
+                            const text = await core.editQueuedTask(currentTaskId);
+                            if (text === null || !core.conversationTaskCurrent(cardContext)) return;
+                            ui.byId('message-text').value = text;
+                            core.setMessageMode('queue');
+                            ui.byId('message-text').focus();
+                        });
+                        actions.append(button);
+                    }
+                    card.append(badge, body, actions);
+                }
+                card._queueContext = context;
+                card._queueTaskId = row.taskId;
+                card.setAttribute('aria-label', `排队任务 ${row.text}`);
+                const badgeEl = card.querySelector(':scope > strong');
+                const badgeText = row.mode === 'steer' ? '待插话' : (row.state === 'queued' ? '排队中' : '运行中');
+                if (badgeEl && badgeEl.textContent !== badgeText) badgeEl.textContent = badgeText;
+                const textEl = card.querySelector(':scope > .queued-task-text');
+                if (textEl && textEl.textContent !== row.text) textEl.textContent = row.text;
+                let noticeEl = card.querySelector(':scope > .queued-task-notice');
+                if (row.notice) {
+                    if (!noticeEl) {
+                        noticeEl = ui.element('p', 'queued-task-notice', row.notice);
+                        noticeEl.setAttribute('role', 'status');
+                        const actionsEl = card.querySelector(':scope > .conversation-task-actions');
+                        if (actionsEl) card.insertBefore(noticeEl, actionsEl);
+                        else card.append(noticeEl);
+                    } else if (noticeEl.textContent !== row.notice) {
+                        noticeEl.textContent = row.notice;
+                    }
+                } else {
+                    noticeEl?.remove();
+                }
+                for (const button of card.querySelectorAll('.conversation-task-actions button')) {
+                    button.disabled = row.busy === true;
+                }
+                desiredCards.push({ card, isNew });
+            }
+            for (let i = 0; i < desiredCards.length; i++) {
+                const { card, isNew } = desiredCards[i];
+                const currentAtSlot = list.children[i];
+                if (currentAtSlot !== card) {
+                    if (currentAtSlot) list.insertBefore(card, currentAtSlot);
+                    else list.append(card);
+                }
+                if (isNew && visible.length <= 20) globalThis.WeftMotion?.reveal(card, 'base');
+            }
+            list.dataset.queueSignature = queueSignature;
+            for (const copy of departing) globalThis.WeftMotion?.dismiss(copy);
+            if (focusedTaskId && focusedAction && document.activeElement === document.body) {
+                const replacement = [...list.querySelectorAll('button')].find(button => button.dataset.queueAction === focusedAction && button.closest('[data-queued-task]')?.dataset.queuedTask === focusedTaskId);
+                if (replacement && !replacement.disabled) replacement.focus({ preventScroll: true });
+            }
         }
         // Receipt lookup may complete after the message first appears.
         for (const node of ui.byId('transcript').children) {

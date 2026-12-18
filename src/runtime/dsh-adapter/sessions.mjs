@@ -466,7 +466,7 @@ export function projectHistoryEvent(raw, call = null, contextTurn = null, closin
   } else if (type === 'agent/inbox/spliced' && inbox?.tasks) {
     const tasks = inbox.tasks.filter(task => typeof task.receiptId === 'string').map(task => ({
       taskId: task.receiptId, receiptId: task.receiptId,
-      ...(inbox.type === 'task.queued' ? { text: safeHistoryText(task.text).text } : { reason: inbox.reason }),
+      ...(inbox.type === 'task.queued' ? { text: safeHistoryText(task.text).text, ...(inbox.mode ? { mode: inbox.mode } : {}) } : { reason: inbox.reason }),
     }));
     if (tasks.length) projected = { seq, type: inbox.type, data: { ...tasks[0],
       ...(tasks.length > 1 ? { tasks } : {}) } };

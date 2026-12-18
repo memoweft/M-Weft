@@ -12,6 +12,7 @@ import { offlineCommandSource } from '../personal-offline/tasks.mjs';
 
 export function createCommandOperations(context) {
   const messageDispatches = new Map();
+  const pendingCancels = new Map();
 
   function requestIdUsed(account, requestId) {
     return !!account.modelServiceOperations?.[requestId] || !!account.messageBranches?.[requestId] || !!account.activity?.operations?.[requestId] || !!account.chatOperations?.[requestId] || !!account.modelOperations?.[requestId] || !!account.projectOperations?.[requestId] ||
@@ -337,15 +338,37 @@ export function createCommandOperations(context) {
     if (context.scheduled.has(key) || context.closing) return;
     context.scheduled.add(key);
     const command = context.accountState(ownerId).commands[commandId];
-    const sessionKey = command?.payload.chatId ? `${ownerId}|${command.payload.chatId}` : command?.kind === 'session.message' ? `${ownerId}|${command.sessionId}` : null;
-    const previous = sessionKey ? messageDispatches.get(sessionKey) : null;
+    const isCancel = command?.kind === 'session.cancel';
+    const sessionKey = command?.payload.chatId
+      ? `${ownerId}|${command.payload.chatId}`
+      : (command?.kind === 'session.message' || isCancel) && command.sessionId
+        ? `${ownerId}|${command.sessionId}`
+        : null;
+    const cancelSessionKey = command?.sessionId ? `${ownerId}|${command.sessionId}` : sessionKey;
+    const waitList = [];
+    if (isCancel) {
+      if (cancelSessionKey && pendingCancels.has(cancelSessionKey)) waitList.push(pendingCancels.get(cancelSessionKey));
+    } else {
+      if (sessionKey && messageDispatches.has(sessionKey)) waitList.push(messageDispatches.get(sessionKey));
+      if (cancelSessionKey && pendingCancels.has(cancelSessionKey)) waitList.push(pendingCancels.get(cancelSessionKey));
+      if (sessionKey && sessionKey !== cancelSessionKey && pendingCancels.has(sessionKey)) waitList.push(pendingCancels.get(sessionKey));
+    }
+    const previous = waitList.length ? Promise.allSettled(waitList) : null;
     const work = Promise.resolve(previous).catch(() => {}).then(() => dispatch(ownerId, commandId)).finally(() => {
-      if (sessionKey && messageDispatches.get(sessionKey) === work) messageDispatches.delete(sessionKey);
+      if (isCancel) {
+        if (cancelSessionKey && pendingCancels.get(cancelSessionKey) === work) pendingCancels.delete(cancelSessionKey);
+      } else if (sessionKey && messageDispatches.get(sessionKey) === work) {
+        messageDispatches.delete(sessionKey);
+      }
       context.scheduled.delete(key);
       context.active.delete(work);
       context.activeByCommand.delete(key);
     });
-    if (sessionKey) messageDispatches.set(sessionKey, work);
+    if (isCancel) {
+      if (cancelSessionKey) pendingCancels.set(cancelSessionKey, work);
+    } else if (sessionKey) {
+      messageDispatches.set(sessionKey, work);
+    }
     context.active.add(work);
     context.activeByCommand.set(key, work);
   }

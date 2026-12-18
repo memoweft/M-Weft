@@ -89,13 +89,37 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                 if (event.data?.live && seq <= maxDurableTurnEndSeq) core.state.historyEvents.delete(seq);
             }
         }
+        const historySnapshot = [...core.state.historyEvents.values()];
+        const latestTurnEndSeq = historySnapshot.reduce(
+            (max, event) => event?.type === 'turn.ended' && Number.isSafeInteger(event.seq) ? Math.max(max, event.seq) : max,
+            maxDurableTurnEndSeq
+        );
+        const latestUserSeqBeforeEnd = latestTurnEndSeq >= 0
+            ? historySnapshot.reduce(
+                (max, event) => event?.type === 'user.message' && Number.isSafeInteger(event.seq) && event.seq < latestTurnEndSeq ? Math.max(max, event.seq) : max,
+                -1
+            )
+            : -1;
+        const hasDurableReplyInEndedTurn = latestTurnEndSeq >= 0 && historySnapshot.some(
+            row => row.type === 'assistant.message' && !row.data?.live && Number.isSafeInteger(row.seq) &&
+                row.seq > latestUserSeqBeforeEnd && row.seq <= latestTurnEndSeq
+        );
         for (const event of liveEvents || []) {
             if ([...core.state.historyEvents.values()].some(row => row.data?.streamSeq === event.seq && !row.data?.live)) continue;
-            const message = { ...event, type: 'assistant.message', data: { ...event.data, streamSeq: event.seq, live: true } };
+            const afterDurableEnd = latestTurnEndSeq >= 0 && Number.isSafeInteger(event.seq) && event.seq <= latestTurnEndSeq;
+            if (afterDurableEnd) {
+                if (hasDurableReplyInEndedTurn) continue;
+                if (!event.data?.text && !event.data?.images?.length) continue;
+            }
+            const nextData = afterDurableEnd
+                ? { ...event.data, streaming: false, thinkingActive: false, streamSeq: event.seq, live: true }
+                : { ...event.data, streamSeq: event.seq, live: true };
+            const message = { ...event, type: 'assistant.message', data: nextData };
             core.state.historyEvents.set(event.seq, message);
             if (JSON.stringify(previousLive.get(event.seq)) !== JSON.stringify(message)) accepted.push(message);
         }
-        const terminal = [...core.state.historyEvents.values()].filter(e => ['turn.started', 'turn.ended'].includes(e.type)).sort((a, b) => a.seq - b.seq).at(-1);
+        const allHistory = [...core.state.historyEvents.values()];
+        const terminal = allHistory.filter(e => ['turn.started', 'turn.ended'].includes(e.type)).sort((a, b) => a.seq - b.seq).at(-1);
         let sessionStatusSynced = false, clearedRunning = false;
         if (terminal) {
             core.state.turnStatus = terminal.type === 'turn.started' ? 'running' : ['completed', 'aborted', 'error', 'blocked'].includes(terminal.data?.reason) ? terminal.data.reason : 'unknown';
@@ -104,7 +128,11 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             if (sessionId && terminal.type === 'turn.ended') {
                 const snapshot = Date.parse(core.state.sessionSnapshotAt);
                 const terminalAt = Date.parse(terminal.at);
-                const boundaryIsNewer = !Number.isFinite(snapshot) || (Number.isFinite(terminalAt) && terminalAt >= snapshot);
+                const hasNewerWorkAfterTerminal = allHistory.some(
+                    e => e.seq > terminal.seq && ['task.queued', 'task.started', 'user.message'].includes(e.type) && !e.data?.inherited
+                ) || Boolean(core.optimisticMessages?.().some(row => (!row.sessionId || row.sessionId === sessionId) && ['sending', 'accepted'].includes(row.status)));
+                const skewToleranceMs = hasNewerWorkAfterTerminal ? 0 : 1500;
+                const boundaryIsNewer = !Number.isFinite(snapshot) || (Number.isFinite(terminalAt) && terminalAt >= snapshot - skewToleranceMs);
                 if (boundaryIsNewer) {
                     for (const row of core.state.sessions || []) {
                         if (row.sessionId !== sessionId) continue;

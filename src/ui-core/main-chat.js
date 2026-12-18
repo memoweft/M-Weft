@@ -121,8 +121,9 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
             const activeSid = core.state.selectedSessionId;
             const serverRow = core.state.sessions.find(row => row.sessionId === activeSid);
             const hasSending = core.optimisticMessages?.().some(row => (!row.sessionId || row.sessionId === activeSid) && ['sending', 'confirming'].includes(row.status));
-            const localLiveCount = [...core.state.historyEvents.values()].filter(event => event.data?.live).length;
-            const logicalLiveCount = inLogicalTimeline() ? (historyWindow.state.liveEvents?.length || 0) : 0;
+            const isActiveLive = event => event?.data?.live === true && (event.data.streaming === true || event.data.thinkingActive === true);
+            const localLiveCount = [...core.state.historyEvents.values()].filter(isActiveLive).length;
+            const logicalLiveCount = inLogicalTimeline() ? (historyWindow.state.liveEvents || []).filter(isActiveLive).length : 0;
             const localStuckRunning = inLogicalTimeline()
                 ? (logicalLiveCount > 0 || core.mainReplyActive?.() === true)
                 : (core.state.turnStatus === 'running' || localLiveCount > 0);
@@ -312,13 +313,13 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                         return core.historyReadResult(history.kind, {immediateRenew:true});
                     }
                     const waitMs = Math.min(core.replyWaitMilliseconds(), 12000);
-                    const waitGuard = setTimeout(() => controller.abort(), waitMs + 6000);
+                    const waitGuard = typeof setTimeout === 'function' ? setTimeout(() => controller.abort(), waitMs + 6000) : null;
                     let page;
                     try {
                         page = await core.readChatChanges(chatId, sideWaitCursor, 200,
                             {ms:waitMs, liveRevision:sideWaitRevision, signal:controller.signal});
                     } finally {
-                        clearTimeout(waitGuard);
+                        if (waitGuard !== null && typeof clearTimeout === 'function') clearTimeout(waitGuard);
                     }
                     if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
                     const nextCursor = page.nextCursor, nextRevision = page.liveRevision;
@@ -336,7 +337,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                     }
                     const hasUnconfirmedAccepted = core.optimisticMessages?.().some(row =>
                         row.sessionId === core.state.selectedSessionId && ['sending', 'accepted'].includes(row.status));
-                    const hasLocalLive = [...core.state.historyEvents.values()].some(event => event.data?.live);
+                    const hasLocalLive = [...core.state.historyEvents.values()].some(event => event?.data?.live === true && (event.data.streaming === true || event.data.thinkingActive === true));
                     const liveCleared = (liveChanged || hasLocalLive) && page.liveEvents !== undefined && !(page.liveEvents?.length);
                     const serverHigh = Number.isSafeInteger(page.latestNativeSeq) ? page.latestNativeSeq : null;
                     const behindServer = serverHigh !== null && serverHigh > (core.state.afterSeq ?? -1);

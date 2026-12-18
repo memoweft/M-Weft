@@ -46,7 +46,7 @@ globalThis.WeftUiCore.factories.sessions = (core, effects, environment) => {
         const identity = core.state.identityGeneration;
         const payload = await core.accessApi('/sessions?archived=all');
         if (identity !== core.state.identityGeneration) return;
-        core.state.sessions = Array.isArray(payload.sessions) ? payload.sessions : [];
+        if (Array.isArray(payload?.sessions)) core.state.sessions = payload.sessions;
         core.state.sessionStatusSummary = payload.statusSummary ?? null;
         core.state.sessionSnapshotAt = payload.snapshotAt ?? null;
         core.state.sessionGroups = payload.groups || [];

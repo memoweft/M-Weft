@@ -145,8 +145,11 @@
     const turn=String(process.taskId).split('turn-').at(-1), session=process.sessionId || process.steps?.[0]?.sessionId || String(process.taskId).split(':turn-')[0];
     const belongs=event=>!session || !(event.sourceRef?.sessionId || event.sessionId) || (event.sourceRef?.sessionId || event.sessionId)===session;
     const start=events.findLast(event=>belongs(event) && event.type==='turn.started' && String(event.data.turn)===turn);
-    const next=events.find(event=>belongs(event) && event.type==='turn.started' && event.seq>(start?.seq ?? process.position));
-    const candidates=events.filter(event=>belongs(event) && event.type==='assistant.message' && event.seq>(start?.seq ?? process.position ?? process.seq) && (!next || event.seq<next.seq));
+    const lower = process.steered && Number.isFinite(process.user?.seq) ? process.user.seq : (start?.seq ?? process.position ?? process.seq);
+    const nextTurn=events.find(event=>belongs(event) && event.type==='turn.started' && event.seq>lower);
+    const nextUser=process.steered ? events.find(event=>belongs(event) && event.type==='user.message' && event.seq>lower) : null;
+    const upper = Math.min(nextTurn?.seq ?? Infinity, nextUser?.seq ?? Infinity);
+    const candidates=events.filter(event=>belongs(event) && event.type==='assistant.message' && event.seq>lower && event.seq<upper);
     return candidates.findLast(event=>!event.data?.interim) || candidates.at(-1);
   }
   function segmentProcess(process, allEvents = []) {
@@ -476,7 +479,9 @@
         nativeStarted: process.started,
         queuedBehind: process.queuedBehind === true,
         queueTaskId: process.queueTaskId || null,
+        queueMode: process.queueMode || null,
         receiptId: process.receiptId || null,
+        requestId: process.requestId || null,
         continuation: process.continuation === true,
         turnNumber: process.turnNumber ?? null,
         interimSegment: process.interimSegment === true,
@@ -573,7 +578,11 @@
         }
       } else {
         if (block.queuedBehind && !visibleSteps.length) {
-          view.text = english ? 'Queued behind current reply…' : '排队等待上一条完成…'; view.running = false
+          const isSteer = block.queueMode === 'steer';
+          view.text = english
+            ? (isSteer ? 'Steer queued after current step…' : 'Queued behind current reply…')
+            : (isSteer ? '将在当前步骤后插话…' : '排队等待上一条完成…');
+          view.running = false
         } else if (!visibleSteps.length) {
           view.text = WeftUiCore.progressWaitingText(waiting || '正在思考…', block.language); view.running = true
         } else if (current?.toolName === '__thinking') {
@@ -739,30 +748,48 @@
       const existingQueueActions = summary.querySelector(':scope > .queued-inline-actions')
       if (queueKey && (options.steerQueuedTask || options.cancelQueuedTask)) {
         const actions = existingQueueActions || node('span', 'queued-inline-actions')
-        actions.replaceChildren()
+        actions._queueKey = queueKey
+        actions._steerHandler = options.steerQueuedTask || null
+        actions._cancelHandler = options.cancelQueuedTask || null
+        let steerBtn = actions.querySelector(':scope > button[data-queue-action="steer"]')
         if (options.steerQueuedTask) {
-          const steerBtn = node('button', 'queued-inline-action is-steer', english ? 'Send now' : '插队发送')
-          steerBtn.type = 'button'
-          steerBtn.dataset.queueAction = 'steer'
+          const label = english ? 'Send now' : '插队发送'
+          if (!steerBtn) {
+            steerBtn = node('button', 'queued-inline-action is-steer', label)
+            steerBtn.type = 'button'
+            steerBtn.dataset.queueAction = 'steer'
+            steerBtn.addEventListener('click', event => {
+              event.preventDefault(); event.stopPropagation()
+              if (actions._queueKey && actions._steerHandler) void actions._steerHandler(actions._queueKey)
+            })
+            actions.prepend(steerBtn)
+          } else if (steerBtn.textContent !== label) {
+            steerBtn.textContent = label
+          }
           steerBtn.disabled = queueBusy
           steerBtn.title = english ? 'Send immediately into the current reply' : '取消排队并立即插队引导当前回复'
-          steerBtn.addEventListener('click', event => {
-            event.preventDefault(); event.stopPropagation()
-            void options.steerQueuedTask(queueKey)
-          })
-          actions.append(steerBtn)
+        } else {
+          steerBtn?.remove()
         }
+        let cancelBtn = actions.querySelector(':scope > button[data-queue-action="cancel"]')
         if (options.cancelQueuedTask) {
-          const cancelBtn = node('button', 'queued-inline-action is-cancel', english ? 'Cancel' : '取消')
-          cancelBtn.type = 'button'
-          cancelBtn.dataset.queueAction = 'cancel'
+          const label = english ? 'Cancel' : '取消'
+          if (!cancelBtn) {
+            cancelBtn = node('button', 'queued-inline-action is-cancel', label)
+            cancelBtn.type = 'button'
+            cancelBtn.dataset.queueAction = 'cancel'
+            cancelBtn.addEventListener('click', event => {
+              event.preventDefault(); event.stopPropagation()
+              if (actions._queueKey && actions._cancelHandler) void actions._cancelHandler(actions._queueKey)
+            })
+            actions.append(cancelBtn)
+          } else if (cancelBtn.textContent !== label) {
+            cancelBtn.textContent = label
+          }
           cancelBtn.disabled = queueBusy
           cancelBtn.title = english ? 'Cancel this queued message' : '取消这条排队消息'
-          cancelBtn.addEventListener('click', event => {
-            event.preventDefault(); event.stopPropagation()
-            void options.cancelQueuedTask(queueKey)
-          })
-          actions.append(cancelBtn)
+        } else {
+          cancelBtn?.remove()
         }
         const existingArrow = summary.querySelector(':scope > .progress-chevron')
         if (!actions.parentNode) {

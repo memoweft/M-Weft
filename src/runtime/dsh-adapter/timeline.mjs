@@ -93,6 +93,10 @@ export function nativeTimelineLog(ctx, { cache = true } = {}) {
       const row = index.get(session.id);
       if (row && row.running) { row.running = false; changed.set(session.id, row); }
     }
+    if (event.type === 'session/title' && typeof event.data?.title === 'string' && event.data.title.trim()) {
+      const row = index.get(session.id);
+      if (row) { row.title = event.data.title.trim(); changed.set(session.id, row); }
+    }
     const sub = ensureSubagentRecord(session);
     if (sub) {
       const evTime = Number.isFinite(event.time) ? new Date(event.time).toISOString() : new Date().toISOString();

@@ -280,8 +280,23 @@ export function createTypertAdapterClient(ctx) {
       return { current, routable: catalog.groups.some(group => group.id === current?.provider && group.models.some(model => model.id === current.model)),
         groups: catalog.groups, failures: catalog.failures }
     }),
+    cancel: async request => {
+      const res = await call('session', 'cancel', request)
+      if (res?.result?.ok === true && request?.sessionId) {
+        try {
+          const resolved = await sessionControllerService()?.resolveAgent(request.sessionId)
+          const agent = resolved?.agent ?? resolved ?? agentsService()?.get(request.sessionId)
+          // DSH rc.5 session.cancel calls agent.cancel({ kind: 'user' }, { keepInbox: true })
+          // without latching wakeRequested, leaving queued inbox messages stranded after stop.
+          if (agent?.inbox?.hasPending && typeof agent.wakeDriver === 'function') agent.wakeDriver(true)
+        } catch {
+          // Best-effort wakeup after accepted cancel; never turn an accepted cancel into a failure.
+        }
+      }
+      return res
+    },
   }
-  for (const method of ['create', 'rename', 'cancel', 'selectModel']) sessions[method] = request => call('session', method, request)
+  for (const method of ['create', 'rename', 'selectModel']) sessions[method] = request => call('session', method, request)
   const workspace = {
     list: () => response(async () => {
       const registry = workspaceRegistryService()

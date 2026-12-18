@@ -52,11 +52,15 @@ export function createSessionOperations(context) {
         operation.response.sessionId === sessionId && event.seq <= operation.response.seedThroughSeq))
       return { ...event, data: { ...publicData, inherited: true } };
     if (event.type.startsWith('task.')) {
+      const ownQueueIdentity = event.type === 'task.queued' ||
+        (event.type === 'task.ended' && ['canceled', 'cancelled'].includes(publicData.reason));
       const bind = data => {
         const source = Object.values(context.accountState(ownerId).commands).find(command =>
           command.kind === 'session.message' && command.sessionId === sessionId &&
           command.receiptId === data.receiptId);
-        return source ? { ...data, taskId: source.rootTaskId ?? source.commandId,
+        // Queued / canceled inbox entries (including next-step steers) must keep their own
+        // commandId so they never clobber the active parent rootTaskId's running state.
+        return source ? { ...data, taskId: ownQueueIdentity ? source.commandId : (source.rootTaskId ?? source.commandId),
           commandId: source.commandId, requestId: source.requestId,
           ...(event.type === 'task.queued' ? { text: source.payload.text } : {}),
           ...(data.turn !== undefined ? { turnTaskId: `turn-${data.turn}` } : {}) } : data;

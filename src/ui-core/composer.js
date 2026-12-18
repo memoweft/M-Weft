@@ -240,16 +240,37 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const turnNumber = /^\d+$/.test(String(turn)) ? Number(turn) : null;
             const isContinuation = !!start && !user && !local && !entry.userSeen && !(entry.text!==undefined && !entry.userSeen) && !!latest && (turnNumber === null || turnNumber > 1);
             const queueTaskId = commandId || receiptId || entry.queued?.data?.taskId || null;
-            return [{key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,receiptId,commandId,queueTaskId,sessionId:session,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
+            const queueMode = entry.queued?.data?.mode || local?.intent || null;
+            return [{key:entry.key,messageKey:entry.key.startsWith('request:')?entry.key.slice(8):entry.key,requestId:entry.requestId,receiptId,commandId,queueTaskId,queueMode,sessionId:session,started:!!latest,steered:latest?.steered===true,continuation:isContinuation,turnNumber,user,pending:local || (!entry.userSeen && entry.text!==undefined ? {requestId:entry.key,text:entry.text,at,status:'accepted'} : null),at,position,
                 events:[first,...(user?[user]:[]),...facts,...(last?[last]:[])],taskId,submission,failureCode:local?.failureCode}];
         });
         const unfinishedSessions = new Set();
         const sortedByPos = [...result].sort((a, b) => a.position - b.position);
+        const latestStartedBySession = new Map();
+        for (const p of sortedByPos) {
+            if (p.started && p.sessionId && /(?:^|:)turn-\d+$/.test(String(p.taskId || ''))) {
+                latestStartedBySession.set(p.sessionId, { position: p.position, taskId: p.taskId, at: p.at });
+            }
+        }
         const snapshotMs = Date.parse(core.state.sessionSnapshotAt);
         const hasPendingSendFor = sid => pending.some(row => (sid ? row.sessionId === sid : !row.sessionId) && ['sending', 'confirming'].includes(row.status));
         for (const process of sortedByPos) {
             const sessionKey = process.sessionId || '';
             let ended = process.events.some(event => event.type === 'turn.ended');
+            // Single-active-turn invariant: once a strictly newer native turn has started on the
+            // same session, any earlier unfinished turn cannot still be active.
+            const newerStarted = sessionKey ? latestStartedBySession.get(sessionKey) : null;
+            if (!ended && process.started && newerStarted && newerStarted.position > process.position && newerStarted.taskId !== process.taskId) {
+                const lastSeq = Math.max(...process.events.map(e => Number(e.seq) || 0));
+                process.events.push({
+                    seq: lastSeq + 0.1,
+                    at: newerStarted.at || process.at,
+                    type: 'turn.ended',
+                    sourceRef: { sessionId: sessionKey },
+                    data: { turn: process.turnNumber ?? process.taskId, reason: 'aborted', reconciled: true },
+                });
+                ended = true;
+            }
             // Reconcile orphaned zombie turns: if the authoritative server snapshot confirms this session is idle
             // (and is newer than the orphaned turn start by >= 4s with no live streaming chunk or in-flight send),
             // close it cleanly as interrupted so it never ticks "正在思考... 4 分 7 秒" forever or poisons queuedBehind!
@@ -257,7 +278,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 const srvSession = core.state.sessions?.find(row => row.sessionId === sessionKey);
                 const srvChat = core.state.chats?.find(row => row.activeSessionId === sessionKey);
                 const serverIdle = srvSession?.running === false && srvChat?.running !== true;
-                const hasLiveChunk = process.events.some(event => event.data?.live === true || event.data?.streaming === true || event.data?.thinkingActive === true);
+                const hasLiveChunk = process.events.some(event => event.data?.streaming === true || event.data?.thinkingActive === true);
                 const startedAtMs = Date.parse(process.at || process.events[0]?.at || '');
                 if (serverIdle && !hasLiveChunk && Number.isFinite(snapshotMs) && Number.isFinite(startedAtMs) && snapshotMs - startedAtMs >= 4000) {
                     const lastSeq = Math.max(...process.events.map(e => Number(e.seq) || 0));
@@ -365,7 +386,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         finally { thinkingWrites.delete(key); core.refreshHeld?.(); effects.updateAvailability(); }
     }
     function beginOptimistic(fields) {
-        const row = {ownerId: core.state.ownerId, identity: core.state.identityGeneration, at:new Date().toISOString(), status:'sending', ...fields};
+        const now = Date.now();
+        const row = {ownerId: core.state.ownerId, identity: core.state.identityGeneration, at:new Date(now).toISOString(), createdAt: now, status:'sending', ...fields};
         messages.set(row.requestId, row);
         rememberTurnRequest(row).pending=row;
         effects.renderOptimisticMessages?.();
@@ -440,11 +462,19 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             const endSeq = latestTurnBoundary.seq;
             const endAt = Date.parse(latestTurnBoundary.at);
             const reason = latestTurnBoundary.data?.reason;
+            const latestTurnStart = historyList.filter(e => e.type === 'turn.started' && e.seq < endSeq).at(-1);
+            const turnStartSeq = latestTurnStart ? latestTurnStart.seq : -1;
+            const hasUserInTurn = turnStartSeq >= 0 && historyList.some(e => e.type === 'user.message' && e.seq > turnStartSeq && e.seq < endSeq);
             const queuedSeqByReceipt = new Map();
+            const startedSeqByReceipt = new Map();
             for (const ev of historyList) {
-                if (ev.type === 'task.queued' || ev.type === 'task.started') {
+                if (ev.type === 'task.queued' && !ev.data?.inherited) {
                     for (const item of ev.data?.tasks || [ev.data || {}]) {
                         if (item?.receiptId) queuedSeqByReceipt.set(item.receiptId, ev.seq);
+                    }
+                } else if (ev.type === 'task.started') {
+                    for (const item of ev.data?.tasks || [ev.data || {}]) {
+                        if (item?.receiptId) startedSeqByReceipt.set(item.receiptId, ev.seq);
                     }
                 }
             }
@@ -452,16 +482,24 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
             for (const row of optimisticMessages()) {
                 if (!['accepted', 'confirming'].includes(row.status)) continue;
                 const qSeq = row.receiptId ? queuedSeqByReceipt.get(row.receiptId) : undefined;
-                const rowCreated = Number(row.createdAt || row.sentAt || 0);
+                const sSeq = row.receiptId ? startedSeqByReceipt.get(row.receiptId) : undefined;
+                const rowCreated = Number(row.createdAt || row.sentAt || Date.parse(row.at || '') || 0);
                 const endedAfterRow = Number.isFinite(endAt) && rowCreated > 0 && endAt >= rowCreated - 1_500;
-                const belongsToEndedTurn = (qSeq !== undefined && qSeq < endSeq) || (reason === 'error' && endedAfterRow);
-                if (!belongsToEndedTurn) continue;
+                // Only settle messages that actually belonged to this ended turn (claimed before/during it),
+                // NEVER deleting a follow-up message that was queued AFTER this turn started for the next turn.
+                const claimedByEndedTurn = (sSeq !== undefined && sSeq < endSeq) ||
+                    (qSeq !== undefined && (turnStartSeq >= 0 ? qSeq < turnStartSeq : qSeq < endSeq));
+                const preUserTurnFailure = qSeq === undefined && !hasUserInTurn && (reason === 'error' || reason === 'aborted') && endedAfterRow;
+                if (!claimedByEndedTurn && !preUserTurnFailure) continue;
                 if (reason === 'error') {
                     row.status = 'failed';
                     row.failureCode = latestTurnBoundary.data?.errorDetail || 'REQUEST_FAILED';
                     settledAny = true;
-                } else if (qSeq !== undefined && qSeq < endSeq) {
+                } else {
                     messages.delete(row.requestId);
+                    if (reason === 'aborted' && typeof row.text === 'string' && row.text.trim() && !String(effects.readMessageDraft?.() || '').trim()) {
+                        effects.restoreMainChatDraft?.(row.text);
+                    }
                     settledAny = true;
                 }
             }
@@ -664,21 +702,39 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     function composerInputMode(sessionId) {
         return conversationRunning(sessionId) ? messageModePreference() : 'queue';
     }
+    const isActiveLiveEvent = event => event?.data?.live === true && (event.data.streaming === true || event.data.thinkingActive === true);
     function conversationRunning(sessionId) {
         // Authoritative running state without split-brain:
-        // 1. If a newer native turn boundary exists since the last session snapshot, trust it.
-        // 2. If the timeline still displays a live streaming message for this session, keep Stop visible!
+        // 1. Only actively streaming / actively thinking live events count as live running
+        //    (an aborted live snapshot with streaming:false must never lock the Stop button).
+        // 2. Allow a 1500ms clock/ordering skew window between turn.ended / turn.started and
+        //    sessionSnapshotAt because DSH appends turn/end before kick()'s finally sets idle.
         const hasLocalLive = core.state.activeChatSource === 'desktop' && sessionId === core.state.selectedSessionId &&
-            [...core.state.historyEvents.values()].some(event => event.data?.live === true);
+            [...core.state.historyEvents.values()].some(isActiveLiveEvent);
+        const serverRunning = core.state.sessions.find(item => item.sessionId === sessionId)?.running === true;
         if (core.state.activeChatSource === 'desktop' && sessionId === core.state.selectedSessionId && core.state.turnStatus) {
-            const boundary = [...core.state.historyEvents.values()].filter(event => ['turn.started', 'turn.ended'].includes(event.type)).sort((a,b) => a.seq-b.seq).at(-1);
+            const events = [...core.state.historyEvents.values()];
+            const boundary = events.filter(event => ['turn.started', 'turn.ended'].includes(event.type)).sort((a,b) => a.seq-b.seq).at(-1);
             const snapshot = Date.parse(core.state.sessionSnapshotAt);
             const boundaryAt = Date.parse(boundary?.at);
-            if (Number.isFinite(snapshot) && Number.isFinite(boundaryAt) && boundaryAt > snapshot)
-                return core.state.turnStatus === 'running' || hasLocalLive;
-            if (!Number.isFinite(snapshot) && core.state.turnStatus !== 'running' && !hasLocalLive) return false;
+            if (core.state.turnStatus === 'running') {
+                if (hasLocalLive || serverRunning) return true;
+                if (Number.isFinite(snapshot) && Number.isFinite(boundaryAt) && boundaryAt > snapshot) return true;
+                return false;
+            }
+            if (hasLocalLive) return true;
+            const hasNewerQueuedWork = boundary && (
+                events.some(event => event.seq > boundary.seq && ['task.queued', 'task.started', 'user.message'].includes(event.type) && !event.data?.inherited) ||
+                optimisticMessages().some(row => (!row.sessionId || row.sessionId === sessionId) && ['sending', 'accepted'].includes(row.status))
+            );
+            if (Number.isFinite(snapshot) && Number.isFinite(boundaryAt)) {
+                const skewMs = hasNewerQueuedWork ? 0 : 1500;
+                if (boundaryAt >= snapshot - skewMs) return false;
+            } else if (!Number.isFinite(snapshot)) {
+                return false;
+            }
         }
-        return core.state.sessions.find(item => item.sessionId === sessionId)?.running === true || hasLocalLive;
+        return serverRunning || hasLocalLive;
     }
     function messageModePreference(readOnly = false) {
         const owner = core.state.account?.ownerId || core.state.ownerId;
@@ -782,13 +838,14 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 url: URL.createObjectURL(item.file),
             }))
             : [];
+        const now = Date.now();
         return {ownerId: core.state.ownerId, identity: core.state.identityGeneration,
             sessionId: core.state.selectedSessionId, modelProfileId: core.state.modelProfileId,
             projectId: core.state.newConversationProjectId,
             draftId: core.state.newConversationId,
             temporary: core.state.newConversation && core.state.newConversationTemporary === true,
             requestId: attachments.length && !detached ? core.attachmentAttempt(core.attachmentDraftKey(), text, attachments).requestId : environment.crypto.randomUUID(), createRequestId: environment.crypto.randomUUID(),
-            text, at:new Date().toISOString(), attachments: attachments.length > 0, fileIds:attachments.map(item=>item.attachmentId), files: attachments.map(item => item.file?.name || '附件'), imagePreviews,
+            text, at:new Date(now).toISOString(), createdAt: now, attachments: attachments.length > 0, fileIds:attachments.map(item=>item.attachmentId), files: attachments.map(item => item.file?.name || '附件'), imagePreviews,
             deepThinking: core.state.newConversation ? thinkingView().supported && thinkingView().enabled : undefined,
             thinkingEffort: core.state.newConversation ? thinkingView().effort : undefined,
             approvalMode: core.state.newConversation ? core.state.newConversationApprovalMode : null,
@@ -871,7 +928,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         const context = core.conversationTaskContext();
         const hasUnfinishedTimeline = core.state.activeChatSource !== 'phone' && (
             core.state.turnStatus === 'running' ||
-            [...core.state.historyEvents.values()].some(event => event.data?.live === true) ||
+            [...core.state.historyEvents.values()].some(isActiveLiveEvent) ||
             optimisticMessages().some(row => row.sessionId === session && row.status === 'accepted')
         );
         const active = force || conversationRunning(session) || hasUnfinishedTimeline;
@@ -898,8 +955,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 };
                 if (result.state === 'accepted_by_dsh') {
                     reconcile();
-                    setTimeout(reconcile, 450);
-                    setTimeout(reconcile, 1600);
+                    const t1 = setTimeout(reconcile, 450); t1.unref?.();
+                    const t2 = setTimeout(reconcile, 1600); t2.unref?.();
                 }
             }
             return result;
