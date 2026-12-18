@@ -478,7 +478,15 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         ui.renderConversationUsage?.();
         ui.byId('show-phone').hidden = true;
         ui.byId('rail-phone').hidden = true;
-        ui.byId('chat-intro').hidden = value.phoneChat || [...ui.byId('transcript').children].some(row=>!row.classList.contains('chat-spacer'));
+        const transcriptEl = ui.byId('transcript');
+        const historyLoading = transcriptEl.getAttribute('aria-busy') === 'true' ||
+            Boolean(core.state.sessionSelecting) ||
+            Boolean(core.state.logicalHistoryLoading) ||
+            Boolean(core.state.historyInFlight?.initial && core.state.historyInFlight.generation === core.state.historyGeneration);
+        const hasRenderedContent = [...transcriptEl.children].some(row => !row.classList.contains('chat-spacer'));
+        const hasStateContent = core.state.historyEvents?.size > 0 || core.state.chatWindow?.events?.size > 0 || core.optimisticMessages?.().length > 0;
+        ui.byId('chat-intro').hidden = value.phoneChat || historyLoading || hasRenderedContent || hasStateContent ||
+            ui.byId('chat-scroll')?.classList.contains('needs-model-empty');
         ui.byId('new-session').disabled = value.newSessionDisabled;
         ui.byId('new-temporary-session').disabled = value.newSessionDisabled;
         if (value.phoneChat) {

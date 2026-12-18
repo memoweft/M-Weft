@@ -227,7 +227,8 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
     }
     async function readPage(params, direction) {
         const token = scope(), generation = historyWindow.state.generation;
-        core.state.logicalHistoryLoading = !historyWindow.state.events.size;
+        const isInitialLogical = historyWindow.state.contentRevision === null && !historyWindow.state.events.size;
+        core.state.logicalHistoryLoading = isInitialLogical;
         notify();
         try {
             const page = await core.readChatEvents(core.state.selectedChatId, { limit: 200, ...params });

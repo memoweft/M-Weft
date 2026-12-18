@@ -175,6 +175,7 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             return core.historyReadResult('cancelled');
         if (reset) {
             core.state.historyGeneration++;
+            core.state.historyLoadedGeneration = null;
             core.state.afterSeq = -1;
             core.state.historyHasMore = false;
             core.state.seenSeq.clear();
@@ -236,6 +237,7 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
                     const events = page.events.some(event => event.data?.truncated)
                         ? await core.completeHistoryEvents(page.events) : page.events;
                     if (!stillCurrent()) return core.historyReadResult('cancelled');
+                    core.state.historyLoadedGeneration = generation;
                     if (reset) effects.finishHistoryLoading?.();
                     changed = core.appendHistory(events, page.liveEvents, page.liveSeq) || changed;
                     core.state.afterSeq = page.nextSeq;
@@ -265,13 +267,14 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             }
         };
         const promise = run();
-        core.state.historyInFlight = { generation, promise };
+        const isInitialLoad = reset === true;
+        core.state.historyInFlight = { generation, promise, initial: isInitialLoad };
         try {
             return await promise;
         }
         finally {
             if (controller && core.historyWaitAbort === controller) core.historyWaitAbort = null;
-            if (stillCurrent() && reset) effects.finishHistoryLoading?.();
+            if (stillCurrent() && isInitialLoad) effects.finishHistoryLoading?.();
             if (core.state.historyInFlight?.promise === promise)
                 core.state.historyInFlight = null;
         }

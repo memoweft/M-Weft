@@ -23,6 +23,21 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         return Boolean(view && view.supported && view.effort === 'off');
     };
     let renderFrame = null, projectionSource = [], projectionConfig = '', ready = false, disposed = false;
+    let loadingSkeletonTimer = null, loadingSkeletonKey = null, pendingConversationRevealKey = null;
+    function cancelLoadingSkeleton() {
+        if (loadingSkeletonTimer !== null) { clearTimeout(loadingSkeletonTimer); loadingSkeletonTimer = null; }
+        loadingSkeletonKey = null;
+    }
+    function animateConversationEntrance(container) {
+        if (!container?.isConnected || !container.animate) return;
+        const reduced = globalThis.WeftReplyMotion?.reduced ?? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        const paused = globalThis.WeftReplyMotion?.paused ?? document.hidden;
+        if (reduced || paused) return;
+        container.animate(
+            [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
+            { duration: 200, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'none' }
+        );
+    }
     function scheduleRender() {
         if (disposed || renderFrame !== null) return;
         renderFrame = requestAnimationFrame(() => { renderFrame = null; renderMainChat(); });
@@ -45,6 +60,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         const key = logical() ? core.state.selectedChatId : core.state.selectedSessionId;
         if (key === viewKey) return;
         viewKey = key; restoring = positions.get(key) || null;
+        pendingConversationRevealKey = key || null;
         if (restoring) {
             for (const [key, height] of restoring.heights) heights.set(key, height);
             for (const [key, state] of restoring.expanded) expanded.set(key, state);
@@ -214,7 +230,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 row.dataset.memorySession = spec.event.sourceRef?.sessionId || '';
                 bindMessage(row, spec.event); highlight(row); return;
             }
-            if (spec.event.type==='assistant.message' && row.dataset.messageType==='assistant.message' && row.dataset.streamSearch===core.state.chatWindow.search.query && row.querySelector('.message-text,.markdown,.model-thinking')) {
+            if (spec.event.type==='assistant.message' && row.dataset.messageType==='assistant.message' && row.dataset.streamSearch===core.state.chatWindow.search.query && (row.querySelector('.message-text,.markdown,.model-thinking') || !spec.event.data?.images?.length)) {
                 const isInterim = spec.event.data?.interim === true;
                 row.classList.add('message','assistant');
                 row.classList.toggle('is-interim-reply', isInterim);
@@ -255,7 +271,10 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if (Number.isSafeInteger(spec.event.data?.streamSeq)) row.dataset.streamSeq = String(spec.event.data.streamSeq);
             row.dataset.streamSearch=core.state.chatWindow.search.query;
             row.dataset.messageType=spec.event.type;
-            if(spec.event.data?.live && !heights.has(spec.key))requestAnimationFrame(()=>globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-text'),'arrival'));
+            if (spec.event.data?.live && !heights.has(spec.key) && row.dataset.arrivalAnimated !== 'true') {
+                row.dataset.arrivalAnimated = 'true';
+                globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-text'), 'arrival');
+            }
             row.dataset.memorySession=spec.event.sourceRef?.sessionId||'';
             const isInterim = spec.event.type === 'assistant.message' && spec.event.data?.interim === true;
             row.classList.toggle('is-interim-reply', isInterim);
@@ -263,7 +282,11 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
             const complete = spec.event.data?.interim === true || (Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.type === 'user.message' || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key);
             globalThis.WeftReplyMotion?.indicator(row.querySelector('.message-text,.markdown'),!complete && spec.event.type==='assistant.message');
-            if(complete)globalThis.WeftReplyMotion?.reveal(row.querySelector('.message-actions'),'arrival');
+            const actionsEl = row.querySelector('.message-actions');
+            if (complete && actionsEl && actionsEl.dataset.arrivalAnimated !== 'true') {
+                actionsEl.dataset.arrivalAnimated = 'true';
+                globalThis.WeftReplyMotion?.reveal(actionsEl, 'arrival');
+            }
             highlight(row);
         } else if (spec.kind === 'changes') {
             WeftTimelineCards.change(row,WeftTimelineCards.changes(spec.events),{openChange:ui.openFileChange});
@@ -420,13 +443,35 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         list().classList.add('is-main-chat');
         if (logical() && !ui.scopedChat) { ui.byId('assistant-title').textContent = core.state.workTimeline ? timelineChat().title || '工作' : fixedTitle(); origin.hidden = true; }
         const saved = restoring?.anchor || (ui.conversationScroll?.pinned ? null : rememberAnchor());
+        const isInitialNativeLoading = core.state.historyInFlight?.generation === core.state.historyGeneration &&
+            core.state.historyInFlight?.initial === true &&
+            core.state.historyLoadedGeneration !== core.state.historyGeneration;
         const loading = logical() ? core.state.logicalHistoryLoading && !core.state.chatWindow.events.size
-            : core.state.historyInFlight?.generation === core.state.historyGeneration && !core.state.historyEvents.size && !core.optimisticMessages().length;
+            : isInitialNativeLoading && !core.state.historyEvents.size && !core.optimisticMessages().length;
         if (loading) {
-            if (!list().querySelector(':scope > .wm-skeleton')) { const loading=WeftControls.skeleton({tag:'li',rows:3});loading.classList.add('chat-history-loading');loading.prepend(ui.element('span','chat-loading-label','正在打开对话…'));list().replaceChildren(loading); mounted.clear(); top = bottom = null; }
-            list().setAttribute('aria-busy', 'true'); ui.byId('chat-intro').hidden = true; return;
+            list().setAttribute('aria-busy', 'true'); ui.byId('chat-intro').hidden = true;
+            const loadKey = `${core.state.selectedChatId || ''}:${core.state.selectedSessionId || ''}:${core.state.historyGeneration}`;
+            if (loadingSkeletonKey !== loadKey && !list().querySelector(':scope > .wm-skeleton')) {
+                cancelLoadingSkeleton();
+                loadingSkeletonKey = loadKey;
+                loadingSkeletonTimer = setTimeout(() => {
+                    loadingSkeletonTimer = null;
+                    if (disposed || list().getAttribute('aria-busy') !== 'true') return;
+                    if (!list().querySelector(':scope > .wm-skeleton')) {
+                        const skel = WeftControls.skeleton({ tag: 'li', rows: 3 });
+                        skel.classList.add('chat-history-loading');
+                        skel.prepend(ui.element('span', 'chat-loading-label', '正在加载对话…'));
+                        list().replaceChildren(skel); mounted.clear(); top = bottom = null;
+                    }
+                }, 150);
+            }
+            return;
         }
-        if (list().hasAttribute('aria-busy')) { list().removeAttribute('aria-busy'); globalThis.WeftReplyMotion?.reveal(list(), 'status'); }
+        cancelLoadingSkeleton();
+        if (list().hasAttribute('aria-busy')) {
+            list().removeAttribute('aria-busy');
+            list().querySelector(':scope > .wm-skeleton')?.remove();
+        }
         // Establish ownership across the loaded window before splitting days.
         // Each user and its process are inserted as one adjacent unit.
         const days=logical() ? core.mainChatDays() : [{events: core.timelineEventsForContext()}], optimistic=core.optimisticMessages();
@@ -546,6 +591,12 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         }
         renderVisible();
         if (!ui.conversationScroll?.pinned) restoreAnchor(saved);
+        if (pendingConversationRevealKey && pendingConversationRevealKey === viewKey && rows.length > 0) {
+            pendingConversationRevealKey = null;
+            animateConversationEntrance(list());
+        } else if (pendingConversationRevealKey && pendingConversationRevealKey === viewKey && !loading) {
+            pendingConversationRevealKey = null;
+        }
         if (restoring && rows.length && (restoring.pinned ||
             !rows.some(row => row.key === saved?.key) && !historyState().hasOlder && !core.state.olderLoading && !core.state.historyInFlight && !core.state.logicalHistoryLoading)) restoring = null;
         if(!rows.length && !ui.scopedChat && !core.state.newConversation)ui.byId('chat-intro').querySelector('h1').textContent='今天想做什么？';
@@ -670,8 +721,9 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
     }
     let viewportObserver;
     return { mountMainChat, renderMainChat: scheduleRender, paintLiveChatMessages, focusMainEvent, resetMainChatView, renderChatOrigin, fixedPageNavigation: () => fixedNavigation,
-        disposeChatTimeline() { disposed = true; observer?.disconnect(); viewportObserver?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); if (renderFrame !== null) cancelAnimationFrame(renderFrame); mounted.clear(); positions.clear(); },
+        disposeChatTimeline() { disposed = true; cancelLoadingSkeleton(); observer?.disconnect(); viewportObserver?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); if (renderFrame !== null) cancelAnimationFrame(renderFrame); mounted.clear(); positions.clear(); },
         clearHistoryView: (...args) => {
+            cancelLoadingSkeleton();
             if (!selectionCapture || selectionCapture.key !== viewKey) rememberView();
             viewKey = null; projectionSource = []; projectionConfig = '';
             original.clearHistoryView(...args);

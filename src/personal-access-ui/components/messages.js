@@ -9,8 +9,10 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
             bytes: new Uint8Array(await blob.arrayBuffer()), ownerId: core.state.ownerId }) : undefined,
         title: () => core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId)?.title });
     if (!ui.scopedChat) globalThis.WeftProblemFeedback = trigger => ui.messageActions.openFeedback(trigger);
+    let clearLoadingTimer = null;
     function clearHistoryView(loading = false) {
         globalThis.WeftContent?.closeGallery(false);
+        if (clearLoadingTimer !== null) { clearTimeout(clearLoadingTimer); clearLoadingTimer = null; }
         const list = ui.byId('transcript');
         globalThis.WeftTimeline?.placeDecisions(list,true);
         // Binding the first accepted session is a history read of the same
@@ -20,17 +22,29 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
             const key=child.dataset.messageKey;
             if(!pending.has(key?.startsWith('request:')?key:`request:${key}`) && !pending.has(key) && ![...pending].some(key=>child.dataset.timeline===`steps-${key}` || child.dataset.eventId===`progress:${key}`))child.remove();
         }
-        if(loading && !list.children.length)list.append(WeftControls.skeleton({tag:'li'}));
-        if (loading) { list.setAttribute('aria-busy', 'true'); ui.byId('chat-intro').hidden = true; }
+        if (loading) {
+            list.setAttribute('aria-busy', 'true');
+            ui.byId('chat-intro').hidden = true;
+            if (!list.children.length) {
+                clearLoadingTimer = setTimeout(() => {
+                    clearLoadingTimer = null;
+                    if (list.getAttribute('aria-busy') === 'true' && !list.children.length) {
+                        const skel = WeftControls.skeleton({ tag: 'li', rows: 3 });
+                        skel.classList.add('chat-history-loading');
+                        list.append(skel);
+                    }
+                }, 150);
+            }
+        }
         else list.removeAttribute('aria-busy');
         historyNotice('');
         ui.renderTurnStatus?.();
     }
     function finishHistoryLoading() {
+        if (clearLoadingTimer !== null) { clearTimeout(clearLoadingTimer); clearLoadingTimer = null; }
         const list = ui.byId('transcript');
         if (!list.hasAttribute('aria-busy')) return;
         list.querySelector(':scope > .wm-skeleton')?.remove(); list.removeAttribute('aria-busy');
-        globalThis.WeftReplyMotion?.reveal(list, 'status');
     }
     function historyNotice(message, kind = 'ordinary') {
         // Only read failures merge into connection state; preserve all other notices.

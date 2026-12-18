@@ -8,7 +8,7 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
     let sidebarSignature;
     const sidebarRows = new WeakMap();
     const priorStatuses = new Map();
-    let hoverCard, hoverTimer, hoverTrigger;
+    let hoverCard, hoverTimer, hoverTrigger, hoverOwner = null, hoverFromKeyboard = false, restoringSidebarFocus = false, lastInputKeyboard = false;
     function sidebarTitle(value) {
         const viewport = ui.element('span', 'session-title sidebar-title-viewport');
         viewport.append(ui.element('span', 'sidebar-title-text', value));
@@ -35,8 +35,9 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         if (!nested || phone) button.append(WeftIcons.create(phone ? 'phone' : 'chat', 16));
         button.append(sidebarTitle(title));
         button.onclick = () => {
+            closeHoverCard();
             const select = () => phone ? core.selectPhoneConversation(phone.id) : core.selectSession(session.sessionId);
-            void Promise.resolve(select()).then(() => { if (!current()) globalThis.WeftMotion?.content(ui.byId('chat-scroll'), Symbol()); }).catch(error => ui.toast(core.failureMessage(error)));
+            void Promise.resolve(select()).catch(error => ui.toast(core.failureMessage(error)));
         };
         const more = ui.element('button', 'session-more'); more.type = 'button'; more.setAttribute('aria-haspopup', 'menu');
         more.setAttribute('aria-label', `更多操作 ${title}`); more.append(WeftIcons.create('more', 16));
@@ -81,6 +82,7 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
     function closeHoverCard() {
         clearTimeout(hoverTimer); hoverTimer = null; hoverCard?.remove(); hoverCard = null;
         hoverTrigger?.removeAttribute('aria-describedby'); hoverTrigger = null;
+        hoverOwner = null; hoverFromKeyboard = false;
     }
     async function archiveWithUndo(session) {
         const token = core.accountToken();
@@ -93,11 +95,15 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             if (event.target.closest('input, textarea, [contenteditable=true]')) return;
             event.preventDefault(); sessionMenu(session, more, false, {x:event.clientX,y:event.clientY});
         });
-        const show = () => {
+        const show = (viaKeyboard = false) => {
             closeHoverCard();
+            hoverOwner = row;
+            hoverFromKeyboard = viaKeyboard;
             hoverTimer = setTimeout(() => {
                 hoverTimer = null;
-                if (!row.isConnected || document.querySelector('.session-menu:not([hidden])')) return;
+                if (!row.isConnected || document.querySelector('.session-menu:not([hidden])')) { closeHoverCard(); return; }
+                if (!viaKeyboard && typeof row.matches === 'function' && !row.matches(':hover')) { closeHoverCard(); return; }
+                if (viaKeyboard && document.activeElement !== row.firstElementChild) { closeHoverCard(); return; }
                 const details = { ...core.sessionHoverDetails(session), ...(phone ? {title:core.phoneDisplayTitle(phone)} : {}) };
                 hoverCard = ui.element('div', 'session-hover-card'); hoverCard.setAttribute('role', 'tooltip');
                 hoverCard.id = 'session-hover-details'; hoverTrigger = row.children[0]; hoverTrigger.setAttribute('aria-describedby', hoverCard.id);
@@ -117,9 +123,14 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             }, 500);
         };
         more.addEventListener('pointerenter',closeHoverCard);
-        row.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse' && matchMedia('(hover: hover) and (pointer: fine)').matches) show(); });
+        row.addEventListener('pointerdown', closeHoverCard);
+        row.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse' && matchMedia('(hover: hover) and (pointer: fine)').matches) show(false); });
         row.addEventListener('pointerleave', closeHoverCard);
-        row.addEventListener('focusin', event => { if(event.target!==row.firstElementChild)return; if (matchMedia('(hover: hover) and (pointer: fine)').matches) show(); });
+        row.addEventListener('focusin', event => {
+            if (restoringSidebarFocus || event.target !== row.firstElementChild) return;
+            const keyboardFocus = lastInputKeyboard || Boolean(event.target.matches?.(':focus-visible'));
+            if (keyboardFocus && matchMedia('(hover: hover) and (pointer: fine)').matches) show(true);
+        });
         row.addEventListener('focusout', event => { if (!row.contains(event.relatedTarget)) closeHoverCard(); });
         row.addEventListener('keydown', event => {
             if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); sessionMenu(session, row.firstElementChild); }
@@ -189,10 +200,15 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         dialog.onclose = () => dialog.remove(); document.body.append(dialog); globalThis.WeftPopover.bindSettingsSelect(permission); dialog.showModal(); (folder || name).focus();
     }
     function bindWorkspaceInfo(trigger, read) {
-        const show = () => {
+        const show = (viaKeyboard = false) => {
             closeHoverCard();
+            hoverOwner = trigger;
+            hoverFromKeyboard = viaKeyboard;
             hoverTimer = setTimeout(async () => {
-                const value = read(); if (!value || !trigger.isConnected) return;
+                hoverTimer = null;
+                const value = read(); if (!value || !trigger.isConnected) { closeHoverCard(); return; }
+                if (!viaKeyboard && typeof trigger.matches === 'function' && !trigger.matches(':hover')) { closeHoverCard(); return; }
+                if (viaKeyboard && document.activeElement !== trigger) { closeHoverCard(); return; }
                 const card = ui.element('div','session-hover-card'); card.id='workspace-info'; card.setAttribute('role','tooltip');
                 card.append(ui.element('strong','',value.title));
                 if(value.details)card.append(ui.element('p','',value.details));
@@ -201,9 +217,15 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
                 if(value.project && canManageProjectFolders())try{const info=await globalThis.weftmateDesktop.projectFolderInfo(value.project.projectId);if(card.isConnected&&info){path.textContent=info.rootPath;WeftPopover.position(card,trigger,{side:'right'});}}catch{}
             },400);
         };
-        trigger.addEventListener('pointerenter',show);trigger.addEventListener('pointerleave',closeHoverCard);
-        trigger.addEventListener('focus',show);trigger.addEventListener('blur',closeHoverCard);
-        trigger.addEventListener('click',closeHoverCard);
+        trigger.addEventListener('pointerdown', closeHoverCard);
+        trigger.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') show(false); });
+        trigger.addEventListener('pointerleave', closeHoverCard);
+        trigger.addEventListener('focus', () => {
+            if (restoringSidebarFocus) return;
+            if (lastInputKeyboard || trigger.matches?.(':focus-visible')) show(true);
+        });
+        trigger.addEventListener('blur', closeHoverCard);
+        trigger.addEventListener('click', closeHoverCard);
         trigger.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeHoverCard();}});
     }
     function manageProjectConversations(project, all = false) {
@@ -534,7 +556,15 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         document.body.append(dialog); dialog.showModal(); cancel.focus();
     }
     function paintSelectedSession(sessionId) {
-        ui.byId('chat-intro').hidden = false;
+        const transcriptEl = ui.byId('transcript');
+        const historyLoading = transcriptEl?.getAttribute('aria-busy') === 'true' ||
+            Boolean(core.state.sessionSelecting) ||
+            Boolean(core.state.logicalHistoryLoading) ||
+            Boolean(core.state.historyInFlight?.initial && core.state.historyInFlight.generation === core.state.historyGeneration);
+        const hasMessages = core.state.historyEvents?.size > 0 || core.state.chatWindow?.events?.size > 0 || core.optimisticMessages?.().length > 0 ||
+            [...(transcriptEl?.children || [])].some(row => !row.classList.contains('chat-spacer') && !row.classList.contains('wm-skeleton'));
+        ui.byId('chat-intro').hidden = core.state.activeChatSource === 'phone' || historyLoading || hasMessages ||
+            Boolean(ui.byId('chat-scroll')?.classList.contains('needs-model-empty'));
         ui.byId('desktop-action').hidden = true;
         const selected = core.state.sessions.find((item) => item.sessionId === sessionId);
         ui.byId('assistant-title').title = selected?.title || '新对话';
@@ -551,7 +581,6 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         let notice = ui.byId('project-conversation-notice');
         if (!notice) { notice = ui.element('p', 'project-conversation-notice'); notice.id = 'project-conversation-notice'; notice.setAttribute('role', 'status'); ui.byId('transcript').before(notice); }
         notice.textContent = selected?.projectNotice || (selected?.projectName ? `项目：${selected.projectName}` : ''); notice.hidden = !notice.textContent;
-        globalThis.WeftMotion?.changed(ui.byId('chat-scroll'), sessionId, 'base');
     }
     function visibleConversation() {
         const pane=ui.byId('conversation-pane'), scroll=ui.byId('chat-scroll');
@@ -851,9 +880,15 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         reconcileList(liveList, [...list.children], animateFold === true);
         requestAnimationFrame(measureTitles);
         if (hoverTrigger && !hoverTrigger.isConnected) closeHoverCard();
+        if (hoverOwner && !hoverOwner.isConnected) closeHoverCard();
         if (focusId) {
             const replacement = [...liveList.querySelectorAll('.session-row')].find(row => row.dataset.sessionId === focusId);
-            (focusMore ? replacement?.querySelector('.session-more') : replacement?.children[0])?.focus({preventScroll:true});
+            restoringSidebarFocus = true;
+            try {
+                (focusMore ? replacement?.querySelector('.session-more') : replacement?.children[0])?.focus({preventScroll:true});
+            } finally {
+                restoringSidebarFocus = false;
+            }
         }
         ui.byId('sessions-status').textContent = matches || projectMatches ? '' : query ? '没有找到会话。' : allSessions.length || core.state.projects?.length || core.phoneConversations().length ? '' : '还没有对话，点新建开始。';
         if (animateFold !== true && matches <= 20) globalThis.WeftMotion?.changed(liveList, JSON.stringify([query, sessions.map(row => row.sessionId)]), 'base');
@@ -864,6 +899,17 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         new ResizeObserver(measureTitles).observe(ui.byId('session-list'));
         ui.byId('session-list').addEventListener('focusin', measureTitles);
         ui.byId('session-list').addEventListener('pointerover', measureTitles);
+        ui.byId('session-list').addEventListener('scroll', closeHoverCard, { passive: true });
+        ui.byId('session-rail')?.addEventListener('pointerleave', () => { if (!hoverFromKeyboard) closeHoverCard(); });
+        document.addEventListener('keydown', event => {
+            if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) lastInputKeyboard = true;
+        }, true);
+        document.addEventListener('pointerdown', () => { lastInputKeyboard = false; closeHoverCard(); }, true);
+        document.addEventListener('pointermove', event => {
+            if (event.pointerType === 'mouse') lastInputKeyboard = false;
+            if ((hoverCard || hoverTimer) && hoverOwner && !hoverOwner.contains(event.target)) closeHoverCard();
+        }, { passive: true });
+        window.addEventListener('blur', closeHoverCard);
         ui.byId('chat-scroll').addEventListener('scroll',acknowledgeVisibleConversation,{passive:true});
 
         ui.byId('load-older').addEventListener('click', () => { void core.loadOlderHistory(); });

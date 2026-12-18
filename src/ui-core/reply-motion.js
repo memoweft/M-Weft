@@ -56,8 +56,13 @@
   }
   function reveal(element, kind = 'fragment') {
     if (!element) return;
-    // enter-rise for new messages; enter-fade for in-place replacements.
-    return play(element, [{opacity:.72, transform:kind === 'send' || kind === 'arrival' ? 'translateY(var(--wm-space-8))' : 'none'}, {opacity:1, transform:'none'}], kind === 'fragment' ? 'replyFragment' : kind === 'send' || kind === 'arrival' ? 'arrival' : 'replyChange');
+    // Smooth fade-rise for newly arriving messages; subtle opacity blend for in-place replacements.
+    const entering = kind === 'send' || kind === 'arrival';
+    return play(
+      element,
+      [{ opacity: entering ? 0 : .72, transform: entering ? 'translateY(var(--wm-space-6, 6px))' : 'none' }, { opacity: 1, transform: 'none' }],
+      kind === 'fragment' ? 'replyFragment' : entering ? 'arrival' : 'replyChange'
+    );
   }
   const visible = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
     for (const entry of entries) entry.target.classList.toggle('reply-offscreen', !entry.isIntersecting);
