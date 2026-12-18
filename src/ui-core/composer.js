@@ -245,9 +245,32 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         });
         const unfinishedSessions = new Set();
         const sortedByPos = [...result].sort((a, b) => a.position - b.position);
+        const snapshotMs = Date.parse(core.state.sessionSnapshotAt);
+        const hasPendingSendFor = sid => pending.some(row => (!row.sessionId || row.sessionId === sid) && ['sending', 'confirming'].includes(row.status));
         for (const process of sortedByPos) {
             const sessionKey = process.sessionId || '';
-            const ended = process.events.some(event => event.type === 'turn.ended');
+            let ended = process.events.some(event => event.type === 'turn.ended');
+            // Reconcile orphaned zombie turns: if the authoritative server snapshot confirms this session is idle
+            // (and is newer than the orphaned turn start by >= 4s with no live streaming chunk or in-flight send),
+            // close it cleanly as interrupted so it never ticks "正在思考... 4 分 7 秒" forever or poisons queuedBehind!
+            if (!ended && sessionKey && !process.submission && !hasPendingSendFor(sessionKey)) {
+                const srvSession = core.state.sessions?.find(row => row.sessionId === sessionKey);
+                const srvChat = core.state.chats?.find(row => row.activeSessionId === sessionKey);
+                const serverIdle = srvSession?.running === false && srvChat?.running !== true;
+                const hasLiveChunk = process.events.some(event => event.data?.live === true || event.data?.streaming === true || event.data?.thinkingActive === true);
+                const startedAtMs = Date.parse(process.at || process.events[0]?.at || '');
+                if (serverIdle && !hasLiveChunk && Number.isFinite(snapshotMs) && Number.isFinite(startedAtMs) && snapshotMs - startedAtMs >= 4000) {
+                    const lastSeq = Math.max(...process.events.map(e => Number(e.seq) || 0));
+                    process.events.push({
+                        seq: lastSeq + 0.1,
+                        at: core.state.sessionSnapshotAt,
+                        type: 'turn.ended',
+                        sourceRef: { sessionId: sessionKey },
+                        data: { turn: process.turnNumber ?? process.taskId, reason: 'aborted', reconciled: true },
+                    });
+                    ended = true;
+                }
+            }
             if (!process.started && !ended && !process.submission && unfinishedSessions.has(sessionKey)) {
                 process.queuedBehind = true;
             }
@@ -412,7 +435,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     }
     function startNewConversation(legacy = false, temporary = false, { restore = false } = {}) {
         core.state.selectedChatId = null;
-        if (core.state.submitting || core.state.unresolvedSubmission) return;
+        if (core.state.submitting) return;
         core.cancelSessionSelection?.();
         core.historyWaitAbort?.abort();
         const fromPhone = core.state.activeChatSource === 'phone';
@@ -606,17 +629,20 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         return conversationRunning(sessionId) ? messageModePreference() : 'queue';
     }
     function conversationRunning(sessionId) {
-        // The selected conversation's native turn events can arrive before the
-        // slower session-list projection. Never infer running from acceptance:
-        // an accepted message may still be queued behind another task.
+        // Authoritative running state without split-brain:
+        // 1. If a newer native turn boundary exists since the last session snapshot, trust it.
+        // 2. If the timeline still displays a live streaming message for this session, keep Stop visible!
+        const hasLocalLive = core.state.activeChatSource === 'desktop' && sessionId === core.state.selectedSessionId &&
+            [...core.state.historyEvents.values()].some(event => event.data?.live === true);
         if (core.state.activeChatSource === 'desktop' && sessionId === core.state.selectedSessionId && core.state.turnStatus) {
             const boundary = [...core.state.historyEvents.values()].filter(event => ['turn.started', 'turn.ended'].includes(event.type)).sort((a,b) => a.seq-b.seq).at(-1);
             const snapshot = Date.parse(core.state.sessionSnapshotAt);
-            if (Number.isFinite(snapshot) && Date.parse(boundary?.at) > snapshot)
-                return core.state.turnStatus === 'running';
-            if (!Number.isFinite(snapshot) && core.state.turnStatus !== 'running') return false;
+            const boundaryAt = Date.parse(boundary?.at);
+            if (Number.isFinite(snapshot) && Number.isFinite(boundaryAt) && boundaryAt > snapshot)
+                return core.state.turnStatus === 'running' || hasLocalLive;
+            if (!Number.isFinite(snapshot) && core.state.turnStatus !== 'running' && !hasLocalLive) return false;
         }
-        return core.state.sessions.find(item => item.sessionId === sessionId)?.running === true;
+        return core.state.sessions.find(item => item.sessionId === sessionId)?.running === true || hasLocalLive;
     }
     function messageModePreference(readOnly = false) {
         const owner = core.state.account?.ownerId || core.state.ownerId;
@@ -714,13 +740,19 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         return submitRow(makeRow(text,intent,core.currentAttachmentDrafts()));
     }
     function makeRow(text,intent,attachments,detached=false) {
+        const imagePreviews = typeof URL?.createObjectURL === 'function'
+            ? (attachments || []).filter(item => /^image\//.test(item.contentType) && item.file).map(item => ({
+                name: item.file.name || '图片',
+                url: URL.createObjectURL(item.file),
+            }))
+            : [];
         return {ownerId: core.state.ownerId, identity: core.state.identityGeneration,
             sessionId: core.state.selectedSessionId, modelProfileId: core.state.modelProfileId,
             projectId: core.state.newConversationProjectId,
             draftId: core.state.newConversationId,
             temporary: core.state.newConversation && core.state.newConversationTemporary === true,
             requestId: attachments.length && !detached ? core.attachmentAttempt(core.attachmentDraftKey(), text, attachments).requestId : environment.crypto.randomUUID(), createRequestId: environment.crypto.randomUUID(),
-            text, at:new Date().toISOString(), attachments: attachments.length > 0, fileIds:attachments.map(item=>item.attachmentId), files: attachments.map(item => item.file?.name || '附件'),
+            text, at:new Date().toISOString(), attachments: attachments.length > 0, fileIds:attachments.map(item=>item.attachmentId), files: attachments.map(item => item.file?.name || '附件'), imagePreviews,
             deepThinking: core.state.newConversation ? thinkingView().supported && thinkingView().enabled : undefined,
             thinkingEffort: core.state.newConversation ? thinkingView().effort : undefined,
             approvalMode: core.state.newConversation ? core.state.newConversationApprovalMode : null,
@@ -729,6 +761,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
     function submitRow(row) {
         messages.set(row.requestId, row);
         rememberTurnRequest(row).pending=row;
+        // Abort any sleeping long-poll immediately so fresh turn events arrive with zero delay.
+        core.historyWaitAbort?.abort();
         effects.renderOptimisticMessages?.(); effects.renderTurnStatus?.(); effects.scrollToLatest();
         return deliverSafely(row);
     }
@@ -796,23 +830,47 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         if (row.captured.length) {core.state.attachmentDrafts.set(key,row.captured);core.invalidateAttachmentAttempt(key);effects.renderAttachmentDrafts();}
         effects.restoreMainChatDraft(row.text); effects.updateAvailability();
     }
-    async function stopCurrentTurn() {
+    async function stopCurrentTurn({ silent = false, force = false } = {}) {
         const session = core.state.activeChatSource === 'phone' ? core.phoneBinding()?.sessionId : core.state.selectedSessionId;
         const context = core.conversationTaskContext();
-        const active = conversationRunning(session) || (core.state.activeChatSource !== 'phone' && (core.state.turnStatus === 'running' || optimisticMessages().some(row => row.sessionId === session && row.status === 'accepted')));
-        if (session && active && !core.state.cancelSubmitting) {
-            const stoppedNotice = () => {
-                if (!core.conversationTaskCurrent(context)) return;
-                const queued = core.taskQueue().filter(row => row.state === 'queued').length;
-                effects.toast(queued ? `已停止当前回复，还有 ${queued} 条排队消息会继续` : '已停止');
-            };
+        const hasUnfinishedTimeline = core.state.activeChatSource !== 'phone' && (
+            core.state.turnStatus === 'running' ||
+            [...core.state.historyEvents.values()].some(event => event.data?.live === true) ||
+            optimisticMessages().some(row => row.sessionId === session && row.status === 'accepted')
+        );
+        const active = force || conversationRunning(session) || hasUnfinishedTimeline;
+        if (!session || !active || core.state.cancelSubmitting) return null;
+        const stoppedNotice = () => {
+            if (silent || !core.conversationTaskCurrent(context)) return;
+            const queued = core.taskQueue().filter(row => row.state === 'queued').length;
+            effects.toast(queued ? `已停止当前回复，还有 ${queued} 条排队消息会继续` : '已停止');
+        };
+        const safetyTimer = setTimeout(() => {
+            if (core.state.cancelSubmitting) { core.state.cancelSubmitting = false; effects.updateAvailability(); }
+        }, 8000);
+        try {
+            core.historyWaitAbort?.abort();
             const result = await core.submitCommand('session.cancel', { sessionId: session }, session);
             if (result?.state === 'accepted_by_dsh') stoppedNotice();
             if (result) {
                 core.historyWaitAbort?.abort();
-                if (result.state === 'accepted_by_dsh') void core.refreshHistory?.(false);
+                // Proactively reconcile both session status and native turn.ended events so the UI never freezes on "正在思考..."
+                const reconcile = () => {
+                    if (!core.conversationTaskCurrent(context)) return;
+                    void core.refreshSessions?.().catch(() => {});
+                    void core.refreshHistory?.(false).catch(() => {});
+                };
+                if (result.state === 'accepted_by_dsh') {
+                    reconcile();
+                    setTimeout(reconcile, 450);
+                    setTimeout(reconcile, 1600);
+                }
             }
             return result;
+        } finally {
+            clearTimeout(safetyTimer);
+            core.state.cancelSubmitting = false;
+            effects.updateAvailability();
         }
     }
     function composerState(text, legacy = false) {
@@ -849,7 +907,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         return {
             placeholder: running ? globalThis.WeftUiCore.runningPlaceholder(messageModePreference(true)) : phoneChat ? '补充到这条手机对话' : '发消息或交办任务，输入 / 调用指令',
             phoneChat, running, hint, attachmentBusy, heldDraft:heldDraft(), mayHold:!phoneChat && !!busy(),
-            newSessionDisabled: !chat || !model || core.state.submitting || attachmentBusy || core.state.unresolvedSubmission,
+            newSessionDisabled: !chat || !model || core.state.submitting || attachmentBusy,
             modelDisabled: phoneChat || !chat || !core.state.models.length,
             modelName: core.modelServicesView?.().modelName || core.state.models.find(item => item.id === core.state.modelProfileId)?.name || '选择模型',
             messageDisabled, voiceDisabled: messageDisabled || core.state.submitting || core.state.phoneSending,
@@ -857,9 +915,9 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 ? !phoneReady || (!!pendingPhone && !pendingHere) || (!!recovery && !recoveryHere) || (!pendingPhone && !recovery && !text.trim())
                 : !!core.sendBlocker(text),
             sendText: phoneChat ? bound ? '发送到电脑' : recoveryHere && !pendingPhone ? '核对旧请求' : pendingHere ? '核对并重试' : '同步文字' : '发送',
-            attachmentsDisabled: phoneChat || !chat || !model || !canSendHere || core.state.submitting || attachmentBusy || core.state.unresolvedSubmission || attachmentCount >= 4,
+            attachmentsDisabled: phoneChat || !chat || !model || !canSendHere || core.state.submitting || attachmentBusy || attachmentCount >= 4,
             desktopText: blockedDesktop ? '查看原事情' : '打开记事本',
-            desktopDisabled: blockedDesktop ? false : !core.state.online || core.state.capabilities?.desktopOpenApp?.available !== true || !core.state.capabilities.desktopOpenApp.appIds?.includes('notepad') || core.state.submitting || core.state.unresolvedSubmission,
+            desktopDisabled: blockedDesktop ? false : !core.state.online || core.state.capabilities?.desktopOpenApp?.available !== true || !core.state.capabilities.desktopOpenApp.appIds?.includes('notepad') || core.state.submitting,
             cancelHidden: phoneChat || !running,
             cancelDisabled: !core.state.online || !running || core.state.cancelSubmitting,
         };
@@ -921,7 +979,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         let removed = false;
         for (const row of [...messages.values()]) {
             if (row.ownerId === core.state.ownerId && row.identity === core.state.identityGeneration &&
-                (row.receiptId === receiptId || row.command?.receiptId === receiptId || row.command?.commandId === receiptId)) {
+                (row.requestId === receiptId || row.receiptId === receiptId || row.command?.receiptId === receiptId || row.command?.commandId === receiptId)) {
                 messages.delete(row.requestId);
                 removed = true;
             }

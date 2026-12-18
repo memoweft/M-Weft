@@ -157,7 +157,18 @@
     function messageBusy(sessionId) {
       const session = core.state.sessions.find(row => row.sessionId === sessionId);
       return core.inMainChat?.() && core.state.mainChat?.running || core.conversationRunning?.(sessionId) || core.state.sessions.find(row => row.sessionId === sessionId)?.running ||
-        session?.archived || session?.unavailable || core.state.submitting || core.state.unresolvedSubmission || !core.state.online;
+        session?.archived || session?.unavailable || core.state.submitting || !core.state.online;
+    }
+    async function stopIfRunningBeforeBranch(sessionId, captured) {
+      if (!core.conversationRunning?.(sessionId) && !core.state.sessions.find(row => row.sessionId === sessionId)?.running) return;
+      await core.stopCurrentTurn?.({ silent: true, force: true });
+      for (let i = 0; i < 15; i++) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+        if (!current(captured)) return;
+        await core.refreshSessions?.().catch(() => {});
+        const s = core.state.sessions.find(row => row.sessionId === sessionId);
+        if (!s?.running && !core.conversationRunning?.(sessionId)) break;
+      }
     }
     async function waitMessageCommand(command) {
       while (command && ['pending', 'dispatching', 'preflight'].includes(command.state)) {
@@ -169,6 +180,8 @@
     }
     async function branchMessage(sessionId, event, action, text, modelProfileId, requestId) {
       const captured = scope(sessionId);
+      await stopIfRunningBeforeBranch(sessionId, captured);
+      if (!current(captured)) return;
       if (messageBusy(sessionId)) throw new Error('回复进行中、对话只读或连接不可用，暂时不能编辑或重新生成');
       core.state.submitting = true; effects.updateAvailability?.();
       try {
@@ -231,6 +244,27 @@
       if (environment.mobileState) { await effects.listSharedSessions(); await effects.selectSharedSession(payload.sessionId); }
       else { await core.refreshSessions(); await core.selectSession(payload.sessionId); }
     }
+    async function recallMessage(sessionId, event, requestId = environment.crypto.randomUUID()) {
+      const captured = scope(sessionId);
+      await stopIfRunningBeforeBranch(sessionId, captured);
+      if (!current(captured)) return null;
+      if (messageBusy(sessionId)) throw new Error('回复尚未停止或对话只读，请稍后再试');
+      core.state.submitting = true; effects.updateAvailability?.();
+      try {
+        if (!core.state.hostId) core.state.hostId = (await core.accessApi('/status')).hostId;
+        const source = await messageSource(sessionId, event);
+        if (!current(captured)) return null;
+        if (source.kind === 'main') throw new Error('旧主对话不支持撤回');
+        const branch = await core.accessApi(`/sessions/${encodeURIComponent(sessionId)}/message-branches`, {
+          method: 'POST', protectedWrite: true, body: { requestId, seq: source.seq, action: 'edit' }, timeoutMs: 120000 });
+        if (!current(captured)) return null;
+        if (environment.mobileState) { await effects.listSharedSessions(); await effects.selectSharedSession(branch.sessionId); }
+        else { await core.refreshSessions(); await core.selectSession(branch.sessionId); }
+        return branch;
+      } finally {
+        if (current(captured)) { core.state.submitting = false; effects.updateAvailability?.(); }
+      }
+    }
     async function retryMessageBranch() {
       const pending = JSON.parse(environment.storage.getItem(storageKey('message-action-pending')) || 'null');
       if (pending) return deliverMessageBranch(pending);
@@ -261,6 +295,6 @@
       return parts.join('\n\n') + '\n';
     }
     return { feedbackPreview, feedbackDiagnostic, readSentFeedback, sendProblemFeedback, feedbackError, readMessageFeedback: readFeedback, loadMessageFeedback, saveMessageFeedback, allMessageEvents, messageSource, readMessageInput, completeMessageEvent,
-      messageBusy, branchMessage, retryMessageBranch, hasPendingMessageBranch: () => !!environment.storage.getItem(storageKey('message-action-pending')), messageExport, conversationExportEvents };
+      messageBusy, branchMessage, recallMessage, retryMessageBranch, hasPendingMessageBranch: () => !!environment.storage.getItem(storageKey('message-action-pending')), messageExport, conversationExportEvents };
   };
 })();

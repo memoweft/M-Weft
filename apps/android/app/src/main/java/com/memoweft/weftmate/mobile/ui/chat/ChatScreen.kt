@@ -116,21 +116,40 @@ fun ChatScreen(
 
     val timeline = state.timeline
     val lastRow = timeline.lastOrNull()
+    val lastUserRowId = timeline.lastOrNull { it is TimelineRow.UserMessage }?.id
     val lastTextLen = when (lastRow) {
         is TimelineRow.AssistantMessage -> lastRow.text.length + lastRow.reasoning.length
         is TimelineRow.UserMessage -> lastRow.text.length
         else -> 0
     }
+    val bottomAnchorIndex = (if (state.hasOlderMessages) 1 else 0) + timeline.size
+    var lastScrolledUserId by remember(state.activeConversation?.id) { mutableStateOf<String?>(null) }
+
+    // Always jump to the true bottom when switching chats or sending a new user message (never leave user stranded above!)
+    LaunchedEffect(state.activeConversation?.id, lastUserRowId) {
+        if (timeline.isNotEmpty() && lastUserRowId != null && lastUserRowId != lastScrolledUserId) {
+            lastScrolledUserId = lastUserRowId
+            listState.scrollToItem(bottomAnchorIndex)
+        }
+    }
+    // Initial jump to bottom when opening a conversation
+    LaunchedEffect(state.activeConversation?.id, state.isLoadingChat) {
+        if (!state.isLoadingChat && timeline.isNotEmpty()) {
+            listState.scrollToItem(bottomAnchorIndex)
+        }
+    }
+    // Smooth auto-follow while streaming or receiving new messages if user hasn't scrolled up
     LaunchedEffect(timeline.size, lastRow?.id, lastTextLen) {
         if (timeline.isNotEmpty()) {
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val nearBottom = info.totalItemsCount <= 2 || lastVisible >= info.totalItemsCount - 3
+            val isNewUserMessage = lastRow is TimelineRow.UserMessage
+            val nearBottom = isNewUserMessage || info.totalItemsCount <= 3 || lastVisible >= info.totalItemsCount - 3
             if (nearBottom) {
-                if ((lastRow as? TimelineRow.AssistantMessage)?.streaming == true) {
-                    listState.scrollToItem(timeline.size)
+                if (isNewUserMessage || (lastRow as? TimelineRow.AssistantMessage)?.streaming == true) {
+                    listState.scrollToItem(bottomAnchorIndex)
                 } else {
-                    listState.animateScrollToItem(timeline.size)
+                    listState.animateScrollToItem(bottomAnchorIndex)
                 }
             }
         }

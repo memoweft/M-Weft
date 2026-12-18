@@ -169,7 +169,7 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
             return core.state.historyInFlight.promise;
         const stillCurrent = () => core.state.activeChatSource === 'desktop' && core.state.historyGeneration === generation && core.state.ownerId === ownerId &&
             core.state.selectedSessionId === sessionId && !!core.state.csrfToken;
-        const waitEligible = waitForChange && !reset && core.canWaitForReply?.() && !core.state.submitting && !core.state.unresolvedSubmission;
+        const waitEligible = waitForChange && !reset && core.canWaitForReply?.() && !core.state.submitting;
         const controller = waitEligible ? new AbortController() : null;
         if (controller) core.historyWaitAbort = controller;
         const run = async () => {

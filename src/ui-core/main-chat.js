@@ -311,8 +311,15 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                         sideWaitScope = token; sideWaitCursor = page.syncCursor; sideWaitRevision = page.liveRevision ?? 0;
                         return core.historyReadResult(history.kind, {immediateRenew:true});
                     }
-                    const page = await core.readChatChanges(chatId, sideWaitCursor, 200,
-                        {ms:core.replyWaitMilliseconds(), liveRevision:sideWaitRevision, signal:controller.signal});
+                    const waitMs = Math.min(core.replyWaitMilliseconds(), 12000);
+                    const waitGuard = setTimeout(() => controller.abort(), waitMs + 6000);
+                    let page;
+                    try {
+                        page = await core.readChatChanges(chatId, sideWaitCursor, 200,
+                            {ms:waitMs, liveRevision:sideWaitRevision, signal:controller.signal});
+                    } finally {
+                        clearTimeout(waitGuard);
+                    }
                     if (token !== scope() || controller.signal.aborted) return core.historyReadResult('cancelled');
                     const nextCursor = page.nextCursor, nextRevision = page.liveRevision;
                     const liveChanged = nextRevision !== sideWaitRevision;
@@ -328,7 +335,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                         }
                     }
                     const hasUnconfirmedAccepted = core.optimisticMessages?.().some(row =>
-                        row.sessionId === core.state.selectedSessionId && row.status === 'accepted');
+                        row.sessionId === core.state.selectedSessionId && ['sending', 'accepted'].includes(row.status));
                     const hasLocalLive = [...core.state.historyEvents.values()].some(event => event.data?.live);
                     const liveCleared = (liveChanged || hasLocalLive) && page.liveEvents !== undefined && !(page.liveEvents?.length);
                     const serverHigh = Number.isSafeInteger(page.latestNativeSeq) ? page.latestNativeSeq : null;
@@ -342,6 +349,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
                         behindServer ||
                         runningTimeout ||
                         serverIdleWithLive ||
+                        page.waitOutcome === 'timeout' ||
                         (hasUnconfirmedAccepted && ['changed', 'timeout', 'snapshot'].includes(page.waitOutcome)));
                     if (needsNativeSync) {
                         // Never share an older in-flight native read started before these new events committed.
@@ -394,11 +402,18 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
         const token = scope(), generation = historyWindow.state.generation;
         let outcome;
         try {
-            const waiting = waitForChange && core.canWaitForReply() && !core.state.submitting && !core.state.unresolvedSubmission;
+            const waiting = waitForChange && core.canWaitForReply() && !core.state.submitting;
             const controller = waiting ? new AbortController() : null;
             if (controller) core.historyWaitAbort = controller;
-            const page = await core.readChatChanges(core.state.selectedChatId, historyWindow.state.syncCursor, 200,
-                controller ? {ms:core.replyWaitMilliseconds(),liveRevision:historyWindow.state.liveRevision ?? 0,signal:controller.signal} : undefined);
+            const logicalWaitMs = Math.min(core.replyWaitMilliseconds(), 12000);
+            const logicalGuard = controller ? setTimeout(() => controller.abort(), logicalWaitMs + 6000) : null;
+            let page;
+            try {
+                page = await core.readChatChanges(core.state.selectedChatId, historyWindow.state.syncCursor, 200,
+                    controller ? {ms:logicalWaitMs,liveRevision:historyWindow.state.liveRevision ?? 0,signal:controller.signal} : undefined);
+            } finally {
+                if (logicalGuard) clearTimeout(logicalGuard);
+            }
             if (token !== scope() || generation !== historyWindow.state.generation || controller?.signal.aborted)
                 return outcome = core.historyReadResult('cancelled');
             if (historyWindow.state.contentRevision !== page.contentRevision)
@@ -475,7 +490,6 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
     }
     async function openSideChat(fields = {}) {
         if (!supports('sideChats')) return legacy.startNewConversation(true);
-        if (core.state.unresolvedSubmission && !core.sideCreateIntent) return effects.toast('请先核对原请求，再开对话。');
         const token = scope(), source = core.state.chats?.find(chat => chat.chatId === core.state.selectedChatId);
         const {parent = source?.projectId ? {kind:'project',id:source.projectId} : null, ...options} = fields;
         const sourceDraftId = core.state.selectedChatId || core.state.selectedSessionId, sourceAttachmentKey = core.attachmentDraftKey();

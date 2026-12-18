@@ -67,6 +67,49 @@
       await core.branchMessage(id, event, 'regenerate', null, model, crypto.randomUUID()); versions.clear();
       notice('已创建新版本并重新生成');
     }
+    async function editUserMessage(id, event, trigger) {
+      const value = await core.completeMessageEvent(id, event);
+      const dialog = modal('编辑并重发', trigger), captured = identity();
+      const field = el('textarea', 'message-edit-text');
+      field.value = value.data?.text || '';
+      field.rows = Math.min(10, Math.max(3, field.value.split('\n').length + 1));
+      const status = el('p', 'message-action-status'); status.setAttribute('role', 'status');
+      const actions = el('div', 'message-dialog-actions');
+      const cancelBtn = button('取消', null, () => dialog.close()); cancelBtn.classList.add('button', 'secondary', 'small');
+      const submitBtn = button('保存并重发', null, () => void (async () => {
+        const nextText = field.value.trim();
+        if (!nextText) { status.textContent = '消息内容不能为空'; field.focus(); return; }
+        submitBtn.disabled = cancelBtn.disabled = true; status.textContent = '正在重发…';
+        try {
+          await core.branchMessage(id, event, 'edit', nextText, null, crypto.randomUUID());
+          versions.clear();
+          if (dialog.isConnected) dialog.close();
+          notice('已按新内容重发');
+        } catch (err) {
+          if (dialog.isConnected && identity() === captured) {
+            status.textContent = err?.message || '重发失败，请重试';
+            submitBtn.disabled = cancelBtn.disabled = false;
+          }
+        }
+      })()); submitBtn.classList.add('message-action-primary');
+      actions.append(cancelBtn, submitBtn);
+      dialog.append(field, status, actions);
+      field.focus(); field.setSelectionRange(field.value.length, field.value.length);
+    }
+    async function recallUserMessage(id, event) {
+      const value = await core.completeMessageEvent(id, event);
+      const branch = await core.recallMessage(id, event, crypto.randomUUID());
+      if (!branch) return;
+      versions.clear();
+      const restored = typeof branch.text === 'string' && branch.text ? branch.text : (value.data?.text || '');
+      const field = draft();
+      if (field && restored) {
+        field.value = restored;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.focus();
+      }
+      notice('已撤回消息，文字已放回输入框');
+    }
     function openFeedback(trigger, id = sessionId(), local = false) {
       const dialog = modal('反馈问题', trigger), captured = identity();
       dialog.classList.add('problem-feedback-dialog');
@@ -249,6 +292,11 @@
       }
       if (event.type === 'user.message') {
         copyButton.replaceWith(button('复制消息','copy',()=>void guarded(()=>copyMessage('plain'))));
+        if (!local && !immutable && !core.inMainChat?.()) {
+          const editBtn = button('编辑重发', 'edit', () => void guarded(() => editUserMessage(id, event, editBtn)));
+          const recallBtn = button('撤回', 'back', () => void guarded(() => recallUserMessage(id, event)));
+          bar.append(editBtn, recallBtn);
+        }
         bar.prepend(time);
         let bubble=row.querySelector(':scope > .message-user-bubble');
         if(!bubble){bubble=el('div','message-user-bubble');bubble.append(...row.childNodes);row.append(bubble);}

@@ -357,6 +357,7 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
             mobile: window.matchMedia?.('(max-width: 640px)').matches === true,
             readDetail: seq => core.readTimelineDetail(sessionId, seq),
             readOutput:(seq,offset)=>core.readTimelineOutput(sessionId,seq,offset),
+            stepImageUrl: seq => sessionId ? core.stepImageUrl?.(sessionId, seq) : null,
             openChange:openFileChange,
             openStep: async (step, trigger) => {
                 try {

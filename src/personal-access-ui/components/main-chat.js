@@ -272,7 +272,28 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             row.dataset.messageKey=spec.key;
             let bubble=row.querySelector('.message-user-bubble');
             if(!bubble){bubble=ui.element('div','message-user-bubble');row.append(bubble);}
-            if(row.dataset.userText!==spec.event.text){bubble.replaceChildren(WeftContent.create(spec.event.text || (spec.event.files || []).join('、') || '附件','message-text markdown-body'));row.dataset.userText=spec.event.text;}
+            const optSig=JSON.stringify([spec.event.text, spec.event.files, spec.event.imagePreviews?.map(p=>p.url)]);
+            if(row.dataset.userOptSig!==optSig){
+                row.dataset.userText=spec.event.text;
+                row.dataset.userOptSig=optSig;
+                bubble.replaceChildren();
+                if(spec.event.text) bubble.append(WeftContent.create(spec.event.text,'message-text markdown-body'));
+                else if(!spec.event.imagePreviews?.length) bubble.append(WeftContent.create((spec.event.files || []).join('、') || '附件','message-text markdown-body'));
+                if(spec.event.imagePreviews?.length){
+                    const gallery=ui.element('div','synced-image-gallery');
+                    for(const pic of spec.event.imagePreviews){
+                        const btn=ui.element('button','synced-image');
+                        btn.type='button'; btn.setAttribute('aria-label',`查看图片 ${pic.name}`);
+                        const img=ui.element('img'); img.src=pic.url; img.alt=pic.name;
+                        btn.append(img);
+                        btn.addEventListener('click',()=>WeftContent.openGallery(spec.event.imagePreviews,spec.event.imagePreviews.indexOf(pic),btn));
+                        gallery.append(btn);
+                    }
+                    row.classList.add('message-has-images');
+                    if(!spec.event.text) row.classList.add('message-image-only');
+                    bubble.append(gallery);
+                }
+            }
             let actions=row.querySelector('.message-actions');if(!actions){actions=ui.element('div','message-actions');row.append(actions);}
             const status=ui.element('small','message-time',spec.event.failureCode ? '未发送，草稿已保留' : spec.event.status === 'undelivered' ? '未送达' : ['failed','confirming'].includes(spec.event.status) ? '发送结果待核对，草稿已保留' : spec.event.status === 'accepted' ? '已发送' : '发送中');
             status.setAttribute('role','status');actions.replaceChildren(status);
@@ -289,6 +310,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 thinkingDisplay:core.state.personalization?.thinkingDisplay,
                 readDetail: seq => { const event = spec.events.find(event => event.sourceRef?.seq === seq || event.data?.detailRef?.seq === seq); return event ? core.readTimelineDetail(event.sourceRef.sessionId, seq) : Promise.reject({ code: 'SOURCE_UNAVAILABLE' }); },
                 readOutput:(seq,offset)=>{const event=spec.events.find(event=>event.data?.detailRef?.seq===seq);return core.readTimelineOutput(event.sourceRef.sessionId,seq,offset);},
+                stepImageUrl: seq => { const event = spec.events.find(event => event.sourceRef?.seq === seq || event.data?.detailRef?.seq === seq); const sid = event?.sourceRef?.sessionId || core.state.selectedSessionId; return sid ? core.stepImageUrl?.(sid, seq) : null; },
                 questions: [...core.conversationQuestions.entries.values()].map(entry => {const event=spec.events.find(event=>event.sourceRef?.seq===entry.row.observedSeq);return {...entry.row,observedSeq:event?.seq??entry.row.observedSeq};}),
                 readArtifact:id=>core.accessApi(`/library/${encodeURIComponent(id)}`),
                 openAllArtifacts:()=>ui.openLibrary(),
@@ -417,7 +439,8 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         const thinkingOff = currentThinkingOff();
         const waiting = core.processingStageLabel(processing);
         const queueOpsState = core.queueOperations?.size ? [...core.queueOperations.entries()].map(([k, v]) => [k, !!v.cancelled, !!v.busy]) : [];
-        const config = JSON.stringify([logical(), core.state.selectedSessionId, core.state.personalization?.thinkingDisplay, optimistic, queueOpsState,
+        const activeSessionRunning = core.state.sessions?.find(row => row.sessionId === core.state.selectedSessionId)?.running === true;
+        const config = JSON.stringify([logical(), core.state.selectedSessionId, activeSessionRunning, Boolean(timelineChat()?.running), core.state.personalization?.thinkingDisplay, optimistic, queueOpsState,
             core.state.chatWindow.timeZone, days.map(({date, collapsed, label}) => [date, collapsed, label]), [...core.state.chatWindow.dayCounts]]);
         const rebuild = config !== projectionConfig || source.length !== projectionSource.length || source.some((event, index) => event !== projectionSource[index]);
         if (rebuild) {
@@ -661,7 +684,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             scheduleRender();
         },
         mainChatAnchor: () => {const saved=rememberAnchor();const index=rows.findIndex(row=>row.key===saved?.key);const row=rows.slice(Math.max(0,index)).find(row=>row.event?.eventId||row.events?.length);return row?.event?.eventId||row?.events?.[0]?.eventId||null;},
-        restoreMainChatDraft: text => { ui.byId('message-text').value = text; ui.updateAvailability(); },
+        restoreMainChatDraft: text => { const field = ui.byId('message-text'); field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); field.focus(); ui.updateAvailability(); },
         renderSessions: () => { original.renderSessions(); scheduleRender(); },
         paintSelectedSession: id => { original.paintSelectedSession(id); if (ui.scopedChat) return; if (logical()) ui.byId('assistant-title').textContent = core.supportsWorkModes?.() ? timelineChat().displayTitle || timelineChat().title || '小纬' : fixedTitle(); },
         renderOlderControl: () => { if (!logical()) return original.renderOlderControl(); const button = ui.byId('load-older'); button.hidden = !core.state.chatWindow.hasOlder; button.disabled = core.state.olderLoading; },
@@ -674,6 +697,13 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
         renderTimeline: (...args) => main() ? scheduleRender() : original.renderTimeline(...args),
         beginOlderHistory: () => { if (!main()) return original.beginOlderHistory(); ui.conversationScroll?.hold(); if (!restoring) restoring = { anchor: rememberAnchor(), pinned: false }; },
         restoreOlderHistoryPosition: () => main() ? scheduleRender() : original.restoreOlderHistoryPosition(),
-        scrollToLatest: () => { if (!main()) return original.scrollToLatest(); if (!selectionCapture && !core.state.sessionSelecting) restoring = null; ui.conversationScroll?.latest(); scheduleRender(); }
+        scrollToLatest: () => {
+            if (!main()) return original.scrollToLatest();
+            if (!selectionCapture && !core.state.sessionSelecting) restoring = null;
+            ui.conversationScroll?.latest();
+            if (renderFrame !== null) { cancelAnimationFrame(renderFrame); renderFrame = null; }
+            renderMainChat();
+            ui.conversationScroll?.latest();
+        }
     };
 };

@@ -91,7 +91,12 @@ globalThis.WeftConversationScroll = (box, content, button, onPinned = () => {}) 
     listen(box, 'touchmove', event => {const y=event.touches[0]?.clientY;if(touchY!==null && y>touchY && box.scrollTop>0 && !nestedConsumes(event.target,touchY-y)){stop();pinned=false;followingTop=null;}touchY=y;}, {passive:true});
     listen(box, 'keydown', event => {if(box.scrollTop>0 && ['ArrowUp','PageUp','Home'].includes(event.key) && !event.target.closest?.('input,textarea,[contenteditable=true]')){stop();pinned=false;followingTop=null;}});
     listen(globalThis, 'weft-reply-motion-change', () => {if((globalThis.WeftReplyMotion?.paused ?? document.hidden) || reduced()) {stop();if(pinned)follow();}});
-    const latest = () => { pinned = true; follow(); };
+    const latest = () => {
+        stop();
+        pinned = true;
+        follow();
+        requestAnimationFrame(() => { if (!disposed && pinned) follow(); });
+    };
     listen(button, 'click', () => { pinned = true; follow(true); });
     listen(content, 'weft-stream-frame', () => follow());
     if (globalThis.MutationObserver) { mutation = new MutationObserver(changed); mutation.observe(content, {subtree:true, childList:true, characterData:true}); }

@@ -611,11 +611,25 @@
           })
         : '';
       const countBadgeText = settledSummaryBadge || stepCountBadge;
-      const queueKey = block.queuedBehind && !visibleSteps.length ? (block.queueTaskId || block.receiptId || null) : null;
+      const queueKey = block.queuedBehind && !visibleSteps.length ? (block.queueTaskId || block.receiptId || block.requestId || null) : null;
       const queueBusy = !!(queueKey && options.isQueuedTaskBusy?.(queueKey));
       const procSig = block.nativeStarted === false || !options.processing ? null : [options.processing.phase || '', options.processing.ahead ?? null, options.processing.modelName || ''];
       const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy, procSig, options.thinkingOff === true])
       row.dataset.running = String(running)
+      if (running && Number.isFinite(startedAt)) {
+        row.dataset.startedAt = String(startedAt);
+        row.dataset.english = String(english);
+        row.dataset.liveWaiting = String(!!liveWaitingText);
+        row.dataset.hasSteps = String(visibleSteps.length > 0);
+        row.dataset.afterCompaction = String(visibleSteps.at(-1)?.toolName === 'compaction');
+        row.dataset.lastStepAt = Number.isFinite(lastStepAt) ? String(lastStepAt) : '';
+        row.dataset.thinkingOff = String(options.thinkingOff === true);
+        row._liveProcessing = block.nativeStarted === false ? null : options.processing;
+      } else {
+        delete row.dataset.startedAt;
+        delete row.dataset.liveWaiting;
+        delete row._liveProcessing;
+      }
       if (row.dataset.signature === signature) {
         // A stage/timer update must not detach a focused or scrolling summary.
         const text = previous?.querySelector('.inline-progress-text')
@@ -918,6 +932,54 @@
       }
     }
     if(list.closest('#transcript'))placeDecisions();
+    ensureLiveElapsedTicker();
+  }
+  let liveElapsedTimer = null;
+  function tickLiveElapsed() {
+    if (document.hidden) return;
+    const runningRows = [...document.querySelectorAll('#transcript [data-running="true"][data-started-at]')];
+    if (!runningRows.length) {
+      if (liveElapsedTimer !== null) { clearInterval(liveElapsedTimer); liveElapsedTimer = null; }
+      return;
+    }
+    const now = Date.now();
+    for (const row of runningRows) {
+      const startedAt = Number(row.dataset.startedAt);
+      if (!Number.isFinite(startedAt)) continue;
+      const english = row.dataset.english === 'true';
+      const elapsedMs = Math.max(0, now - startedAt);
+      const timerEl = row.querySelector('.progress-elapsed');
+      if (timerEl) {
+        const nextText = elapsedText(elapsedMs, english);
+        if (timerEl.textContent !== nextText) timerEl.textContent = nextText;
+      }
+      if (row.dataset.liveWaiting === 'true') {
+        const liveStatusNode = row.querySelector('.execution-live-status');
+        if (liveStatusNode) {
+          const lastStepAt = Number(row.dataset.lastStepAt);
+          const roundElapsedMs = Number.isFinite(lastStepAt) && lastStepAt > 0 ? Math.max(0, now - lastStepAt) : NaN;
+          const nextStatus = liveWaitingStatus({
+            hasSteps: row.dataset.hasSteps === 'true',
+            afterCompaction: row.dataset.afterCompaction === 'true',
+            processing: row._liveProcessing || null,
+            elapsedMs,
+            roundElapsedMs,
+            english,
+            thinkingOff: row.dataset.thinkingOff === 'true',
+          });
+          if (nextStatus && liveStatusNode.textContent !== nextStatus) liveStatusNode.textContent = nextStatus;
+        }
+      }
+    }
+  }
+  function ensureLiveElapsedTicker() {
+    const hasRunning = !!document.querySelector('#transcript [data-running="true"][data-started-at]');
+    if (hasRunning && liveElapsedTimer === null) {
+      liveElapsedTimer = setInterval(tickLiveElapsed, 1000);
+    } else if (!hasRunning && liveElapsedTimer !== null) {
+      clearInterval(liveElapsedTimer);
+      liveElapsedTimer = null;
+    }
   }
   window.WeftTimeline = { render, prepare, thinking, replyForProcess, segmentProcess, detailAction, copyFeedback, isFinalReply, decisionSurface, placeDecisions }
 })()

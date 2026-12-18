@@ -64,7 +64,8 @@ import {
   SYNC_EVENT_ID,
   TOOL_RUNTIME_ID
 } from './constants.mjs';
-import { open } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
+import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { MAX_SHARED_IMAGE_BYTES } from './shared-attachments.mjs';
 import { MAX_ATTACHMENT_BYTES, MAX_DISPLAY_BYTES } from '../personal-sync/attachments.mjs';
@@ -1911,6 +1912,45 @@ export function createHttpHandler(context) {
         }
         return context.json(response, 200, detail);
       }
+      const stepImageMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/events\/(\d+)\/image$/.exec(pathname);
+      if (request.method === 'GET' && stepImageMatch) {
+        if (url.search) throw failure('INVALID_REQUEST');
+        const sessionId = id(stepImageMatch[1]), seq = Number(stepImageMatch[2]);
+        if (!Number.isSafeInteger(seq)) throw failure('INVALID_REQUEST');
+        if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+        if (typeof context.backend.readEventDetail !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
+        if (state.sessions[sessionId].forgottenSeqs?.includes(seq)) throw failure('SOURCE_UNAVAILABLE', 404);
+        const detail = await context.callBackend(() => context.backend.readEventDetail({ sessionId, seq, ownerId }));
+        const current = context.authenticate(request, 'sessions:read');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        const latest = context.accountState(ownerId).sessions[sessionId];
+        if (!latest || latest.forgottenSeqs?.includes(seq)) throw failure('SOURCE_UNAVAILABLE', 404);
+        let imgPath = '';
+        const textCandidates = [detail?.output, detail?.text].filter(v => typeof v === 'string');
+        for (const t of textCandidates) {
+          const m = /<path>([^<\r\n]+)<\/path>/i.exec(t);
+          if (m?.[1]?.trim()) { imgPath = m[1].trim(); break; }
+        }
+        if (!imgPath && typeof detail?.text === 'string') {
+          try {
+            const parsed = JSON.parse(detail.text);
+            const a = typeof parsed?.arguments === 'string' ? JSON.parse(parsed.arguments) : (parsed?.arguments || parsed);
+            const candidate = a?.file_path || a?.filePath || a?.path;
+            if (typeof candidate === 'string' && candidate.trim()) imgPath = candidate.trim();
+          } catch {}
+        }
+        const ext = extname(imgPath).toLowerCase();
+        const mimeMap = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp' };
+        const contentType = mimeMap[ext];
+        if (!imgPath || !contentType) throw failure('NOT_FOUND', 404);
+        let info;
+        try { info = await stat(imgPath); } catch { throw failure('NOT_FOUND', 404); }
+        if (!info.isFile() || info.size < 1 || info.size > 20 * 1024 * 1024) throw failure('NOT_FOUND', 404);
+        const bytes = await readFile(imgPath);
+        response.writeHead(200, { 'content-type': contentType, 'content-length': String(bytes.length), 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' });
+        response.end(bytes);
+        return;
+      }
       const eventMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/events$/.exec(pathname);
       if (request.method === 'GET' && eventMatch) {
         const sessionId = id(eventMatch[1]);
@@ -2071,9 +2111,21 @@ export function createHttpHandler(context) {
               const result = await context.callBackend(() => context.backend.stopTask({
                 sessionId: source.sessionId, ownerId, requestId: body.requestId,
                 receiptIds: [source.receiptId], queuedOnly: true }));
-              if (result?.outcomes?.length !== 1 || result.outcomes[0].receiptId !== source.receiptId ||
-                  result.outcomes[0].status !== 'queue_removed') throw failure('TASK_NOT_READY', 409);
-              outcomes = result.outcomes;
+              const removed = result?.outcomes?.length === 1 && result.outcomes[0].receiptId === source.receiptId &&
+                result.outcomes[0].status === 'queue_removed';
+              if (!removed) {
+                // If DSH reports the queue item is already gone AND the session is not running, reconcile cancel cleanly instead of trapping the UI in 409.
+                const described = typeof context.backend.describeSession === 'function'
+                  ? await context.callBackend(() => context.backend.describeSession(source.sessionId, ownerId)).catch(() => null)
+                  : null;
+                if (described && described.running !== true) {
+                  outcomes = [{ receiptId: source.receiptId, status: 'queue_removed' }];
+                } else {
+                  throw failure('TASK_NOT_READY', 409);
+                }
+              } else {
+                outcomes = result.outcomes;
+              }
             }
           }
           await context.mutate(ownerId, (next) => {

@@ -20,6 +20,7 @@ globalThis.WeftUiCore.factories.client = (core) => {
         artifactPreviewPath: artifactId => `/artifacts/${encodeURIComponent(artifactId)}/preview`,
         artifactDownloadUrl: artifactId => `${core.accessBase}/artifacts/${encodeURIComponent(artifactId)}/download`,
         historyImageUrl: (sessionId, attachmentId) => `${core.accessBase}/sessions/${sessionId}/attachments/${attachmentId}`,
+        stepImageUrl: (sessionId, seq) => `${core.accessBase}/sessions/${encodeURIComponent(sessionId)}/events/${encodeURIComponent(String(seq))}/image`,
         sessionAttachmentUrl: (sessionId, attachmentId) => `${core.accessBase}/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`,
         syncAttachmentUrl: attachmentId => `${core.accessBase}/sync/attachments/${encodeURIComponent(attachmentId)}`,
         readHostStatus: () => core.accessApi('/status'),

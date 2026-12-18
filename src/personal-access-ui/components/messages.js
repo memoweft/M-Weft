@@ -75,12 +75,27 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
             const process=processes.find(process=>process.requestId===row.requestId);
             node.dataset.messageKey=process?.messageKey || row.requestId;
             if(process)node.dataset.seq=String(process.position);
-            const signature = JSON.stringify([row.text, row.status, row.files]);
+            const signature = JSON.stringify([row.text, row.status, row.files, row.imagePreviews?.map(p => p.url)]);
             if (node.dataset.signature === signature) continue;
             node.dataset.signature = signature; node.classList.toggle('is-sending', row.status === 'sending');
             node.classList.toggle('send-failed', row.status === 'failed');
-            node.replaceChildren(globalThis.WeftContent.create(row.text || '附件', 'message-text markdown-body'));
-            if (row.files?.length) node.append(ui.element('small', 'message-task-label', row.files.join(' · ')));
+            node.replaceChildren();
+            if (row.text) node.append(globalThis.WeftContent.create(row.text, 'message-text markdown-body'));
+            else if (!row.imagePreviews?.length) node.append(globalThis.WeftContent.create((row.files || []).join(' · ') || '附件', 'message-text markdown-body'));
+            if (row.imagePreviews?.length) {
+                const gallery = ui.element('div', 'synced-image-gallery');
+                for (const pic of row.imagePreviews) {
+                    const btn = ui.element('button', 'synced-image');
+                    btn.type = 'button'; btn.setAttribute('aria-label', `查看图片 ${pic.name}`);
+                    const img = ui.element('img'); img.src = pic.url; img.alt = pic.name;
+                    btn.append(img);
+                    btn.addEventListener('click', () => WeftContent.openGallery(row.imagePreviews, row.imagePreviews.indexOf(pic), btn));
+                    gallery.append(btn);
+                }
+                node.classList.add('message-has-images');
+                if (!row.text) node.classList.add('message-image-only');
+                node.append(gallery);
+            } else if (row.files?.length) node.append(ui.element('small', 'message-task-label', row.files.join(' · ')));
             if (row.status !== 'accepted') {
                 const status = ui.element('small', 'message-task-label', row.status === 'undelivered' ? '未送达，草稿已保留' : ['failed','confirming'].includes(row.status) ? '发送结果待核对，草稿已保留' : '发送中');
                 status.setAttribute('role', 'status'); node.append(status);
