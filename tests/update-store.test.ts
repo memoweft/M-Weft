@@ -54,11 +54,15 @@ test('first boot after a host upgrade retires the old UI trial in favour of the 
   f.publish('0.2.0'); await old.check(f.url); await old.activate({ idle: true });
   assert.equal(old.pointer.trial, true);
   // preview.12 did not stamp the bundled host version in current.json.
+  old.pointer.rejected = ['deadbeef'.repeat(8)];
+  old.pointer.lastFailure = { versionId: 'deadbeef'.repeat(8), reason: 'startup self-check failed', at: '2026-12-18T00:00:00Z' };
   delete old.pointer.builtInVersion; await old.persist();
   const upgraded = await new UpdateStore({ ...f.options, builtInVersion: '0.2.0',
     versions: { app: '0.2.0', host: '0.2.0', bridge: 1 } }).init();
   assert.equal(upgraded.pointer.active, null);
   assert.equal(upgraded.pointer.trial, false);
+  assert.deepEqual(upgraded.pointer.rejected, []);
+  assert.equal(upgraded.pointer.lastFailure, null);
   assert.equal(upgraded.state.currentVersion, '0.2.0');
   assert.equal(upgraded.state.status, 'current');
   assert.equal(await upgraded.resource('personal-access-ui/app.js'), null);

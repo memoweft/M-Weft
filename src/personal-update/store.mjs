@@ -72,7 +72,12 @@ export class UpdateStore {
       try { bundled = compareVersions((await this.manifest(this.pointer.active)).version, this.builtInVersion) <= 0; }
       catch { bundled = true; }
     }
-    if (bundled) { this.useBuiltIn(); await this.persist().catch(() => {}); }
+    if (bundled) {
+      this.useBuiltIn();
+      this.pointer.rejected = [];
+      this.pointer.lastFailure = null;
+      await this.persist().catch(() => {});
+    }
     this.pointer.builtInVersion = this.builtInVersion;
     if (this.pointer.trial) await this.rollback('startup self-check interrupted');
     if (this.pointer.active) {

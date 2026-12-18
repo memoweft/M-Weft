@@ -7,7 +7,7 @@ describe('Harness 启动失败原生提示', () => {
     const secret = 'DEEPSEEK_API_KEY=should-not-be-shown';
     const view = formatHarnessStartupError(new Error(`ERR_MODULE_NOT_FOUND ${secret}`));
 
-    assert.equal(view.title, 'WeftMate 无法启动 Harness');
+    assert.equal(view.title, 'M-Weft 无法启动 Harness');
     assert.match(view.message, /运行时文件缺失或不完整/);
     assert.doesNotMatch(view.message, /DEEPSEEK_API_KEY|should-not-be-shown|ERR_MODULE_NOT_FOUND/);
     assert.ok(view.message.length < 240);

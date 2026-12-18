@@ -48,10 +48,20 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
     await Promise.all([feed ? store.check(feed) : undefined, checkForUpdates(getWindow)]);
     return state();
   }
+  const isPersonalUiUrl = raw => {
+    if (typeof raw !== 'string' || !raw) return false;
+    try { return ['/personal/v1/ui', '/personal/v1/ui/'].includes(new URL(raw).pathname); }
+    catch { return false; }
+  };
   async function failed() {
     if (!store.pointer.trial || switching) return;
     switching = true; clearTimeout(healthTimer);
-    try { await rollback(); if (window && !window.isDestroyed()) window.webContents.reload(); }
+    try {
+      await rollback();
+      if (window && !window.isDestroyed() && (typeof window.webContents.getURL !== 'function' || window.webContents.getURL())) {
+        try { window.webContents.reload(); } catch { /* ignore reload failure before first navigation */ }
+      }
+    }
     finally { switching = false; }
   }
   async function rollback() {
@@ -60,6 +70,7 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
   }
   async function loaded() {
     if (!store.pointer.trial || !window || window.isDestroyed()) return;
+    if (typeof window.webContents.getURL === 'function' && !isPersonalUiUrl(window.webContents.getURL())) return;
     try {
       const healthy = await window.webContents.executeJavaScript(`globalThis.__WeftUiStarted === true`);
       if (!healthy || startFailed) return await failed();
@@ -87,13 +98,17 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
     window = win;
     win.on('show', () => void reopen());
     win.webContents.on('did-finish-load', () => void loaded());
-    win.webContents.on('did-fail-load', (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) void failed(); });
+    win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => { if (isMainFrame && code !== -3) void failed(); });
     win.webContents.on('render-process-gone', () => void failed());
     win.webContents.on('console-message', (event, _level, legacyMessage) => {
       const text = typeof event?.message === 'string' ? event.message : (typeof legacyMessage === 'string' ? legacyMessage : '');
       if (store.pointer.trial && /Uncaught|SyntaxError/.test(text)) { startFailed = true; void failed(); }
     });
-    if (store.pointer.trial) { healthTimer = setTimeout(() => void failed(), selfCheckTimeout); if (!win.webContents.isLoading()) void loaded(); }
+    if (store.pointer.trial) {
+      healthTimer = setTimeout(() => void failed(), selfCheckTimeout);
+      const alreadyLoadedUi = !win.webContents.isLoading() && (typeof win.webContents.getURL !== 'function' || isPersonalUiUrl(win.webContents.getURL()));
+      if (alreadyLoadedUi) void loaded();
+    }
   }
   const trusted = event => window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
     event.senderFrame.url === window.webContents.getURL() && ['/personal/v1/ui', '/personal/v1/ui/'].includes(new URL(event.senderFrame.url).pathname);

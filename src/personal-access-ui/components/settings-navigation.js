@@ -236,14 +236,6 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         const refresh = node('button','button secondary small','检查更新'); refresh.type='button';
         refresh.addEventListener('click',()=>void renderSettingsUpdates(true)); head.append(title,refresh);
         const layers = node('div','settings-update-layers');
-        const channel = node('select'); channel.setAttribute('aria-label','更新通道');
-        for (const [id,label] of [['stable','正式'],['preview','预览']]) channel.append(new Option(label,id));
-        const channelRow = WeftSettingsControls.row('更新通道','正式版本适合日常使用；预览版本可提前体验新功能。',channel);channelRow.hidden=true;
-        channel.addEventListener('change',async()=>{
-            const view=updateView,token=core.accountToken(),previous=view.value?.channel; channel.disabled=true;
-            try { await core.setUpdateChannel(channel.value); if(core.accountIdentityCurrent(token)&&view===updateView)await renderSettingsUpdates(); }
-            catch { if(core.accountIdentityCurrent(token)&&view===updateView){notice.textContent='更新通道暂时无法切换，请等下载完成后重试。';channel.value=previous;channel.disabled=!view.value?.canChangeChannel;} }
-        });
         const actions=node('div','settings-update-actions'), feedback=node('div','settings-update-feedback'), hint=node('p','muted'), attemptStatus=node('p','settings-update-attempt');
         attemptStatus.id='settings-update-attempt';attemptStatus.hidden=true;attemptStatus.setAttribute('role','status');attemptStatus.setAttribute('aria-atomic','true');
         const restart=node('button','button primary small','重启并更新');restart.type='button';restart.hidden=true;restart.setAttribute('aria-describedby',attemptStatus.id);
@@ -268,8 +260,8 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
                 paintRestartAttempt(updateView,restartAttemptCurrent(view,attempt));
             }
         });feedback.append(hint,attemptStatus);actions.append(feedback,restart);
-        target.replaceChildren(head,notice,layers,channelRow,actions);
-        updateView={target,notice,refresh,layers,channel,channelRow,actions,hint,restart,attemptStatus,attempt:null,targetKey:null,rows:new Map(),value:null};
+        target.replaceChildren(head,notice,layers,actions);
+        updateView={target,notice,refresh,layers,actions,hint,restart,attemptStatus,attempt:null,targetKey:null,rows:new Map(),value:null};
         paintRestartAttempt(updateView);
         return updateView;
     }
@@ -289,10 +281,22 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         const target=updateTarget(value);
         if(view.targetKey!==target)view.attempt=null;
         view.targetKey=target;view.value=value;view.refresh.disabled=false;
-        const names={ui:'电脑界面',app:'Windows 程序','mobile-ui':'手机界面'};
+        const names={ui:'界面热更新',app:'Windows 程序','mobile-ui':'手机界面'};
         const bytes=n=>n>=1048576?`${(n/1048576).toFixed(1)} MB`:`${Math.ceil(n/1024)} KB`;
+        const allLayers=value.layers||[];
+        const hasAppLayer=allLayers.some(layer=>layer.layer==='app');
+        const visibleLayers=allLayers.filter(layer=>{
+            if(layer.layer==='mobile-ui'&&(layer.scope==='host-published'||layer.status==='disabled'))return false;
+            if(layer.layer==='ui'&&hasAppLayer){
+                const hasError=!!layer.error||['failed','error'].includes(layer.status);
+                const hasPending=['available','downloading','ready','starting'].includes(layer.status);
+                const hasNewer=!!(layer.availableVersion&&layer.availableVersion!==layer.currentVersion);
+                if(!hasError&&!hasPending&&!hasNewer)return false;
+            }
+            return true;
+        });
         let failed=false,downloading=false;
-        for(const layer of value.layers||[]){
+        for(const layer of visibleLayers){
             let item=view.rows.get(layer.layer);
             if(!item){
                 const state=node('span','settings-update-state'),row=WeftSettingsControls.row(names[layer.layer]||'版本','',state);
@@ -316,13 +320,11 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
             item.detail.textContent=active?(p?.total?`${bytes(p.transferred||0)} / ${bytes(p.total)}${p.bytesPerSecond?` · ${bytes(p.bytesPerSecond)}/s`:''}`:layer.downloadedBytes?`已下载 ${bytes(layer.downloadedBytes)}`:'正在获取更新文件，下载完成后会在这里提示。'):error?'检查网络连接后，可点“重试更新”。':layer.status==='downloaded'?'新版已下载并验证，准备好后即可更新。':'';
             item.detail.hidden=!item.detail.textContent;item.notes.hidden=!layer.releaseNotes;item.text.textContent=layer.releaseNotes||'';
         }
-        for(const [key,item]of view.rows)item.row.hidden=!(value.layers||[]).some(layer=>layer.layer===key);
+        for(const [key,item]of view.rows)item.row.hidden=!visibleLayers.some(layer=>layer.layer===key);
         view.refresh.textContent=failed?'重试更新':'检查更新';
-        view.notice.textContent=failed?'更新未完成，当前版本仍可继续使用。':value.canRestart?'新版已准备好。':downloading?'更新正在下载，你可以继续使用 M-Weft。':value.layers?.length?'版本状态已同步。':'暂时没有可用的更新信息。你可以稍后重新检查。';
-        view.channelRow.hidden=!value.channel;
-        if(value.channel){if(document.activeElement!==view.channel)view.channel.value=value.channel;view.channel.disabled=!value.canChangeChannel;view.channel.dispatchEvent(new Event('weft:sync'));}
+        view.notice.textContent=failed?'更新未完成，当前版本仍可继续使用。':value.canRestart?'新版已准备好。':downloading?'更新正在下载，你可以继续使用 M-Weft。':visibleLayers.length?'版本状态已同步。':'暂时没有可用的更新信息。你可以稍后重新检查。';
         paintRestartAttempt(view,revealAttempt);
-        if(value.layers?.some(layer=>['checking','available','downloading'].includes(layer.status)))renderSettingsUpdates.timer=setTimeout(()=>{if(current())void renderSettingsUpdates();},1500);
+        if(allLayers.some(layer=>['checking','available','downloading'].includes(layer.status)))renderSettingsUpdates.timer=setTimeout(()=>{if(current())void renderSettingsUpdates();},1500);
     }
     function mountSettingsNavigation() {
         for (const [id, name] of [['system-refresh', '刷新系统状态'], ['account-models-refresh', '刷新模型'], ['projects-refresh', '刷新项目'], ['browser-workspace-refresh', '刷新网页资料']]) {

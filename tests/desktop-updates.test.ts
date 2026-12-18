@@ -170,3 +170,36 @@ test('restart IPC reports only the real backup timeout and does not retain it ac
     assert.equal(await desktop.restart(), false, 'tray callers retain the boolean API');
   } finally { desktop.close(); await backup.finishShutdown(); }
 });
+
+test('UI trial waits for /personal/v1/ui navigation instead of failing on initial blank BrowserWindow', async () => {
+  const desktop = await createDesktopUpdates({ root: join(root, 'ui-blank-window'), feed: null, trustedKeys, isIdle: async () => true, selfCheckTimeout: 5000 });
+  try {
+    desktop.store.pointer.active = 'b'.repeat(64);
+    desktop.store.pointer.trial = true;
+    let healthyCalls = 0, rollbackCalls = 0, reloadCalls = 0, currentUrl = '', started = false;
+    desktop.store.healthy = async () => { healthyCalls++; desktop.store.pointer.trial = false; desktop.store.state.status = 'current'; };
+    desktop.store.rollback = async () => { rollbackCalls++; desktop.store.pointer.trial = false; };
+    const contents = Object.assign(new EventEmitter(), {
+      isLoading: () => false,
+      getURL: () => currentUrl,
+      executeJavaScript: async () => started,
+      reload() { reloadCalls++; throw new Error('must not reload blank window'); },
+    });
+    const win = Object.assign(new EventEmitter(), { isDestroyed: () => false, webContents: contents });
+    desktop.attach(win);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(rollbackCalls, 0, 'empty initial BrowserWindow must not trigger rollback');
+    assert.equal(reloadCalls, 0);
+    assert.equal(desktop.store.pointer.trial, true);
+    // ERR_ABORTED (-3) during navigation redirect must not fail the trial either.
+    contents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'http://127.0.0.1:18186/personal/v1/ui', true);
+    assert.equal(rollbackCalls, 0);
+    currentUrl = 'http://127.0.0.1:18186/personal/v1/ui';
+    started = true;
+    contents.emit('did-finish-load');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(healthyCalls, 1);
+    assert.equal(rollbackCalls, 0);
+    assert.equal(desktop.store.pointer.trial, false);
+  } finally { desktop.close(); }
+});
