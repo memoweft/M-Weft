@@ -22,7 +22,7 @@
 .onboarding-status { min-height: var(--wm-space-24); margin: var(--wm-space-16) 0; }
 .onboarding-footer { display: flex; gap: var(--wm-space-8); padding-top: var(--wm-space-24); margin-top: auto; }
 .onboarding-footer > :last-child { margin-left: auto; }
-.onboarding-brand { width: 80px; height: 80px; margin: var(--wm-space-24) auto 0; }
+.onboarding-brand { width: 92px; height: 92px; margin: var(--wm-space-24) auto 0; }
 .onboarding-welcome { font-size: var(--wm-font-size-24); text-align: center; }
 .onboarding-auth .card, .onboarding-auth .cloud-auth-card { max-width: none; margin: 0; padding: var(--wm-space-20) 0; border: 0; box-shadow: none; background: transparent; }
 .onboarding-auth .auth-brand { display: none; }

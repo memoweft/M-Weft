@@ -113,7 +113,7 @@ html.weftmate-desktop:has(.assistant-active) { overflow:hidden; scrollbar-gutter
 
 .rail-brand-row { display:flex; align-items:center; gap:var(--wm-space-8); height:var(--wm-space-28); padding-left:var(--wm-space-14); margin-bottom:var(--wm-space-8); }
 .rail-brand-row strong { font-size:var(--wm-font-size-17); font-weight:600; letter-spacing:-.025em; }
-.rail-brand-row > .wm-brand { width:var(--wm-space-20); height:var(--wm-space-20); flex:none; }
+.rail-brand-row > .wm-brand { width:28px; height:28px; flex:none; }
 .rail-brand-actions { display:flex; gap:var(--wm-space-8); margin-left:auto; align-items:center; }
 .rail-brand-actions :is(.search-entry,.rail-brand-notices) { display:flex; align-items:center; justify-content:center; position:relative; width:var(--wm-space-24); height:var(--wm-space-24); min-width:0; min-height:0; margin:0; padding:var(--wm-space-3); border:0; border-radius:var(--wm-radius-6); background:transparent; color:var(--ink-secondary); }
 .rail-brand-actions .search-entry :is(span,kbd) { display:none; }

@@ -201,12 +201,14 @@ class FloatingCapsuleService : Service() {
             }
         }
         val orbIcon = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
+            setImageResource(R.drawable.widget_brand_mark)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            val pad = dp(5)
+            setPadding(pad, pad, pad, pad)
+            scaleType = ImageView.ScaleType.FIT_CENTER
         }
         orb.addView(orbIcon)
         orbView = orb

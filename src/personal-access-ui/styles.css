@@ -64,7 +64,7 @@ h2 { font-size: var(--wm-font-size-18); }
 .dialog.cloud-login-dialog[open] { display: flex; flex-direction: column; }
 .cloud-login-dialog .dialog-body { flex: 1; max-height: none; padding: var(--wm-space-24); }
 .cloud-login-dialog .auth-card { border: 0; padding: 0; box-shadow: none; }
-.cloud-login-dialog .auth-brand { width: var(--wm-space-48); height: var(--wm-space-48); }
+.cloud-login-dialog .auth-brand { width: 58px; height: 58px; }
 .cloud-login-dialog .dialog-head h2 { font-size: var(--wm-font-size-15); }
 .cloud-device-row { flex-wrap: nowrap !important; }
 .cloud-device-summary { display: flex; align-items: center; gap: var(--wm-space-14); flex: 1; min-width: 0; text-align: left; padding: var(--wm-space-8); border: 0; border-radius: var(--wm-radius-8); color: var(--ink); background: transparent; }
@@ -757,7 +757,7 @@ kbd { font: inherit; font-size: var(--wm-font-size-10); color: var(--ink-muted);
 .brand-name { display: inline-flex; align-items: center; gap: var(--wm-space-8); }
 .wm-brand { display: inline-block; width: 28px; height: 28px; flex: none; background: url('/personal/v1/ui/brand/color-light.svg') center / contain no-repeat; }
 [data-theme="dark"] .wm-brand { background-image: url('/personal/v1/ui/brand/color-dark.svg'); }
-.desktop-titlebar .wm-brand { width: 24px; height: 24px; margin-right: var(--wm-space-6); vertical-align: middle; }
+.desktop-titlebar .wm-brand { width: 28px; height: 28px; margin-right: var(--wm-space-6); vertical-align: middle; }
 .preview-tab-close, .preview-add { display: inline-flex; align-items: center; justify-content: center; }
 .model-option-icon { color: var(--surface); }
 .model-option-icon .wm-icon { width: 16px; height: 16px; }

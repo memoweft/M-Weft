@@ -535,7 +535,7 @@ private fun ChatWelcomeState(state: WeftAppState) {
                 Image(
                     painter = painterResource(R.drawable.widget_brand_mark),
                     contentDescription = "M-Weft",
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(46.dp),
                 )
             }
         }

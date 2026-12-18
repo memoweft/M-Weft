@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="design/icons/app/color-dark.svg" width="76" height="76">
-  <img src="design/icons/app/color-light.svg" width="76" height="76" alt="M-Weft">
+  <source media="(prefers-color-scheme: dark)" srcset="design/icons/app/color-dark.svg" width="96" height="96">
+  <img src="design/icons/app/color-light.svg" width="96" height="96" alt="M-Weft">
 </picture>
 
 # M-Weft（织忆）
@@ -12,11 +12,12 @@
 **本地优先的个人桌面助手。**  
 在你的电脑上直接处理本地文件与任务，保留可查看、可更正的跨对话长期记忆，并支持多设备协同。
 
-[![Windows 1.0.0](https://img.shields.io/badge/Windows-v1.0.0%20正式版-0A7AFF?style=flat-square&logo=windows)](https://github.com/memoweft/m-weft/releases/tag/v1.0.0)
+[![Windows 1.2.2](https://img.shields.io/badge/Windows-v1.2.2%20正式版-2563EB?style=flat-square&logo=windows)](https://github.com/memoweft/M-Weft/releases/tag/v1.2.2)
+[![Android 1.5.5](https://img.shields.io/badge/Android-v1.5.5%20预览版-0EA5E9?style=flat-square&logo=android)](https://weftmate.com/downloads/?platform=android)
 [![Official Site](https://img.shields.io/badge/官网-weftmate.com-1F2937?style=flat-square)](https://weftmate.com/)
-[![Downloads](https://img.shields.io/badge/下载页-Windows%20安装包-10B981?style=flat-square)](https://weftmate.com/downloads/?platform=windows)
+[![Downloads](https://img.shields.io/badge/下载页-全平台安装包-10B981?style=flat-square)](https://weftmate.com/downloads/?platform=windows)
 
-[下载 Windows 1.0.0](https://github.com/memoweft/m-weft/releases/tag/v1.0.0) · [访问官网与在线演示](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
+[下载 Windows 1.2.2](https://weftmate.com/downloads/?platform=windows) · [下载 Android 1.5.5](https://weftmate.com/downloads/?platform=android) · [访问官网](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
 
 </div>
 
@@ -74,8 +75,8 @@
 
 | 端 | 当前状态 | 说明 / 位置 |
 |---|---|---|
-| **Windows 桌面 + 个人宿主** | **v1.0.0 正式版已发布** | [下载 `WeftMate-Setup-1.0.0.exe`](https://github.com/memoweft/m-weft/releases/tag/v1.0.0) · 源码：`src/` |
-| **Android** | 持续打磨中 | [apps/android](apps/android/README.md) |
+| **Windows 桌面 + 个人宿主** | **v1.2.2 正式版已发布** | [下载 `M-Weft-Setup-1.2.2.exe`](https://weftmate.com/downloads/?platform=windows) · [GitHub Release](https://github.com/memoweft/M-Weft/releases/tag/v1.2.2) · 源码：`src/` |
+| **Android** | **v1.5.5 预览版已发布** | [下载 APK](https://weftmate.com/downloads/?platform=android) · 源码：[apps/android](apps/android/README.md) |
 | **macOS / iOS / watchOS** | 规划推进中 | [apps/apple](apps/apple/README.md) |
 | **云服务（账号 / 连接 / 通知）** | 运行中 | [services/cloud](services/cloud/README.md) |
 
