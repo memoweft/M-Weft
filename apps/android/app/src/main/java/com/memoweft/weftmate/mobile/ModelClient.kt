@@ -135,7 +135,9 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
         contextOmitted: (Int) -> Unit = {},
         onProgress: (String) -> Unit = {}, onPhase: (String) -> Unit = {},
         attachments: List<ChatAttachment> = emptyList(), attachmentStore: AttachmentStore? = null,
-        onRequestStart: (String, String) -> Unit = { _, _ -> }): String {
+        onRequestStart: (String, String) -> Unit = { _, _ -> },
+        onReasoning: (String) -> Unit = {},
+        thinkingEffort: String = ""): String {
         if (attachments.isNotEmpty() && attachmentStore == null) throw ApiFailure(400, "ATTACHMENT_INVALID")
         if (attachments.any { it.kind == "image" } && !supportsAttachmentImage(settings))
             throw ApiFailure(415, "MODEL_IMAGE_UNSUPPORTED")
@@ -193,6 +195,28 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
         val repeatableMonitorTools = setOf("read_recent_notifications", "get_latest_verification_code", "get_current_location", "get_health_summary")
         val definitions = toolDefinitions()
         var injectedVisionScreens = 0
+        var thinkingParamRejected = false
+        val normalizedEffort = thinkingEffort.trim().lowercase(Locale.ROOT)
+        val endpointLower = settings.endpoint.lowercase(Locale.ROOT)
+        fun applyThinkingParams(target: JSONObject) {
+            if (thinkingParamRejected || normalizedEffort.isEmpty()) return
+            val isOpenAiOrRouter = endpointLower.contains("api.openai.com") || endpointLower.contains("openrouter.ai")
+            val isDeepSeek = endpointLower.contains("api.deepseek.com")
+            when (normalizedEffort) {
+                "low", "medium", "high" -> {
+                    if (isOpenAiOrRouter) {
+                        target.put("reasoning_effort", normalizedEffort)
+                    } else if (!isDeepSeek) {
+                        target.put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
+                    }
+                }
+                "off" -> {
+                    if (!isOpenAiOrRouter && !isDeepSeek) {
+                        target.put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+                    }
+                }
+            }
+        }
         try {
             while (true) {
                 checkActive()
@@ -221,6 +245,7 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                     .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
                 if (maxOutputTokens > 0) payload.put("max_tokens", maxOutputTokens)
                 if (temperature >= 0f) payload.put("temperature", temperature.toDouble())
+                applyThinkingParams(payload)
                 val hasImageBlock = attachments.any { it.kind == "image" } || injectedVisionScreens > 0
                 val payloadLimit = if (hasImageBlock) 14 * 1024 * 1024 else maxOf(1_024 * 1024, maxContextBytes + 512 * 1024)
                 val softBudget = (maxContextBytes * 65L / 100L).toInt().coerceAtLeast(36_000)
@@ -236,6 +261,7 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                         .put("stream", http is SseTransport).put("tools", definitions).put("tool_choice", "auto")
                     if (maxOutputTokens > 0) payload.put("max_tokens", maxOutputTokens)
                     if (temperature >= 0f) payload.put("temperature", temperature.toDouble())
+                    applyThinkingParams(payload)
                 }
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > payloadLimit)
                     throw ApiFailure(413, if (attachments.any { it.kind == "image" })
@@ -246,14 +272,17 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                 onRequestStart(requestUrl, payload.getString("model"))
                 val responsePair = try {
                     if (http is SseTransport) {
-                        val collector = SseMessageCollector(onProgress, onPhase)
+                        val collector = SseMessageCollector(onProgress, onPhase, onReasoning)
                         try {
                             val full = http.streamRequest(requestUrl, payload, headers,
                                 active, 300_000, collector::accept)
                             if (cancelled.get()) throw ModelCancelled(collector.partialText)
                             if (full != null) {
                                 val choice = full.getJSONArray("choices").getJSONObject(0)
-                                choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
+                                val msg = choice.getJSONObject("message")
+                                val nonStreamReasoning = msg.optString("reasoning_content").ifBlank { msg.optString("reasoning") }
+                                if (nonStreamReasoning.isNotBlank()) onReasoning(nonStreamReasoning)
+                                msg to (if (choice.isNull("finish_reason")) null else
                                     choice.optString("finish_reason").takeIf { it.isNotEmpty() })
                             } else collector.message() to collector.finishReason
                         } catch (error: Exception) {
@@ -264,11 +293,20 @@ class ModelClient(private val appContext: Context, private val http: JsonTranspo
                         val reply = try { http.request(requestUrl, "POST", payload, headers, active, 300_000).body }
                             catch (error: Exception) { checkActive(); throw error }
                         val choice = reply.getJSONArray("choices").getJSONObject(0)
-                        choice.getJSONObject("message") to (if (choice.isNull("finish_reason")) null else
+                        val msg = choice.getJSONObject("message")
+                        val nonStreamReasoning = msg.optString("reasoning_content").ifBlank { msg.optString("reasoning") }
+                        if (nonStreamReasoning.isNotBlank()) onReasoning(nonStreamReasoning)
+                        msg to (if (choice.isNull("finish_reason")) null else
                             choice.optString("finish_reason").takeIf { it.isNotEmpty() })
                     }
                 } catch (err: Exception) {
                     if (err is ModelCancelled || cancelled.get() || PhoneControlEngine.isKilled()) throw err
+                    if (!thinkingParamRejected && (payload.has("chat_template_kwargs") || payload.has("reasoning_effort")) &&
+                        err is ApiFailure && err.status in setOf(400, 422)
+                    ) {
+                        thinkingParamRejected = true
+                        continue
+                    }
                     val canRetryOvernight = (PhoneControlEngine.isSessionActive || totalToolSteps > 0) &&
                         isTransientOvernightError(err) && consecutiveTransientErrors < 12
                     if (!canRetryOvernight) throw err

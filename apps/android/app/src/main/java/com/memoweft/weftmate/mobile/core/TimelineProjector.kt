@@ -103,6 +103,9 @@ fun projectHostTimeline(
     val pendingSteps = mutableListOf<ToolStep>()
     var groupStartId = ""
     var groupDurationMs = 0L
+    var pendingThinkingText = ""
+    var pendingThinkingActive = false
+    var pendingPhase = ""
 
     fun flushProgress(forcedEndState: String? = null, isTrailing: Boolean = false) {
         if (pendingSteps.isEmpty()) return
@@ -166,6 +169,9 @@ fun projectHostTimeline(
         when (type) {
             "user.message" -> {
                 flushProgress(forcedEndState = "completed")
+                pendingThinkingText = ""
+                pendingThinkingActive = false
+                pendingPhase = ""
                 val text = data.optString("text").ifBlank { data.optString("content") }
                 val evSession = event.optJSONObject("sourceRef")?.optString("sessionId")
                     ?.ifBlank { event.optString("sessionId") }
@@ -206,17 +212,50 @@ fun projectHostTimeline(
                 }
             }
 
+            "turn.started" -> {
+                pendingThinkingActive = sessionRunning
+                pendingPhase = data.optString("phase").ifBlank { "reasoning" }
+            }
+
+            "assistant.reasoning", "reasoning.delta", "thinking.delta" -> {
+                val r = data.optString("reasoning")
+                    .ifBlank { data.optString("reasoningContent") }
+                    .ifBlank { data.optString("thinking") }
+                    .ifBlank { data.optString("text") }
+                    .ifBlank { data.optString("detail") }
+                if (r.isNotBlank()) {
+                    pendingThinkingText = if (type.endsWith(".delta") && !r.startsWith(pendingThinkingText)) {
+                        (pendingThinkingText + r).takeLast(16_000)
+                    } else {
+                        r.takeLast(16_000)
+                    }
+                }
+                pendingThinkingActive = sessionRunning
+                pendingPhase = "reasoning"
+            }
+
             "assistant.message", "assistant.delta" -> {
                 val text = data.optString("text").ifBlank { data.optString("content") }
-                val reasoning = data.optString("reasoning").ifBlank { data.optString("reasoningContent") }
+                val rawReasoning = data.optString("reasoning")
+                    .ifBlank { data.optString("reasoningContent") }
+                    .ifBlank { data.optString("thinking") }
+                val mergedReasoning = rawReasoning.ifBlank { pendingThinkingText }
+                val explicitPhase = data.optString("phase")
                 val isDelta = type == "assistant.delta" || data.optBoolean("streaming", false)
-                if (text.isNotBlank() || reasoning.isNotBlank() || isDelta) {
+                if (text.isNotBlank() || mergedReasoning.isNotBlank() || isDelta) {
                     flushProgress(forcedEndState = "completed")
+                    val resolvedPhase = when {
+                        explicitPhase.isNotBlank() -> explicitPhase
+                        isDelta && text.isBlank() -> "reasoning"
+                        isDelta -> "answering"
+                        else -> ""
+                    }
                     val prev = result.lastOrNull() as? TimelineRow.AssistantMessage
                     if (isDelta && prev != null && prev.streaming) {
                         result[result.lastIndex] = prev.copy(
                             text = if (text.isNotEmpty()) text else prev.text,
-                            reasoning = if (reasoning.isNotEmpty()) reasoning else prev.reasoning,
+                            reasoning = if (mergedReasoning.isNotEmpty()) mergedReasoning else prev.reasoning,
+                            phase = if (resolvedPhase.isNotBlank()) resolvedPhase else prev.phase,
                         )
                     } else {
                         result += TimelineRow.AssistantMessage(
@@ -224,9 +263,14 @@ fun projectHostTimeline(
                             text = text,
                             createdAt = at,
                             streaming = isDelta,
-                            phase = if (isDelta && text.isBlank() && reasoning.isNotBlank()) "reasoning" else if (isDelta) "answering" else "",
-                            reasoning = reasoning,
+                            phase = resolvedPhase,
+                            reasoning = mergedReasoning,
                         )
+                    }
+                    if (!isDelta) {
+                        pendingThinkingText = ""
+                        pendingThinkingActive = false
+                        pendingPhase = ""
                     }
                 }
             }
@@ -234,6 +278,22 @@ fun projectHostTimeline(
             "tool.call", "tool.start", "tool.started", "tool.progress", "tool.result", "tool.completed", "tool.failed",
             "step.started", "step.progress", "step.completed", "step.failed",
             "command.start", "command.output", "command.end", "reasoning", "turn.progress" -> {
+                val rawToolName = data.optString("toolName").ifBlank { data.optString("name") }
+                // Host emits thinking steps with toolName == "__thinking": project them as live/collapsible thinking!
+                if (rawToolName == "__thinking" || type == "reasoning") {
+                    val thought = data.optString("detail")
+                        .ifBlank { data.optString("text") }
+                        .ifBlank { data.optString("reasoning") }
+                        .ifBlank { data.optString("output") }
+                        .trim()
+                    if (thought.isNotBlank()) {
+                        pendingThinkingText = thought.takeLast(16_000)
+                    }
+                    val rawState = data.optString("state").ifBlank { data.optString("status") }.lowercase()
+                    pendingThinkingActive = sessionRunning && (type.endsWith(".started") || type.endsWith(".progress") || rawState == "running")
+                    pendingPhase = "reasoning"
+                    continue
+                }
                 if (groupStartId.isBlank()) groupStartId = id
                 val stepTitle = data.optString("summary")
                     .ifBlank { data.optString("title") }
@@ -314,6 +374,28 @@ fun projectHostTimeline(
 
     flushProgress(isTrailing = true)
 
+    // Ensure a live thinking status row is ALWAYS shown when the host is actively thinking/working
+    // before final answer tokens arrive (including when returning to an in-progress chat).
+    val hasActiveTrailingStream = (result.lastOrNull() as? TimelineRow.AssistantMessage)?.streaming == true
+    val hasActiveTrailingProgress = (result.lastOrNull() as? TimelineRow.ProgressGroup)?.running == true
+    if (sessionRunning && !hasActiveTrailingStream && (pendingThinkingActive || pendingThinkingText.isNotBlank() || !hasActiveTrailingProgress)) {
+        result += TimelineRow.AssistantMessage(
+            id = "host-live-thinking",
+            text = "",
+            streaming = true,
+            phase = pendingPhase.ifBlank { "reasoning" },
+            reasoning = pendingThinkingText,
+        )
+    } else if (!sessionRunning && pendingThinkingText.isNotBlank()) {
+        val lastAssistantIdx = result.indexOfLast { it is TimelineRow.AssistantMessage }
+        if (lastAssistantIdx >= 0) {
+            val row = result[lastAssistantIdx] as TimelineRow.AssistantMessage
+            if (row.reasoning.isBlank()) {
+                result[lastAssistantIdx] = row.copy(reasoning = pendingThinkingText)
+            }
+        }
+    }
+
     for (approval in approvals) {
         if (approval.status == "pending" || approval.status == "answered") {
             result += TimelineRow.ApprovalCard(id = "approval:${approval.id}", approval = approval)
@@ -333,6 +415,11 @@ private fun toolDisplayName(name: String, type: String): String = when {
     name.contains("write", true) || name.contains("edit", true) -> "修改文件"
     name.contains("search", true) || name.contains("grep", true) || name.contains("find", true) -> "搜索内容"
     name.contains("web", true) || name.contains("fetch", true) -> "访问网页"
+    name == "__thinking" || type == "reasoning" -> "深度思考"
+    name == "__progress" -> "进展说明"
+    name == "phone_pilot_run" -> "操控手机"
+    name == "memory_search_history" -> "检索对话历史"
+    name == "memory_batch_cleanup" -> "批量清理记忆"
     name == "open_app" -> "打开应用"
     name == "open_settings" -> "打开系统设置"
     name == "list_launchable_apps" -> "读取应用列表"

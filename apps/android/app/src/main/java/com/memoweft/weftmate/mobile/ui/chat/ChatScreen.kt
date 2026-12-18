@@ -3,6 +3,10 @@ package com.memoweft.weftmate.mobile.ui.chat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,11 +28,13 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,12 +64,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import android.graphics.BitmapFactory
@@ -86,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.memoweft.weftmate.mobile.R
+import com.memoweft.weftmate.mobile.core.AndroidTurnCoordinator
 import com.memoweft.weftmate.mobile.core.ApprovalItem
 import com.memoweft.weftmate.mobile.core.ApprovalMode
 import com.memoweft.weftmate.mobile.core.ChatTarget
@@ -94,12 +104,14 @@ import com.memoweft.weftmate.mobile.core.MessageImageItem
 import com.memoweft.weftmate.mobile.core.QuestionItem
 import com.memoweft.weftmate.mobile.core.ThinkingEffort
 import com.memoweft.weftmate.mobile.core.TimelineRow
+import com.memoweft.weftmate.mobile.core.TurnIntent
 import com.memoweft.weftmate.mobile.core.VoiceBarZone
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.core.shortModelLabel
 import com.memoweft.weftmate.mobile.ui.components.WeftActionPill
 import com.memoweft.weftmate.mobile.ui.components.WeftMarkdown
 import com.memoweft.weftmate.mobile.ui.components.WeftStatusDot
+import kotlinx.coroutines.delay
 
 @Composable
 fun ChatScreen(
@@ -109,6 +121,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
@@ -124,30 +137,48 @@ fun ChatScreen(
     }
     val bottomAnchorIndex = (if (state.hasOlderMessages) 1 else 0) + timeline.size
     var lastScrolledUserId by remember(state.activeConversation?.id) { mutableStateOf<String?>(null) }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val viewportHeightPx = listState.layoutInfo.viewportSize.height
+    var prevImeBottomPx by remember { mutableIntStateOf(0) }
+    var prevViewportHeightPx by remember { mutableIntStateOf(0) }
+
+    fun isNearBottom(): Boolean {
+        val info = listState.layoutInfo
+        if (info.totalItemsCount <= 3) return true
+        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+        return lastVisible >= info.totalItemsCount - 3
+    }
 
     // Always jump to the true bottom when switching chats or sending a new user message (never leave user stranded above!)
     LaunchedEffect(state.activeConversation?.id, lastUserRowId) {
         if (timeline.isNotEmpty() && lastUserRowId != null && lastUserRowId != lastScrolledUserId) {
             lastScrolledUserId = lastUserRowId
-            listState.scrollToItem(bottomAnchorIndex)
+            listState.scrollToItem(bottomAnchorIndex, 10_000)
         }
     }
     // Initial jump to bottom when opening a conversation
     LaunchedEffect(state.activeConversation?.id, state.isLoadingChat) {
         if (!state.isLoadingChat && timeline.isNotEmpty()) {
-            listState.scrollToItem(bottomAnchorIndex)
+            listState.scrollToItem(bottomAnchorIndex, 10_000)
+        }
+    }
+    // Fix IME keyboard overlapping bottom messages: track keyboard opening & viewport height shrinking frame-by-frame
+    LaunchedEffect(imeBottomPx, viewportHeightPx) {
+        val keyboardOpening = imeBottomPx > prevImeBottomPx
+        val viewportShrinking = prevViewportHeightPx > 0 && viewportHeightPx in 1 until prevViewportHeightPx
+        prevImeBottomPx = imeBottomPx
+        prevViewportHeightPx = viewportHeightPx
+        if (timeline.isNotEmpty() && (keyboardOpening || viewportShrinking) && isNearBottom()) {
+            listState.scrollToItem(bottomAnchorIndex, 10_000)
         }
     }
     // Smooth auto-follow while streaming or receiving new messages if user hasn't scrolled up
-    LaunchedEffect(timeline.size, lastRow?.id, lastTextLen) {
+    LaunchedEffect(timeline.size, lastRow?.id, lastTextLen, state.queuedTurns.size) {
         if (timeline.isNotEmpty()) {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             val isNewUserMessage = lastRow is TimelineRow.UserMessage
-            val nearBottom = isNewUserMessage || info.totalItemsCount <= 3 || lastVisible >= info.totalItemsCount - 3
-            if (nearBottom) {
+            if (isNewUserMessage || isNearBottom()) {
                 if (isNewUserMessage || (lastRow as? TimelineRow.AssistantMessage)?.streaming == true) {
-                    listState.scrollToItem(bottomAnchorIndex)
+                    listState.scrollToItem(bottomAnchorIndex, 10_000)
                 } else {
                     listState.animateScrollToItem(bottomAnchorIndex)
                 }
@@ -218,11 +249,12 @@ fun ChatScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                    }
+                    detectTapGestures(
+                        onTap = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        },
+                    )
                 },
         ) {
             when {
@@ -296,7 +328,7 @@ fun ChatScreen(
                             }
                         }
                         item(key = "__bottom_anchor__") {
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(14.dp))
                         }
                     }
                 }
@@ -959,20 +991,73 @@ private fun AssistantMessageRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     var showReasoning by remember(row.id) { mutableStateOf(false) }
+    var elapsedSec by remember(row.id) { mutableIntStateOf(0) }
+    var frozenThinkSec by remember(row.id) { mutableIntStateOf(0) }
+    val isActivelyThinking = row.streaming && row.text.isBlank()
+
+    LaunchedEffect(row.id, isActivelyThinking) {
+        if (isActivelyThinking) {
+            while (true) {
+                delay(1_000L)
+                elapsedSec += 1
+                frozenThinkSec = elapsedSec
+            }
+        } else if (elapsedSec > 0 && frozenThinkSec == 0) {
+            frozenThinkSec = elapsedSec
+        }
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "think-pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(720),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "think-dot-alpha",
+    )
+
+    val phaseBaseLabel = when (row.phase) {
+        "reasoning" -> "正在思考"
+        "memory" -> "正在读取记忆"
+        "loading" -> "正在加载模型"
+        "retrying" -> "响应较慢，正在重试"
+        "tool" -> "正在执行步骤"
+        "answering" -> "正在生成回复"
+        else -> "正在思考"
+    }
+    val liveStatusLabel = if (elapsedSec > 0) "$phaseBaseLabel · ${elapsedSec}s" else "$phaseBaseLabel…"
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (row.reasoning.isNotBlank()) {
+            val headerLabel = if (isActivelyThinking) {
+                if (elapsedSec > 0) "正在思考 · ${elapsedSec}s" else "正在思考…"
+            } else {
+                if (frozenThinkSec > 0) "已思考 ${frozenThinkSec}s · 点击查看过程" else "思考过程"
+            }
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = scheme.surfaceVariant.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(12.dp),
+                color = scheme.surfaceVariant.copy(alpha = if (isActivelyThinking) 0.72f else 0.55f),
+                border = if (isActivelyThinking) BorderStroke(1.dp, scheme.secondary.copy(alpha = 0.28f)) else null,
                 modifier = Modifier.fillMaxWidth().clickable { showReasoning = !showReasoning },
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        if (isActivelyThinking) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .alpha(pulseAlpha)
+                                    .clip(CircleShape)
+                                    .background(scheme.secondary),
+                            )
+                        }
                         Text(
-                            text = if (row.streaming && row.text.isBlank()) "正在思考…" else "思考过程",
+                            text = headerLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
+                            fontWeight = if (isActivelyThinking) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isActivelyThinking) scheme.secondary else scheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
@@ -981,6 +1066,19 @@ private fun AssistantMessageRow(
                             modifier = Modifier.size(14.dp),
                             tint = scheme.onSurfaceVariant,
                         )
+                    }
+                    if (isActivelyThinking && !showReasoning) {
+                        val liveTail = row.reasoning.trim().lineSequence().lastOrNull { it.isNotBlank() }.orEmpty().takeLast(96)
+                        if (liveTail.isNotBlank()) {
+                            Text(
+                                text = liveTail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 5.dp),
+                            )
+                        }
                     }
                     AnimatedVisibility(visible = showReasoning) {
                         Text(
@@ -1002,22 +1100,30 @@ private fun AssistantMessageRow(
                     WeftMarkdown(text = row.text, onCopyCode = onCopy)
                 }
             }
-        } else if (row.streaming) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(vertical = 4.dp),
+        } else if (row.streaming && row.reasoning.isBlank()) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = scheme.surfaceVariant.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.8.dp)
-                Text(
-                    text = when (row.phase) {
-                        "reasoning" -> "正在思考…"
-                        "tool" -> "正在调用手机动作…"
-                        else -> "正在生成回复…"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .alpha(pulseAlpha)
+                            .clip(CircleShape)
+                            .background(scheme.secondary),
+                    )
+                    Text(
+                        text = liveStatusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -1435,7 +1541,174 @@ private fun ChatComposerBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // 2.5s Voice confirmation banner (if voice command arrived while in-app)
+        state.pendingVoiceConfirm?.let { vc ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.secondaryContainer.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, scheme.secondary.copy(alpha = 0.35f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "语音「${vc.text.take(22)}」",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { state.resolveVoiceConfirm(vc.id, TurnIntent.Steer) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.secondary,
+                    ) {
+                        Text(
+                            text = "插话",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { state.resolveVoiceConfirm(vc.id, TurnIntent.Queue) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.surface,
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                    ) {
+                        Text(
+                            text = "排队",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { state.resolveVoiceConfirm(vc.id, null) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.surfaceVariant,
+                    ) {
+                        Text(
+                            text = "撤销",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Queued follow-up instructions strip (FIFO queue, max 5, with Promote / Resume / Cancel)
+        if (state.queuedTurns.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (state.turnQueuePaused) {
+                                "队列已暂停 · ${state.queuedTurns.size}/${AndroidTurnCoordinator.MAX_QUEUE_SIZE}"
+                            } else {
+                                "排队中 · ${state.queuedTurns.size}/${AndroidTurnCoordinator.MAX_QUEUE_SIZE}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.turnQueuePaused) scheme.error else scheme.secondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.turnQueuePaused) {
+                            Text(
+                                text = "继续队列",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.secondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { state.resumeQueuedTurns() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        Text(
+                            text = "清空",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { state.clearQueuedTurns() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    state.queuedTurns.forEachIndexed { idx, item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(scheme.surfaceVariant.copy(alpha = 0.55f))
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${item.text}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "插话",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.secondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(scheme.secondaryContainer.copy(alpha = 0.7f))
+                                    .clickable { state.promoteQueuedTurn(item.id) }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                            IconButton(
+                                onClick = { state.cancelQueuedTurn(item.id) },
+                                modifier = Modifier.size(22.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.wm_close),
+                                    contentDescription = "取消排队",
+                                    modifier = Modifier.size(12.dp),
+                                    tint = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
@@ -1568,10 +1841,10 @@ private fun ChatComposerBar(
                 ) {
                     if (state.draft.isEmpty()) {
                         Text(
-                            text = if (state.approvalMode == ApprovalMode.Plan && isComputerChat) {
-                                "计划模式：描述目标，只分析规划不改文件…"
-                            } else {
-                                "向 M-Weft 说说你的目标…"
+                            text = when {
+                                state.isRunning -> "输入可随时插话或排队，不打断当前进度…"
+                                state.approvalMode == ApprovalMode.Plan && isComputerChat -> "计划模式：描述目标，只分析规划不改文件…"
+                                else -> "向 M-Weft 说说你的目标…"
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
@@ -1777,8 +2050,7 @@ private fun ChatComposerBar(
                                         }
                                         return@awaitEachGesture
                                     }
-                                    if (state.isRunning) return@awaitEachGesture
-                                    // Long-press on mic button -> Voice Bar (release to send, up-left to text, up-right cancel)
+                                    // Long-press on mic button -> Voice Bar (also works while running to steer/queue!)
                                     focusManager.clearFocus(force = true)
                                     keyboardController?.hide()
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1817,6 +2089,53 @@ private fun ChatComposerBar(
                                 modifier = Modifier.size(18.dp),
                                 tint = scheme.secondary,
                             )
+                        }
+                    }
+
+                    if (state.isRunning && canSend) {
+                        // While running with non-empty draft: offer explicit Steer (插话) & Queue (排队) + independent Stop!
+                        Surface(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { state.sendDraft(TurnIntent.Steer) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = scheme.secondary,
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 11.dp),
+                            ) {
+                                Text(
+                                    text = "插话",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onSecondary,
+                                )
+                            }
+                        }
+                        if (state.draftAttachments.isEmpty()) {
+                            Surface(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { state.sendDraft(TurnIntent.Queue) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = scheme.surfaceVariant,
+                                border = BorderStroke(1.dp, scheme.outlineVariant),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                ) {
+                                    Text(
+                                        text = "排队",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = scheme.onSurface,
+                                    )
+                                }
+                            }
                         }
                     }
 

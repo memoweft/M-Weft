@@ -192,8 +192,12 @@ class StreamingPhonePilot(
         ).containsMatchIn(goal)
 
         try {
+            PhoneControlEngine.onSteerInterrupt = {
+                activeConn.get()?.disconnect()
+            }
             while (true) {
                 checkActive()
+                PhoneControlEngine.consumeSteerInterrupt()
                 val steers = PhoneControlEngine.drainLiveSteers()
                 if (steers.isNotEmpty()) {
                     val s = steers.joinToString("；")
@@ -453,6 +457,9 @@ class StreamingPhonePilot(
                 } catch (err: Exception) {
                     if (terminalResult != null || requestedVision || stopStreamNow) {
                         // Intentional early disconnect after executing/finishing
+                    } else if (PhoneControlEngine.consumeSteerInterrupt() && !cancelled.get() && !PhoneControlEngine.isKilled()) {
+                        // User sent a mid-stream steer instruction: abort stale LLM stream & re-plan immediately!
+                        continue
                     } else if (err is ModelCancelled || cancelled.get() || PhoneControlEngine.isKilled()) {
                         throw ModelCancelled()
                     } else if (!disableThinkingRejected && payload.has("chat_template_kwargs") &&
@@ -509,6 +516,8 @@ class StreamingPhonePilot(
                 .put("message", err.message ?: "流式控机异常")
                 .put("steps", totalSteps)
                 .put("elapsedMs", System.currentTimeMillis() - startedAt)
+        } finally {
+            PhoneControlEngine.onSteerInterrupt = null
         }
     }
 

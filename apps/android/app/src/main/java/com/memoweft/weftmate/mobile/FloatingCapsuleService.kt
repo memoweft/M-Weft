@@ -35,6 +35,7 @@ import com.memoweft.weftmate.mobile.core.AppPreferences
 import com.memoweft.weftmate.mobile.core.ControlPhase
 import com.memoweft.weftmate.mobile.core.PhoneControlEngine
 import com.memoweft.weftmate.mobile.core.RuntimeLog
+import com.memoweft.weftmate.mobile.core.TurnIntent
 
 /**
  * Refined Persistent Floating Launcher Icon + Liquid-Glass Split Dynamic Capsule.
@@ -71,6 +72,17 @@ class FloatingCapsuleService : Service() {
     private var confirmTitleView: TextView? = null
     private var confirmReasonView: TextView? = null
     private var allowCommsBtn: TextView? = null
+
+    // 2.5s interactive voice-confirm card (Steer vs Queue vs Undo)
+    private var voiceConfirmCard: LinearLayout? = null
+    private var voiceConfirmTextView: TextView? = null
+    private var voiceConfirmSteerBtn: TextView? = null
+    private var voiceConfirmQueueBtn: TextView? = null
+
+    // Compact FIFO queue strip (排队 N/5 + Promote / Resume / Clear)
+    private var queueStripCard: LinearLayout? = null
+    private var queueStripLabelView: TextView? = null
+    private var queueStripPrimaryBtn: TextView? = null
 
     private var isExpanded = false
     private var currentRenderedExpanded: Boolean? = null
@@ -511,7 +523,165 @@ class FloatingCapsuleService : Service() {
         confirm.addView(btnRow)
         confirmCard = confirm
 
+        // ---- 2.5s Voice Confirmation Card (Steer vs Queue vs Undo) ----
+        val vcCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradientRounded(
+                colors = intArrayOf(
+                    Color.parseColor("#FAFFFFFF"),
+                    Color.parseColor("#F0EFF6FF"),
+                ),
+                strokeColor = Color.parseColor("#662563EB"),
+                radiusDp = 16f,
+            )
+            elevation = dpF(10f)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            visibility = View.GONE
+            alpha = 0f
+            layoutParams = LinearLayout.LayoutParams(dp(316), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
+        val vcText = TextView(this).apply {
+            setTextColor(Color.parseColor("#111827"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(7))
+            text = ""
+        }
+        voiceConfirmTextView = vcText
+        val vcBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val vcUndoBtn = TextView(this).apply {
+            setTextColor(Color.parseColor("#4B5563"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = solidRounded(Color.parseColor("#14000000"), radiusDp = 999f)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            text = "撤销"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                PhoneControlEngine.pendingVoiceConfirm?.let { vc ->
+                    PhoneControlEngine.onResolveVoiceConfirm?.invoke(vc.id, null)
+                }
+            }
+        }
+        val vcQueueBtn = TextView(this).apply {
+            setTextColor(Color.parseColor("#1D4ED8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = solidRounded(Color.parseColor("#1A2563EB"), Color.parseColor("#4D2563EB"), radiusDp = 999f)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            text = "进队列"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                PhoneControlEngine.pendingVoiceConfirm?.let { vc ->
+                    PhoneControlEngine.onResolveVoiceConfirm?.invoke(vc.id, TurnIntent.Queue)
+                }
+            }
+        }
+        voiceConfirmQueueBtn = vcQueueBtn
+        val vcSteerBtn = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = solidRounded(Color.parseColor("#2563EB"), radiusDp = 999f)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            text = "马上插话"
+            setOnClickListener {
+                PhoneControlEngine.pendingVoiceConfirm?.let { vc ->
+                    PhoneControlEngine.onResolveVoiceConfirm?.invoke(vc.id, TurnIntent.Steer)
+                }
+            }
+        }
+        voiceConfirmSteerBtn = vcSteerBtn
+        vcBtnRow.addView(vcUndoBtn)
+        vcBtnRow.addView(vcQueueBtn)
+        vcBtnRow.addView(vcSteerBtn)
+        vcCard.addView(vcText)
+        vcCard.addView(vcBtnRow)
+        voiceConfirmCard = vcCard
+
+        // ---- Compact Queue Strip Card (排队 N/5) ----
+        val qCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = gradientRounded(
+                colors = intArrayOf(
+                    Color.parseColor("#F5FFFFFF"),
+                    Color.parseColor("#EAF8FAFC"),
+                ),
+                strokeColor = Color.parseColor("#24000000"),
+                radiusDp = 999f,
+            )
+            elevation = dpF(6f)
+            setPadding(dp(12), dp(5), dp(7), dp(5))
+            visibility = View.GONE
+            alpha = 0f
+            layoutParams = LinearLayout.LayoutParams(dp(316), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
+        val qLabel = TextView(this).apply {
+            setTextColor(Color.parseColor("#1F2937"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            isSingleLine = true
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+        }
+        queueStripLabelView = qLabel
+        val qPrimaryBtn = TextView(this).apply {
+            setTextColor(Color.parseColor("#1D4ED8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = solidRounded(Color.parseColor("#1A2563EB"), radiusDp = 999f)
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            text = "插话"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(5) }
+            setOnClickListener {
+                if (PhoneControlEngine.capsuleQueuePaused) {
+                    PhoneControlEngine.onResumeQueuedTurns?.invoke()
+                } else {
+                    PhoneControlEngine.onPromoteQueuedTurn?.invoke()
+                }
+            }
+        }
+        queueStripPrimaryBtn = qPrimaryBtn
+        val qClearBtn = TextView(this).apply {
+            setTextColor(Color.parseColor("#6B7280"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = solidRounded(Color.parseColor("#12000000"), radiusDp = 999f)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            text = "清空"
+            setOnClickListener {
+                PhoneControlEngine.onClearQueuedTurns?.invoke()
+            }
+        }
+        qCard.addView(qLabel)
+        qCard.addView(qPrimaryBtn)
+        qCard.addView(qClearBtn)
+        queueStripCard = qCard
+
         capGroup.addView(pill)
+        capGroup.addView(vcCard)
+        capGroup.addView(qCard)
         capGroup.addView(subCard)
         capGroup.addView(confirm)
         capsuleGroup = capGroup
@@ -819,8 +989,12 @@ class FloatingCapsuleService : Service() {
         val subtitle = PhoneControlEngine.subtitleText
         val awaitingReply = PhoneControlEngine.awaitingUserReply
         val active = PhoneControlEngine.isSessionActive
+        val voiceConfirm = PhoneControlEngine.pendingVoiceConfirm
+        val queuedCount = PhoneControlEngine.capsuleQueuedCount
+        val queueHead = PhoneControlEngine.capsuleQueueHeadPreview
+        val queuePaused = PhoneControlEngine.capsuleQueuePaused
 
-        if (active || listening || confirm != null || awaitingReply) {
+        if (active || listening || confirm != null || awaitingReply || voiceConfirm != null || queuedCount > 0) {
             isExpanded = true
         }
         applyLayoutMode(isExpanded)
@@ -914,9 +1088,34 @@ class FloatingCapsuleService : Service() {
             fadeOutView(confirmCard, slideToY = -dpF(5f), durationMs = 200L)
         }
 
+        if (voiceConfirm != null) {
+            val defaultTag = if (voiceConfirm.defaultIntent == TurnIntent.Steer) "默认：马上插话" else "默认：排入队列"
+            voiceConfirmTextView?.text = "「${voiceConfirm.text.take(42)}」 · $defaultTag"
+            voiceConfirmSteerBtn?.text = if (voiceConfirm.defaultIntent == TurnIntent.Steer) "马上插话 ✓" else "改为插话"
+            voiceConfirmQueueBtn?.text = if (voiceConfirm.defaultIntent == TurnIntent.Queue) "进队列 ✓" else "改为排队"
+            if (voiceConfirmCard?.visibility != View.VISIBLE) {
+                fadeInView(voiceConfirmCard, slideFromY = -dpF(5f), durationMs = 210L)
+            }
+        } else if (voiceConfirmCard?.visibility == View.VISIBLE) {
+            fadeOutView(voiceConfirmCard, slideToY = -dpF(4f), durationMs = 180L)
+        }
+
+        if (queuedCount > 0) {
+            val prefix = if (queuePaused) "队列已暂停 ($queuedCount/5)" else "排队 $queuedCount/5"
+            queueStripLabelView?.text = if (queueHead.isNotBlank()) "$prefix · $queueHead" else prefix
+            queueStripPrimaryBtn?.text = if (queuePaused) "继续" else "插话"
+            if (queueStripCard?.visibility != View.VISIBLE) {
+                fadeInView(queueStripCard, slideFromY = -dpF(5f), durationMs = 200L)
+            }
+        } else if (queueStripCard?.visibility == View.VISIBLE) {
+            fadeOutView(queueStripCard, slideToY = -dpF(4f), durationMs = 180L)
+        }
+
         // Gentle auto-collapse back to pure-white floating icon after idle (longer when AI asked a question!)
         autoCollapseRunnable?.let { mainHandler.removeCallbacks(it) }
-        if (!active && !listening && confirm == null && phase in setOf(ControlPhase.Done, ControlPhase.Stopped, ControlPhase.Error)) {
+        if (!active && !listening && confirm == null && voiceConfirm == null && queuedCount == 0 &&
+            phase in setOf(ControlPhase.Done, ControlPhase.Stopped, ControlPhase.Error)
+        ) {
             val stayMs = if (awaitingReply) 30_000L else 10_000L
             val r = Runnable { collapseToOrb() }
             autoCollapseRunnable = r
@@ -983,6 +1182,8 @@ class FloatingCapsuleService : Service() {
         layoutParams = null
         orbView = null
         capsuleGroup = null
+        voiceConfirmCard = null
+        queueStripCard = null
         currentRenderedExpanded = null
         subtitleShowing = false
         lastStatusRendered = ""

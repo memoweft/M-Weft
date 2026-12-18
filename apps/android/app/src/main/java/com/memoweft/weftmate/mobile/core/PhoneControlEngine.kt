@@ -106,9 +106,35 @@ object PhoneControlEngine {
     @Volatile
     private var lastEnsureA11yAt: Long = 0L
     private val liveSteerQueue = ConcurrentLinkedQueue<String>()
+    private val stagedSteersAfterGate = ConcurrentLinkedQueue<String>()
+    private val steerInterruptRequested = AtomicBoolean(false)
     private val wakeLockGuard = Any()
     @Volatile
     private var controlWakeLock: PowerManager.WakeLock? = null
+
+    // Shared turn-queue & voice-confirm projections for the Floating Capsule overlay
+    @Volatile
+    var capsuleQueuedCount: Int = 0
+        private set
+    @Volatile
+    var capsuleQueueHeadPreview: String = ""
+        private set
+    @Volatile
+    var capsuleQueuePaused: Boolean = false
+        private set
+    @Volatile
+    var pendingVoiceConfirm: PendingVoiceConfirm? = null
+        private set
+    @Volatile
+    var onSteerInterrupt: (() -> Unit)? = null
+    @Volatile
+    var onResolveVoiceConfirm: ((id: String, intent: TurnIntent?) -> Unit)? = null
+    @Volatile
+    var onPromoteQueuedTurn: (() -> Unit)? = null
+    @Volatile
+    var onClearQueuedTurns: (() -> Unit)? = null
+    @Volatile
+    var onResumeQueuedTurns: (() -> Unit)? = null
 
     private fun acquireOrRenewWakeLock(context: Context) {
         synchronized(wakeLockGuard) {
@@ -214,12 +240,79 @@ object PhoneControlEngine {
         onCapsuleStateChanged?.invoke()
     }
 
+    fun syncTurnQueueState(count: Int, headPreview: String, paused: Boolean) {
+        capsuleQueuedCount = count
+        capsuleQueueHeadPreview = headPreview.trim().take(48)
+        capsuleQueuePaused = paused
+        onCapsuleStateChanged?.invoke()
+    }
+
+    fun setPendingVoiceConfirm(confirm: PendingVoiceConfirm?) {
+        pendingVoiceConfirm = confirm
+        onCapsuleStateChanged?.invoke()
+    }
+
+    fun requestSteerInterrupt() {
+        steerInterruptRequested.set(true)
+        onSteerInterrupt?.invoke()
+    }
+
+    fun consumeSteerInterrupt(): Boolean = steerInterruptRequested.getAndSet(false)
+
     fun enqueueLiveSteer(instruction: String) {
+        submitLiveSteer(instruction)
+    }
+
+    /**
+     * Conflict-aware mid-task steer entry:
+     * - Never bypasses sensitive confirmation or human-paused state
+     * - Finishes atomic gestures safely, or interrupts stale LLM thinking streams immediately
+     */
+    fun submitLiveSteer(instruction: String): SteerConflictOutcome {
         val clean = instruction.trim()
-        if (clean.isEmpty()) return
-        liveSteerQueue.add(clean)
-        updateSubtitle("收到插话：$clean")
-        RuntimeLog.i("Control", "收到实时语音插话：$clean")
+        if (clean.isEmpty()) return SteerConflictOutcome.InterruptAndInjectNow
+        val outcome = AndroidTurnCoordinator.resolveSteerConflict(
+            phase = phase,
+            hasPendingConfirm = pendingConfirm != null,
+            isPaused = isPaused,
+        )
+        when (outcome) {
+            SteerConflictOutcome.HoldForSensitiveConfirm -> {
+                stagedSteersAfterGate.add(clean)
+                updateSubtitle("请先确认当前敏感操作，确认后自动应用：$clean")
+                RuntimeLog.i("Control", "敏感确认中，暂存插话：$clean")
+            }
+            SteerConflictOutcome.HoldWhilePaused -> {
+                stagedSteersAfterGate.add(clean)
+                updateSubtitle("已暂存插话，点「继续」后立即执行：$clean")
+                RuntimeLog.i("Control", "人工接管暂停中，暂存插话：$clean")
+            }
+            SteerConflictOutcome.InjectAfterCurrentAtomicStep -> {
+                liveSteerQueue.add(clean)
+                updateSubtitle("当前步骤完成后立即调整：$clean")
+                RuntimeLog.i("Control", "原子手势执行中，排入下一步插话：$clean")
+            }
+            SteerConflictOutcome.InterruptAndInjectNow -> {
+                liveSteerQueue.add(clean)
+                requestSteerInterrupt()
+                updateSubtitle("已立即插话：$clean")
+                RuntimeLog.i("Control", "收到实时插话并打断等待：$clean")
+            }
+        }
+        return outcome
+    }
+
+    private fun releaseStagedSteersIfReady() {
+        if (pendingConfirm != null || pausedFlag || killed.get()) return
+        var moved = false
+        while (true) {
+            val next = stagedSteersAfterGate.poll() ?: break
+            liveSteerQueue.add(next)
+            moved = true
+        }
+        if (moved) {
+            requestSteerInterrupt()
+        }
     }
 
     fun drainLiveSteers(): List<String> {
@@ -287,6 +380,8 @@ object PhoneControlEngine {
         subtitleText = ""
         pendingConfirm = null
         liveSteerQueue.clear()
+        stagedSteersAfterGate.clear()
+        steerInterruptRequested.set(false)
         val prefs = AppPreferences(context)
         if (allowAutoComms != null) {
             autoCommsAllowed = allowAutoComms && prefs.autoCommsDelegateEnabled()
@@ -334,6 +429,9 @@ object PhoneControlEngine {
         isPaused = false
         autoCommsAllowed = false
         liveSteerQueue.clear()
+        stagedSteersAfterGate.clear()
+        steerInterruptRequested.set(false)
+        pendingVoiceConfirm = null
         pendingConfirm?.deferred?.complete(false)
         pendingConfirm = null
         phase = ControlPhase.Stopped
@@ -353,6 +451,7 @@ object PhoneControlEngine {
         isPaused = pausedFlag
         phase = if (pausedFlag) ControlPhase.Paused else ControlPhase.Thinking
         statusText = if (pausedFlag) "已暂停 · 请手动操作，点继续交回 AI" else "已恢复 · 继续执行"
+        if (!pausedFlag) releaseStagedSteersIfReady()
         onCapsuleStateChanged?.invoke()
         RuntimeLog.i("Control", if (pausedFlag) "用户切换为人工接管(暂停)" else "用户恢复 AI 自动执行")
     }
@@ -368,6 +467,7 @@ object PhoneControlEngine {
             if (allowCommsForSession) "本轮代聊已托管" else "已确认，继续执行"
         } else "已拒绝敏感操作"
         onCapsuleStateChanged?.invoke()
+        if (allow) releaseStagedSteersIfReady() else stagedSteersAfterGate.clear()
         req.deferred.complete(allow)
         RuntimeLog.i("Control", "敏感操作确认结果: allow=$allow autoComms=$allowCommsForSession (${req.category})")
     }

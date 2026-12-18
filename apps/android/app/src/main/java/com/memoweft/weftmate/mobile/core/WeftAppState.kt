@@ -438,6 +438,20 @@ class WeftAppState(
     var loadingOlder by mutableStateOf(false)
         private set
 
+    // Unified Steer & Queue coordinator state (Chat Composer + Floating Capsule)
+    val turnCoordinator = AndroidTurnCoordinator()
+    var queuedTurns by mutableStateOf<List<QueuedTurn>>(emptyList())
+        private set
+    var turnQueuePaused by mutableStateOf(false)
+        private set
+    var turnQueuePauseReason by mutableStateOf("")
+        private set
+    var pendingVoiceConfirm by mutableStateOf<PendingVoiceConfirm?>(null)
+        private set
+    private var voiceConfirmJob: Job? = null
+    private var phoneSteerRestartText: String? = null
+    private val phoneMessageReasonings = mutableMapOf<String, String>()
+
     val unreadFeedCount: Int get() = feedItems.count { !it.read }
     val diagnosticsSummary: String get() = RunDiagnostics.status().optString("state", "ok")
 
@@ -510,11 +524,31 @@ class WeftAppState(
         NotificationVault.init(context)
         ChatImageCache.init(context)
         PhoneControlEngine.onStopActiveTask = {
+            turnCoordinator.pauseQueue("任务已急停，排队指令已暂停")
+            clearPendingVoiceConfirm()
             phoneEngine.stopActiveReply()
             isRunning = false
         }
         PhoneControlEngine.onToggleCapsuleVoice = {
             toggleCapsuleVoiceListening()
+        }
+        turnCoordinator.onChanged = {
+            scope.launch { syncTurnCoordinatorState() }
+        }
+        PhoneControlEngine.onResolveVoiceConfirm = { id, chosenIntent ->
+            scope.launch { resolveVoiceConfirm(id, chosenIntent) }
+        }
+        PhoneControlEngine.onPromoteQueuedTurn = {
+            scope.launch {
+                val first = queuedTurns.firstOrNull()
+                if (first != null) promoteQueuedTurn(first.id)
+            }
+        }
+        PhoneControlEngine.onClearQueuedTurns = {
+            scope.launch { clearQueuedTurns() }
+        }
+        PhoneControlEngine.onResumeQueuedTurns = {
+            scope.launch { resumeQueuedTurns() }
         }
         RuntimeLog.i("App", "启动 M-Weft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
         registerNetworkMonitor()
@@ -921,7 +955,7 @@ class WeftAppState(
                 id = "optimistic-wait-reply",
                 text = "",
                 streaming = true,
-                phase = "waiting",
+                phase = if (thinkingEffort != ThinkingEffort.Off) "reasoning" else "waiting",
             )
         } else {
             base
@@ -1055,6 +1089,7 @@ class WeftAppState(
                         (meta?.running ?: lastKnownHostRunning) || next.running
                     }
                     val runningChanged = hostRunningNow != lastKnownHostRunning
+                    val hostJustFinished = lastKnownHostRunning && !hostRunningNow
                     lastKnownHostRunning = hostRunningNow
 
                     if (sid.isNotBlank() && (next.hasDurableDelta || runningChanged || cachedApprovals.isNotEmpty() || cachedQuestions.isNotEmpty())) {
@@ -1078,6 +1113,14 @@ class WeftAppState(
                         publishTimeline(conv.id, mergeOptimistic(updated))
                     }
                     isRunning = hostRunningNow || awaitingHostReply || pendingOptimisticRow != null
+                    if (hostJustFinished && !isRunning) {
+                        val lastNote = timeline.lastOrNull() as? TimelineRow.StatusNote
+                        if (lastNote != null && (lastNote.isError || lastNote.text.contains("已停止"))) {
+                            turnCoordinator.pauseQueue("上一轮未正常结束，排队指令已暂停")
+                        } else {
+                            drainNextQueuedTurnIfIdle()
+                        }
+                    }
                     if (meta != null) {
                         approvalMode = meta.approvalMode
                     } else if (next.approvalMode != ApprovalMode.Auto || approvalMode == ApprovalMode.Auto) {
@@ -1216,17 +1259,79 @@ class WeftAppState(
         }
     }
 
-    // ---- Sending / Stopping / Approvals / Questions ----
+    // ---- Sending / Steer & Queue / Stopping / Approvals / Questions ----
 
-    fun sendDraft() {
+    private fun syncTurnCoordinatorState() {
+        val snap = turnCoordinator.snapshot()
+        queuedTurns = snap
+        turnQueuePaused = turnCoordinator.isPaused()
+        turnQueuePauseReason = turnCoordinator.pauseReason()
+        PhoneControlEngine.syncTurnQueueState(
+            count = snap.size,
+            headPreview = snap.firstOrNull()?.text.orEmpty(),
+            paused = turnQueuePaused,
+        )
+    }
+
+    private fun clearPendingVoiceConfirm() {
+        voiceConfirmJob?.cancel()
+        voiceConfirmJob = null
+        pendingVoiceConfirm = null
+        PhoneControlEngine.setPendingVoiceConfirm(null)
+    }
+
+    fun resolveVoiceConfirm(id: String, chosenIntent: TurnIntent?) {
+        val current = pendingVoiceConfirm ?: return
+        if (current.id != id) return
+        clearPendingVoiceConfirm()
+        if (chosenIntent == null) {
+            PhoneControlEngine.updateSubtitle("已撤销刚才的语音指令")
+            showNotice("已撤销语音指令")
+            return
+        }
+        submitTextWithIntent(
+            rawText = current.text,
+            intent = chosenIntent,
+            source = QueuedTurnSource.FloatingCapsuleVoice,
+            fromCapsule = true,
+        )
+    }
+
+    fun sendDraft(requestedIntent: TurnIntent? = null) {
         val text = draft.trim()
-        if ((text.isBlank() && rawDraftAttachments.isEmpty()) || isRunning) return
+        val hasAtt = rawDraftAttachments.isNotEmpty()
+        if (text.isBlank() && !hasAtt) return
         chatError = ""
+
+        if (isRunning) {
+            val intent = requestedIntent ?: TurnIntent.Queue
+            if (intent == TurnIntent.Queue && !hasAtt) {
+                when (val res = turnCoordinator.enqueue(text, QueuedTurnSource.ChatComposer)) {
+                    is EnqueueTurnResult.Accepted -> {
+                        draft = ""
+                        syncTurnCoordinatorState()
+                        showNotice("已加入队列 (${res.queueSize}/${AndroidTurnCoordinator.MAX_QUEUE_SIZE})")
+                    }
+                    is EnqueueTurnResult.QueueFull -> {
+                        showNotice("队列已满（最多 ${res.maxSize} 条），请先取消或改为立即插话")
+                    }
+                    EnqueueTurnResult.Duplicate -> {
+                        draft = ""
+                        showNotice("相同指令已在队列中")
+                    }
+                    EnqueueTurnResult.Empty -> Unit
+                }
+                return
+            }
+            // Immediate Steer while running!
+            dispatchRunningSteer(text = text, fromDraft = true, fromCapsule = false)
+            return
+        }
 
         val current = activeConversation
         val routeToPhone = current?.isPhone == true || !isUsingComputer || selectedModel?.source == "phone"
         if (!routeToPhone && activeHost != null && connection.isComputerConnected) {
-            sendToHost(activeHost!!, current, text)
+            sendToHost(activeHost!!, current, text, intent = "queue")
             return
         }
 
@@ -1238,12 +1343,172 @@ class WeftAppState(
         sendToPhone(current?.takeIf { it.isPhone }, text)
     }
 
-    private fun sendToHost(host: HostIdentity, conv: ChatConversation?, text: String) {
-        val attachmentsCopy = rawDraftAttachments.toList()
+    fun submitTextWithIntent(
+        rawText: String,
+        intent: TurnIntent,
+        source: QueuedTurnSource,
+        fromCapsule: Boolean = false,
+    ) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        if (!isRunning && !PhoneControlEngine.isSessionActive) {
+            val current = activeConversation
+            val routeToPhone = current?.isPhone == true || !isUsingComputer || selectedModel?.source == "phone"
+            if (!routeToPhone && activeHost != null && connection.isComputerConnected) {
+                sendToHost(activeHost!!, current, text, intent = "queue", useDraftAttachments = false)
+                if (fromCapsule) watchReplyForCapsule()
+                return
+            }
+            if (phoneModels.isEmpty() && selectedModel?.source != "phone") {
+                showNotice("请先添加一个手机直连模型，或切换到电脑模式")
+                return
+            }
+            sendToPhone(current?.takeIf { it.isPhone }, text, useDraftAttachments = false)
+            if (fromCapsule) watchReplyForCapsule()
+            return
+        }
+
+        if (intent == TurnIntent.Queue) {
+            when (val res = turnCoordinator.enqueue(text, source)) {
+                is EnqueueTurnResult.Accepted -> {
+                    syncTurnCoordinatorState()
+                    val msg = "已排入队列 (${res.queueSize}/${AndroidTurnCoordinator.MAX_QUEUE_SIZE})：$text"
+                    if (fromCapsule) PhoneControlEngine.updateSubtitle(msg)
+                    showNotice("已加入队列 (${res.queueSize}/${AndroidTurnCoordinator.MAX_QUEUE_SIZE})")
+                }
+                is EnqueueTurnResult.QueueFull -> {
+                    val msg = "队列已满（最多 ${res.maxSize} 条）"
+                    if (fromCapsule) PhoneControlEngine.updateSubtitle(msg)
+                    showNotice(msg)
+                }
+                EnqueueTurnResult.Duplicate -> {
+                    if (fromCapsule) PhoneControlEngine.updateSubtitle("相同指令已在队列中")
+                }
+                EnqueueTurnResult.Empty -> Unit
+            }
+            return
+        }
+
+        dispatchRunningSteer(text = text, fromDraft = false, fromCapsule = fromCapsule)
+    }
+
+    private fun dispatchRunningSteer(text: String, fromDraft: Boolean, fromCapsule: Boolean) {
+        val clean = text.trim()
+        val attachmentsCopy = if (fromDraft) rawDraftAttachments.toList() else emptyList()
+        if (clean.isEmpty() && attachmentsCopy.isEmpty()) return
+        if (fromDraft) {
+            draft = ""
+            rawDraftAttachments = emptyList()
+            draftAttachments = emptyList()
+        }
+
+        val current = activeConversation
+        val routeToPhone = current?.isPhone == true || !isUsingComputer || selectedModel?.source == "phone"
+
+        if (routeToPhone) {
+            if (PhoneControlEngine.isSessionActive) {
+                val outcome = PhoneControlEngine.submitLiveSteer(clean)
+                val notice = when (outcome) {
+                    SteerConflictOutcome.HoldForSensitiveConfirm -> "请先处理当前敏感确认，确认后自动应用插话"
+                    SteerConflictOutcome.HoldWhilePaused -> "已暂存插话，点「继续」后立即按新指令执行"
+                    SteerConflictOutcome.InjectAfterCurrentAtomicStep -> "当前步骤完成后立即按新指令调整"
+                    SteerConflictOutcome.InterruptAndInjectNow -> "已插话并立即调整执行"
+                }
+                showNotice(notice)
+                return
+            }
+            // Phone-direct regular chat streaming: cleanly interrupt current generation and re-run with steer!
+            phoneSteerRestartText = clean
+            phoneEngine.stopActiveReply()
+            showNotice("已插话，正在按新指示重新生成…")
+            if (fromCapsule) PhoneControlEngine.updateSubtitle("已插话，重新规划：$clean")
+            return
+        }
+
+        // Computer Brain mode: send with native intent="steer" so host immediately steers active turn!
+        val host = activeHost
+        if (host == null || !connection.isComputerConnected) {
+            showNotice("电脑暂未在线，已将指令加入队列")
+            turnCoordinator.enqueue(clean, if (fromCapsule) QueuedTurnSource.FloatingCapsuleVoice else QueuedTurnSource.ChatComposer)
+            syncTurnCoordinatorState()
+            return
+        }
+        sendToHost(
+            host = host,
+            conv = current,
+            text = clean,
+            intent = "steer",
+            useDraftAttachments = false,
+            explicitAttachments = attachmentsCopy,
+        )
+        showNotice("已发送插话指令到电脑")
+        if (fromCapsule) {
+            PhoneControlEngine.updateSubtitle("已立即插话：$clean")
+            watchReplyForCapsule()
+        }
+    }
+
+    fun promoteQueuedTurn(id: String) {
+        val promoted = turnCoordinator.promoteToSteer(id) ?: return
+        syncTurnCoordinatorState()
+        if (isRunning || PhoneControlEngine.isSessionActive) {
+            dispatchRunningSteer(promoted.text, fromDraft = false, fromCapsule = false)
+        } else {
+            submitTextWithIntent(promoted.text, TurnIntent.Steer, promoted.source, fromCapsule = false)
+        }
+    }
+
+    fun cancelQueuedTurn(id: String) {
+        val removed = turnCoordinator.cancel(id) ?: return
+        syncTurnCoordinatorState()
+        if (draft.isBlank()) draft = removed.text
+        showNotice("已取消排队指令")
+    }
+
+    fun clearQueuedTurns() {
+        val n = turnCoordinator.clearAll()
+        syncTurnCoordinatorState()
+        if (n > 0) showNotice("已清空 $n 条排队指令")
+    }
+
+    fun resumeQueuedTurns() {
+        turnCoordinator.resumeQueue()
+        syncTurnCoordinatorState()
+        if (!isRunning && !PhoneControlEngine.isSessionActive) {
+            drainNextQueuedTurnIfIdle()
+        } else {
+            showNotice("已恢复队列，本轮结束后自动继续")
+        }
+    }
+
+    private fun drainNextQueuedTurnIfIdle() {
+        if (isRunning || PhoneControlEngine.isSessionActive || turnCoordinator.isPaused()) return
+        val next = turnCoordinator.popNextIfReady() ?: return
+        syncTurnCoordinatorState()
+        RuntimeLog.i("TurnQueue", "自动出队执行下一条指令：${next.text.take(40)}")
+        submitTextWithIntent(
+            rawText = next.text,
+            intent = TurnIntent.Queue,
+            source = next.source,
+            fromCapsule = next.source != QueuedTurnSource.ChatComposer,
+        )
+    }
+
+    private fun sendToHost(
+        host: HostIdentity,
+        conv: ChatConversation?,
+        text: String,
+        intent: String = "queue",
+        useDraftAttachments: Boolean = true,
+        explicitAttachments: List<ChatAttachment> = emptyList(),
+    ) {
+        val attachmentsCopy = if (useDraftAttachments) rawDraftAttachments.toList() else explicitAttachments
         val draftBucketId = conv?.id ?: "__host_draft__"
-        draft = ""
-        rawDraftAttachments = emptyList()
-        draftAttachments = emptyList()
+        if (useDraftAttachments) {
+            draft = ""
+            rawDraftAttachments = emptyList()
+            draftAttachments = emptyList()
+        }
         isRunning = true
         chatError = ""
         val optimisticImages = attachmentsCopy.filter { it.kind == "image" }.map {
@@ -1268,7 +1533,7 @@ class WeftAppState(
             hostTimeline.project().count { it is TimelineRow.UserMessage }
         }
         awaitingHostReply = true
-        timeline = mergeOptimistic(if (conv == null || conv.kind == "main") emptyList() else hostTimeline.project())
+        timeline = mergeOptimistic(if (conv == null || conv.kind == "main") emptyList() else hostTimeline.project(cachedApprovals, cachedQuestions, sessionRunning = true))
         val hostId = connection.hostId.ifBlank { host.hostId }
         val modelId = selectedModel?.takeIf { it.source == "host" }?.id.orEmpty()
         sendJob = scope.launch {
@@ -1281,7 +1546,7 @@ class WeftAppState(
                         }
                     }
                 }
-                val (resolvedConv, _) = hostEngine.sendMessage(host, hostId, conv, text, modelId, attachmentsCopy)
+                val (resolvedConv, _) = hostEngine.sendMessage(host, hostId, conv, text, modelId, attachmentsCopy, intent = intent)
                 // Clean up local draft attachments after successful host upload
                 if (attachmentsCopy.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
@@ -1340,11 +1605,17 @@ class WeftAppState(
         }
     }
 
-    private fun sendToPhone(existing: ChatConversation?, text: String) {
-        val attachmentsCopy = rawDraftAttachments.toList()
-        draft = ""
-        rawDraftAttachments = emptyList()
-        draftAttachments = emptyList()
+    private fun sendToPhone(
+        existing: ChatConversation?,
+        text: String,
+        useDraftAttachments: Boolean = true,
+    ) {
+        val attachmentsCopy = if (useDraftAttachments) rawDraftAttachments.toList() else emptyList()
+        if (useDraftAttachments) {
+            draft = ""
+            rawDraftAttachments = emptyList()
+            draftAttachments = emptyList()
+        }
         isRunning = true
 
         sendJob = scope.launch {
@@ -1361,7 +1632,14 @@ class WeftAppState(
                     }
             }
 
-            val baseRows = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }
+            fun decoratePhoneTimeline(rows: List<TimelineRow>): List<TimelineRow> = rows.map { row ->
+                if (row is TimelineRow.AssistantMessage && row.reasoning.isBlank()) {
+                    val saved = phoneMessageReasonings[row.id]
+                    if (!saved.isNullOrBlank()) row.copy(reasoning = saved) else row
+                } else row
+            }
+
+            val baseRows = decoratePhoneTimeline(withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) })
             val liveImages = attachmentsCopy.filter { it.kind == "image" }.map {
                 MessageImageItem(id = it.id, name = it.name, localPath = it.file.absolutePath)
             }
@@ -1373,8 +1651,9 @@ class WeftAppState(
             )
             val streamingId = "local-a-${System.currentTimeMillis()}"
             val liveSteps = mutableListOf<ToolStep>()
-            var latestPhase = "waiting"
+            var latestPhase = if (thinkingEffort != ThinkingEffort.Off) "reasoning" else "waiting"
             var latestText = ""
+            var latestReasoning = ""
 
             fun publishStreaming() {
                 val extra = mutableListOf<TimelineRow>(userRow)
@@ -1391,12 +1670,14 @@ class WeftAppState(
                     text = latestText,
                     streaming = true,
                     phase = latestPhase,
+                    reasoning = latestReasoning,
                 )
                 timeline = baseRows + extra
             }
 
             publishStreaming()
 
+            var completedNormally = false
             try {
                 phoneEngine.sendMessage(
                     scope = phoneScope,
@@ -1422,19 +1703,45 @@ class WeftAppState(
                             publishStreaming()
                         }
                     },
+                    onReasoning = { thought ->
+                        scope.launch {
+                            latestReasoning = thought
+                            if (latestText.isBlank()) latestPhase = "reasoning"
+                            publishStreaming()
+                        }
+                    },
+                    thinkingEffort = thinkingEffort,
                 )
-                timeline = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }
+                val loaded = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }
+                if (latestReasoning.isNotBlank()) {
+                    val lastAssistant = loaded.lastOrNull { it is TimelineRow.AssistantMessage }
+                    if (lastAssistant != null) {
+                        phoneMessageReasonings[lastAssistant.id] = latestReasoning
+                    }
+                }
+                timeline = decoratePhoneTimeline(loaded)
                 conversations = withContext(Dispatchers.IO) { phoneEngine.listConversations(phoneScope) }
                     .let { phoneList ->
                         val remoteList = conversations.filterNot { it.isPhone }
                         remoteList + phoneList
                     }
                 activeConversation = conversations.firstOrNull { it.id == conv.id } ?: conv
+                completedNormally = true
             } catch (_: ModelCancelled) {
-                timeline = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) } +
+                val steerNext = phoneSteerRestartText
+                phoneSteerRestartText = null
+                if (!steerNext.isNullOrBlank()) {
+                    timeline = decoratePhoneTimeline(withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) })
+                    isRunning = false
+                    sendToPhone(conv, steerNext, useDraftAttachments = false)
+                    return@launch
+                }
+                turnCoordinator.pauseQueue("已停止当前回复，排队指令已暂停")
+                timeline = decoratePhoneTimeline(withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }) +
                     TimelineRow.StatusNote("stopped-${System.currentTimeMillis()}", "已停止生成")
             } catch (e: ModelNotCompleted) {
-                timeline = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) } +
+                turnCoordinator.pauseQueue("生成未完成，排队指令已暂停")
+                timeline = decoratePhoneTimeline(withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }) +
                     TimelineRow.StatusNote("inc-${System.currentTimeMillis()}", friendlyError(e), isError = true)
             } catch (e: CancellationException) {
                 throw e
@@ -1444,17 +1751,26 @@ class WeftAppState(
                 if (latestText.isBlank()) {
                     draft = text
                 }
-                timeline = withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) } +
+                turnCoordinator.pauseQueue("执行出错，排队指令已暂停")
+                timeline = decoratePhoneTimeline(withContext(Dispatchers.IO) { phoneEngine.loadTimeline(phoneScope, conv.id) }) +
                     TimelineRow.StatusNote("err-${System.currentTimeMillis()}", errMsg, isError = true)
             } finally {
                 isRunning = false
+                syncTurnCoordinatorState()
+                if (completedNormally) {
+                    drainNextQueuedTurnIfIdle()
+                }
             }
         }
     }
 
     fun stopReply() {
         val conv = activeConversation ?: return
+        turnCoordinator.pauseQueue("已停止当前回复，排队指令已暂停")
+        clearPendingVoiceConfirm()
+        syncTurnCoordinatorState()
         if (conv.isPhone) {
+            phoneSteerRestartText = null
             phoneEngine.stopActiveReply()
             isRunning = false
         } else {
@@ -3916,7 +4232,7 @@ class WeftAppState(
         if (clean.isEmpty()) return
         val now = System.currentTimeMillis()
         // Prevent duplicate VAD fires from sending the same sentence twice
-        if (clean == lastCapsuleUtterance && now - lastCapsuleUtteranceAtMs < 2_800L) {
+        if (clean == lastCapsuleUtterance && now - lastCapsuleUtteranceAtMs < AndroidTurnCoordinator.DEDUPE_WINDOW_MS) {
             return
         }
         lastCapsuleUtterance = clean
@@ -3931,22 +4247,36 @@ class WeftAppState(
             PhoneControlEngine.setSessionAutoComms(true)
         }
 
-        // Live mid-task steering ("一边说它一边操作"):
-        if (PhoneControlEngine.isSessionActive && !isUsingComputer) {
-            PhoneControlEngine.enqueueLiveSteer(clean)
+        // Clean user text with ZERO internal prompt wrapper so conversation history & memory stay pure!
+        if (!isRunning && !PhoneControlEngine.isSessionActive) {
+            submitTextWithIntent(
+                rawText = clean,
+                intent = TurnIntent.Steer,
+                source = QueuedTurnSource.FloatingCapsuleVoice,
+                fromCapsule = true,
+            )
             return
         }
 
-        // Dispatch to active brain (Computer Brain via Phone Bridge OR Phone-Direct) without TTS playback
-        val prompt = if (isUsingComputer) {
-            // Ensure computer brain unambiguously routes capsule voice instructions to the phone!
-            if (clean.contains("电脑")) clean else "【来自手机悬浮窗实时语音指令，请直接操控我的手机】$clean"
-        } else {
-            clean
+        // Active task running: open 2.5s interactive voice confirm bar (smart default Steer vs Queue, 1-tap switch/undo)
+        val defaultIntent = AndroidTurnCoordinator.classifyDefaultIntent(
+            text = clean,
+            phoneControlActive = PhoneControlEngine.isSessionActive,
+        )
+        clearPendingVoiceConfirm()
+        val confirm = PendingVoiceConfirm(
+            text = clean,
+            defaultIntent = defaultIntent,
+            createdAtMs = now,
+        )
+        pendingVoiceConfirm = confirm
+        PhoneControlEngine.setPendingVoiceConfirm(confirm)
+        voiceConfirmJob = scope.launch {
+            delay(AndroidTurnCoordinator.VOICE_CONFIRM_WINDOW_MS)
+            if (pendingVoiceConfirm?.id == confirm.id) {
+                resolveVoiceConfirm(confirm.id, confirm.defaultIntent)
+            }
         }
-        draft = prompt
-        sendDraft()
-        watchReplyForCapsule()
     }
 
     /** Mirrors the AI's final reply or follow-up question onto the floating capsule when interacting via capsule. */

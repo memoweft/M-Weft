@@ -554,6 +554,7 @@ class HostEngine(
         text: String,
         modelProfileId: String,
         attachments: List<ChatAttachment> = emptyList(),
+        intent: String = "queue",
     ): Pair<ChatConversation, JSONObject> = withContext(Dispatchers.IO) {
         val resolvedHostId = hostId.ifBlank { host.hostId }
         // Legacy 'main' chat is read-only under workAndChat; automatically start a fresh writable chat.
@@ -569,13 +570,14 @@ class HostEngine(
             val meta = api.uploadSharedImage(host, sid, reqId, att, logical = false)
             uploaded.put(meta)
         }
+        val resolvedIntent = if (intent == "steer") "steer" else "queue"
         val payload = JSONObject()
             .put("requestId", reqId)
             .put("kind", "session.message")
             .put("targetDeviceId", resolvedHostId)
             .put("sessionId", sid)
             .put("text", text)
-            .put("intent", "queue")
+            .put("intent", resolvedIntent)
         if (uploaded.length() > 0) {
             payload.put("attachments", uploaded)
         }

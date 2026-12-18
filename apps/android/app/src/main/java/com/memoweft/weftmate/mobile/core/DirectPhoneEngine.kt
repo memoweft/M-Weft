@@ -512,6 +512,8 @@ class DirectPhoneEngine(
         onPhase: (String) -> Unit,
         onDelta: (String) -> Unit,
         onToolStep: (ToolStep) -> Unit,
+        onReasoning: (String) -> Unit = {},
+        thinkingEffort: ThinkingEffort = ThinkingEffort.Off,
     ): String = withContext(Dispatchers.IO) {
         val settings: ModelSettings = secrets.model(scope) ?: throw ApiFailure(409, "MODEL_NOT_CONFIGURED")
         val existingMessages = store.messages(conversationId, scope)
@@ -543,7 +545,7 @@ class DirectPhoneEngine(
         activeClient.set(client)
         try {
             val reply = if (settings.interfaceType == "anthropic") {
-                completeAnthropic(settings, history, onPhase, onDelta)
+                completeAnthropic(settings, history, onPhase, onDelta, onReasoning)
             } else {
                 client.complete(
                     settings = settings,
@@ -555,6 +557,8 @@ class DirectPhoneEngine(
                     onPhase = onPhase,
                     attachments = draftAttachments,
                     attachmentStore = attachments,
+                    onReasoning = onReasoning,
+                    thinkingEffort = thinkingEffort.key,
                 )
             }
             store.addMessage(conversationId, "assistant", reply)
@@ -584,8 +588,9 @@ class DirectPhoneEngine(
         history: List<com.memoweft.weftmate.mobile.LocalMessage>,
         onPhase: (String) -> Unit,
         onDelta: (String) -> Unit,
+        onReasoning: (String) -> Unit = {},
     ): String {
-        onPhase("waiting")
+        onPhase("reasoning")
         val prefs = AppPreferences(context)
         val maxMsgs = prefs.phoneMaxContextMessages().let { if (it <= 0) 80 else it }
         val maxOut = prefs.phoneMaxOutputTokens().let { if (it > 0) it else 4096 }
@@ -608,6 +613,10 @@ class DirectPhoneEngine(
             readTimeoutMs = 180_000,
         ).body
         val blocks = response.optJSONArray("content") ?: throw ApiFailure(502, "MODEL_RESPONSE_INVALID")
+        val thinkingText = (0 until blocks.length()).mapNotNull { i ->
+            blocks.optJSONObject(i)?.takeIf { it.optString("type") == "thinking" }?.optString("thinking")
+        }.joinToString("\n").trim()
+        if (thinkingText.isNotBlank()) onReasoning(thinkingText)
         val text = (0 until blocks.length()).mapNotNull { i ->
             blocks.optJSONObject(i)?.takeIf { it.optString("type") == "text" }?.optString("text")
         }.joinToString("").trim()
