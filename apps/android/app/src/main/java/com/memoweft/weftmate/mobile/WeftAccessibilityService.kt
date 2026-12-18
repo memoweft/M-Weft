@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.memoweft.weftmate.mobile.core.RuntimeLog
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
@@ -59,8 +60,30 @@ class WeftAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /**
+     * Finds the foreground target app window root even when a soft keyboard (IME) or system overlay
+     * temporarily takes `rootInActiveWindow` focus (critical for WeChat / ColorOS typing).
+     */
+    private fun getTargetAppRoot(): AccessibilityNodeInfo? {
+        val candidates = runCatching { windows }.getOrNull().orEmpty()
+        var fallbackApp: AccessibilityNodeInfo? = null
+        for (win in candidates) {
+            if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = win.root ?: continue
+            val pkg = root.packageName?.toString().orEmpty()
+            if (pkg.isBlank() || pkg == packageName) continue
+            if (win.isActive || win.isFocused) return root
+            if (fallbackApp == null) fallbackApp = root
+        }
+        val active = rootInActiveWindow
+        if (active != null && active.packageName?.toString() != packageName) {
+            return active
+        }
+        return fallbackApp ?: active
+    }
+
     fun dumpUiTree(maxNodes: Int = 130): JSONObject {
-        val root = rootInActiveWindow
+        val root = getTargetAppRoot()
         val nodes = JSONArray()
         val dm = resources.displayMetrics
         val pkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() && it != packageName }
@@ -129,7 +152,7 @@ class WeftAccessibilityService : AccessibilityService() {
 
     /** Find descriptive text near (x, y) to power SensitiveActionGuard verification. */
     fun describeTargetAt(x: Int, y: Int): String {
-        val root = rootInActiveWindow ?: return ""
+        val root = getTargetAppRoot() ?: return ""
         val matches = mutableListOf<String>()
         findLabelsNear(root, x, y, matches, depth = 0)
         return matches.distinct().take(4).joinToString(" / ")
@@ -195,14 +218,29 @@ class WeftAccessibilityService : AccessibilityService() {
         }
 
     fun setFocusedEditableText(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val root = getTargetAppRoot() ?: return false
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+        val target = focused
             ?: findFirstEditable(root, 0)
             ?: return false
+        if (!target.isFocused) {
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        }
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val accepted = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!accepted) return false
+        // Verify the editor actually took the text (WeChat MMEditText can return true without updating)
+        if (text.isBlank()) return true
+        val refreshed = runCatching { target.refresh() }.getOrDefault(false)
+        val actual = target.text?.toString().orEmpty()
+        val probe = text.trim().take(6)
+        if (refreshed && probe.isNotEmpty() && !actual.contains(probe)) {
+            RuntimeLog.w("Control", "无障碍 ACTION_SET_TEXT 返回成功但输入框文本未生效，转入 Root 输入法兜底")
+            return false
+        }
+        return true
     }
 
     private fun findFirstEditable(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {

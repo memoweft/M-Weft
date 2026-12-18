@@ -2,6 +2,7 @@ package com.memoweft.weftmate.mobile.core
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.memoweft.weftmate.mobile.FloatingCapsuleService
 import com.memoweft.weftmate.mobile.WeftAccessibilityService
+import com.memoweft.weftmate.mobile.WeftInputMethodService
 import com.memoweft.weftmate.mobile.WeftKeepAliveService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +93,8 @@ object PhoneControlEngine {
         private set
 
     private val lastRefMap = ConcurrentHashMap<Int, Triple<Int, Int, String>>()
+    @Volatile
+    private var lastTappedCoords: Pair<Int, Int>? = null
     private val liveSteerQueue = ConcurrentLinkedQueue<String>()
     private val wakeLockGuard = Any()
     @Volatile
@@ -611,6 +615,7 @@ object PhoneControlEngine {
         }
 
         updateStep(ControlPhase.Acting, "点击「${effectiveLabel.take(14)}」", incrementStep = true)
+        lastTappedCoords = targetX to targetY
         return withTouchPassthrough {
             if (svc != null && svc.performTap(targetX.toFloat(), targetY.toFloat())) {
                 true to "已点击 $effectiveLabel ($targetX, $targetY)"
@@ -661,7 +666,70 @@ object PhoneControlEngine {
         }
     }
 
-    suspend fun typeText(context: Context, text: String, submit: Boolean = false): Pair<Boolean, String> {
+    private suspend fun typeTextViaRootIme(
+        context: Context,
+        text: String,
+        retryTapX: Int = -1,
+        retryTapY: Int = -1,
+    ): Pair<Boolean, String> {
+        val imeId = ComponentName(context, WeftInputMethodService::class.java).flattenToShortString()
+        val (prevOk, prevRaw) = runRootShell("settings get secure default_input_method", timeoutSec = 4)
+        val prevIme = if (prevOk) prevRaw.trim() else ""
+        val shouldRestore = prevIme.isNotBlank() &&
+            prevIme != "null" &&
+            !prevIme.contains("WeftInputMethodService")
+
+        val latch = WeftInputMethodService.prepareWaitLatch()
+        val (switchOk, switchOut) = runRootShell(
+            "ime enable \"$imeId\" >/dev/null 2>&1 || true; ime set \"$imeId\"",
+            timeoutSec = 5,
+        )
+        if (!switchOk) {
+            RuntimeLog.w("Control", "切换内置 Root 输入法失败: $switchOut")
+            return false to "切换内置输入法失败：$switchOut"
+        }
+
+        try {
+            var connected = withContext(Dispatchers.IO) {
+                WeftInputMethodService.awaitConnection(latch, 550L)
+            }
+            if (!connected && retryTapX > 0 && retryTapY > 0) {
+                // On some OEM ROMs (including ColorOS), switching IME rebinds InputConnection on the next tap.
+                val latch2 = WeftInputMethodService.prepareWaitLatch()
+                withTouchPassthrough {
+                    runRootShell("input tap $retryTapX $retryTapY", timeoutSec = 3)
+                }
+                connected = withContext(Dispatchers.IO) {
+                    WeftInputMethodService.awaitConnection(latch2, 900L)
+                }
+            }
+            if (!connected) {
+                RuntimeLog.w("Control", "内置 Root 输入法未拿到焦点 InputConnection（请确保输入框已聚焦）")
+                return false to "输入框未获得输入法焦点"
+            }
+            val committed = withContext(Dispatchers.IO) {
+                WeftInputMethodService.commitTextSync(text, 1500L)
+            }
+            if (committed) {
+                delay(140) // Let target app TextWatcher update Send button before restoring user's IME
+                RuntimeLog.i("Control", "已通过内置 Root 输入法写入文本「${text.take(24)}」")
+                return true to "已通过内置输入法输入「${text.take(30)}」"
+            }
+            RuntimeLog.w("Control", "WeftIME commitText 返回 false")
+            return false to "目标输入框拒绝了输入法提交"
+        } finally {
+            if (shouldRestore) {
+                runRootShell("ime set \"$prevIme\" >/dev/null 2>&1 || true", timeoutSec = 4)
+            }
+        }
+    }
+
+    suspend fun typeText(
+        context: Context,
+        text: String,
+        submit: Boolean = false,
+        targetRef: Int = 0,
+    ): Pair<Boolean, String> {
         awaitReadyOrThrow()
         if (submit && !checkSensitiveAndConfirm(context, "type_submit", "输入并发送：$text", text)) {
             return false to "用户拒绝了输入并发送操作"
@@ -669,32 +737,35 @@ object PhoneControlEngine {
         updateStep(ControlPhase.Acting, "输入「${text.take(14)}」", incrementStep = true)
         val svc = WeftAccessibilityService.instance
         var typed = svc?.setFocusedEditableText(text) == true
+        var detail = "已输入文本「${text.take(30)}」"
+
         if (!typed) {
-            // Tier 2 Root fallback (bypasses Android 10+ background clipboard restrictions!)
-            val isPureAscii = text.all { it.code in 32..126 }
-            if (isPureAscii && text.length <= 120) {
-                val escaped = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("'", "\\'")
-                    .replace(" ", "%s").replace("&", "\\&").replace("(", "\\(").replace(")", "\\)")
-                    .replace("<", "\\<").replace(">", "\\>").replace("|", "\\|").replace(";", "\\;")
-                    .replace("$", "\\$").replace("`", "\\`")
-                val (okAscii, _) = runRootShell("input text \"$escaped\"")
-                typed = okAscii
-            }
-            if (!typed) {
-                // Use Root-privileged `cmd clipboard` / app clipboard + KEYCODE_PASTE (279)
-                val b64 = Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-                val (okCmd, _) = runRootShell("TEXT=\$(printf '%s' '$b64' | base64 -d); cmd clipboard set-text \"\$TEXT\" 2>/dev/null && input keyevent 279")
-                if (okCmd) {
-                    typed = true
-                } else {
-                    withContext(Dispatchers.Main) {
-                        runCatching {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("M-Weft Input", text))
-                        }
+            val resolved = if (targetRef > 0) lastRefMap[targetRef] else null
+            val retryX = resolved?.first ?: lastTappedCoords?.first ?: -1
+            val retryY = resolved?.second ?: lastTappedCoords?.second ?: -1
+
+            // Tier 2: Root-switched zero-UI WeftInputMethodService (100% native UTF-8 / Chinese / WeChat MMEditText!)
+            val (imeOk, imeMsg) = typeTextViaRootIme(context, text, retryTapX = retryX, retryTapY = retryY)
+            if (imeOk) {
+                typed = true
+                detail = imeMsg
+            } else {
+                // Tier 3: Pure ASCII fallback via Root `input text` (works even in non-IME canvas boxes)
+                val isPureAscii = text.all { it.code in 32..126 }
+                if (isPureAscii && text.length <= 120) {
+                    val escaped = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("'", "\\'")
+                        .replace(" ", "%s").replace("&", "\\&").replace("(", "\\(").replace(")", "\\)")
+                        .replace("<", "\\<").replace(">", "\\>").replace("|", "\\|").replace(";", "\\;")
+                        .replace("$", "\\$").replace("`", "\\`")
+                    val (okAscii, _) = runRootShell("input text \"$escaped\"")
+                    if (okAscii) {
+                        typed = true
+                        detail = "已通过 Root 键盘输入「${text.take(30)}」"
+                    } else {
+                        detail = imeMsg
                     }
-                    val (okPaste, _) = runRootShell("input keyevent 279")
-                    typed = okPaste
+                } else {
+                    detail = imeMsg
                 }
             }
         }
@@ -702,7 +773,7 @@ object PhoneControlEngine {
             delay(150)
             runRootShell("input keyevent 66")
         }
-        return if (typed) true to "已输入文本「${text.take(30)}」" else false to "未找到可输入的焦点框"
+        return if (typed) true to detail else false to "文字未能写入输入框（$detail），请先点击输入框获取焦点"
     }
 
     suspend fun pressKey(context: Context, key: String): Pair<Boolean, String> {

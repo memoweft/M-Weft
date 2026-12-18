@@ -90,8 +90,8 @@ class StreamingPhonePilot(
                     val txt = action.args.optString("text")
                     val (tapOk, tapMsg) = PhoneControlEngine.tap(context, -1, -1, label = "输入框#$id", ref = id)
                     if (!tapOk) return@runBlocking false to tapMsg
-                    PhoneControlEngine.interruptibleWait(context, 220L)
-                    PhoneControlEngine.typeText(context, txt, submit = false)
+                    PhoneControlEngine.interruptibleWait(context, 300L)
+                    PhoneControlEngine.typeText(context, txt, submit = false, targetRef = id)
                 }
                 "type" -> {
                     val txt = action.args.optString("text")
@@ -494,7 +494,7 @@ class StreamingPhonePilot(
 
 规则：
 1. 每行只能输出一条合法指令，严禁输出思考过程、解释文字、序号或 Markdown 代码块。
-2. 同页连续动作可一次连发（如 `type_id 3 "蜜雪冰城"` 紧跟 `click_id 5` 或 `key ENTER`）；触发切页/打开应用/等待消息的指令后立即停止，等新界面状态。
+2. 同页连续动作可一次连发（如搜索框 `type_id 3 "蜜雪冰城"` 紧跟 `click_id 5` 或 `key ENTER`）；但微信/QQ/Soul 等聊天界面按 `key enter` 只会换行不会发送，必须先 `type_id` 输入文字，等下一轮界面出现绿色「发送」按钮后再 `click_id` 点击「发送」！触发切页/打开应用/等待消息的指令后立即停止，等新界面状态。
 3. 优先用编号指令（`click_id` / `long_press_id` / `type_id`，编号来自 `[id]`）；列表为空或缺少纯图形图标时输出一行 `vision`（本轮已附带截屏时严禁再输出 `vision`）。
 4. 聊天界面控件带 `[left]`（对方消息）与 `[right]`（自己消息）；等待对方回复或整夜值守监控时输出 `wait_change 60000`（最长 300000ms=5分钟，屏幕变化、新系统通知或用户语音插话会立刻唤醒）。
 5. 遇到支付、转账、删除确认、验证码，或缺少关键偏好（选哪家店/口味/糖度/地址/不确定发给谁或发什么内容），或同一界面连续 2~3 次操作没有变化时，不要硬试打转，立刻输出一行 `ask_human "简短清晰的问题"`（会直接显示在悬浮胶囊里让用户语音回答）！
