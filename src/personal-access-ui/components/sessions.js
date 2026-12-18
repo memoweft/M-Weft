@@ -381,7 +381,23 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         if (groupsOnly) submenus.push({ menu, trigger });
         else { activeMenu = menu; menuTrigger = trigger; }
         trigger.setAttribute('aria-expanded', 'true');
-        menu.setAttribute('role','menu'); menu.setAttribute('aria-label',groupsOnly === 'memory' ? '记忆与保留' : groupsOnly === 'retention' ? '自动删除期限' : groupsOnly === 'project' ? '移至项目' : groupsOnly?'移至分组':'对话操作');
+        menu.setAttribute('role','menu'); menu.setAttribute('aria-label',groupsOnly === 'copy' ? '复制对话' : groupsOnly === 'memory' ? '记忆与保留' : groupsOnly === 'retention' ? '自动删除期限' : groupsOnly === 'project' ? '移至项目' : groupsOnly?'移至分组':'对话操作');
+        const copyPlainText = async (value, okMessage) => {
+            const text = String(value ?? '');
+            try {
+                await navigator.clipboard.writeText(text);
+            } catch {
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.style.position = 'fixed';
+                area.style.opacity = '0';
+                document.body.append(area);
+                area.select();
+                document.execCommand('copy');
+                area.remove();
+            }
+            ui.toast(okMessage);
+        };
         const notice = ui.element('p','form-error'); notice.setAttribute('role','alert');
         const action = (label, run, options = {}) => {
             if(options.separator){const line=ui.element('div','session-menu-separator');line.setAttribute('role','separator');menu.append(line);}
@@ -389,11 +405,22 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             button.append(ui.element('span','',label));
             if (options.checked !== undefined) { button.setAttribute('aria-checked', String(options.checked)); const icon=options.role==='menuitemradio'?ui.element('span','session-menu-radio'):globalThis.WeftIcons.create('allow',16);icon.setAttribute('aria-hidden','true'); icon.classList.add('session-menu-check');if(options.role!=='menuitemradio')icon.style.visibility=options.checked?'visible':'hidden';button.append(icon); }
             if(options.key)button.append(ui.element('span','session-menu-key',options.key));
-            if(options.submenu){button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false');button.addEventListener('keydown',event=>{if(event.key==='ArrowRight'){event.preventDefault();button.click();}});const icon=globalThis.WeftIcons.create('chevron',16);icon.classList.add('session-submenu-icon');button.append(icon);}
+            if(options.submenu){button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false');button.addEventListener('keydown',event=>{if(event.key==='ArrowRight'){event.preventDefault();button.click();}});button.addEventListener('mouseenter',()=>{if(button.getAttribute('aria-expanded')!=='true'&&!button.disabled)void run();});const icon=globalThis.WeftIcons.create('chevron',16);icon.classList.add('session-submenu-icon');button.append(icon);}
+            else{button.addEventListener('mouseenter',()=>{const idx=submenus.findIndex(entry=>entry.menu===menu);closeSubmenus(idx+1);});}
             button.onclick=async()=>{button.disabled=true;try{await run();}catch(error){notice.textContent=core.sessionLifecycleMessage(error);menu.append(notice);}finally{button.disabled=false;}};
             menu.append(button); return button;
         };
-        if(groupsOnly === 'retention') {
+        if(groupsOnly === 'copy') {
+            action('复制对话为 Markdown', async () => {
+                const exported = await core.accessApi(`/sessions/${encodeURIComponent(session.sessionId)}/export?format=markdown&includeSteps=1`);
+                await copyPlainText(exported.markdown, `已复制对话为 Markdown（共 ${exported.totalMessages ?? 0} 条消息）`);
+                closeMenu();
+            });
+            action('复制对话 ID', async () => {
+                await copyPlainText(session.sessionId, `已复制对话 ID：${session.sessionId}`);
+                closeMenu();
+            });
+        } else if(groupsOnly === 'retention') {
             for (const days of [1,7,30,null]) action(days===null?'不自动删除':`${days} 天后自动删除`,async()=>{await core.updateSession(session.sessionId,{autoDeleteDays:days});closeMenu();paintSelectedSession(core.state.selectedSessionId);},{role:'menuitemradio',checked:(session.autoDeleteDays ?? (session.autoDeleteDays === null ? null : 30)) === days});
 
         } else if(groupsOnly === 'project') {
@@ -415,6 +442,7 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
         }else if(phone){
             action('打开手机原话',()=>{closeMenu();core.selectPhoneConversation(phone.id);});
             action(session.pinned?'取消置顶':'置顶',async()=>{await core.updateSession(session.sessionId,{pinned:!session.pinned});closeMenu();},{role:'menuitemcheckbox',checked:!!session.pinned,key:'P'});
+            const copySub=action('复制',()=>sessionMenu(session,copySub,'copy'),{submenu:true,separator:true});
             const project=action('移至项目',()=>sessionMenu(session,project,'project'),{submenu:true});
             const group=action('移至分区',()=>sessionMenu(session,group,true),{submenu:true});
         }else if(session.kind === 'main' && core.supportsWorkModes?.()){
@@ -424,12 +452,23 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
                     body:{requestId:crypto.randomUUID(),expectedRevision:session.revision,unread:!session.unread}});
                 closeMenu();await core.refreshSessions();
             });
+            const copySub=action('复制',()=>sessionMenu(session,copySub,'copy'),{submenu:true,separator:true});
         }else{
-            const runs={project:()=>sessionMenu(session,menu.querySelector('[data-project-menu]'),'project'),pin:async()=>{await core.updateSession(session.sessionId,{pinned:!session.pinned});closeMenu();},unread:async()=>{manualUnreadSession=!session.unread?session.sessionId:null;await core.updateSession(session.sessionId,{unread:!session.unread});closeMenu();},
+            const runs={copy:()=>sessionMenu(session,menu.querySelector('[data-copy-menu]'),'copy'),project:()=>sessionMenu(session,menu.querySelector('[data-project-menu]'),'project'),pin:async()=>{await core.updateSession(session.sessionId,{pinned:!session.pinned});closeMenu();},unread:async()=>{manualUnreadSession=!session.unread?session.sessionId:null;await core.updateSession(session.sessionId,{unread:!session.unread});closeMenu();},
                 rename:()=>{closeMenu();renameInline(session);},fork:async()=>{const child=await core.forkSession(session.sessionId);closeMenu();if(!child)return;await core.refreshSessions();await core.selectSession(child.sessionId);},
                 group:()=>sessionMenu(session,menu.querySelector('[data-group-menu]'),true),archive:async()=>{if(session.archived)await core.archiveSession(session.sessionId,false);else await archiveWithUndo(session);closeMenu();},delete:()=>{closeMenu();confirmDelete(session);}};
             const buttons = new Map();
-            for(const item of globalThis.WeftUiCore.sessionMenuItems(session)){ const button = action(item.id==='group'?'移至分区':item.label,runs[item.id],{...item,...(['pin','unread'].includes(item.id)?{role:'menuitemcheckbox',checked:!!session[item.id==='pin'?'pinned':'unread']}:{})}); if (item.id === 'project') button.dataset.projectMenu = ''; if (item.id === 'group') button.dataset.groupMenu = ''; buttons.set(item.id,button); }
+            for(const item of globalThis.WeftUiCore.sessionMenuItems(session)){
+                if (item.id === 'fork') {
+                    const copyBtn = action('复制', runs.copy, { submenu: true, separator: true });
+                    copyBtn.dataset.copyMenu = '';
+                    buttons.set('copy', copyBtn);
+                }
+                const button = action(item.id==='group'?'移至分区':item.label,runs[item.id],{...item,...(['pin','unread'].includes(item.id)?{role:'menuitemcheckbox',checked:!!session[item.id==='pin'?'pinned':'unread']}:{})});
+                if (item.id === 'project') button.dataset.projectMenu = '';
+                if (item.id === 'group') button.dataset.groupMenu = '';
+                buttons.set(item.id,button);
+            }
             if (session.kind === 'main') action('这次别记：开临时对话', () => { closeMenu(); core.startNewConversation(false, true); });
             else { const memory = action('记忆与保留', () => sessionMenu(session, memory, 'memory'), { submenu:true, separator:true }); }
 

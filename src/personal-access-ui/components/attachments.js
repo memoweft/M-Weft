@@ -100,7 +100,14 @@ globalThis.WeftUiComponents.factories.attachments = (core, ui) => {
                 preview.onclick = () => {
                     const idx = Math.max(0, galleryItems.findIndex(entry => entry.attachmentId === item.attachmentId));
                     if (galleryItems.length) {
-                        WeftContent.openGallery(galleryItems, idx, preview, isPhone ? { phone: true } : {});
+                        WeftContent.openGallery(galleryItems, idx, preview, isPhone ? { phone: true } : {
+                            onAnnotate: (file, annotatedItem) => {
+                                const targetId = annotatedItem?.attachmentId || item.attachmentId;
+                                if (targetId) core.removeAttachmentDraft(targetId);
+                                core.addAttachmentFiles([file]);
+                                ui.toast?.('已替换为标记后的图片');
+                            },
+                        });
                     }
                 };
                 row.append(preview, remove);

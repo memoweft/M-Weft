@@ -38,6 +38,7 @@ import { createMobileUiPublisher } from './mobile-ui-release.mjs';
 import { createNativeDownloadPublisher } from './native-downloads.mjs';
 import { createServer } from 'node:http';
 import { createSessionOperations } from './sessions.mjs';
+import { exportOwnedConversation, listOwnedConversations, resolveOwnedSession } from './conversation-export.mjs';
 import { createAuthenticationOperations } from './authentication.mjs';
 import { createUserQuestionOperations } from './user-questions.mjs';
 import { createApprovalOperations } from './approvals.mjs';
@@ -1213,6 +1214,55 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
         }
       }
       return response;
+    },
+    async readConversationForTool(input) {
+      const ownerId = sessions.executionOwnerForSession(input.sessionId);
+      const caller = accountState(ownerId).sessions[input.sessionId];
+      if (caller?.origin !== 'personal-remote') throw failure('SESSION_READ_ONLY', 409);
+      const account = accountState(ownerId);
+      const rawTarget = typeof input.targetSessionId === 'string' ? input.targetSessionId.trim() : '';
+      if (!rawTarget) {
+        const conversations = listOwnedConversations(account, {
+          query: typeof input.query === 'string' ? input.query : '',
+          limit: Number.isSafeInteger(input.limit) ? input.limit : 20,
+        });
+        return {
+          ok: true,
+          mode: 'list',
+          totalReturned: conversations.length,
+          conversations,
+        };
+      }
+      const resolvedId = resolveOwnedSession(account, rawTarget);
+      if (!resolvedId) {
+        const candidates = listOwnedConversations(account, { query: rawTarget, limit: 8 });
+        return {
+          ok: false,
+          error: 'SESSION_NOT_FOUND',
+          message: candidates.length
+            ? `未找到完全匹配的对话 ID「${rawTarget}」，以下是同账号下最相近的候选对话，请核对完整 sessionId 后再读。`
+            : `未找到当前账号下的对话「${rawTarget}」（可能已被删除或 ID 不完整）。`,
+          ...(candidates.length ? { candidates } : {}),
+        };
+      }
+      const limit = Number.isSafeInteger(input.limit) ? Math.max(1, Math.min(200, input.limit)) : 60;
+      const offset = Number.isSafeInteger(input.offset) ? Math.max(0, input.offset) : 0;
+      const maxChars = Number.isSafeInteger(input.maxChars) ? Math.max(1000, Math.min(60_000, input.maxChars)) : 24_000;
+      const tail = typeof input.tail === 'boolean' ? input.tail : (input.offset === undefined);
+      const exported = await exportOwnedConversation(
+        { accountState, backend, callBackend },
+        ownerId,
+        resolvedId,
+        {
+          includeSteps: input.includeSteps === true,
+          includeThinking: input.includeThinking === true,
+          offset,
+          limit,
+          tail,
+          maxChars,
+        },
+      );
+      return { ok: true, mode: 'read', ...exported };
     },
     async invokeDesktopBridge(input) {
       const ownerId = sessions.executionOwnerForSession(input.sessionId);

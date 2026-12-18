@@ -753,7 +753,11 @@ export interface DshWebRuntimeOptions {
       phoneArgs: Record<string, unknown>, deviceId?: string, timeoutMs?: number } |
     { id: string, action: 'desktop_bridge', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId?: string, desktopAction: string,
-      desktopArgs: Record<string, unknown>, timeoutMs?: number }>) => Promise<unknown>
+      desktopArgs: Record<string, unknown>, timeoutMs?: number } |
+    { id: string, action: 'read_conversation', sessionId: string, turn: number, callId: string,
+      messageHash: string, receiptId?: string, targetSessionId?: string, query?: string,
+      includeSteps?: boolean, includeThinking?: boolean, offset?: number, limit?: number,
+      tail?: boolean, maxChars?: number }>) => Promise<unknown>
   /** Invoked synchronously at the exact child's lifetime fence; the parent owns this UUID. */
   personalApprovalRuntimeClosedHandler?: (runtime: Readonly<{ runtimeId: string }>) => unknown
   /** Account memory requests carry only real DSH session identity, never caller-owned ownerId. */
@@ -1923,6 +1927,7 @@ export class DshWebRuntime {
     const nativeBrowser = row.action === 'browse'
     const phoneBridge = row.action === 'phone_bridge'
     const desktopBridge = row.action === 'desktop_bridge'
+    const readConversation = row.action === 'read_conversation'
     const writeDocument = row.action === 'write_document'
     const listProject = row.action === 'list_project'
     const readProject = row.action === 'read_project'
@@ -2023,6 +2028,18 @@ export class DshWebRuntime {
           (row.timeoutMs !== undefined && (!Number.isFinite(row.timeoutMs) || (row.timeoutMs as number) < 1000 || (row.timeoutMs as number) > 190_000)) ||
           Object.keys(row).some((key) => !['protocol', 'id', 'action', 'sessionId', 'turn', 'callId',
             'rootCallId', 'messageHash', 'receiptId', 'desktopAction', 'desktopArgs', 'timeoutMs'].includes(key))) return
+    } else if (readConversation) {
+      if ((row.targetSessionId !== undefined && (typeof row.targetSessionId !== 'string' || row.targetSessionId.length > 160 || /[\x00-\x1f\x7f]/.test(row.targetSessionId))) ||
+          (row.query !== undefined && (typeof row.query !== 'string' || row.query.length > 200 || /[\x00-\x1f\x7f]/.test(row.query))) ||
+          (row.includeSteps !== undefined && typeof row.includeSteps !== 'boolean') ||
+          (row.includeThinking !== undefined && typeof row.includeThinking !== 'boolean') ||
+          (row.offset !== undefined && (!Number.isSafeInteger(row.offset) || (row.offset as number) < 0 || (row.offset as number) > 100_000)) ||
+          (row.limit !== undefined && (!Number.isSafeInteger(row.limit) || (row.limit as number) < 1 || (row.limit as number) > 200)) ||
+          (row.tail !== undefined && typeof row.tail !== 'boolean') ||
+          (row.maxChars !== undefined && (!Number.isSafeInteger(row.maxChars) || (row.maxChars as number) < 1000 || (row.maxChars as number) > 60_000)) ||
+          Object.keys(row).some((key) => !['protocol', 'id', 'action', 'sessionId', 'turn', 'callId',
+            'rootCallId', 'messageHash', 'receiptId', 'targetSessionId', 'query', 'includeSteps',
+            'includeThinking', 'offset', 'limit', 'tail', 'maxChars'].includes(key))) return
     } else if (writeDocument) {
       const fileName = row.fileName
       if (!validArtifactFileName(fileName) ||
@@ -2094,7 +2111,7 @@ export class DshWebRuntime {
       phoneBridge ? 315_000
         : desktopBridge ? 190_000
         : nativeBrowser ? 30_000
-        : connectorCall || listProject || readProject || browserOpen || browserFollow || browserSegment ||
+        : readConversation || connectorCall || listProject || readProject || browserOpen || browserFollow || browserSegment ||
           writeDocument && Array.isArray(row.sourceSnapshotIds) &&
           row.sourceSnapshotIds.length > 0 ? 20_000 : 12_000)
     entry.timer.unref?.()
@@ -2142,6 +2159,16 @@ export class DshWebRuntime {
         desktopArgs: (row.desktopArgs && typeof row.desktopArgs === 'object' && !Array.isArray(row.desktopArgs)
           ? { ...(row.desktopArgs as Record<string, unknown>) } : {}),
         ...(typeof row.timeoutMs === 'number' && Number.isFinite(row.timeoutMs) ? { timeoutMs: row.timeoutMs } : {}) }
+      : readConversation
+      ? { ...identity, action: 'read_conversation' as const,
+        ...(typeof row.targetSessionId === 'string' ? { targetSessionId: row.targetSessionId } : {}),
+        ...(typeof row.query === 'string' ? { query: row.query } : {}),
+        ...(typeof row.includeSteps === 'boolean' ? { includeSteps: row.includeSteps } : {}),
+        ...(typeof row.includeThinking === 'boolean' ? { includeThinking: row.includeThinking } : {}),
+        ...(typeof row.offset === 'number' ? { offset: row.offset } : {}),
+        ...(typeof row.limit === 'number' ? { limit: row.limit } : {}),
+        ...(typeof row.tail === 'boolean' ? { tail: row.tail } : {}),
+        ...(typeof row.maxChars === 'number' ? { maxChars: row.maxChars } : {}) }
       : toolApproval
       ? { ...identity, action: row.action as 'register_approval' | 'read_approval' | 'resolve_approval', runtimeId: runtimeId!,
         rootCallId: row.rootCallId as string, receiptId: row.receiptId as string, toolName: row.toolName as string,
@@ -2200,7 +2227,7 @@ export class DshWebRuntime {
             ...(value.project ? { project: value.project } : {}),
             ...(value.projectNotice ? { projectNotice: value.projectNotice, conversationWorkspace: value.conversationWorkspace } : {}) } }); return
         }
-        if (phoneBridge || desktopBridge) {
+        if (phoneBridge || desktopBridge || readConversation) {
           if (!value || typeof value !== 'object') { settle({ ok: false, error: 'PERSONAL_TOOL_UNAVAILABLE' }); return }
           settle({ ok: true, command: value })
           return

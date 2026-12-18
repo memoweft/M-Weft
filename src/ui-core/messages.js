@@ -305,12 +305,14 @@ globalThis.WeftUiCore.factories.messages = (core, effects, environment) => {
         let message = '';
         const pendingSend = !!core.optimisticMessages?.().some(row => ['sending', 'confirming', 'accepted'].includes(row.status));
         const runningSession = core.conversationRunning(core.state.selectedSessionId);
-        const isRunning = (core.state.turnStatus === 'running' && runningSession) || pendingSend;
+        const terminalErrorIdle = core.state.turnStatus === 'error' && !runningSession &&
+            !core.optimisticMessages?.().some(row => row.status === 'sending');
+        const isRunning = !terminalErrorIdle && ((core.state.turnStatus === 'running' && runningSession) || pendingSend);
         if (core.state.historyHasMore) {
             message = '正在补读会话历史，尚未核对到本轮结束。';
             return { isRunning, message };
         }
-        if ((pendingSend || runningSession) && core.state.turnStatus !== 'running') {
+        if (!terminalErrorIdle && (pendingSend || runningSession) && core.state.turnStatus !== 'running') {
             return { isRunning: true, message: '' };
         }
         switch (core.state.turnStatus) {

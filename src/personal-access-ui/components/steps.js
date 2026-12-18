@@ -203,10 +203,10 @@
                     img.alt = imgName;
                     img.loading = 'lazy';
                     img.decoding = 'async';
-                    img.style.maxWidth = '280px';
-                    img.style.maxHeight = '220px';
+                    img.style.maxWidth = '200px';
+                    img.style.maxHeight = '150px';
                     img.style.borderRadius = '10px';
-                    img.style.objectFit = 'contain';
+                    img.style.objectFit = 'cover';
                     img.style.display = 'block';
                     img.style.cursor = 'zoom-in';
                     btn.style.border = '1px solid var(--line, rgba(0,0,0,0.1))';

@@ -299,61 +299,282 @@
     for(const block of content.querySelectorAll('.render-code')) if(!block._sourceHTML) block._sourceHTML=block.querySelector('pre')._sourceHTML;
     return content;
   }
+  function drawMarkupStroke(ctx, stroke, width, height, forExport = false) {
+    if (!ctx || !stroke?.points || stroke.points.length < 2 || width <= 0 || height <= 0) return;
+    const minEdge = Math.min(width, height);
+    const strokePx = Math.max(forExport ? 4 : 2.5, Math.min(forExport ? 28 : 14, minEdge * (stroke.widthNorm || 0.009)));
+    const pt = p => ({ x: p.x * width, y: p.y * height });
+    ctx.save();
+    ctx.strokeStyle = stroke.color || '#FF3B30';
+    ctx.lineWidth = strokePx;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (stroke.tool === 'freehand') {
+      const pts = stroke.points.map(pt);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      if (pts.length === 2) {
+        ctx.lineTo(pts[1].x, pts[1].y);
+      } else {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const midX = (pts[i].x + pts[i + 1].x) / 2;
+          const midY = (pts[i].y + pts[i + 1].y) / 2;
+          ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last.x, last.y);
+      }
+      ctx.stroke();
+    } else if (stroke.tool === 'oval') {
+      const a = pt(stroke.points[0]), b = pt(stroke.points[stroke.points.length - 1]);
+      const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      const rx = Math.abs(b.x - a.x) / 2, ry = Math.abs(b.y - a.y) / 2;
+      if (rx >= 0.5 || ry >= 0.5) {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (stroke.tool === 'rect') {
+      const a = pt(stroke.points[0]), b = pt(stroke.points[stroke.points.length - 1]);
+      ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    } else if (stroke.tool === 'arrow') {
+      const a = pt(stroke.points[0]), b = pt(stroke.points[stroke.points.length - 1]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      const angle = Math.atan2(b.y - a.y, b.x - a.x);
+      const headLen = Math.max(strokePx * 3.8, 10);
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - headLen * Math.cos(angle - 0.5), b.y - headLen * Math.sin(angle - 0.5));
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - headLen * Math.cos(angle + 0.5), b.y - headLen * Math.sin(angle + 0.5));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   function openGallery(items, index = 0, trigger, options = {}) {
     gallery?.close();
-    const dialog = node('dialog','message-action-dialog render-gallery'); dialog.setAttribute('aria-label','图片画廊');
+    const list = (Array.isArray(items) ? items : []).map(entry => ({
+      ...entry,
+      url: entry?.url || entry?.src || '',
+      name: entry?.name || entry?.alt || '图片',
+    })).filter(entry => entry.url);
+    if (!list.length) return null;
+    index = Math.max(0, Math.min(index, list.length - 1));
+    const dialog = node('dialog','message-action-dialog render-gallery');
+    dialog.setAttribute('aria-label','图片画廊');
+    // Skip heavy full-viewport DOM clone + blurred popover close animation to avoid 2s close stalls.
+    dialog.setAttribute('data-motion-native-close','');
     const head=node('div','render-gallery-head'), title=node('h2'), stage=node('div','render-gallery-stage'), image=node('img');
     const close=action('关闭图片画廊',()=>dialog.close(),'deny'), controls=node('div','render-gallery-controls'), info=node('p','render-status');
     let zoom=1;
-    const previous=action('上一张',()=>{index--;paint();},'back'), next=action('下一张',()=>{index++;paint();},'right');
+    let annotating = false;
+    let selectedTool = 'freehand';
+    let selectedColor = '#FF3B30';
+    let strokes = [];
+    let activeStroke = null;
+    let media = null, canvas = null, annotateBar = null, hintBadge = null, undoBtn = null, clearBtn = null, annotateToggle = null, applyBtn = null;
+    let resizeObserver = null;
+    const previous=action('上一张',()=>{if(index>0){index--;paint();}},'back'), next=action('下一张',()=>{if(index<list.length-1){index++;paint();}},'right');
     const out=action('缩小',()=>{zoom=Math.max(.25,+(zoom-.25).toFixed(2));scale();}), into=action('放大',()=>{zoom=Math.min(4,+(zoom+.25).toFixed(2));scale();}), reset=action('适应窗口',()=>{zoom=1;scale();});
+    async function renderAnnotatedBlob(item) {
+      let source = null, srcW = 0, srcH = 0, cleanup = null;
+      if (image.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
+        try {
+          const probe = document.createElement('canvas'); probe.width = 1; probe.height = 1;
+          const pctx = probe.getContext('2d');
+          pctx.drawImage(image, 0, 0, 1, 1);
+          pctx.getImageData(0, 0, 1, 1);
+          source = image; srcW = image.naturalWidth; srcH = image.naturalHeight;
+        } catch { /* cross-origin fallback below */ }
+      }
+      if (!source) {
+        const response = await fetch(item.url);
+        const rawBlob = await response.blob();
+        if (typeof createImageBitmap === 'function') {
+          const bmp = await createImageBitmap(rawBlob);
+          source = bmp; srcW = bmp.width; srcH = bmp.height; cleanup = () => bmp.close?.();
+        } else {
+          return rawBlob;
+        }
+      }
+      try {
+        const maxEdge = 2048;
+        const ratio = Math.min(1, maxEdge / Math.max(srcW, srcH, 1));
+        const outW = Math.max(1, Math.round(srcW * ratio));
+        const outH = Math.max(1, Math.round(srcH * ratio));
+        const off = document.createElement('canvas');
+        off.width = outW; off.height = outH;
+        const ctx = off.getContext('2d');
+        ctx.drawImage(source, 0, 0, outW, outH);
+        for (const s of strokes) drawMarkupStroke(ctx, s, outW, outH, true);
+        let blob = await new Promise(res => off.toBlob(res, 'image/png'));
+        if (blob && blob.size > 3.5 * 1024 * 1024) {
+          const jpg = await new Promise(res => off.toBlob(res, 'image/jpeg', 0.92));
+          if (jpg) blob = jpg;
+        }
+        return blob;
+      } finally {
+        cleanup?.();
+      }
+    }
+    function markedFileName(baseName, mimeType) {
+      const ext = mimeType === 'image/jpeg' ? 'jpg' : 'png';
+      const stem = (baseName || '图片').replace(/\.[^./\\]{1,8}$/, '').replace(/[\\/:*?"<>|]+/g, '_').trim() || '图片';
+      return `${stem}-marked.${ext}`;
+    }
+    const makeIcon = (iconName, size) => globalThis.WeftIcons?.create ? globalThis.WeftIcons.create(iconName, size) : node('span', '', '');
     const copyBtn=action('复制图片',async()=>{
       try{
-        const item=items[index];
-        const response=await fetch(item.url);
-        let blob=await response.blob();
+        const item=list[index];
+        let blob;
+        if (strokes.length > 0) {
+          blob = await renderAnnotatedBlob(item);
+        } else {
+          const response=await fetch(item.url);
+          blob=await response.blob();
+        }
         if(blob.type!=='image/png'&&typeof createImageBitmap==='function'){
           const bmp=await createImageBitmap(blob);
           const c=document.createElement('canvas'); c.width=bmp.width; c.height=bmp.height;
           c.getContext('2d').drawImage(bmp,0,0);
           blob=await new Promise(res=>c.toBlob(res,'image/png'))||blob;
+          bmp.close?.();
         }
         await navigator.clipboard.write([new ClipboardItem({[blob.type||'image/png']:blob})]);
-        copyBtn.replaceChildren(WeftIcons.create('allow',18));
-        setTimeout(()=>{if(copyBtn.isConnected)copyBtn.replaceChildren(WeftIcons.create('copy',18));},1400);
+        copyBtn.replaceChildren(makeIcon('allow',18));
+        setTimeout(()=>{if(copyBtn.isConnected)copyBtn.replaceChildren(makeIcon('copy',18));},1400);
       }catch{info.textContent='无法复制到剪贴板，请尝试下载图片。';}
     },'copy');
     const download=node(options.downloadImage?'button':'a','render-action','下载图片'); download.setAttribute('download','图片');
-    if(options.downloadImage){download.type='button';download.textContent='保存 PNG';download.addEventListener('click',async event=>{event.preventDefault();download.disabled=true;download.setAttribute('aria-busy','true');try{await options.downloadImage(items[index].url,items[index].name);}catch{info.textContent='图片保存未完成，请重试。';}finally{download.disabled=false;download.removeAttribute('aria-busy');}});}
-    const show=action('在文件夹中显示',()=>{const item=items[index];if(item.artifactId)void weftmateDesktop.artifact(item.artifactId,item.library?'library-show':'show');},'folder');
+    if(options.downloadImage){download.type='button';download.textContent='保存 PNG';download.addEventListener('click',async event=>{event.preventDefault();download.disabled=true;download.setAttribute('aria-busy','true');try{await options.downloadImage(list[index].url,list[index].name);}catch{info.textContent='图片保存未完成，请重试。';}finally{download.disabled=false;download.removeAttribute('aria-busy');}});}
+    else {
+      download.addEventListener('click', async event => {
+        if (strokes.length === 0) return;
+        event.preventDefault();
+        try {
+          const item = list[index];
+          const blob = await renderAnnotatedBlob(item);
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url; link.download = markedFileName(item.name, blob.type);
+          document.body.append(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch { info.textContent = '导出标记图片失败，请重试。'; }
+      });
+    }
+    const show=action('在文件夹中显示',()=>{const item=list[index];if(item.artifactId)void weftmateDesktop.artifact(item.artifactId,item.library?'library-show':'show');},'folder');
     const phone=options.phone===true||globalThis.WeftPhoneUnify?.isPhone();
+    function redrawCanvas() {
+      if (!canvas) return;
+      const ctx = canvas.getContext?.('2d');
+      if (!ctx) return;
+      const dpr = Math.max(1, globalThis.devicePixelRatio || 1);
+      const cssW = canvas.width / dpr;
+      const cssH = canvas.height / dpr;
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+      for (const s of strokes) drawMarkupStroke(ctx, s, cssW, cssH, false);
+      if (activeStroke) drawMarkupStroke(ctx, activeStroke, cssW, cssH, false);
+      ctx.restore();
+    }
+    function syncCanvasSize() {
+      if (!canvas || !annotating) return;
+      const w = image.clientWidth || 0;
+      const h = image.clientHeight || 0;
+      if (w < 2 || h < 2) return;
+      const dpr = Math.max(1, globalThis.devicePixelRatio || 1);
+      const nextW = Math.round(w * dpr);
+      const nextH = Math.round(h * dpr);
+      if (canvas.width !== nextW || canvas.height !== nextH) {
+        canvas.width = nextW;
+        canvas.height = nextH;
+      }
+      redrawCanvas();
+    }
+    function syncAnnotateButtons() {
+      if (undoBtn) undoBtn.disabled = strokes.length === 0;
+      if (clearBtn) clearBtn.disabled = strokes.length === 0;
+      if (applyBtn) {
+        const canAttach = typeof options.onAnnotate === 'function'
+          || (typeof globalThis.WeftPanels?.services?.addFiles === 'function' && !document.getElementById('message-attachments')?.disabled);
+        applyBtn.disabled = !canAttach;
+        applyBtn.title = canAttach ? '将标记后的图片加入当前对话输入框' : '当前界面暂不可添加附件，仍可复制或下载标记图片';
+      }
+    }
+    function setAnnotating(nextState) {
+      if (phone) return;
+      annotating = !!nextState;
+      dialog.classList.toggle('is-annotating', annotating);
+      if (annotating) {
+        zoom = 1;
+        scale();
+      }
+      if (canvas) canvas.hidden = !annotating;
+      if (controls) controls.hidden = annotating;
+      if (annotateBar) annotateBar.hidden = !annotating;
+      if (hintBadge) hintBadge.hidden = !annotating;
+      if (undoBtn) undoBtn.hidden = !annotating;
+      if (clearBtn) clearBtn.hidden = !annotating;
+      if (show) show.hidden = annotating || !globalThis.weftmateDesktop || !list[index]?.artifactId;
+      syncAnnotateButtons();
+      if (annotating) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncCanvasSize);
+        else syncCanvasSize();
+      }
+    }
     function scale(){
-      image.style.transform=`scale(${zoom})`;
+      const target = media || image;
+      target.style.transform = zoom === 1 ? '' : `scale(${zoom})`;
       if(!phone){ reset.textContent=`${Math.round(zoom*100)}%`; reset.title='点击恢复 100%'; }
       else { reset.title=`${Math.round(zoom*100)}% · 适应窗口`; }
       out.disabled=zoom<=.25; into.disabled=zoom>=4;
     }
     function paint(){
-      const item=items[index]; zoom=1; scale();
+      const item=list[index]; zoom=1; strokes=[]; activeStroke=null;
+      if (annotating) setAnnotating(false);
+      scale();
       info.textContent='正在加载图片…'; image.src=item.url; image.alt=item.alt||item.name;
-      title.textContent=items.length>1?`${item.name} · ${index+1} / ${items.length}`:item.name;
+      title.textContent=list.length>1?`${item.name} · ${index+1} / ${list.length}`:item.name;
       download.href=item.url; download.download=item.name;
-      previous.hidden=items.length<=1; next.hidden=items.length<=1;
-      previous.disabled=index===0; next.disabled=index===items.length-1;
+      previous.hidden=list.length<=1; next.hidden=list.length<=1;
+      previous.disabled=index===0; next.disabled=index===list.length-1;
       show.hidden=!globalThis.weftmateDesktop||!item.artifactId;
+      redrawCanvas();
+      syncAnnotateButtons();
     }
-    image.addEventListener('load',()=>{info.textContent='';});
+    image.addEventListener('load',()=>{info.textContent=''; if(annotating) syncCanvasSize();});
     image.addEventListener('error',()=>{info.textContent='图片加载失败，可关闭后重试。';});
-    dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();if(e.key==='ArrowLeft'&&index>0){e.preventDefault();index--;paint();}if(e.key==='ArrowRight'&&index<items.length-1){e.preventDefault();index++;paint();}});
+    dialog.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){
+        e.stopPropagation();
+        if(annotating && strokes.length>0){ e.preventDefault(); setAnnotating(false); return; }
+        return;
+      }
+      if(annotating && (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z'){
+        e.preventDefault();
+        if(strokes.length){ strokes.pop(); redrawCanvas(); syncAnnotateButtons(); }
+        return;
+      }
+      if(!annotating && !phone && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase()==='e'){
+        e.preventDefault();
+        setAnnotating(true);
+        return;
+      }
+      if(!annotating && e.key==='ArrowLeft'&&index>0){e.preventDefault();index--;paint();}
+      if(!annotating && e.key==='ArrowRight'&&index<list.length-1){e.preventDefault();index++;paint();}
+    });
     const caption=node('p','render-status render-gallery-note',options.note||'');caption.hidden=!options.note;
-    for(const [button,icon,label] of [[close,'deny','关闭图片画廊'],[previous,'back','上一张'],[next,'right','下一张'],[out,'minus','缩小'],[into,'plus','放大'],[copyBtn,'copy','复制图片'],[download,'download',options.downloadImage?'保存 PNG':'下载图片'],[show,'folder','在文件夹中显示']]) {button.classList.add('render-icon-action');button.setAttribute('aria-label',label);button.title=label;button.replaceChildren(WeftIcons.create(icon,phone?20:18));}
+    for(const [button,icon,label] of [[close,'deny','关闭图片画廊'],[previous,'back','上一张'],[next,'right','下一张'],[out,'minus','缩小'],[into,'plus','放大'],[copyBtn,'copy','复制图片'],[download,'download',options.downloadImage?'保存 PNG':'下载图片'],[show,'folder','在文件夹中显示']]) {button.classList.add('render-icon-action');button.setAttribute('aria-label',label);button.title=label;button.replaceChildren(makeIcon(icon,phone?20:18));}
     if(phone){
-      reset.classList.add('render-icon-action'); reset.setAttribute('aria-label','适应窗口'); reset.title='适应窗口'; reset.replaceChildren(WeftIcons.create('expand',20));
+      reset.classList.add('render-icon-action'); reset.setAttribute('aria-label','适应窗口'); reset.title='适应窗口'; reset.replaceChildren(makeIcon('expand',20));
       dialog.classList.add('is-phone');
       const more=action('图片操作',()=>WeftPopover.menu(more,[
         {name:'保存到本机',icon:'download',action:()=>download.click()},
-        {name:'分享',icon:'share',disabled:!globalThis.navigator?.share,description:!globalThis.navigator?.share?'这台设备暂不支持分享文件':undefined,action:async()=>{const item=items[index],blob=await (await fetch(item.url)).blob();await navigator.share({files:[new File([blob],item.name,{type:blob.type})],title:item.name});}}
-      ]),'more');more.setAttribute('aria-label','图片操作');more.setAttribute('aria-haspopup','menu');more.classList.add('render-icon-action');more.replaceChildren(WeftIcons.create('more',20));
+        {name:'分享',icon:'share',disabled:!globalThis.navigator?.share,description:!globalThis.navigator?.share?'这台设备暂不支持分享文件':undefined,action:async()=>{const item=list[index],blob=await (await fetch(item.url)).blob();await navigator.share({files:[new File([blob],item.name,{type:blob.type})],title:item.name});}}
+      ]),'more');more.setAttribute('aria-label','图片操作');more.setAttribute('aria-haspopup','menu');more.classList.add('render-icon-action');more.replaceChildren(makeIcon('more',20));
       head.append(close,title,more);
       stage.append(image);
       controls.append(previous,next,out,into,reset,download,show);
@@ -361,20 +582,199 @@
     } else {
       dialog.classList.add('is-desktop-lightbox');
       reset.classList.add('render-zoom-pct'); reset.setAttribute('aria-label','恢复 100% 缩放'); reset.textContent='100%';
+      hintBadge = node('span', 'render-annotate-hint', '画圈标记 · 拖动标注，完成后可直接发给 AI');
+      hintBadge.hidden = true;
+      undoBtn = action('撤销 (Ctrl+Z)', () => { if (strokes.length) { strokes.pop(); redrawCanvas(); syncAnnotateButtons(); } }, 'undo');
+      undoBtn.classList.add('render-icon-action'); undoBtn.setAttribute('aria-label', '撤销上一笔'); undoBtn.title = '撤销上一笔 (Ctrl+Z)'; undoBtn.hidden = true;
+      clearBtn = action('清空全部标记', () => { strokes = []; activeStroke = null; redrawCanvas(); syncAnnotateButtons(); }, 'trash');
+      clearBtn.classList.add('render-icon-action'); clearBtn.setAttribute('aria-label', '清空全部标记'); clearBtn.title = '清空全部标记'; clearBtn.hidden = true;
       const topActions=node('div','render-gallery-top-actions');
+      topActions.append(undoBtn, clearBtn);
       if(typeof navigator!=='undefined'&&navigator.clipboard?.write)topActions.append(copyBtn);
       topActions.append(download,show,close);
-      head.append(title,topActions);
-      stage.append(image);
-      controls.append(previous,out,reset,into,next);
-      stage.addEventListener('click',e=>{if(e.target===stage)dialog.close();});
-      dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});
-      stage.addEventListener('wheel',e=>{if(!e.ctrlKey&&Math.abs(e.deltaY)<4)return;e.preventDefault();zoom=Math.max(.25,Math.min(4,+(zoom+(e.deltaY<0?.15:-.15)).toFixed(2)));scale();},{passive:false});
-      dialog.append(head,stage,caption,info,controls);
+      head.append(title, hintBadge, topActions);
+      media = node('div', 'render-gallery-media');
+      canvas = node('canvas', 'render-annotate-canvas');
+      canvas.hidden = true;
+      canvas.setAttribute('aria-label', '图片标注画布');
+      media.append(image, canvas);
+      stage.append(media);
+      const toNormPoint = event => {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        return {
+          x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+          y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+        };
+      };
+      const constrainShift = (start, end) => {
+        if (!canvas || selectedTool === 'freehand') return end;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return end;
+        const dxPx = (end.x - start.x) * rect.width;
+        const dyPx = (end.y - start.y) * rect.height;
+        const side = Math.max(Math.abs(dxPx), Math.abs(dyPx));
+        return {
+          x: Math.max(0, Math.min(1, start.x + (Math.sign(dxPx || 1) * side) / rect.width)),
+          y: Math.max(0, Math.min(1, start.y + (Math.sign(dyPx || 1) * side) / rect.height)),
+        };
+      };
+      canvas.addEventListener('pointerdown', event => {
+        if (!annotating || event.button !== 0) return;
+        const pt = toNormPoint(event);
+        if (!pt) return;
+        event.preventDefault();
+        event.stopPropagation();
+        canvas.setPointerCapture?.(event.pointerId);
+        activeStroke = { tool: selectedTool, color: selectedColor, widthNorm: 0.009, points: [pt, pt] };
+        redrawCanvas();
+      });
+      canvas.addEventListener('pointermove', event => {
+        if (!activeStroke) return;
+        let pt = toNormPoint(event);
+        if (!pt) return;
+        event.preventDefault();
+        if (event.shiftKey && (activeStroke.tool === 'oval' || activeStroke.tool === 'rect')) {
+          pt = constrainShift(activeStroke.points[0], pt);
+        }
+        if (activeStroke.tool === 'freehand') {
+          activeStroke.points.push(pt);
+        } else {
+          activeStroke.points = [activeStroke.points[0], pt];
+        }
+        redrawCanvas();
+      });
+      const finishStroke = event => {
+        if (!activeStroke) return;
+        try { canvas.releasePointerCapture?.(event.pointerId); } catch {}
+        strokes.push(activeStroke);
+        activeStroke = null;
+        redrawCanvas();
+        syncAnnotateButtons();
+      };
+      canvas.addEventListener('pointerup', finishStroke);
+      canvas.addEventListener('pointercancel', () => { activeStroke = null; redrawCanvas(); });
+      if (typeof ResizeObserver === 'function') {
+        resizeObserver = new ResizeObserver(() => { if (annotating) syncCanvasSize(); });
+        resizeObserver.observe(image);
+      }
+      annotateToggle = node('button', 'render-action render-annotate-entry');
+      annotateToggle.type = 'button';
+      annotateToggle.setAttribute('aria-label', '画圈标记并发送给 AI');
+      annotateToggle.title = '画圈标记并发送给 AI (快捷键 E)';
+      annotateToggle.append(makeIcon('edit', 15), node('span', '', '画圈标记'));
+      annotateToggle.addEventListener('click', () => setAnnotating(true));
+      const controlsSep = node('span', 'render-controls-sep');
+      controlsSep.setAttribute('aria-hidden', 'true');
+      controls.append(previous, out, reset, into, next, controlsSep, annotateToggle);
+
+      annotateBar = node('div', 'render-annotate-toolbar');
+      annotateBar.hidden = true;
+      const toolGroup = node('div', 'render-annotate-tools');
+      toolGroup.setAttribute('role', 'group'); toolGroup.setAttribute('aria-label', '标注工具');
+      const toolDefs = [
+        ['freehand', '画笔'],
+        ['oval', '画圈'],
+        ['rect', '方框'],
+        ['arrow', '箭头'],
+      ];
+      const toolButtons = [];
+      for (const [id, label] of toolDefs) {
+        const btn = node('button', 'render-annotate-tool', label);
+        btn.type = 'button'; btn.dataset.tool = id;
+        btn.setAttribute('aria-pressed', String(id === selectedTool));
+        btn.classList.toggle('is-active', id === selectedTool);
+        btn.addEventListener('click', () => {
+          selectedTool = id;
+          for (const b of toolButtons) {
+            const active = b.dataset.tool === id;
+            b.classList.toggle('is-active', active);
+            b.setAttribute('aria-pressed', String(active));
+          }
+        });
+        toolButtons.push(btn);
+        toolGroup.append(btn);
+      }
+      const colorGroup = node('div', 'render-annotate-colors');
+      colorGroup.setAttribute('role', 'group'); colorGroup.setAttribute('aria-label', '标注颜色');
+      const colorDefs = [
+        ['#FF3B30', '红色'],
+        ['#FFCC00', '黄色'],
+        ['#0A84FF', '蓝色'],
+        ['#34C759', '绿色'],
+        ['#FFFFFF', '白色'],
+      ];
+      const colorButtons = [];
+      for (const [hex, label] of colorDefs) {
+        const swatch = node('button', 'render-annotate-color');
+        swatch.type = 'button'; swatch.dataset.color = hex;
+        swatch.style.setProperty('--swatch', hex);
+        swatch.setAttribute('aria-label', label); swatch.title = label;
+        swatch.setAttribute('aria-pressed', String(hex === selectedColor));
+        swatch.classList.toggle('is-active', hex === selectedColor);
+        swatch.addEventListener('click', () => {
+          selectedColor = hex;
+          for (const b of colorButtons) {
+            const active = b.dataset.color === hex;
+            b.classList.toggle('is-active', active);
+            b.setAttribute('aria-pressed', String(active));
+          }
+        });
+        colorButtons.push(swatch);
+        colorGroup.append(swatch);
+      }
+      const backBtn = node('button', 'render-annotate-secondary', '返回查看');
+      backBtn.type = 'button';
+      backBtn.addEventListener('click', () => setAnnotating(false));
+      applyBtn = node('button', 'render-annotate-primary', '完成并加入输入框');
+      applyBtn.type = 'button';
+      applyBtn.addEventListener('click', async () => {
+        const item = list[index];
+        applyBtn.disabled = true;
+        applyBtn.textContent = '处理中…';
+        try {
+          const blob = await renderAnnotatedBlob(item);
+          if (!blob) throw new Error('EMPTY_BLOB');
+          const file = new File([blob], markedFileName(item.name, blob.type), { type: blob.type || 'image/png' });
+          if (typeof options.onAnnotate === 'function') {
+            options.onAnnotate(file, item);
+          } else if (typeof globalThis.WeftPanels?.services?.addFiles === 'function') {
+            globalThis.WeftPanels.services.addFiles([file]);
+            globalThis.WeftPanels.services.toast?.('已添加标记图片到输入框');
+          } else {
+            throw new Error('ATTACH_UNAVAILABLE');
+          }
+          dialog._restoreFocus = false;
+          dialog.close();
+          document.getElementById('message-text')?.focus?.();
+        } catch {
+          info.textContent = '无法生成标记图片，请重试或尝试下载。';
+          applyBtn.textContent = '完成并加入输入框';
+          syncAnnotateButtons();
+        }
+      });
+      const sep1 = node('span', 'render-controls-sep'); sep1.setAttribute('aria-hidden', 'true');
+      const sep2 = node('span', 'render-controls-sep'); sep2.setAttribute('aria-hidden', 'true');
+      annotateBar.append(toolGroup, sep1, colorGroup, sep2, backBtn, applyBtn);
+
+      stage.addEventListener('click',e=>{if(!annotating && e.target===stage)dialog.close();});
+      dialog.addEventListener('click',e=>{if(!annotating && e.target===dialog)dialog.close();});
+      stage.addEventListener('wheel',e=>{if(annotating)return;if(!e.ctrlKey&&Math.abs(e.deltaY)<4)return;e.preventDefault();zoom=Math.max(.25,Math.min(4,+(zoom+(e.deltaY<0?.15:-.15)).toFixed(2)));scale();},{passive:false});
+      dialog.append(head,stage,caption,info,controls,annotateBar);
     }
     document.body.append(dialog);
-    dialog.addEventListener('close',()=>{image.removeAttribute('src');dialog.remove();if(gallery===dialog)gallery=null;options.onClose?.();if(dialog._restoreFocus!==false&&trigger?.isConnected)trigger.focus({preventScroll:true});},{once:true});
-    gallery=dialog;dialog._trigger=trigger;paint();dialog.showModal();close.focus();return dialog;
+    dialog.addEventListener('close',()=>{
+      resizeObserver?.disconnect();
+      resizeObserver = null;
+      image.removeAttribute('src');
+      dialog.remove();
+      if(gallery===dialog)gallery=null;
+      options.onClose?.();
+      if(dialog._restoreFocus!==false&&trigger?.isConnected)trigger.focus({preventScroll:true});
+    },{once:true});
+    gallery=dialog;dialog._trigger=trigger;paint();dialog.showModal();
+    if (!phone && options.startInEditMode) setAnnotating(true);
+    close.focus();return dialog;
   }
   function fileCard(file, open) {
     const ext=(file.fileName||file.name).split('.').pop().toLowerCase(),icon=/^(png|jpg|jpeg|webp|gif)$/.test(ext)?'image':/^(xlsx|xls|csv)$/.test(ext)?'chart':/^(js|ts|py|rs|go|swift|kt|ps1|json|html|css)$/.test(ext)?'code':ext==='pdf'?'book':'file';

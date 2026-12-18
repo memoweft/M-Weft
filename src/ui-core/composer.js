@@ -431,6 +431,42 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
                 messages.delete(row.requestId);
             }
         }
+        // If a turn crashes or terminates in pre-step before emitting user.message,
+        // settle accepted optimistic placeholders that belonged to that ended turn so
+        // the UI never freezes on a fake "正在思考…" timer while hiding the real error.
+        const historyList = [...(core.state.historyEvents?.values?.() || [])].sort((a, b) => a.seq - b.seq);
+        const latestTurnBoundary = historyList.filter(e => e.type === 'turn.started' || e.type === 'turn.ended').at(-1);
+        if (latestTurnBoundary?.type === 'turn.ended') {
+            const endSeq = latestTurnBoundary.seq;
+            const endAt = Date.parse(latestTurnBoundary.at);
+            const reason = latestTurnBoundary.data?.reason;
+            const queuedSeqByReceipt = new Map();
+            for (const ev of historyList) {
+                if (ev.type === 'task.queued' || ev.type === 'task.started') {
+                    for (const item of ev.data?.tasks || [ev.data || {}]) {
+                        if (item?.receiptId) queuedSeqByReceipt.set(item.receiptId, ev.seq);
+                    }
+                }
+            }
+            let settledAny = false;
+            for (const row of optimisticMessages()) {
+                if (!['accepted', 'confirming'].includes(row.status)) continue;
+                const qSeq = row.receiptId ? queuedSeqByReceipt.get(row.receiptId) : undefined;
+                const rowCreated = Number(row.createdAt || row.sentAt || 0);
+                const endedAfterRow = Number.isFinite(endAt) && rowCreated > 0 && endAt >= rowCreated - 1_500;
+                const belongsToEndedTurn = (qSeq !== undefined && qSeq < endSeq) || (reason === 'error' && endedAfterRow);
+                if (!belongsToEndedTurn) continue;
+                if (reason === 'error') {
+                    row.status = 'failed';
+                    row.failureCode = latestTurnBoundary.data?.errorDetail || 'REQUEST_FAILED';
+                    settledAny = true;
+                } else if (qSeq !== undefined && qSeq < endSeq) {
+                    messages.delete(row.requestId);
+                    settledAny = true;
+                }
+            }
+            if (settledAny) effects.renderOptimisticMessages?.();
+        }
         core.refreshHeld?.();
     }
     function startNewConversation(legacy = false, temporary = false, { restore = false } = {}) {

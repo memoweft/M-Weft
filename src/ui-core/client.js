@@ -21,6 +21,7 @@ globalThis.WeftUiCore.factories.client = (core) => {
         artifactDownloadUrl: artifactId => `${core.accessBase}/artifacts/${encodeURIComponent(artifactId)}/download`,
         historyImageUrl: (sessionId, attachmentId) => `${core.accessBase}/sessions/${sessionId}/attachments/${attachmentId}`,
         stepImageUrl: (sessionId, seq) => `${core.accessBase}/sessions/${encodeURIComponent(sessionId)}/events/${encodeURIComponent(String(seq))}/image`,
+        readStepFile: (sessionId, seq, pathHint = '') => core.accessApi(`/sessions/${encodeURIComponent(sessionId)}/events/${encodeURIComponent(String(seq))}/file${pathHint ? `?path=${encodeURIComponent(pathHint)}` : ''}`),
         sessionAttachmentUrl: (sessionId, attachmentId) => `${core.accessBase}/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`,
         syncAttachmentUrl: attachmentId => `${core.accessBase}/sync/attachments/${encodeURIComponent(attachmentId)}`,
         readHostStatus: () => core.accessApi('/status'),

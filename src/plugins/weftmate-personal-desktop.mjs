@@ -34,7 +34,7 @@ const LEGACY_BROWSER_OPEN_TOOL = 'personal_browser_open';
 const LEGACY_BROWSER_FOLLOW_TOOL = 'personal_browser_follow';
 const LEGACY_BROWSER_SEGMENT_TOOL = 'personal_browser_read_segment';
 const NATIVE_SESSION_TOOLS = new Set(['get_goal', 'create_goal', 'update_goal', 'todo_write', 'ask_user_question',
-  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone', 'desktop']);
+  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone', 'desktop', 'read_conversation']);
 const PLAN_MODE_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
 Explore first. Use non-mutating reads, searches, static analysis, and read-only checks (read, grep, glob, web_search, web_fetch, browser, read-only shell inspection) to ground the plan in the actual repository and environment. Do not edit or write files, change configuration, run mutating scripts/builds/formatters, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
@@ -999,6 +999,72 @@ export function registerPersonalDesktopGuiTool(ctx, bridge) {
   }));
 }
 
+export function registerPersonalReadConversationTool(ctx, bridge) {
+  return ctx.tools.register(defineTool({
+    name: 'read_conversation',
+    description: 'Read another M-Weft conversation in the same user account by its conversation ID (sessionId, e.g. "session-1be68f6d-...") as clean Markdown, or search/list conversations in this account by keyword when sessionId is omitted. Use this whenever the user shares a conversation ID or asks to reference, inspect, continue, or summarize another conversation.',
+    parameters: {
+      sessionId: {
+        type: 'string',
+        description: 'Target conversation ID to read (exact session-... ID or unique prefix). Omit to search/list conversations in this account.',
+      },
+      query: {
+        type: 'string',
+        description: 'Optional keyword to filter conversation titles, project names, or IDs when listing conversations.',
+      },
+      includeSteps: {
+        type: 'boolean',
+        description: 'Include tool step summaries alongside replies (default false).',
+      },
+      includeThinking: {
+        type: 'boolean',
+        description: 'Include brief model thinking summaries (default false).',
+      },
+      offset: {
+        type: 'integer',
+        description: '0-based message index for reading earlier/paginated slices of a long conversation.',
+      },
+      limit: {
+        type: 'integer',
+        description: 'Maximum number of messages to return (1-200, default 60).',
+      },
+      tail: {
+        type: 'boolean',
+        description: 'Return the newest messages when the conversation exceeds limit/maxChars (default true when offset is omitted).',
+      },
+      maxChars: {
+        type: 'integer',
+        description: 'Maximum Markdown characters to return (1000-60000, default 24000).',
+      },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: typeof value?.markdown === 'string' ? value.markdown : JSON.stringify(value) }] },
+    execute: (args, exec) => {
+      let identity;
+      try { identity = personalExecutionIdentity(exec); }
+      catch { identity = { sessionId: exec.agent.session.id, turn: 1, callId: exec.callId, rootCallId: exec.rootCallId ?? exec.callId, messageHash: '0'.repeat(64) }; }
+      const raw = args && typeof args === 'object' ? args : {};
+      return bridge.request({
+        ...identity,
+        action: 'read_conversation',
+        ...(typeof raw.sessionId === 'string' && raw.sessionId.trim() ? { targetSessionId: raw.sessionId.trim() } : {}),
+        ...(typeof raw.query === 'string' && raw.query.trim() ? { query: raw.query.trim() } : {}),
+        ...(typeof raw.includeSteps === 'boolean' ? { includeSteps: raw.includeSteps } : {}),
+        ...(typeof raw.includeThinking === 'boolean' ? { includeThinking: raw.includeThinking } : {}),
+        ...(Number.isSafeInteger(raw.offset) ? { offset: raw.offset } : {}),
+        ...(Number.isSafeInteger(raw.limit) ? { limit: raw.limit } : {}),
+        ...(typeof raw.tail === 'boolean' ? { tail: raw.tail } : {}),
+        ...(Number.isSafeInteger(raw.maxChars) ? { maxChars: raw.maxChars } : {}),
+      }, exec.signal);
+    },
+    presentCall: (args) => {
+      const sid = typeof args?.sessionId === 'string' && args.sessionId.trim() ? args.sessionId.trim() : '';
+      const q = typeof args?.query === 'string' && args.query.trim() ? args.query.trim() : '';
+      const title = sid ? `读取历史对话 · ${sid.slice(0, 20)}` : q ? `搜索历史对话 · ${q.slice(0, 20)}` : '查看历史对话列表';
+      return { card: 'generic', title, kind: 'read' };
+    },
+  }));
+}
+
 /** Replace the pinned initial file boundary, independently of native approval policy. */
 export function initializePersonalFilePolicy(agent, sandboxPolicy) {
   if (agent?.session?.header?.agentPreset !== 'personal-remote') return;
@@ -1167,8 +1233,8 @@ export function apply(ctx) {
     const turn = events[start]?.data.turn;
     if (proposedWork.get(exec.agent)?.turn === turn) return proposedWork.get(exec.agent).promise;
     const users = events.slice(start + 1).filter(event => event.type === 'user/message' && event.data.source?.kind === 'user');
-    if (users.length !== 1) throw refused('TOOL_SOURCE_UNAVAILABLE');
-    const user = users[0].data;
+    if (users.length < 1) throw refused('TOOL_SOURCE_UNAVAILABLE');
+    const user = users.at(-1).data;
     const promise = bridge.request({ action: 'register_approval', sessionId: session.id, turn,
       callId: exec.callId, rootCallId: exec.rootCallId ?? exec.callId, toolName: exec.name,
       receiptId: user.source.rpcId, messageHash: createHash('sha256').update(user.content.filter(part => part.type === 'text').map(part => part.text).join('')).digest('hex'),

@@ -356,7 +356,8 @@
     renderLauncher()
   }
   function showImage(url, name, trigger) {
-    const panel = openPreview(name, trigger), image = node('img', 'preview-image'); image.src = url; image.alt = name
+    const panel = openPreview(name, trigger), image = node('img', 'preview-image'); image.src = url; image.alt = name; image.style.cursor = 'zoom-in'
+    image.addEventListener('click', () => globalThis.WeftContent?.openGallery?.([{ url, name }], 0, image))
     panel.content.replaceChildren(image)
   }
   const { sessionGroup, sortSessions } = globalThis.WeftUiCore
@@ -384,7 +385,7 @@
   }
   function init(callbacks) {
     actions = callbacks
-    Object.assign(globalThis.WeftPanels.services, { resources: callbacks.resources, openResource: callbacks.openResource, addFiles: callbacks.addFiles })
+    Object.assign(globalThis.WeftPanels.services, { resources: callbacks.resources, openResource: callbacks.openResource, addFiles: callbacks.addFiles, toast: callbacks.toast })
     const panelButton = byId('workspace-panels')
     panelButton.onclick = () => {
       autoHiddenForFixedPage = false

@@ -251,7 +251,7 @@
     for(const detail of [root,...root.querySelectorAll('details')])if(detail.matches('details'))details(detail);
     for(const page of [root,...root.querySelectorAll(pages)])if(page.matches(pages)&&!pageVisibility.has(page)){rememberPage(page);resizeObserver.observe(page);enter(page);}
   }
-  function pushBack() {document.body.classList.toggle('motion-modal-open',!!document.querySelector('dialog[open]'));}
+  function pushBack() {document.body.classList.toggle('motion-modal-open',!!document.querySelector('dialog[open]:not(.render-gallery)'));}
   new MutationObserver(records=>{
     const changedPages=new Set();
     for(const record of records){

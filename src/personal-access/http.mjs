@@ -42,6 +42,7 @@ import {
 } from './common.mjs';
 import { canonicalMemoryPathname } from '../personal-memory/http.mjs';
 import { conversationResources } from './resources.mjs';
+import { exportOwnedConversation } from './conversation-export.mjs';
 import { APPROVAL_MODES } from '../plugins/personal-approval-policy.mjs';
 import { handlePersonalHealthHttp } from '../personal-health/http.mjs';
 import {
@@ -65,7 +66,7 @@ import {
   TOOL_RUNTIME_ID
 } from './constants.mjs';
 import { open, readFile, stat } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { basename, extname, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { MAX_SHARED_IMAGE_BYTES } from './shared-attachments.mjs';
 import { MAX_ATTACHMENT_BYTES, MAX_DISPLAY_BYTES } from '../personal-sync/attachments.mjs';
@@ -2014,6 +2015,89 @@ export function createHttpHandler(context) {
         response.writeHead(200, { 'content-type': contentType, 'content-length': String(bytes.length), 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' });
         response.end(bytes);
         return;
+      }
+      const stepFileMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/events\/(\d+)\/file$/.exec(pathname);
+      if (request.method === 'GET' && stepFileMatch) {
+        if ([...url.searchParams.keys()].some(key => key !== 'path')) throw failure('INVALID_REQUEST');
+        const sessionId = id(stepFileMatch[1]), seq = Number(stepFileMatch[2]);
+        if (!Number.isSafeInteger(seq)) throw failure('INVALID_REQUEST');
+        if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+        if (typeof context.backend.readEventDetail !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
+        if (state.sessions[sessionId].forgottenSeqs?.includes(seq)) throw failure('SOURCE_UNAVAILABLE', 404);
+        const detail = await context.callBackend(() => context.backend.readEventDetail({ sessionId, seq, ownerId }));
+        const current = context.authenticate(request, 'sessions:read');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        const latestState = context.accountState(ownerId);
+        const latest = latestState.sessions[sessionId];
+        if (!latest || latest.forgottenSeqs?.includes(seq)) throw failure('SOURCE_UNAVAILABLE', 404);
+        let targetPath = extractStepFilePath(detail);
+        const hintPath = url.searchParams.get('path')?.trim() || '';
+        if (hintPath && !/[\x00-\x1f\x7f]/.test(hintPath)) {
+          const normHint = hintPath.replace(/\\/g, '/').toLowerCase();
+          const detailHaystack = [detail?.output, detail?.text].filter(v => typeof v === 'string').join('\n').replace(/\\/g, '/').toLowerCase();
+          if (detailHaystack.includes(normHint)) {
+            targetPath = hintPath;
+          } else if (latest.projectId) {
+            const proj = latestState.projects?.[latest.projectId];
+            if (proj && !proj.revoked && proj.rootPath) {
+              const resolvedHint = resolve(proj.rootPath, hintPath);
+              const normRoot = resolve(proj.rootPath).toLowerCase();
+              const normResolved = resolvedHint.toLowerCase();
+              if (normResolved === normRoot || normResolved.startsWith(normRoot + (normRoot.endsWith(sep) ? '' : sep))) {
+                targetPath = resolvedHint;
+              }
+            }
+          }
+        }
+        if (!targetPath) throw failure('NOT_FOUND', 404);
+        let info;
+        try { info = await stat(targetPath); } catch { throw failure('NOT_FOUND', 404); }
+        if (!info.isFile()) throw failure('NOT_FOUND', 404);
+        const MAX_TEXT_BYTES = 512 * 1024;
+        const name = basename(targetPath);
+        const ext = extname(targetPath).toLowerCase();
+        const fh = await open(targetPath, 'r');
+        let slice;
+        try {
+          const readLen = Math.min(info.size, MAX_TEXT_BYTES + 1);
+          const buf = Buffer.alloc(readLen);
+          let offset = 0;
+          while (offset < readLen) {
+            const { bytesRead } = await fh.read(buf, offset, readLen - offset, offset);
+            if (!bytesRead) break;
+            offset += bytesRead;
+          }
+          slice = buf.subarray(0, offset);
+        } finally {
+          await fh.close();
+        }
+        const probe = slice.subarray(0, Math.min(slice.length, 8192));
+        if (probe.includes(0)) {
+          return context.json(response, 200, { kind: 'binary', path: targetPath, name, ext, size: info.size });
+        }
+        const truncated = info.size > MAX_TEXT_BYTES || slice.length > MAX_TEXT_BYTES;
+        const textBytes = truncated ? slice.subarray(0, MAX_TEXT_BYTES) : slice;
+        const content = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true }).decode(textBytes);
+        const totalLines = content ? content.split(/\r?\n/).length : 0;
+        response.setHeader('cache-control', 'no-store');
+        return context.json(response, 200, { kind: 'text', path: targetPath, name, ext, size: info.size, totalLines, truncated, content });
+      }
+      const exportMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/export$/.exec(pathname);
+      if (request.method === 'GET' && exportMatch) {
+        const sessionId = id(exportMatch[1]);
+        if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+        if ([...url.searchParams.keys()].some(key => !['format', 'includeSteps', 'includeThinking'].includes(key))) {
+          throw failure('INVALID_REQUEST');
+        }
+        const fmt = url.searchParams.get('format') || 'markdown';
+        if (fmt !== 'markdown') throw failure('INVALID_REQUEST');
+        const includeSteps = url.searchParams.get('includeSteps') !== '0';
+        const includeThinking = url.searchParams.get('includeThinking') === '1';
+        const exported = await exportOwnedConversation(context, ownerId, sessionId, {
+          includeSteps,
+          includeThinking,
+        });
+        return context.json(response, 200, exported);
       }
       const eventMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/events$/.exec(pathname);
       if (request.method === 'GET' && eventMatch) {

@@ -84,17 +84,24 @@ export function contextIdentity(payload) {
       typeof session.id !== 'string' || !Array.isArray(payload?.messages) ||
       !Number.isSafeInteger(payload.turn) || payload.turn < 1 || payload.step !== 1) return null;
   const users = payload.messages.filter((message) => message?.source?.kind === 'user');
-  if (users.length !== 1) return null;
-  const user = users[0];
-  const receiptId = user.source.rpcId;
-  const content = textOf(user);
-  if (typeof receiptId !== 'string' || !RECEIPT.test(receiptId) ||
-      typeof user.id !== 'string' || !RECEIPT.test(user.id) ||
-      typeof content !== 'string' || (!content.trim() &&
-        !user.content.some((part) => part?.type === 'image')) ||
-      Buffer.byteLength(content, 'utf8') > 256 * 1024) return null;
-  return { sessionId: session.id, turn: payload.turn, step: 1, receiptId,
-    messageHash: createHash('sha256').update(content, 'utf8').digest('hex') };
+  // Turn 1 requires a single unambiguous user message for initial migration binding.
+  // Subsequent turns (turn > 1) may legitimately carry coalesced steer + queued inputs
+  // after an interrupt; bind context identity to the latest valid user message.
+  if (users.length < 1 || (payload.turn === 1 && users.length !== 1)) return null;
+  for (let i = users.length - 1; i >= 0; i--) {
+    const user = users[i];
+    const receiptId = user.source?.rpcId;
+    const content = textOf(user);
+    if (typeof receiptId === 'string' && RECEIPT.test(receiptId) &&
+        typeof user.id === 'string' && RECEIPT.test(user.id) &&
+        typeof content === 'string' && (content.trim() ||
+          user.content.some((part) => part?.type === 'image')) &&
+        Buffer.byteLength(content, 'utf8') <= 256 * 1024) {
+      return { sessionId: session.id, turn: payload.turn, step: 1, receiptId,
+        messageHash: createHash('sha256').update(content, 'utf8').digest('hex') };
+    }
+  }
+  return null;
 }
 
 export function apply(ctx) {
@@ -110,7 +117,12 @@ export function apply(ctx) {
     if (!applicable) return decision;
     const migrated=alreadyInjected(session,decision.messages);
     const identity = contextIdentity(payload);
-    if (!identity) throw new Error('CONVERSATION_CONTEXT_UNAVAILABLE');
+    if (!identity) {
+      if (migrated || contextKinds.get(session) === 'none') {
+        return { ...decision, messages: decision.messages.filter(message => sourceKind(message?.source) !== 'weftmate-daily-digest') };
+      }
+      throw new Error('CONVERSATION_CONTEXT_UNAVAILABLE');
+    }
     let result;try{result=await bridge.request(identity,payload.signal);}catch(error){if(migrated||contextKinds.get(session)==='none')return {...decision,messages:decision.messages.filter(message=>sourceKind(message?.source)!=='weftmate-daily-digest')};throw error;}
     contextKinds.set(session,result?.state);
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm/message');

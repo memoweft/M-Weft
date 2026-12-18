@@ -16,14 +16,123 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
         }
         return fallback;
     }
+    const LANG_BY_EXT = {
+        js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
+        ts: 'typescript', tsx: 'typescript', py: 'python', kt: 'kotlin', kts: 'kotlin',
+        java: 'java', go: 'go', rs: 'rust', css: 'css', scss: 'scss', less: 'less',
+        html: 'xml', htm: 'xml', svg: 'xml', xml: 'xml', json: 'json', jsonc: 'json',
+        yml: 'yaml', yaml: 'yaml', toml: 'ini', ini: 'ini', conf: 'ini',
+        sh: 'bash', bash: 'bash', zsh: 'bash', ps1: 'powershell', psm1: 'powershell',
+        sql: 'sql', md: 'markdown', markdown: 'markdown', c: 'c', h: 'c',
+        cpp: 'cpp', cc: 'cpp', hpp: 'cpp', cs: 'csharp', dart: 'dart',
+        rb: 'ruby', php: 'php', swift: 'swift', dockerfile: 'dockerfile',
+    };
+    function parsePathAndLines(rawPath, label = '') {
+        let text = String(rawPath || '').trim();
+        try { text = decodeURIComponent(text); } catch {}
+        text = text.replace(/^file:\/\/\/?/i, '');
+        let lineStart = null, lineEnd = null;
+        const extractAnchor = value => {
+            const hashLine = /#L(\d+)(?:-L?(\d+))?$/i.exec(value);
+            if (hashLine) {
+                return { stripped: value.slice(0, hashLine.index), start: Number(hashLine[1]), end: hashLine[2] ? Number(hashLine[2]) : Number(hashLine[1]) };
+            }
+            const colonLine = /:(\d+)(?:-(\d+))?$/.exec(value);
+            if (colonLine && colonLine.index > 1) {
+                return { stripped: value.slice(0, colonLine.index), start: Number(colonLine[1]), end: colonLine[2] ? Number(colonLine[2]) : Number(colonLine[1]) };
+            }
+            return { stripped: value, start: null, end: null };
+        };
+        const fromPath = extractAnchor(text.split('?')[0]);
+        text = fromPath.stripped.split('#')[0];
+        lineStart = fromPath.start; lineEnd = fromPath.end;
+        const cleanLabelObj = extractAnchor(String(label || '').trim());
+        if (lineStart === null && cleanLabelObj.start !== null) {
+            lineStart = cleanLabelObj.start;
+            lineEnd = cleanLabelObj.end;
+        }
+        return { cleanPath: text, cleanLabel: cleanLabelObj.stripped, lineStart, lineEnd };
+    }
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function highlightCodeLines(content, fileName) {
+        const rawLines = String(content ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+        const lower = String(fileName || '').toLowerCase();
+        const ext = lower.includes('.') ? lower.split('.').pop() : lower;
+        const lang = LANG_BY_EXT[ext] || '';
+        if (!lang || !globalThis.WeftFormat?.render || rawLines.length > 6000) {
+            return rawLines.map(line => escapeHtml(line));
+        }
+        try {
+            const fence = '`'.repeat(Math.max(3, ...[...String(content).matchAll(/`+/g)].map(m => m[0].length + 1)));
+            const html = globalThis.WeftFormat.render(`${fence}${lang}\n${String(content).replace(/\r\n/g, '\n').replace(/\r/g, '\n')}\n${fence}`);
+            const match = /<code[^>]*>([\s\S]*?)<\/code>/i.exec(html);
+            if (!match) return rawLines.map(line => escapeHtml(line));
+            let inner = match[1];
+            if (inner.endsWith('\n')) inner = inner.slice(0, -1);
+            const parts = inner.split('\n');
+            // Balance any <span> tags that span multiple lines so every line row has valid DOM.
+            const balanced = [];
+            let openTags = [];
+            for (const line of parts) {
+                const prefix = openTags.join('');
+                const tokens = line.match(/<span\b[^>]*>|<\/span>/gi) || [];
+                for (const tok of tokens) {
+                    if (tok.startsWith('</')) openTags.pop();
+                    else openTags.push(tok);
+                }
+                const suffix = '</span>'.repeat(openTags.length);
+                balanced.push(prefix + line + suffix);
+            }
+            return balanced;
+        } catch {
+            return rawLines.map(line => escapeHtml(line));
+        }
+    }
+    function buildViewerCrumbs(locationPath, fallbackName, { lineStart = null, lineEnd = null, metaText = '' } = {}) {
+        const crumbs = ui.element('div', 'resource-viewer-crumbs');
+        const norm = String(locationPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+        const segments = norm ? norm.split('/').filter(Boolean) : [];
+        const fileName = segments.at(-1) || fallbackName || '文件';
+        const dirParts = segments.slice(0, -1);
+        if (locationPath) crumbs.title = locationPath;
+        if (dirParts.length) {
+            const compactDir = dirParts.length > 4
+                ? `${dirParts[0]} › … › ${dirParts.slice(-2).join(' › ')}`
+                : dirParts.join(' › ');
+            crumbs.append(ui.element('span', 'resource-crumb-dir', compactDir), ui.element('span', 'resource-crumb-sep', '›'));
+        }
+        crumbs.append(ui.element('span', 'resource-crumb-name', fileName));
+        if (Number.isSafeInteger(lineStart) && lineStart > 0) {
+            const label = Number.isSafeInteger(lineEnd) && lineEnd > lineStart ? `L${lineStart}-${lineEnd}` : `L${lineStart}`;
+            crumbs.append(ui.element('span', 'resource-viewer-badge', label));
+        }
+        const meta = ui.element('span', 'resource-viewer-meta', metaText);
+        meta.hidden = !metaText;
+        crumbs.append(meta);
+        return { crumbs, meta };
+    }
+    function makeToolIcon(iconName, label, onClick, href = '') {
+        const el = ui.element(href ? 'a' : 'button', 'resource-tool-icon');
+        if (href) {
+            el.href = href;
+            el.download = label;
+        } else {
+            el.type = 'button';
+            el.addEventListener('click', onClick);
+        }
+        el.setAttribute('aria-label', label);
+        el.title = label;
+        if (globalThis.WeftIcons?.create) el.append(globalThis.WeftIcons.create(iconName, 16));
+        return el;
+    }
     async function resolveLocalFileTarget(rawPath, trigger) {
-        let decodedPath = String(rawPath || '').trim();
-        try { decodedPath = decodeURIComponent(decodedPath); } catch {}
-        const clean = decodedPath.replace(/^file:\/\/\/?/i, '').split(/[?#]/)[0];
-        const norm = clean.replace(/\\/g, '/').replace(/\/+$/, '');
+        const { cleanPath, cleanLabel, lineStart, lineEnd } = parsePathAndLines(rawPath, trigger?.textContent || '');
+        const norm = cleanPath.replace(/\\/g, '/').replace(/\/+$/, '');
         const base = norm.split('/').at(-1) || '';
         const baseLower = base.toLowerCase();
-        const label = String(trigger?.textContent || '').trim();
+        const label = cleanLabel;
         const labelBase = label.replace(/\\/g, '/').split('/').at(-1)?.toLowerCase() || '';
         const matchName = candidate => {
             const c = String(candidate || '').replace(/\\/g, '/').toLowerCase();
@@ -36,7 +145,7 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
         for (const entry of core.conversationTasks.entries.values()) {
             const art = (entry.payload?.artifacts || []).find(a => matchName(a.fileName) || matchName(a.relativePath) || matchName(a.path));
             if (art?.artifactId) {
-                return { context, artifact: art, resource: null, stepRef: null, path: art.path || art.relativePath || clean || label, name: art.fileName || base || label || '成果文件' };
+                return { context, artifact: art, resource: null, stepRef: null, lineStart, lineEnd, path: art.path || art.relativePath || cleanPath || label, name: art.fileName || base || label || '成果文件' };
             }
         }
         try {
@@ -53,12 +162,14 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
                     artifact: hit.artifact || null,
                     resource: hit,
                     stepRef: resolveSessionStepRef(hit, isImg),
-                    path: hit.location || hit.artifact?.relativePath || clean || label,
+                    lineStart,
+                    lineEnd,
+                    path: hit.location || hit.artifact?.relativePath || cleanPath || label,
                     name: hit.name || base || label,
                 };
             }
         } catch {}
-        return { context, artifact: null, resource: null, stepRef: null, path: clean || label, name: base || label || clean };
+        return { context, artifact: null, resource: null, stepRef: null, lineStart, lineEnd, path: cleanPath || label, name: base || label || cleanPath };
     }
     async function openLocalFileLink(rawPath, trigger) {
         const resolved = await resolveLocalFileTarget(rawPath, trigger);
@@ -68,8 +179,83 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
             return true;
         }
         if (resolved.resource) {
-            ui.openConversationResource(resolved.resource, trigger, true);
+            ui.openConversationResource(resolved.resource, trigger, true, null, { lineStart: resolved.lineStart, lineEnd: resolved.lineEnd });
             return true;
+        }
+        // Fallback: if this conversation is bound to a workspace project, locate & preview the file directly from the workspace.
+        const wsReq = globalThis.WeftPanels?.services?.workspaceRequest;
+        const wsCtx = ui.workspaceContext?.();
+        const searchName = resolved.name || '';
+        if (wsReq && wsCtx?.sessionId && searchName && !/[<>:"|?*]/.test(searchName)) {
+            try {
+                const found = await wsReq(wsCtx, 'files/search', { query: searchName });
+                const entries = Array.isArray(found?.entries) ? found.entries : [];
+                const normReq = String(resolved.path || '').replace(/\\/g, '/').toLowerCase();
+                const lowerName = searchName.toLowerCase();
+                const picked = entries.find(e => e.type === 'file' && (normReq && e.path.toLowerCase() === normReq))
+                    || entries.find(e => e.type === 'file' && normReq && e.path.toLowerCase().endsWith('/' + normReq))
+                    || entries.find(e => e.type === 'file' && e.name.toLowerCase() === lowerName);
+                if (picked && core.conversationTaskCurrent(resolved.context)) {
+                    const fileData = await wsReq(wsCtx, 'files/read', { path: picked.path });
+                    if (core.conversationTaskCurrent(resolved.context) && fileData?.kind) {
+                        const target = window.WeftDesktop.openPreview(picked.name, trigger, `ws:${picked.path}`, 'file');
+                        if (fileData.kind === 'image' && fileData.base64) {
+                            const dataUrl = `data:${fileData.contentType || 'image/png'};base64,${fileData.base64}`;
+                            const viewer = ui.element('div', 'resource-viewer is-image');
+                            const bar = ui.element('div', 'resource-viewer-bar');
+                            const { crumbs, meta } = buildViewerCrumbs(picked.path, picked.name);
+                            const tools = ui.element('div', 'resource-viewer-tools');
+                            const openLb = (edit = false, btn = null) => globalThis.WeftContent?.openGallery?.([{ url: dataUrl, name: picked.name }], 0, btn, edit ? { startInEditMode: true } : {});
+                            const annotateBtn = ui.element('button', 'resource-tool-pill');
+                            annotateBtn.type = 'button'; annotateBtn.title = '在图片上画圈标记并发送给 AI';
+                            if (globalThis.WeftIcons?.create) annotateBtn.append(globalThis.WeftIcons.create('edit', 14));
+                            annotateBtn.append(ui.element('span', '', '画圈标记'));
+                            annotateBtn.onclick = () => openLb(true, annotateBtn);
+                            tools.append(annotateBtn, makeToolIcon('expand', '全屏查看原图', () => openLb(false)), makeToolIcon('copy', '复制路径', () => void copyPlainText(picked.path, '已复制路径')));
+                            bar.append(crumbs, tools);
+                            const stage = ui.element('div', 'resource-image-stage');
+                            const imgBtn = ui.element('button', 'resource-image-trigger'); imgBtn.type = 'button';
+                            const img = ui.element('img', 'resource-image-preview'); img.src = dataUrl; img.alt = picked.name;
+                            img.onload = () => { if (img.naturalWidth) { meta.textContent = `${img.naturalWidth} × ${img.naturalHeight}`; meta.hidden = false; } };
+                            imgBtn.append(img); imgBtn.onclick = () => openLb(false, imgBtn);
+                            stage.append(imgBtn); viewer.append(bar, stage);
+                            target.content.replaceChildren(viewer);
+                            return true;
+                        }
+                        if (fileData.kind === 'text') {
+                            const viewer = ui.element('div', 'resource-viewer is-code');
+                            const bar = ui.element('div', 'resource-viewer-bar');
+                            const linesCount = fileData.text ? fileData.text.split(/\r?\n/).length : 0;
+                            const { crumbs } = buildViewerCrumbs(picked.path, picked.name, { lineStart: resolved.lineStart, lineEnd: resolved.lineEnd, metaText: `${linesCount} 行` });
+                            const tools = ui.element('div', 'resource-viewer-tools');
+                            tools.append(
+                                makeToolIcon('copy', '复制代码内容', () => void copyPlainText(fileData.text || '', '已复制文件内容')),
+                                makeToolIcon('source', '复制路径', () => void copyPlainText(picked.path, '已复制文件路径')),
+                            );
+                            bar.append(crumbs, tools);
+                            const stage = ui.element('div', 'resource-code-stage');
+                            const htmlLines = highlightCodeLines(fileData.text || '', picked.name);
+                            const wrap = ui.element('div', 'resource-code-lines');
+                            let activeEl = null;
+                            for (let i = 0; i < htmlLines.length; i++) {
+                                const lineNo = i + 1;
+                                const row = ui.element('div', 'resource-code-line'); row.dataset.line = String(lineNo);
+                                if (resolved.lineStart && lineNo >= resolved.lineStart && lineNo <= (resolved.lineEnd || resolved.lineStart)) {
+                                    row.classList.add('is-highlighted'); if (!activeEl) activeEl = row;
+                                }
+                                const ln = ui.element('span', 'resource-code-ln', String(lineNo));
+                                ln.onclick = () => { for (const p of wrap.querySelectorAll('.resource-code-line.is-highlighted')) p.classList.remove('is-highlighted'); row.classList.add('is-highlighted'); };
+                                const src = ui.element('span', 'resource-code-src'); src.innerHTML = htmlLines[i] || ' ';
+                                row.append(ln, src); wrap.append(row);
+                            }
+                            stage.append(wrap); viewer.append(bar, stage);
+                            target.content.replaceChildren(viewer);
+                            if (activeEl) requestAnimationFrame(() => activeEl.scrollIntoView?.({ block: 'center', behavior: 'instant' }));
+                            return true;
+                        }
+                    }
+                }
+            } catch {}
         }
         if (window.WeftDesktop?.openCollection) {
             void window.WeftDesktop.openCollection(null, trigger);
@@ -352,80 +538,8 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
             }
         } catch {if(core.conversationTaskCurrent(context) && pending.isConnected)pending.textContent='来源暂时无法读取，请重新打开。'}
     }
-    function openConversationResource(item, trigger = document.activeElement, showExcerpt = false, previewTarget = null) {
-        const context = core.conversationTaskContext();
-        if (!core.conversationTaskCurrent(context))
-            return;
-        if (item.artifact) {
-            return ui.openTimelinePreview(context, core.artifactPreviewPath(item.artifact.artifactId), item.name, item.versions, previewTarget);
-        }
-        const target = previewTarget || window.WeftDesktop.openPreview(item.name, trigger, item.key, item.kind);
-        target.content.replaceChildren(ui.element('h2', '', item.name), ui.element('p', 'muted', window.WeftDesktop.usageText(item)));
-        if(item.memory)return openMemorySource(item.memory,target.content,context);
-        if (item.location)
-            target.content.append(ui.element('p', 'muted resource-location', item.location));
-        const isImageResource = IMAGE_FILE_RE.test(item.name || '') || IMAGE_FILE_RE.test(item.location || '');
-        const stepRef = resolveSessionStepRef(item, isImageResource);
-        let renderedImagePreview = false;
-        if (isImageResource && stepRef && typeof core.stepImageUrl === 'function') {
-            const imgUrl = core.stepImageUrl(stepRef.sessionId, stepRef.seq);
-            if (imgUrl) {
-                renderedImagePreview = true;
-                const stage = ui.element('div', 'resource-image-stage');
-                const imgBtn = ui.element('button', 'resource-image-trigger');
-                imgBtn.type = 'button';
-                imgBtn.setAttribute('aria-label', `查看大图 ${item.name || '图片'}`);
-                const img = ui.element('img', 'resource-image-preview');
-                img.src = imgUrl;
-                img.alt = item.name || '图片';
-                img.decoding = 'async';
-                img.addEventListener('error', () => {
-                    stage.replaceChildren(ui.element('p', 'muted resource-image-missing', '图片暂不可预览（原文件可能已被移动或删除）。'));
-                });
-                imgBtn.append(img);
-                imgBtn.addEventListener('click', () => {
-                    globalThis.WeftContent?.openGallery?.([{ src: imgUrl, alt: item.name || '图片', caption: item.location || item.name || '' }], 0, imgBtn);
-                });
-                stage.append(imgBtn);
-                target.content.append(stage);
-            }
-        }
-        if (item.location || stepRef) {
-            const actionBar = ui.element('div', 'resource-file-actions');
-            if (renderedImagePreview && stepRef) {
-                const imgUrl = core.stepImageUrl(stepRef.sessionId, stepRef.seq);
-                const zoomBtn = ui.element('button', 'button secondary small', '查看大图');
-                zoomBtn.type = 'button';
-                zoomBtn.onclick = () => globalThis.WeftContent?.openGallery?.([{ src: imgUrl, alt: item.name || '图片', caption: item.location || item.name || '' }], 0, zoomBtn);
-                const dl = ui.element('a', 'button secondary small', '下载图片');
-                dl.href = imgUrl;
-                dl.download = item.name || 'image.png';
-                actionBar.append(zoomBtn, dl);
-            }
-            if (stepRef && globalThis.weftmateDesktop?.openSessionFile) {
-                const openBtn = ui.element('button', 'button secondary small', '打开文件');
-                openBtn.type = 'button';
-                openBtn.onclick = () => void runDesktopFileAction({ stepRef }, 'open');
-                const showBtn = ui.element('button', 'button secondary small', '在文件夹中显示');
-                showBtn.type = 'button';
-                showBtn.onclick = () => void runDesktopFileAction({ stepRef }, 'show');
-                actionBar.append(openBtn, showBtn);
-            }
-            if (item.location) {
-                const copyPathBtn = ui.element('button', 'button quiet small', '复制路径');
-                copyPathBtn.type = 'button';
-                copyPathBtn.onclick = () => void copyPlainText(item.location, '已复制文件路径');
-                actionBar.append(copyPathBtn);
-            }
-            if (actionBar.children.length) target.content.append(actionBar);
-        }
-        if (item.url) {
-            const address = ui.element('input');
-            address.readOnly = true;
-            address.value = item.url;
-            address.setAttribute('aria-label', '网页地址');
-            target.content.append(address);
-        }
+    function buildHistoryDetailsList(item, context) {
+        const container = ui.element('div', 'resource-history-body');
         for (const use of item.uses || []) {
             const line = ui.element('details', 'resource-usage');
             const time = use.at && Number.isFinite(Date.parse(use.at)) ? core.dateText(use.at) : '';
@@ -473,9 +587,251 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
                     }
                 }
             });
-            target.content.append(line);
-            if (showExcerpt && !renderedImagePreview && use === item.uses[0]) line.open = true;
+            container.append(line);
         }
+        return container;
+    }
+    function appendCollapsibleHistory(viewer, item, context) {
+        const uses = item.uses || [];
+        if (!uses.length) return;
+        const footer = ui.element('details', 'resource-history-footer');
+        const summary = ui.element('summary');
+        const usageLabel = window.WeftDesktop?.usageText?.(item) || `记录 · ${uses.length} 次`;
+        summary.append(ui.element('span', '', `操作记录 · ${usageLabel}`));
+        const chev = ui.element('span', 'progress-chevron'); chev.setAttribute('aria-hidden', 'true');
+        if (globalThis.WeftIcons?.create) chev.append(globalThis.WeftIcons.create('chevron', 14));
+        summary.append(chev);
+        footer.append(summary);
+        let built = false;
+        footer.addEventListener('toggle', () => {
+            if (!footer.open || built) return;
+            built = true;
+            footer.append(buildHistoryDetailsList(item, context));
+        });
+        viewer.append(footer);
+    }
+    function openConversationResource(item, trigger = document.activeElement, showExcerpt = false, previewTarget = null, viewOptions = {}) {
+        const context = core.conversationTaskContext();
+        if (!core.conversationTaskCurrent(context))
+            return;
+        if (item.artifact) {
+            return ui.openTimelinePreview(context, core.artifactPreviewPath(item.artifact.artifactId), item.name, item.versions, previewTarget);
+        }
+        const target = previewTarget || window.WeftDesktop.openPreview(item.name, trigger, item.key, item.kind);
+        if (item.memory) {
+            target.content.replaceChildren(ui.element('h2', '', item.name), ui.element('p', 'muted', window.WeftDesktop.usageText(item)));
+            return openMemorySource(item.memory, target.content, context);
+        }
+        const isImageResource = IMAGE_FILE_RE.test(item.name || '') || IMAGE_FILE_RE.test(item.location || '');
+        const stepRef = resolveSessionStepRef(item, isImageResource);
+        const lineStart = Number.isSafeInteger(viewOptions?.lineStart) && viewOptions.lineStart > 0 ? viewOptions.lineStart : null;
+        const lineEnd = Number.isSafeInteger(viewOptions?.lineEnd) && viewOptions.lineEnd >= (lineStart || 1) ? viewOptions.lineEnd : lineStart;
+
+        // 1. Studio Full-Height Image Preview (clean breadcrumb + icon bar + distraction-free canvas)
+        if (isImageResource && stepRef && typeof core.stepImageUrl === 'function') {
+            const imgUrl = core.stepImageUrl(stepRef.sessionId, stepRef.seq);
+            if (imgUrl) {
+                const viewer = ui.element('div', 'resource-viewer is-image');
+                const bar = ui.element('div', 'resource-viewer-bar');
+                const { crumbs, meta } = buildViewerCrumbs(item.location, item.name);
+                const tools = ui.element('div', 'resource-viewer-tools');
+                const openLightbox = (edit = false, btn = null) => {
+                    globalThis.WeftContent?.openGallery?.([{ url: imgUrl, name: item.name || '图片', alt: item.name || '图片' }], 0, btn, edit ? { startInEditMode: true } : {});
+                };
+                const annotateBtn = ui.element('button', 'resource-tool-pill');
+                annotateBtn.type = 'button';
+                annotateBtn.title = '在图片上画圈标记并发送给 AI';
+                if (globalThis.WeftIcons?.create) annotateBtn.append(globalThis.WeftIcons.create('edit', 14));
+                annotateBtn.append(ui.element('span', '', '画圈标记'));
+                annotateBtn.addEventListener('click', () => openLightbox(true, annotateBtn));
+                const zoomBtn = makeToolIcon('expand', '全屏查看原图', () => openLightbox(false, zoomBtn));
+                const dlBtn = makeToolIcon('download', '下载图片', null, imgUrl);
+                dlBtn.download = item.name || 'image.png';
+                tools.append(annotateBtn, zoomBtn, dlBtn);
+                if (globalThis.weftmateDesktop?.openSessionFile) {
+                    tools.append(
+                        makeToolIcon('open', '用默认应用打开', () => void runDesktopFileAction({ stepRef }, 'open')),
+                        makeToolIcon('folder', '在文件夹中显示', () => void runDesktopFileAction({ stepRef }, 'show')),
+                    );
+                }
+                if (item.location) {
+                    tools.append(makeToolIcon('copy', '复制文件路径', () => void copyPlainText(item.location, '已复制文件路径')));
+                }
+                bar.append(crumbs, tools);
+
+                const stage = ui.element('div', 'resource-image-stage');
+                const imgBtn = ui.element('button', 'resource-image-trigger');
+                imgBtn.type = 'button';
+                imgBtn.setAttribute('aria-label', `查看大图 ${item.name || '图片'}`);
+                const img = ui.element('img', 'resource-image-preview');
+                img.src = imgUrl;
+                img.alt = item.name || '图片';
+                img.decoding = 'async';
+                img.addEventListener('load', () => {
+                    if (img.naturalWidth && img.naturalHeight) {
+                        meta.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
+                        meta.hidden = false;
+                    }
+                });
+                img.addEventListener('error', () => {
+                    stage.replaceChildren(ui.element('p', 'muted resource-image-missing', '图片暂不可预览（原文件可能已被移动或删除）。'));
+                });
+                imgBtn.append(img);
+                imgBtn.addEventListener('click', () => openLightbox(false, imgBtn));
+                stage.append(imgBtn);
+
+                viewer.append(bar, stage);
+                appendCollapsibleHistory(viewer, item, context);
+                target.content.replaceChildren(viewer);
+                return;
+            }
+        }
+
+        // 2. Full-Height Syntax-Highlighted Code / Text File Viewer
+        const isFileResource = !item.url && item.kind !== 'webpage' && item.kind !== 'tool' && stepRef && typeof core.readStepFile === 'function';
+        if (isFileResource) {
+            const viewer = ui.element('div', 'resource-viewer is-code');
+            const bar = ui.element('div', 'resource-viewer-bar');
+            const { crumbs, meta } = buildViewerCrumbs(item.location, item.name, { lineStart, lineEnd });
+            const tools = ui.element('div', 'resource-viewer-tools');
+            const isMarkdown = /\.(?:md|markdown)$/i.test(item.name || item.location || '');
+            let viewMode = isMarkdown && !lineStart ? 'rendered' : 'code';
+            let loadedData = null;
+            const stage = ui.element('div', 'resource-code-stage');
+
+            const renderFileContent = () => {
+                stage.classList.toggle('is-markdown', viewMode === 'rendered');
+                stage.replaceChildren();
+                if (!loadedData) return;
+                if (loadedData.kind === 'binary') {
+                    const card = ui.element('div', 'resource-binary-card');
+                    card.append(ui.element('strong', '', loadedData.name || item.name || '二进制文件'), ui.element('p', 'muted', `二进制文件（${core.originalFileSize?.(loadedData.size) || `${loadedData.size} 字节`}），请使用系统默认应用打开。`));
+                    if (globalThis.weftmateDesktop?.openSessionFile) {
+                        const openBtn = ui.element('button', 'button secondary small', '用默认应用打开');
+                        openBtn.type = 'button';
+                        openBtn.onclick = () => void runDesktopFileAction({ stepRef }, 'open');
+                        card.append(openBtn);
+                    }
+                    stage.append(card);
+                    return;
+                }
+                if (viewMode === 'rendered' && isMarkdown) {
+                    stage.append(window.WeftDesktop ? window.WeftDesktop.markdown(loadedData.content || '') : WeftContent.create(loadedData.content || ''));
+                    if (loadedData.truncated) stage.append(ui.element('div', 'resource-code-trunc', '文件超过 512 KB，仅预览前半部分内容。'));
+                    return;
+                }
+                const htmlLines = highlightCodeLines(loadedData.content || '', loadedData.name || item.name || '');
+                const wrap = ui.element('div', 'resource-code-lines');
+                let activeEl = null;
+                for (let i = 0; i < htmlLines.length; i++) {
+                    const lineNo = i + 1;
+                    const row = ui.element('div', 'resource-code-line');
+                    row.dataset.line = String(lineNo);
+                    if (lineStart && lineNo >= lineStart && lineNo <= (lineEnd || lineStart)) {
+                        row.classList.add('is-highlighted');
+                        if (!activeEl) activeEl = row;
+                    }
+                    const ln = ui.element('span', 'resource-code-ln', String(lineNo));
+                    ln.addEventListener('click', () => {
+                        for (const prev of wrap.querySelectorAll('.resource-code-line.is-highlighted')) prev.classList.remove('is-highlighted');
+                        row.classList.add('is-highlighted');
+                    });
+                    const src = ui.element('span', 'resource-code-src');
+                    src.innerHTML = htmlLines[i] || ' ';
+                    row.append(ln, src);
+                    wrap.append(row);
+                }
+                stage.append(wrap);
+                if (loadedData.truncated) {
+                    stage.append(ui.element('div', 'resource-code-trunc', '文件超过 512 KB，仅预览前半部分内容；可点击右上角用外部编辑器打开完整文件。'));
+                }
+                if (activeEl) {
+                    requestAnimationFrame(() => activeEl.scrollIntoView?.({ block: 'center', behavior: 'instant' }));
+                }
+            };
+
+            let modeRenderedBtn = null, modeCodeBtn = null;
+            if (isMarkdown) {
+                const modeSwitch = ui.element('div', 'resource-mode-switch');
+                modeRenderedBtn = ui.element('button', `resource-mode-btn${viewMode === 'rendered' ? ' is-active' : ''}`, '预览');
+                modeRenderedBtn.type = 'button';
+                modeCodeBtn = ui.element('button', `resource-mode-btn${viewMode === 'code' ? ' is-active' : ''}`, '源码');
+                modeCodeBtn.type = 'button';
+                const setMode = next => {
+                    viewMode = next;
+                    modeRenderedBtn.classList.toggle('is-active', next === 'rendered');
+                    modeCodeBtn.classList.toggle('is-active', next === 'code');
+                    renderFileContent();
+                };
+                modeRenderedBtn.onclick = () => setMode('rendered');
+                modeCodeBtn.onclick = () => setMode('code');
+                modeSwitch.append(modeRenderedBtn, modeCodeBtn);
+                tools.append(modeSwitch);
+            }
+            const copyCodeBtn = makeToolIcon('copy', '复制代码内容', () => {
+                if (loadedData?.kind === 'text') void copyPlainText(loadedData.content || '', '已复制文件内容');
+                else if (item.location) void copyPlainText(item.location, '已复制文件路径');
+            });
+            const loadFile = async () => {
+                stage.replaceChildren();
+                const skel = ui.element('div', 'resource-binary-card');
+                skel.append(WeftControls.skeleton({ rows: 5 }));
+                stage.append(skel);
+                try {
+                    const data = await core.readStepFile(stepRef.sessionId, stepRef.seq, item.location || '');
+                    if (!core.conversationTaskCurrent(context) || !viewer.isConnected) return;
+                    loadedData = data;
+                    if (data.kind === 'text' && Number.isFinite(data.totalLines)) {
+                        meta.textContent = `${data.totalLines} 行${data.truncated ? '+' : ''}`;
+                        meta.hidden = false;
+                    }
+                    renderFileContent();
+                } catch {
+                    if (!viewer.isConnected) return;
+                    stage.replaceChildren();
+                    const fallback = ui.element('div', 'resource-code-stage is-markdown');
+                    fallback.append(ui.element('p', 'muted', '原文件当前不可读取（可能已移动或删除），以下为当时记录的操作内容：'), buildHistoryDetailsList(item, context));
+                    const first = fallback.querySelector('details.resource-usage');
+                    if (first) first.open = true;
+                    stage.append(fallback);
+                }
+            };
+            const refreshBtn = makeToolIcon('sync', '重新读取文件', () => void loadFile());
+            tools.append(copyCodeBtn, refreshBtn);
+            if (globalThis.weftmateDesktop?.openSessionFile) {
+                tools.append(
+                    makeToolIcon('open', '用默认应用打开', () => void runDesktopFileAction({ stepRef }, 'open')),
+                    makeToolIcon('folder', '在文件夹中显示', () => void runDesktopFileAction({ stepRef }, 'show')),
+                );
+            }
+            if (item.location) {
+                tools.append(makeToolIcon('source', '复制文件路径', () => void copyPlainText(item.location, '已复制文件路径')));
+            }
+            bar.append(crumbs, tools);
+            viewer.append(bar, stage);
+            appendCollapsibleHistory(viewer, item, context);
+            target.content.replaceChildren(viewer);
+            void loadFile();
+            return;
+        }
+
+        // 3. Default view (webpages, tools, or non-step resources)
+        target.content.replaceChildren(ui.element('h2', '', item.name), ui.element('p', 'muted', window.WeftDesktop.usageText(item)));
+        if (item.location)
+            target.content.append(ui.element('p', 'muted resource-location', item.location));
+        if (item.url) {
+            const address = ui.element('input');
+            address.readOnly = true;
+            address.value = item.url;
+            address.setAttribute('aria-label', '网页地址');
+            target.content.append(address);
+        }
+        const list = buildHistoryDetailsList(item, context);
+        if (showExcerpt) {
+            const first = list.querySelector('details.resource-usage');
+            if (first) first.open = true;
+        }
+        target.content.append(...list.childNodes);
     }
     async function openFileChange(file, trigger) {
         const context=core.conversationTaskContext();

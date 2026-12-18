@@ -147,4 +147,40 @@ test('shared offline content: parsing, injection set, streaming, controls and fa
     assert.equal(await page.evaluate(()=>externalCalls.length),0);
     await page.evaluate(()=>{delete globalThis.WeftOpenLocalFile;delete globalThis.weftmateDesktop;});
   });
+  await t.test('desktop lightbox closes with native-close opt-out and exports annotated image via canvas markup',async()=>{
+    const result=await page.evaluate(async()=>{
+      const srcCanvas=document.createElement('canvas'); srcCanvas.width=240; srcCanvas.height=160;
+      const sctx=srcCanvas.getContext('2d'); sctx.fillStyle='#ffffff'; sctx.fillRect(0,0,240,160);
+      const dataUrl=srcCanvas.toDataURL('image/png');
+      let annotated=null;
+      const dialog=WeftContent.openGallery([{src:dataUrl,alt:'sample-shot.png'}],0,null,{
+        onAnnotate:(file)=>{ annotated={name:file.name,type:file.type,size:file.size}; },
+      });
+      const nativeCloseAttr=dialog.hasAttribute('data-motion-native-close');
+      const img=dialog.querySelector('img');
+      if(!img.complete)await new Promise(r=>{img.onload=r;img.onerror=r;});
+      dialog.querySelector('.render-annotate-entry').click();
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const canvas=dialog.querySelector('.render-annotate-canvas');
+      const rect=canvas.getBoundingClientRect();
+      dialog.querySelector('[data-tool="oval"]').click();
+      canvas.dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1,clientX:rect.left+rect.width*0.2,clientY:rect.top+rect.height*0.2,bubbles:true}));
+      canvas.dispatchEvent(new PointerEvent('pointermove',{button:0,pointerId:1,clientX:rect.left+rect.width*0.8,clientY:rect.top+rect.height*0.8,bubbles:true}));
+      canvas.dispatchEvent(new PointerEvent('pointerup',{button:0,pointerId:1,clientX:rect.left+rect.width*0.8,clientY:rect.top+rect.height*0.8,bubbles:true}));
+      const applyBtn=dialog.querySelector('.render-annotate-primary');
+      applyBtn.click();
+      for(let i=0;i<50&&!annotated;i++)await new Promise(r=>setTimeout(r,20));
+      return {
+        nativeCloseAttr,
+        stillOpen:dialog.open,
+        annotated,
+      };
+    });
+    assert.equal(result.nativeCloseAttr,true);
+    assert.equal(result.stillOpen,false);
+    assert.ok(result.annotated,'expected annotated file callback');
+    assert.equal(result.annotated.name,'sample-shot-marked.png');
+    assert.equal(result.annotated.type,'image/png');
+    assert.ok(result.annotated.size>200,'expected non-empty exported PNG');
+  });
 });
