@@ -16,7 +16,7 @@ export function updateSource(url) {
   return parsed;
 }
 export async function downloadBytes(url, size, fetcher = fetch, channelManifest = false) {
-  const response = await fetcher(updateSource(url), { redirect: 'error', signal: AbortSignal.timeout(60000) });
+  const response = await fetcher(updateSource(url), { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(60000) });
   if (response.status === 404 && channelManifest) throw Object.assign(new Error('empty update channel'), { code: 'UPDATE_CHANNEL_EMPTY' });
   if (!response.ok) throw new Error('http update download failed');
   const chunks = []; let total = 0;
@@ -88,7 +88,7 @@ export class UpdateStore {
       try { this.state.availableVersion = (await this.verifyVersion(this.pointer.staged)).version; this.state.status = 'ready'; }
       catch { this.pointer.staged = null; await this.persist(); }
     }
-    void this.pruneUnusedVersions();
+    await this.pruneUnusedVersions();
     return this;
   }
   async pruneUnusedVersions() {
@@ -179,7 +179,7 @@ export class UpdateStore {
     await this.verifyVersion(candidate);
     if (!this.pointer.trial || this.pointer.active !== candidate) return;
     this.pointer.trial = false; await this.persist(); this.state.status = 'current'; this.state.error = null;
-    void this.pruneUnusedVersions();
+    await this.pruneUnusedVersions();
   }
   async rollback(reason = 'startup self-check failed') {
     const failed = this.pointer.active;
