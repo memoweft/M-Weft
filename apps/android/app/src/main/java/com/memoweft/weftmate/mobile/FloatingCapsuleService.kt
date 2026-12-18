@@ -221,26 +221,31 @@ class FloatingCapsuleService : Service() {
             clipToPadding = false
         }
 
-        // Top control bar: airy two-tone frosted white glass
+        // Top control bar: crisp high-contrast frosted glass pill (never vanishes into WeChat's grey header)
+        val maxPillWidth = minOf(resources.displayMetrics.widthPixels - dp(20), dp(352))
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = gradientRounded(
                 colors = intArrayOf(
-                    Color.parseColor("#EEFFFFFF"),
-                    Color.parseColor("#CCF4F7FB"),
+                    Color.parseColor("#FAFFFFFF"),
+                    Color.parseColor("#F2F3F6FA"),
                 ),
-                strokeColor = Color.parseColor("#B0FFFFFF"),
+                strokeColor = Color.parseColor("#26000000"),
                 radiusDp = 999f,
             )
             elevation = dpF(10f)
-            setPadding(dp(11), dp(7), dp(8), dp(7))
+            setPadding(dp(11), dp(6), dp(7), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         }
 
         val dot = View(this).apply {
             background = solidRounded(Color.parseColor("#2563EB"))
             layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-                marginEnd = dp(8)
+                marginEnd = dp(7)
             }
         }
         dotView = dot
@@ -249,29 +254,35 @@ class FloatingCapsuleService : Service() {
             setTextColor(Color.parseColor("#111827"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            isSingleLine = true
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(146)
+            maxWidth = (maxPillWidth - dp(205)).coerceAtLeast(dp(92))
             text = "M-Weft 待命"
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginEnd = dp(8)
+                marginEnd = dp(7)
             }
         }
         statusTextView = statusTv
 
+        val btnHeight = dp(28)
         val micTv = TextView(this).apply {
             setTextColor(Color.parseColor("#1F2937"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            isSingleLine = true
+            maxLines = 1
+            gravity = Gravity.CENTER
+            minWidth = dp(44)
             background = solidRounded(Color.parseColor("#14000000"), radiusDp = 999f)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(dp(10), 0, dp(10), 0)
             text = "语音"
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                btnHeight,
             ).apply {
                 marginEnd = dp(5)
             }
@@ -285,12 +296,16 @@ class FloatingCapsuleService : Service() {
             setTextColor(Color.parseColor("#1F2937"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            isSingleLine = true
+            maxLines = 1
+            gravity = Gravity.CENTER
+            minWidth = dp(44)
             background = solidRounded(Color.parseColor("#14000000"), radiusDp = 999f)
-            setPadding(dp(9), dp(4), dp(9), dp(4))
+            setPadding(dp(9), 0, dp(9), 0)
             text = "接管"
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                btnHeight,
             ).apply {
                 marginEnd = dp(5)
             }
@@ -306,9 +321,17 @@ class FloatingCapsuleService : Service() {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            isSingleLine = true
+            maxLines = 1
+            gravity = Gravity.CENTER
+            minWidth = dp(46)
             background = solidRounded(Color.parseColor("#EF4444"), radiusDp = 999f)
-            setPadding(dp(11), dp(5), dp(11), dp(5))
+            setPadding(dp(10), 0, dp(10), 0)
             text = "急停"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                btnHeight,
+            )
             setOnClickListener {
                 if (PhoneControlEngine.isSessionActive || PhoneControlEngine.pendingConfirm != null) {
                     PhoneControlEngine.triggerKillSwitch(applicationContext)
@@ -618,34 +641,17 @@ class FloatingCapsuleService : Service() {
     private fun animateTextChange(view: TextView?, newText: String, previous: String): String {
         if (view == null || newText == previous) return previous
         view.animate().cancel()
-        if (previous.isEmpty()) {
-            view.text = newText
-            view.alpha = 0f
-            view.translationY = dpF(4f)
-            view.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(220L)
-                .setInterpolator(DecelerateInterpolator(1.5f))
-                .start()
-        } else {
-            view.animate()
-                .alpha(0f)
-                .translationY(-dpF(3.5f))
-                .setDuration(115L)
-                .setInterpolator(AccelerateDecelerateInterpolator())
-                .withEndAction {
-                    view.text = newText
-                    view.translationY = dpF(4f)
-                    view.animate()
-                        .alpha(1f)
-                        .translationY(0f)
-                        .setDuration(200L)
-                        .setInterpolator(DecelerateInterpolator(1.5f))
-                        .start()
-                }
-                .start()
-        }
+        view.text = newText
+        // Gentle non-blanking fade-in (0.55 -> 1.0) so rapid status updates never get stuck invisible at alpha=0
+        view.alpha = if (previous.isEmpty()) 0.15f else 0.58f
+        view.translationY = dpF(3f)
+        view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(155L)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .setListener(null)
+            .start()
         return newText
     }
 
@@ -763,7 +769,7 @@ class FloatingCapsuleService : Service() {
                 root.alpha = 0f
                 root.visibility = View.VISIBLE
                 root.animate()
-                    .alpha(if (touchPassthrough) 0.32f else 1f)
+                    .alpha(1f)
                     .setDuration(220L)
                     .setInterpolator(DecelerateInterpolator())
                     .setListener(null)
@@ -918,7 +924,13 @@ class FloatingCapsuleService : Service() {
 
     private fun setHiddenInternal(hidden: Boolean) {
         mainHandler.post {
-            rootLayout?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+            val root = rootLayout ?: return@post
+            if (hidden) {
+                root.visibility = View.INVISIBLE
+            } else if (!appInForeground || allowInAppOverride) {
+                root.alpha = 1f
+                root.visibility = View.VISIBLE
+            }
         }
     }
 
@@ -933,7 +945,11 @@ class FloatingCapsuleService : Service() {
             } else {
                 params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             }
-            root.animate().alpha(if (enabled) 0.32f else 1f).setDuration(90L).start()
+            // Keep alpha rock-solid at 1.0f during automated taps so the capsule never flickers or ghosts!
+            if (root.alpha < 0.99f && (!appInForeground || allowInAppOverride)) {
+                root.animate().cancel()
+                root.alpha = 1f
+            }
             runCatching { windowManager?.updateViewLayout(root, params) }
         }
     }

@@ -184,6 +184,8 @@ class StreamingPhonePilot(
         var consecutiveTransientErrors = 0
         var lastConsecutiveSig = ""
         var consecutiveActionCount = 0
+        val recentPageSigs = ArrayDeque<String>()
+        var stagnantRounds = 0
 
         try {
             while (true) {
@@ -193,6 +195,7 @@ class StreamingPhonePilot(
                     val s = steers.joinToString("；")
                     if (recentHistory.size >= 14) recentHistory.removeFirst()
                     recentHistory.addLast("【用户实时语音插话】：$s")
+                    stagnantRounds = 0 // user gave new direction -> reset stagnation guard
                     PhoneControlEngine.updateStep(ControlPhase.Thinking, "按新指示调整")
                 }
 
@@ -207,6 +210,39 @@ class StreamingPhonePilot(
                 val screenH = tree.optInt("screenHeight", 2400).coerceAtLeast(480)
                 val (pkg, pageSig, uiText) = compactScreenText(tree)
                 lastPkg = pkg
+
+                // Multi-step stagnation / oscillation circuit-breaker (NEVER fires for passive wait_change monitoring!)
+                val lastActionWasPassive = recentHistory.lastOrNull()?.let {
+                    it.startsWith("wait_change") || it.startsWith("wait ")
+                } == true
+                if (!lastActionWasPassive && recentPageSigs.isNotEmpty()) {
+                    val tail2 = recentPageSigs.takeLast(2)
+                    if (pageSig in tail2) {
+                        stagnantRounds += 1
+                    } else {
+                        stagnantRounds = 0
+                    }
+                } else if (lastActionWasPassive) {
+                    stagnantRounds = 0
+                }
+                if (recentPageSigs.size >= 8) recentPageSigs.removeFirst()
+                recentPageSigs.addLast(pageSig)
+
+                if (stagnantRounds >= 7) {
+                    val stuckMsg = "我在当前页面试了好几次都没发出去（界面没变化），要我换个做法，还是你先点一下再告诉我继续？"
+                    PhoneControlEngine.showAiReplyOnCapsule(context, stuckMsg, finishActiveSession = true)
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("status", "need_human")
+                        .put("message", stuckMsg)
+                        .put("steps", totalSteps)
+                        .put("cacheHits", cacheHits)
+                        .put("elapsedMs", System.currentTimeMillis() - startedAt)
+                        .put("packageName", lastPkg)
+                } else if (stagnantRounds == 4) {
+                    lastError = (lastError?.let { "$it；" } ?: "") +
+                        "警告：你已连续 $stagnantRounds 轮停留在同一页面未推进，请换截然不同的点击/输入框/vision方式；如果仍无法推进或缺少信息，请立刻输出 ask_human 询问用户！"
+                }
 
                 val shotBytes = PhoneControlEngine.consumeLastScreenshotJpeg()
                 val attachVision = needVision && shotBytes != null && shotBytes.isNotEmpty() && supportsAutoScreenVision(settings)
@@ -461,7 +497,7 @@ class StreamingPhonePilot(
 2. 同页连续动作可一次连发（如 `type_id 3 "蜜雪冰城"` 紧跟 `click_id 5` 或 `key ENTER`）；触发切页/打开应用/等待消息的指令后立即停止，等新界面状态。
 3. 优先用编号指令（`click_id` / `long_press_id` / `type_id`，编号来自 `[id]`）；列表为空或缺少纯图形图标时输出一行 `vision`（本轮已附带截屏时严禁再输出 `vision`）。
 4. 聊天界面控件带 `[left]`（对方消息）与 `[right]`（自己消息）；等待对方回复或整夜值守监控时输出 `wait_change 60000`（最长 300000ms=5分钟，屏幕变化、新系统通知或用户语音插话会立刻唤醒）。
-5. 遇到支付、转账、删除确认、验证码、需要向用户确认偏好（如口味/地址/选哪家）时，仅输出一行 `ask_human "简短问题或原因"`。
+5. 遇到支付、转账、删除确认、验证码，或缺少关键偏好（选哪家店/口味/糖度/地址/不确定发给谁或发什么内容），或同一界面连续 2~3 次操作没有变化时，不要硬试打转，立刻输出一行 `ask_human "简短清晰的问题"`（会直接显示在悬浮胶囊里让用户语音回答）！
 6. 严禁在执行动作的同一轮输出 `done`；必须等下一轮看到真实达成后的界面，再单独输出一行 `done "1-2句简洁结果"`。
 
 可用指令：

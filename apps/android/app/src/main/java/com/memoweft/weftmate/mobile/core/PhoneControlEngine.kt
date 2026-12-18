@@ -236,8 +236,10 @@ object PhoneControlEngine {
      * AccessibilityService is listed in secure settings and enabled.
      */
     suspend fun ensureAccessibilityViaRoot(context: Context): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val component = "${context.packageName}/${WeftAccessibilityService::class.java.name}"
+        val pkg = context.packageName
+        val component = "$pkg/${WeftAccessibilityService::class.java.name}"
         val cmd = """
+            appops set "$pkg" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
             CUR=$(settings get secure enabled_accessibility_services 2>/dev/null)
             case "${'$'}CUR" in
               *"$component"*) NEXT="${'$'}CUR" ;;
@@ -424,12 +426,22 @@ object PhoneControlEngine {
         }
 
         val svc = WeftAccessibilityService.instance
-        val tree = svc?.dumpUiTree(130) ?: JSONObject()
+        var tree = svc?.dumpUiTree(130) ?: JSONObject()
             .put("packageName", WeftAccessibilityService.currentPackageName)
             .put("accessibilityConnected", false)
             .put("nodes", JSONArray())
 
-        val nodes = tree.optJSONArray("nodes") ?: JSONArray()
+        var nodes = tree.optJSONArray("nodes") ?: JSONArray()
+        // Tier 2 Root fallback: if AccessibilityService is disconnected or blocked by ColorOS/Android 17,
+        // dump the real foreground UI hierarchy directly via Root `uiautomator dump` so observeScreen NEVER returns 0 nodes!
+        if (nodes.length() == 0) {
+            val dm = context.resources.displayMetrics
+            val rootTree = dumpUiTreeViaRoot(dm.widthPixels.coerceAtLeast(720), dm.heightPixels.coerceAtLeast(1280))
+            if (rootTree != null && (rootTree.optJSONArray("nodes")?.length() ?: 0) > 0) {
+                tree = rootTree
+                nodes = tree.optJSONArray("nodes") ?: JSONArray()
+            }
+        }
         lastRefMap.clear()
         for (i in 0 until nodes.length()) {
             val item = nodes.optJSONObject(i) ?: continue
@@ -658,15 +670,33 @@ object PhoneControlEngine {
         val svc = WeftAccessibilityService.instance
         var typed = svc?.setFocusedEditableText(text) == true
         if (!typed) {
-            // Fallback: copy to clipboard and dispatch KEYCODE_PASTE (279) via Root
-            withContext(Dispatchers.Main) {
-                runCatching {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("M-Weft Input", text))
+            // Tier 2 Root fallback (bypasses Android 10+ background clipboard restrictions!)
+            val isPureAscii = text.all { it.code in 32..126 }
+            if (isPureAscii && text.length <= 120) {
+                val escaped = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("'", "\\'")
+                    .replace(" ", "%s").replace("&", "\\&").replace("(", "\\(").replace(")", "\\)")
+                    .replace("<", "\\<").replace(">", "\\>").replace("|", "\\|").replace(";", "\\;")
+                    .replace("$", "\\$").replace("`", "\\`")
+                val (okAscii, _) = runRootShell("input text \"$escaped\"")
+                typed = okAscii
+            }
+            if (!typed) {
+                // Use Root-privileged `cmd clipboard` / app clipboard + KEYCODE_PASTE (279)
+                val b64 = Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                val (okCmd, _) = runRootShell("TEXT=\$(printf '%s' '$b64' | base64 -d); cmd clipboard set-text \"\$TEXT\" 2>/dev/null && input keyevent 279")
+                if (okCmd) {
+                    typed = true
+                } else {
+                    withContext(Dispatchers.Main) {
+                        runCatching {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("M-Weft Input", text))
+                        }
+                    }
+                    val (okPaste, _) = runRootShell("input keyevent 279")
+                    typed = okPaste
                 }
             }
-            val (ok, _) = runRootShell("input keyevent 279")
-            typed = ok
         }
         if (typed && submit) {
             delay(150)
@@ -767,6 +797,23 @@ object PhoneControlEngine {
         }
     }.getOrNull()
 
+    private suspend fun dumpUiTreeViaRoot(screenW: Int, screenH: Int): JSONObject? {
+        val (ok, xml) = runRootShell(
+            "uiautomator dump --compressed /data/local/tmp/mweft_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/mweft_ui.xml",
+            timeoutSec = 7,
+        )
+        if (!ok || !xml.contains("<node")) return null
+        val tree = parseUiAutomatorXmlToTree(xml, screenW = screenW, screenH = screenH, maxNodes = 125)
+        if (tree.optString("packageName").isBlank()) {
+            val (okFocus, focusOut) = runRootShell("dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -n 2", timeoutSec = 3)
+            if (okFocus) {
+                val m = Regex("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+)/").find(focusOut)
+                if (m != null) tree.put("packageName", m.groupValues[1])
+            }
+        }
+        return tree
+    }
+
     suspend fun runRootShell(command: String, timeoutSec: Long = 8): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         runCatching {
             val proc = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
@@ -783,3 +830,91 @@ object PhoneControlEngine {
 }
 
 class ControlKilledException : Exception("CONTROL_KILLED")
+
+private val BOUNDS_REGEX = Regex("""\[(\d+),(\d+)\]\[(\d+),(\d+)\]""")
+private val NODE_TAG_REGEX = Regex("""<node\s+([^>]+?)/?>""")
+private val XML_ATTR_REGEX = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
+
+private fun unescapeXmlAttr(raw: String): String {
+    if (!raw.contains('&')) return raw
+    return raw
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/**
+ * Pure, crash-proof parser converting Android `uiautomator dump` XML into the exact same [ref]-numbered JSON UI tree
+ * produced by WeftAccessibilityService (including chat bubble left/right detection and editable flags).
+ */
+internal fun parseUiAutomatorXmlToTree(
+    xml: String,
+    screenW: Int = 1080,
+    screenH: Int = 2400,
+    maxNodes: Int = 125,
+): JSONObject {
+    val nodes = JSONArray()
+    var detectedPkg = ""
+    var refCounter = 0
+
+    for (tagMatch in NODE_TAG_REGEX.findAll(xml)) {
+        if (nodes.length() >= maxNodes) break
+        val attrStr = tagMatch.groupValues[1]
+        val attrs = HashMap<String, String>(16)
+        for (am in XML_ATTR_REGEX.findAll(attrStr)) {
+            attrs[am.groupValues[1]] = unescapeXmlAttr(am.groupValues[2])
+        }
+        val pkg = attrs["package"].orEmpty().trim()
+        if (detectedPkg.isEmpty() && pkg.isNotEmpty() && pkg != "com.android.systemui") {
+            detectedPkg = pkg
+        }
+        val text = attrs["text"].orEmpty().trim()
+        val desc = attrs["content-desc"].orEmpty().trim()
+        val cls = attrs["class"].orEmpty().trim()
+        val resId = attrs["resource-id"].orEmpty().trim().substringAfterLast('/')
+        val clickable = attrs["clickable"] == "true"
+        val enabled = attrs["enabled"] != "false"
+        val editable = cls.contains("EditText", ignoreCase = true) || cls.contains("AutoComplete", ignoreCase = true)
+        val boundsRaw = attrs["bounds"].orEmpty()
+        val match = BOUNDS_REGEX.matchEntire(boundsRaw)
+        if (enabled && match != null && (text.isNotEmpty() || desc.isNotEmpty() || clickable || editable)) {
+            val l = match.groupValues[1].toIntOrNull() ?: 0
+            val t = match.groupValues[2].toIntOrNull() ?: 0
+            val r = match.groupValues[3].toIntOrNull() ?: 0
+            val b = match.groupValues[4].toIntOrNull() ?: 0
+            val w = r - l
+            val h = b - t
+            if (w >= 8 && h >= 8 && r > 0 && b > 0 && l < screenW && t < screenH) {
+                val cx = (l + r) / 2
+                val cy = (t + b) / 2
+                refCounter += 1
+                val item = JSONObject()
+                    .put("ref", refCounter)
+                    .put("text", text.take(80))
+                    .put("desc", desc.take(80))
+                    .put("class", cls.substringAfterLast('.'))
+                    .put("id", resId.take(40))
+                    .put("clickable", clickable)
+                    .put("editable", editable)
+                    .put("cx", cx)
+                    .put("cy", cy)
+                    .put("bounds", JSONArray().put(l).put(t).put(r).put(b))
+                // Classify chat bubble side (left = other person, right = user's own bubble)
+                if (text.isNotEmpty() && w < (screenW * 0.78f) && cy in (screenH * 0.12).toInt()..(screenH * 0.86).toInt()) {
+                    if (l < screenW * 0.25f && r < screenW * 0.85f) item.put("side", "left")
+                    else if (r > screenW * 0.75f && l > screenW * 0.15f) item.put("side", "right")
+                }
+                nodes.put(item)
+            }
+        }
+    }
+    return JSONObject()
+        .put("packageName", detectedPkg)
+        .put("screenWidth", screenW)
+        .put("screenHeight", screenH)
+        .put("nodeCount", nodes.length())
+        .put("source", "root_uiautomator")
+        .put("nodes", nodes)
+}
