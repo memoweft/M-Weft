@@ -18,6 +18,8 @@ export const PHONE_BRIDGE_ACTIONS = new Set([
   'read_notifications',
   'get_verification_code',
   'get_health_summary',
+  'toggle_capsule',
+  'refresh_telemetry',
 ]);
 
 const INTERACTIVE_PHONE_ACTIONS = new Set([
@@ -51,6 +53,40 @@ function sanitizeCapabilities(raw) {
       out[key] = raw[key];
     }
   }
+  return out;
+}
+
+function sanitizeTelemetry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  if (Number.isFinite(Number(raw.batteryPct))) {
+    out.batteryPct = Math.max(0, Math.min(100, Math.round(Number(raw.batteryPct))));
+  }
+  if (typeof raw.charging === 'boolean') out.charging = raw.charging;
+  if (Number.isFinite(Number(raw.batteryTempC))) {
+    const t = Number(raw.batteryTempC);
+    if (t >= -20 && t <= 85) out.batteryTempC = Math.round(t * 10) / 10;
+  }
+  if (typeof raw.networkType === 'string' && raw.networkType.trim()) {
+    out.networkType = sanitizeShortText(raw.networkType, 24);
+  }
+  if (typeof raw.networkName === 'string' && raw.networkName.trim()) {
+    out.networkName = sanitizeShortText(raw.networkName, 48);
+  }
+  if (typeof raw.foregroundApp === 'string' && raw.foregroundApp.trim()) {
+    out.foregroundApp = sanitizeShortText(raw.foregroundApp, 48);
+  }
+  if (typeof raw.foregroundPackage === 'string' && raw.foregroundPackage.trim()) {
+    out.foregroundPackage = sanitizeShortText(raw.foregroundPackage, 80);
+  }
+  if (typeof raw.screenOn === 'boolean') out.screenOn = raw.screenOn;
+  if (typeof raw.locationLabel === 'string' && raw.locationLabel.trim()) {
+    out.locationLabel = sanitizeShortText(raw.locationLabel, 64);
+  }
+  if (typeof raw.locationUpdatedAt === 'string' && raw.locationUpdatedAt.trim()) {
+    out.locationUpdatedAt = sanitizeShortText(raw.locationUpdatedAt, 40);
+  }
+  if (typeof raw.capsuleVisible === 'boolean') out.capsuleVisible = raw.capsuleVisible;
   return out;
 }
 
@@ -92,6 +128,7 @@ export function createPhoneBridge({ clock = Date.now, staleMs = DEFAULT_STALE_MS
       platform: device.platform || 'android',
       appVersion: device.appVersion || '',
       capabilities: { ...device.capabilities },
+      telemetry: { ...(device.telemetry || {}) },
       online: isDeviceOnline(device, now),
       activePoll: Boolean(device.waiter),
       lastSeenAt: new Date(device.lastSeenAt).toISOString(),
@@ -173,6 +210,7 @@ export function createPhoneBridge({ clock = Date.now, staleMs = DEFAULT_STALE_MS
     platform = 'android',
     appVersion = '',
     capabilities = {},
+    telemetry = null,
     waitMs = 18_000,
     signal,
   }) {
@@ -188,6 +226,7 @@ export function createPhoneBridge({ clock = Date.now, staleMs = DEFAULT_STALE_MS
         platform: sanitizeShortText(platform, 24) || 'android',
         appVersion: sanitizeShortText(appVersion, 32),
         capabilities: sanitizeCapabilities(capabilities),
+        telemetry: sanitizeTelemetry(telemetry),
         lastSeenAt: clock(),
         waiter: null,
       };
@@ -198,6 +237,9 @@ export function createPhoneBridge({ clock = Date.now, staleMs = DEFAULT_STALE_MS
       if (appVersion) device.appVersion = sanitizeShortText(appVersion, 32);
       if (capabilities && typeof capabilities === 'object') {
         device.capabilities = { ...device.capabilities, ...sanitizeCapabilities(capabilities) };
+      }
+      if (telemetry && typeof telemetry === 'object') {
+        device.telemetry = { ...(device.telemetry || {}), ...sanitizeTelemetry(telemetry) };
       }
       device.lastSeenAt = clock();
     }
@@ -251,7 +293,20 @@ export function createPhoneBridge({ clock = Date.now, staleMs = DEFAULT_STALE_MS
       throw failure('INVALID_REQUEST');
     }
     const device = devicesByOwner.get(ownerId)?.get(deviceId);
-    if (device) device.lastSeenAt = clock();
+    if (device) {
+      device.lastSeenAt = clock();
+      if (result && typeof result === 'object') {
+        if (result.telemetry && typeof result.telemetry === 'object') {
+          device.telemetry = { ...(device.telemetry || {}), ...sanitizeTelemetry(result.telemetry) };
+        }
+        if (typeof result.capsuleVisible === 'boolean') {
+          device.telemetry = { ...(device.telemetry || {}), capsuleVisible: result.capsuleVisible };
+        }
+        if (result.capabilities && typeof result.capabilities === 'object') {
+          device.capabilities = { ...device.capabilities, ...sanitizeCapabilities(result.capabilities) };
+        }
+      }
+    }
 
     const pending = pendingCalls.get(callId);
     if (!pending || pending.ownerId !== ownerId) {

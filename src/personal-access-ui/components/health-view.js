@@ -60,8 +60,8 @@
 })();
 
 /* Page-family presentation shared with the phone shell. Inline SVG contains only geometry. */
-globalThis.WeftHealthView={mount({target,core,mobile=false,toast}){
-  const H=WeftHealth,G=WeftHealthGraphics,m=core.health;let calendarOpen=false,expanded=false,basisOpen=false,moreWorkouts=false,selectedPoint=null,lastView=null,motionKey=null,displayDay=null,motionFrame=null;const methodOpen=new Set(),analysisBasis=new Set();
+globalThis.WeftHealthView={mount({target,core,mobile=false,toast,openDevices,openSettings}){
+  const H=WeftHealth,G=WeftHealthGraphics,m=core.health;let calendarOpen=false,expanded=false,basisOpen=false,moreWorkouts=false,selectedPoint=null,lastView=null,motionKey=null,displayDay=null,motionFrame=null,syncingPhone=false,fwRange=7,fwMetric='recovery',fwOverlay=true;const methodOpen=new Set(),analysisBasis=new Set();
   const el=(tag,cls='',text)=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const action=(text,run,cls='health-control')=>{const n=el('button',cls,text);n.type='button';n.onclick=()=>Promise.resolve().then(run).catch(e=>toast?.(core.failureMessage(e)));return n;};
   const icon=(label,name,run)=>{const n=action('',run,'health-control health-icon');n.setAttribute('aria-label',label);n.title=label;n.append(WeftIcons.create(name,18));return n;};
@@ -203,12 +203,194 @@ globalThis.WeftHealthView={mount({target,core,mobile=false,toast}){
   function weekCard(){const n=colorMetric(card('这周：健康 × 使用'),'sleep');n.classList.add('health-week');const observation=m.overview.insight?.observations?.find(o=>(o.inputs??[]).includes('sleepMinutes')&&(o.inputs??[]).some(id=>['usageLateNightMinutes','lateNightMinutes'].includes(id)));const has=m.weekSleep?.points.some(p=>H.finite(p.value));n.append(small(has?`近 7 天平均睡眠 ${H.duration(m.weekSleep.average)}${H.finite(m.weekUsage?.average)?`，深夜使用平均 ${H.value(m.weekUsage.average)} 分钟`:''}。把两条记录放在一起，看看自己的节奏。`:'还没有足够的睡眠记录，之后会在这里汇总这一周。'),plot(m.weekSleep,m.weekUsage));if(observation)n.append(small(observation.text));return n;}
   const skeleton = () => WeftControls.skeleton();
   function errorState(message,retry){const n=el('div','health-error');n.setAttribute('role','alert');n.append(WeftIcons.create('health',28),el('h3','','暂时读不到健康记录'),small(message),action('重试',retry));return n;}
-  function disconnected(){const n=card('还没有健康记录');n.classList.add('health-empty');n.prepend(WeftIcons.create('health',24));n.append(small('在手机上打开 M-Weft，接入健康数据后，就能在这里查看睡眠、恢复和活动的变化。'),small('健康数据只保存在你自己的设备上。'));return n;}
+  function disconnected(){
+    const o=m.overview||{},usage=o.usage||{};
+    const root=el('div','health-framework');
+
+    // Top onboarding / sync banner
+    const banner=el('section','health-card health-connect-banner');
+    const bLeft=el('div','health-connect-left');
+    const bIcon=el('span','health-connect-icon');bIcon.setAttribute('aria-hidden','true');bIcon.append(WeftIcons.create('health',20));
+    const bCopy=el('div','health-connect-copy');
+    const bHead=el('div','health-connect-head');
+    bHead.append(el('h2','','等待接入健康数据源'),el('span','health-source-pill','Android Health Connect'),el('span','health-source-pill','iPhone · 规划中'),el('span','health-source-pill','手表 · 规划中'));
+    bCopy.append(bHead,small('下方仪表盘已就绪。在手机端授权健康数据后，睡眠、步数、心率与血氧会自动汇总到这里；本机电脑的夜间使用作息现已提前展示。'));
+    bLeft.append(bIcon,bCopy);
+    const bActions=el('div','health-connect-actions');
+    if(typeof core.invokePhoneBridge==='function'){
+      const syncBtn=action(syncingPhone?'正在同步…':'从手机同步',async()=>{
+        if(syncingPhone)return;
+        syncingPhone=true;render();
+        try{
+          const res=await core.invokePhoneBridge('get_health_summary',{days:7});
+          if(!res?.ok){toast?.(res?.error||res?.message||res?.summary||'手机暂未连接或未授权健康数据，可先在设备页查看手机状态');}
+          else if(Number(res.syncedDays||0)>0){toast?.(`已从手机同步 ${res.syncedDays} 天健康记录`);await core.readHealth();}
+          else{toast?.(res.summary||'手机暂未返回可用健康记录，请在手机 M-Weft 授权 Health Connect');}
+        }catch(cause){toast?.(core.failureMessage?.(cause)||'未能联系到手机，请确认手机端保持在线');}
+        finally{syncingPhone=false;render();}
+      },'health-control health-control-primary');
+      syncBtn.disabled=syncingPhone;
+      bActions.append(syncBtn);
+    }
+    if(typeof openDevices==='function'){
+      bActions.append(action('查看设备连接',()=>openDevices(),'health-control'));
+    }
+    banner.append(bLeft,bActions);
+    root.append(banner);
+
+    // Row 1: 3 Hero Bento Cards (Recovery / Sleep / Body Energy)
+    const heroRow=el('div','health-fw-hero');
+    const targetMins=Number(m.settings?.sleepTargetMinutes)||480;
+    const targetHrs=targetMins%60===0?`${targetMins/60}h`:`${Math.floor(targetMins/60)}h ${targetMins%60}m`;
+
+    // 1) Recovery
+    const rec=el('section','health-card health-fw-card');
+    const recTop=el('div','health-fw-card-head');
+    recTop.append(el('span','health-fw-title','恢复状态'),el('span','health-fw-pill','待接入'));
+    recTop.firstChild.prepend(el('i','health-fw-dot is-recovery'));
+    const recVal=el('div','health-fw-metric');recVal.append(el('strong','health-big is-placeholder','—'),el('span','health-unit','分 / 100'));
+    const recBar=el('div','health-fw-zones');recBar.append(el('span','is-low'),el('span','is-mid'),el('span','is-high'));
+    const recAxis=el('div','health-fw-axis');recAxis.append(el('span','','偏低'),el('span','','适中'),el('span','','充沛'));
+    rec.append(recTop,recVal,small('结合睡眠、静息心率与 HRV 综合评估'),recBar,recAxis);
+
+    // 2) Sleep
+    const slp=el('section','health-card health-fw-card');
+    const slpTop=el('div','health-fw-card-head');
+    slpTop.append(el('span','health-fw-title','昨晚睡眠'),el('span','health-fw-pill',`目标 ${targetHrs}`));
+    slpTop.firstChild.prepend(el('i','health-fw-dot is-sleep'));
+    const slpVal=el('div','health-fw-metric');slpVal.append(el('strong','health-big is-placeholder','—'),el('span','health-unit','小时'),el('strong','health-big is-placeholder','—'),el('span','health-unit','分'));
+    const slpBar=el('div','health-fw-stage-shimmer');
+    const slpAxis=el('div','health-fw-axis');slpAxis.append(el('span','','入睡 —:—'),el('span','','起床 —:—'));
+    slp.append(slpTop,slpVal,small('接入后展示深睡 / 核心 / REM 分期结构'),slpBar,slpAxis);
+
+    // 3) Body Energy
+    const eng=el('section','health-card health-fw-card');
+    const engTop=el('div','health-fw-card-head');
+    engTop.append(el('span','health-fw-title','身体电量'),el('span','health-fw-pill','日内曲线'));
+    engTop.firstChild.prepend(el('i','health-fw-dot is-energy'));
+    const engVal=el('div','health-fw-metric');engVal.append(el('strong','health-big is-placeholder','—'),el('span','health-unit','%'));
+    const engSvg=svgEl('svg',{viewBox:'0 0 240 44',class:'health-fw-spark','aria-hidden':'true'});
+    engSvg.append(
+      svgEl('line',{x1:0,y1:36,x2:240,y2:36,class:'health-gridline'}),
+      svgEl('line',{x1:0,y1:18,x2:240,y2:18,class:'health-gridline health-fw-dashed'}),
+      svgEl('path',{d:'M2,28 C44,25 76,16 116,16 C160,16 192,25 238,27',class:'health-fw-ref-line'})
+    );
+    eng.append(engTop,engVal,small('随全天恢复与活动负荷绘制变化曲线'),engSvg);
+
+    heroRow.append(rec,slp,eng);
+    root.append(heroRow);
+
+    // Row 2: Activity + Local PC Usage Rhythm (REAL local PC data even before phone connects!)
+    const midRow=el('div','health-fw-mid');
+    const actCard=el('section','health-card health-fw-act');
+    const actHead=el('div','health-fw-card-head');
+    actHead.append(el('h2','','今日活动与近 4 周运动'),small('步数 · 消耗 · 运动时长'));
+    const actGrid=el('div','health-fw-act-grid');
+    for(const [label,unit,goal] of [['步数','步','目标 8,000'],['活动消耗','千卡','目标 500'],['运动时长','分钟','目标 30']]){
+      const box=el('div','health-fw-subbox');
+      const v=el('div','health-fw-subval');v.append(el('strong','health-medium is-placeholder','—'),el('span','health-unit',unit));
+      const track=el('div','health-fw-track');
+      box.append(el('span','health-muted',label),v,track,el('span','health-muted',goal));
+      actGrid.append(box);
+    }
+    const heatHead=el('div','health-fw-axis');heatHead.append(el('span','','近 28 天运动热力图'),el('span','','接入后自动点亮'));
+    const heatGrid=el('div','health-fw-heatmap');heatGrid.setAttribute('aria-hidden','true');
+    for(let i=0;i<28;i++)heatGrid.append(el('span','health-fw-heat-cell'));
+    actCard.append(actHead,actGrid,heatHead,heatGrid);
+
+    const pcCard=el('section','health-card health-fw-pc');
+    const pcHead=el('div','health-fw-card-head');
+    pcHead.append(el('h2','','作息 × 电脑使用节律'),el('span','health-fw-pill is-ready','本机已就绪'));
+    const pcStats=el('div','health-fw-pc-stats');
+    const lastUsedText=usage.lastUsedAt?timeLabel(usage.lastUsedAt):'暂无记录';
+    const lateMinsText=H.finite(usage.lateNightMinutes)?`${H.value(usage.lateNightMinutes)} 分钟`:'0 分钟';
+    const activeMinsText=H.finite(usage.activeMinutes)?H.duration(usage.activeMinutes):'—';
+    const s1=el('div','health-fw-subbox');s1.append(el('span','health-muted','昨晚最晚使用电脑'),el('strong','health-medium',lastUsedText));
+    const s2=el('div','health-fw-subbox');s2.append(el('span','health-muted','凌晨 1–5 点使用'),el('strong','health-medium',lateMinsText));
+    const s3=el('div','health-fw-subbox');s3.append(el('span','health-muted','今日电脑活跃'),el('strong','health-medium',activeMinsText));
+    pcStats.append(s1,s2,s3);
+
+    const rhythm=el('div','health-fw-rhythm');
+    const rHead=el('div','health-fw-axis');rHead.append(el('span','','22:00 — 08:00 夜间节律'),el('span','','待叠加睡眠时段'));
+    const rBar=el('div','health-fw-rhythm-bar');
+    const pcSpan=el('span','health-fw-rhythm-pc');
+    const latePct=H.finite(usage.lateNightMinutes)?Math.min(42,Math.max(12,Math.round(14+usage.lateNightMinutes/4))):18;
+    pcSpan.style.width=`${latePct}%`;
+    rBar.append(pcSpan,el('span','health-fw-rhythm-sleep'));
+    const rAxis=el('div','health-fw-axis');rAxis.append(el('span','','22:00'),el('span','','00:00'),el('span','','03:00'),el('span','','06:00'),el('span','','08:00'));
+    rhythm.append(rHead,rBar,rAxis);
+    pcCard.append(pcHead,pcStats,rhythm,small('只记录电脑使用时段，不记录在用什么软件；接入睡眠后可对照熬夜对次日恢复的影响。'));
+
+    midRow.append(actCard,pcCard);
+    root.append(midRow);
+
+    // Row 3: 5 Vitals Matrix
+    const vitalsCard=el('section','health-card health-fw-vitals-card');
+    const vHead=el('div','health-fw-card-head');
+    vHead.append(el('h2','','核心身体指标'),small('共 5 项指标，接入后自动建立你的个人平时区间'));
+    const vGrid=el('div','health-fw-vitals');
+    for(const [name,unit,hint] of [
+      ['心率变异性 HRV','毫秒','自主神经恢复'],
+      ['静息心率','次/分','夜间静息基线'],
+      ['血氧饱和度','%','夜间血氧监测'],
+      ['呼吸频率','次/分','睡眠平均呼吸'],
+      ['压力指数','分','日间心率变化'],
+    ]){
+      const cell=el('div','health-fw-subbox');
+      const v=el('div','health-fw-subval');v.append(el('strong','health-medium is-placeholder','—'),el('span','health-unit',unit));
+      const track=el('div','health-fw-track');track.append(el('span','health-fw-track-band'));
+      cell.append(el('span','health-muted',name),v,track,el('span','health-muted',hint));
+      vGrid.append(cell);
+    }
+    vitalsCard.append(vHead,vGrid);
+    root.append(vitalsCard);
+
+    // Row 4: Interactive Trend Framework
+    const trendCard=el('section','health-card health-fw-trend');
+    const tBar=el('div','health-fw-trend-bar');
+    const tTabs=el('div','health-metric-tabs');
+    for(const [id,label] of [['recovery','恢复'],['sleep','睡眠'],['load','负荷'],['steps','步数'],['hrvSdnnMs','HRV'],['restingHeartRateBpm','静息心率']]){
+      const b=action(label,()=>{fwMetric=id;render();});
+      b.setAttribute('aria-selected',String(fwMetric===id));
+      tTabs.append(b);
+    }
+    const tControls=el('div','health-fw-trend-controls');
+    const ovBtn=action('叠加深夜电脑使用',()=>{fwOverlay=!fwOverlay;render();},'health-control');
+    ovBtn.setAttribute('aria-pressed',String(fwOverlay));
+    if(fwOverlay)ovBtn.classList.add('is-active');
+    const segs=el('div','health-segments health-fw-segs');
+    for(const days of [7,14,30]){
+      const b=action(`${days}天`,()=>{fwRange=days;render();});
+      b.setAttribute('aria-pressed',String(fwRange===days));
+      segs.append(b);
+    }
+    tControls.append(ovBtn,segs);
+    tBar.append(tTabs,tControls);
+
+    const canvas=el('div','health-fw-canvas');
+    const cSvg=svgEl('svg',{viewBox:'0 0 600 132',class:'health-fw-chart-svg','aria-hidden':'true'});
+    cSvg.append(
+      svgEl('line',{x1:16,y1:22,x2:584,y2:22,class:'health-gridline'}),
+      svgEl('line',{x1:16,y1:68,x2:584,y2:68,class:'health-gridline health-fw-dashed'}),
+      svgEl('line',{x1:16,y1:114,x2:584,y2:114,class:'health-gridline'})
+    );
+    if(fwOverlay){
+      for(const [x,h] of [[66,26],[156,18],[246,38],[426,14]]){
+        cSvg.append(svgEl('rect',{x,y:114-h,width:14,height:h,rx:3,class:'health-usage-bar'}));
+      }
+    }
+    canvas.append(cSvg,el('p','health-muted health-fw-canvas-note',`接入手机或手表健康数据后，这里将绘制「${H.metrics[fwMetric]?.[0]||'健康'}」近 ${fwRange} 天变化曲线`));
+    trendCard.append(tBar,canvas,small('健康数据仅保存在你自己的本地设备上，不会上传第三方。'));
+    root.append(trendCard);
+
+    return root;
+  }
   function calendar(){const n=el('div','health-calendar');n.setAttribute('role','region');n.setAttribute('aria-label','健康月历');const head=el('div','health-heading');const monthMove=offset=>{const d=new Date(`${m.month}-01T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+offset);return core.readHealthCalendar(d.toISOString().slice(0,7));};const next=icon('下个月','right',()=>monthMove(1));next.disabled=m.month>=m.today.slice(0,7);head.append(icon('上个月','back',()=>monthMove(-1)),el('h2','',`${Number(m.month.slice(0,4))}年${Number(m.month.slice(5))}月`),next,icon('收起月历','deny',()=>{calendarOpen=false;render();}));n.append(head);
     if(m.calendarLoading)n.append(skeleton('正在读取月历'));else if(m.calendarError)n.append(errorState(m.calendarError,()=>core.readHealthCalendar()));else{const grid=el('div','health-calendar-grid');for(const name of ['一','二','三','四','五','六','日'])grid.append(el('span','health-muted',name));const start=(new Date(`${m.month}-01T12:00:00Z`).getUTCDay()+6)%7;for(let i=0;i<start;i++)grid.append(el('span'));for(const day of m.calendar?.days??[]){const b=action(String(Number(day.day.slice(-2))),async()=>{calendarOpen=false;await core.readHealth(day.day);});b.setAttribute('aria-label',`${dateLabel(day.day)}${day.hasWorkout?'，有运动':''}`);b.setAttribute('aria-pressed',String(day.day===m.day));b.disabled=day.day>m.today;if(day.hasWorkout)b.append(el('span','health-calendar-dot'));grid.append(b);}n.append(grid,small('日期下的小点表示当天有运动记录。'));}return n;
   }
   const header=el('div','health-heading'),title=el('h1','','健康'),nav=el('div','health-date-nav'),content=el('div','health-content');title.tabIndex=-1;
   const refresh=icon('刷新健康','sync',()=>core.readHealth()),back=action('返回今日',()=>{m.view='today';selectedPoint=null;render();});
+  const settingsBtn=typeof openSettings==='function'?action('健康设置',()=>openSettings(),'health-control health-settings-shortcut'):null;
   const previous=icon('前一天','back',()=>core.readHealth(H.dayShift(m.day,-1))),next=icon('后一天','right',()=>core.readHealth(H.dayShift(m.day,1))),today=icon('回到今天','clock',()=>core.readHealth(m.today));
   const date=action('',()=>{calendarOpen=!calendarOpen;if(calendarOpen)void core.readHealthCalendar();render();});date.setAttribute('aria-label','选择健康日期');
   header.append(title,nav);target.replaceChildren(header,content);let contentSignature='';
@@ -216,11 +398,11 @@ globalThis.WeftHealthView={mount({target,core,mobile=false,toast}){
     target.classList.add('health-page');target.classList.toggle('health-mobile',mobile);const compact=mobile||globalThis.matchMedia('(max-width:600px)').matches;target.classList.toggle('is-compact',compact);
     refresh.disabled=m.loading;previous.disabled=!m.day||m.loading;next.disabled=!m.day||m.day>=m.today||m.loading;
     const dateText=!m.day?'选择日期':m.day===m.today?`今天 · ${Number(m.day.slice(5,7))}月${Number(m.day.slice(8))}日`:dateLabel(m.day);if(date.textContent!==dateText)date.textContent=dateText;date.setAttribute('aria-expanded',String(calendarOpen));
-    WeftControls.reconcile(nav,[...(m.view==='today'?[previous,date,next]:[back,date]),refresh,...(m.day&&m.day!==m.today?[today]:[])]);
+    WeftControls.reconcile(nav,[...(m.view==='today'?[previous,date,next]:[back,date]),...(m.day&&m.day!==m.today?[today]:[]),...(settingsBtn?[settingsBtn]:[]),refresh]);
     content.setAttribute('aria-busy',String(m.loading));
     // Polling retains the current content until a new snapshot is ready.
     if(m.loading&&m.overview&&content.childElementCount)return;
-    const signature=JSON.stringify([m,calendarOpen,expanded,basisOpen,moreWorkouts,[...methodOpen],[...analysisBasis],compact],(_key,value)=>value instanceof Map||value instanceof Set?[...value]:value);
+    const signature=JSON.stringify([m,calendarOpen,expanded,basisOpen,moreWorkouts,[...methodOpen],[...analysisBasis],compact,syncingPhone,fwRange,fwMetric,fwOverlay],(_key,value)=>value instanceof Map||value instanceof Set?[...value]:value);
     if(contentSignature===signature)return;contentSignature=signature;motionFrame?.();
     const focus=document.activeElement,focusName=content.contains(focus)?focus.getAttribute('aria-label')||focus.textContent:null;
     const paint=()=>{

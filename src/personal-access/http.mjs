@@ -386,6 +386,7 @@ export function createHttpHandler(context) {
             platform: typeof body?.platform === 'string' ? body.platform : 'android',
             appVersion: typeof body?.appVersion === 'string' ? body.appVersion : '',
             capabilities: body?.capabilities && typeof body.capabilities === 'object' ? body.capabilities : {},
+            telemetry: body?.telemetry && typeof body.telemetry === 'object' ? body.telemetry : null,
             waitMs: body?.waitMs,
             signal: controller.signal,
           });
@@ -408,6 +409,59 @@ export function createHttpHandler(context) {
           error: body?.error,
         });
         return context.json(response, 200, { ok: true, ...result });
+      }
+      if (pathname === '/personal/v1/phone-bridge/invoke' && request.method === 'POST') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        const UI_PHONE_ACTIONS = new Set([
+          'status',
+          'get_verification_code',
+          'read_notifications',
+          'get_health_summary',
+          'observe_screen',
+          'toggle_capsule',
+          'refresh_telemetry',
+          'get_location',
+        ]);
+        const body = await context.readJson(request, 64 * 1024);
+        const action = typeof body?.action === 'string' ? body.action.trim() : '';
+        if (!UI_PHONE_ACTIONS.has(action)) throw failure('INVALID_COMMAND');
+        const args = body?.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {};
+        const targetDeviceId = typeof body?.deviceId === 'string' && body.deviceId.trim() ? body.deviceId.trim() : null;
+        const controller = new AbortController();
+        const onClose = () => { if (!response.writableEnded) controller.abort(); };
+        request.once('close', onClose);
+        try {
+          const result = await context.phoneBridge.invoke({
+            ownerId,
+            phoneAction: action,
+            args,
+            deviceId: targetDeviceId,
+            timeoutMs: action === 'observe_screen' ? 25_000 : 20_000,
+            signal: controller.signal,
+          });
+          // If phone returned health daily summaries, persist them into local healthRecords immediately.
+          if (action === 'get_health_summary' && result?.ok && Array.isArray(result?.result?.days) && context.healthRecords) {
+            const validItems = result.result.days
+              .filter(item => item && typeof item.day === 'string' && item.health && typeof item.health === 'object' && item.health.status === 'available')
+              .map(item => ({ day: item.day, health: item.health }));
+            if (validItems.length) {
+              try {
+                const upserted = await context.serial(() =>
+                  context.healthRecords.upsert(ownerId, validItems, () => context.authenticate(request, 'account:manage'))
+                );
+                if (upserted?.changedDays?.length) {
+                  await context.healthOperations?.project?.(ownerId);
+                  context.healthInsights?.changed?.(ownerId);
+                }
+                result.syncedDays = validItems.length;
+              } catch { /* Non-fatal if health record validation skips partial items. */ }
+            }
+          }
+          if (response.writableEnded || response.destroyed) return;
+          return context.json(response, 200, result);
+        } finally {
+          request.off('close', onClose);
+        }
       }
       if (request.method === 'GET' && pathname === '/personal/v1/app/manifest') {
         if (url.search || !context.mobileUi) throw failure('NOT_FOUND', 404);

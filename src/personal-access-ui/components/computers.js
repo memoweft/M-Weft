@@ -1,7 +1,7 @@
 globalThis.WeftUiComponents.factories.computers = (core,ui) => {
   const node = ui.element;
-  let panel, entry, opened = false, loadGen = 0, cleaning = false;
-  let viewState = { loading: false, error: '', devices: [], hosts: [], sync: [], phoneBridge: { connected: false, devices: [] } };
+  let panel, entry, opened = false, loadGen = 0, cleaning = false, refreshTimer = null, busyAction = '';
+  let viewState = { loading: false, error: '', devices: [], hosts: [], sync: [], phoneBridge: { connected: false, devices: [] }, selectedPhoneId: null };
   const chat = () => ui.byId('conversation-pane');
 
   async function openComputerChannel(connection) {
@@ -39,6 +39,16 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
+  function formatRelativeTime(value) {
+    if (!value) return '等待心跳';
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return '刚刚';
+    const diff = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (diff < 12) return '刚刚';
+    if (diff < 60) return `${diff} 秒前`;
+    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+    return formatTime(value);
+  }
   function isRecentlyActive(device) {
     if (device.isCurrent || device.online || device.bridgeOnline) return true;
     const raw = device.lastUsedAt || device.lastSeenAt || device.createdAt;
@@ -50,14 +60,53 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     const rows = (core.state.projects || []).filter(r => !r.revoked);
     return rows.find(r => r.isDefaultWorkspace) || rows.find(r => r.name === '默认工作区') || null;
   }
+  function formatControlTier(raw, caps = {}) {
+    if (raw === 'RootShell') return caps.accessibility ? 'Root Shell + 无障碍' : 'Root Shell';
+    if (raw === 'Accessibility') return '无障碍通道（免 Root）';
+    if (caps.root) return caps.accessibility ? 'Root Shell + 无障碍' : 'Root Shell';
+    if (caps.accessibility) return '无障碍通道';
+    return '待开启操控权限';
+  }
+  function formatNetworkLabel(tel = {}) {
+    const raw = String(tel.networkType || '').toLowerCase();
+    const map = { wifi: 'Wi-Fi', '5g': '5G', '4g': '4G', cellular: '移动网络', ethernet: '有线网络', offline: '离线' };
+    const base = map[raw] || (tel.networkType || '');
+    if (!base) return '长轮询在线';
+    return tel.networkName ? `${base} · ${tel.networkName}` : base;
+  }
+  function approvalModeLabel() {
+    const mode = core.state.approvalMode || core.state.defaultApprovalMode || 'auto';
+    return ({ auto: '自动（推荐）', ask: '每次询问', 'accept-edits': '自动接受文件修改', plan: '先出计划', 'allow-all': '全部允许' })[mode] || '自动';
+  }
+  function activeBridgedPhone() {
+    const list = viewState.phoneBridge?.devices || [];
+    if (!list.length) return null;
+    if (viewState.selectedPhoneId) {
+      const hit = list.find(d => d.deviceId === viewState.selectedPhoneId);
+      if (hit) return hit;
+    }
+    return list[0];
+  }
 
-  async function loadDevicesPage() {
+  async function refreshBridgeOnly() {
+    if (!core.state.csrfToken || typeof core.readPhoneBridgeStatus !== 'function') return;
+    try {
+      const bridge = await core.readPhoneBridgeStatus();
+      if (!opened) return;
+      viewState.phoneBridge = bridge || { connected: false, devices: [] };
+      renderDevicesPage();
+    } catch { /* silent background poll */ }
+  }
+
+  async function loadDevicesPage({ silent = false } = {}) {
     const gen = ++loadGen;
     const identity = core.state.identityGeneration;
     const stillValid = () => gen === loadGen && identity === core.state.identityGeneration;
-    viewState.loading = true;
-    viewState.error = '';
-    renderDevicesPage();
+    if (!silent) {
+      viewState.loading = true;
+      viewState.error = '';
+      renderDevicesPage();
+    }
     try {
       const isCloud = core.state.cloudAuth?.mode === 'authenticated';
       const [cloudRes, localRes, syncRes, bridgeRes] = await Promise.allSettled([
@@ -131,7 +180,7 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
           sync,
         });
       }
-      viewState = { loading: false, error: '', devices: merged, hosts, sync: syncList, phoneBridge };
+      viewState = { ...viewState, loading: false, error: '', devices: merged, hosts, sync: syncList, phoneBridge };
       renderDevicesPage();
     } catch (cause) {
       if (!stillValid()) return;
@@ -139,6 +188,32 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
       viewState.error = core.failureMessage?.(cause) || '设备列表暂时无法读取，请点刷新重试。';
       renderDevicesPage();
     }
+  }
+
+  function showInfoDialog({ title, bodyNodes, footerActions = [] }) {
+    const dialog = node('dialog', 'dialog confirm-dialog devices-modal devices-info-modal');
+    dialog.setAttribute('aria-label', title);
+    const head = node('div', 'dialog-head');
+    head.append(node('h2', '', title));
+    const closeIcon = node('button', 'icon-close'); closeIcon.type = 'button'; closeIcon.setAttribute('aria-label', '关闭');
+    closeIcon.append(WeftIcons.create('deny', 16)); closeIcon.onclick = () => dialog.close();
+    head.append(closeIcon);
+    const body = node('div', 'dialog-body');
+    for (const child of bodyNodes) body.append(child);
+    const footer = node('div', 'dialog-footer');
+    for (const act of footerActions) {
+      const btn = node('button', `button ${act.primary ? 'primary' : 'secondary'}`, act.label);
+      btn.type = 'button';
+      btn.onclick = () => void Promise.resolve(act.onClick(dialog, btn));
+      footer.append(btn);
+    }
+    const done = node('button', 'button secondary', '关闭'); done.type = 'button'; done.onclick = () => dialog.close();
+    footer.append(done);
+    dialog.append(head, body, footer);
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    return dialog;
   }
 
   function showConfirmDialog({ title, description, confirmLabel = '确认', danger = true, onConfirm }) {
@@ -222,6 +297,327 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     }
   }
 
+  async function runPhoneAction(actionKey, actionName, args = {}, onSuccess) {
+    const phone = activeBridgedPhone();
+    if (!phone) { ui.toast?.('当前没有在线连接的手机'); return; }
+    if (busyAction) return;
+    busyAction = actionKey;
+    renderDevicesPage();
+    try {
+      const res = await core.invokePhoneBridge(actionName, args, phone.deviceId);
+      if (!res?.ok) {
+        ui.toast?.(res?.error || res?.summary || res?.message || '手机未能完成这项操作');
+        return;
+      }
+      await onSuccess(res, phone);
+      await refreshBridgeOnly();
+    } catch (cause) {
+      ui.toast?.(core.failureMessage?.(cause) || '手机联动请求超时，请确认手机端保持在线');
+    } finally {
+      busyAction = '';
+      renderDevicesPage();
+    }
+  }
+
+  function renderPhoneHeroCard() {
+    const phones = viewState.phoneBridge?.devices || [];
+    const phone = activeBridgedPhone();
+    const online = Boolean(phone && phone.online);
+    const caps = phone?.capabilities || {};
+    const tel = phone?.telemetry || {};
+
+    const card = node('section', 'devices-phone-hero');
+
+    // Header row
+    const top = node('div', 'devices-hero-top');
+    const left = node('div', 'devices-hero-ident');
+    const iconWrap = node('span', `devices-hero-icon${online ? ' is-online' : ''}`);
+    iconWrap.setAttribute('aria-hidden', 'true');
+    iconWrap.append(WeftIcons.create('phone', 22));
+    const copy = node('div', 'devices-hero-copy');
+    const titleRow = node('div', 'devices-hero-title');
+    titleRow.append(node('h2', '', online ? dedupeName(phone.deviceName) : '暂未连接手机'));
+    const pill = node('span', `devices-live-pill${online ? ' is-online' : ''}`);
+    if (online) pill.append(node('i', 'devices-pulse-dot'));
+    pill.append(node('span', '', online ? '在线联动中' : '未连接'));
+    titleRow.append(pill);
+
+    if (phones.length > 1) {
+      const switcher = document.createElement('select');
+      switcher.className = 'devices-phone-switcher';
+      switcher.setAttribute('aria-label', '选择已连接手机');
+      for (const p of phones) {
+        const opt = document.createElement('option');
+        opt.value = p.deviceId;
+        opt.textContent = dedupeName(p.deviceName);
+        if (p.deviceId === phone.deviceId) opt.selected = true;
+        switcher.append(opt);
+      }
+      switcher.onchange = () => { viewState.selectedPhoneId = switcher.value; renderDevicesPage(); };
+      titleRow.append(switcher);
+    }
+
+    const subText = online
+      ? [
+          phone.appVersion ? `Android v${phone.appVersion}` : 'Android',
+          `通道：${formatControlTier(caps.controlBackend, caps)}`,
+          `心跳：${formatRelativeTime(phone.lastSeenAt)}`,
+        ].join(' · ')
+      : '在手机上打开 M-Weft 并登录同一账号，即自动建立远程桥接';
+    copy.append(titleRow, node('p', 'muted', subText));
+    left.append(iconWrap, copy);
+
+    const probeBtn = node('button', online ? 'button secondary small' : 'button primary small',
+      online ? (busyAction === 'probe' ? '探测中…' : '立即探测') : '扫码连接手机');
+    probeBtn.type = 'button';
+    probeBtn.disabled = Boolean(busyAction);
+    probeBtn.onclick = () => {
+      if (!online) {
+        if (ui.cloudUi?.openPairing && core.state.cloudAuth?.mode === 'authenticated') void ui.cloudUi.openPairing();
+        else ui.openSettings?.('devices');
+        return;
+      }
+      void runPhoneAction('probe', 'refresh_telemetry', {}, res => {
+        ui.toast?.(res.summary || '已刷新手机实时状态');
+      });
+    };
+    top.append(left, probeBtn);
+    card.append(top);
+
+    // 4 Live Telemetry Tiles
+    const batteryVal = Number.isFinite(tel.batteryPct)
+      ? `${tel.batteryPct}%${tel.charging ? ' · 充电中' : ''}`
+      : '—';
+    const batterySub = Number.isFinite(tel.batteryTempC)
+      ? `温度 ${tel.batteryTempC}°C${tel.batteryTempC >= 42 ? ' · 偏热' : ' · 正常'}`
+      : online ? '待安卓端上报' : '连接后显示';
+
+    const netVal = online ? formatNetworkLabel(tel) : '—';
+    const netSub = online ? (phone.activePoll ? '实时通道已保持' : '轮询待命中') : '支持 Wi-Fi / 5G';
+
+    const screenVal = online
+      ? (tel.screenOn === false ? '已息屏 / 锁屏' : (tel.foregroundApp ? `${tel.foregroundApp}${tel.screenOn === true ? ' · 亮屏' : ''}` : '亮屏待命'))
+      : '—';
+    const screenSub = online
+      ? (tel.screenOn === false ? '唤醒后可继续操控' : '可随时截屏或接管操控')
+      : '等待心跳';
+
+    const locVal = online ? (tel.locationLabel || (caps.location ? '点击按需获取' : '未开启定位')) : '—';
+    const locSub = online
+      ? (tel.locationUpdatedAt ? `${formatRelativeTime(tel.locationUpdatedAt)}更新` : (caps.location ? '不常驻后台耗电' : '需在手机端授权'))
+      : '按权限按需读取';
+
+    const telGrid = node('div', 'devices-telemetry-grid');
+    const telSpecs = [
+      { label: '电量与状态', val: batteryVal, sub: batterySub },
+      { label: '网络通道', val: netVal, sub: netSub },
+      { label: '当前画面', val: screenVal, sub: screenSub },
+      { label: '位置摘要', val: locVal, sub: locSub, clickable: online && caps.location },
+    ];
+    for (const t of telSpecs) {
+      const tile = node(t.clickable ? 'button' : 'div', `devices-tel-tile${t.clickable ? ' is-clickable' : ''}`);
+      if (t.clickable) {
+        tile.type = 'button';
+        tile.disabled = Boolean(busyAction);
+        tile.onclick = () => void runPhoneAction('location', 'get_location', {}, res => {
+          ui.toast?.(res.summary || '已获取最新位置');
+        });
+      }
+      tile.append(
+        node('span', 'devices-tel-label', t.label),
+        node('strong', `devices-tel-val${t.val === '—' ? ' is-empty' : ''}`, t.val),
+        node('span', 'devices-tel-sub', t.sub)
+      );
+      telGrid.append(tile);
+    }
+    card.append(telGrid);
+
+    // 6 Capability Lights
+    const capItems = [
+      { label: 'Root 权限', ok: Boolean(online && caps.root), desc: '底层触控与无障碍自愈' },
+      { label: '无障碍服务', ok: Boolean(online && caps.accessibility), desc: '读取界面节点树与免 Root 手势' },
+      { label: '悬浮胶囊', ok: Boolean(online && caps.overlay), desc: '屏幕顶部急停与状态显示' },
+      { label: '通知监听', ok: Boolean(online && caps.notifications), desc: '读取验证码与系统通知' },
+      { label: '定位服务', ok: Boolean(online && caps.location), desc: '按需获取当前位置' },
+      { label: '健康连接', ok: Boolean(online && caps.health), desc: '读取 Health Connect 每日汇总' },
+    ];
+    const readyCount = capItems.filter(c => c.ok).length;
+    const capWrap = node('div', 'devices-caps-wrap');
+    const capHead = node('div', 'devices-caps-head');
+    capHead.append(
+      node('span', 'muted', '手机能力与权限状态'),
+      node('span', 'muted', online ? `${readyCount} / ${capItems.length} 项已就绪` : '连接后自动检测')
+    );
+    const capGrid = node('div', 'devices-cap-grid');
+    for (const c of capItems) {
+      const chip = node('span', `devices-cap-chip${c.ok ? ' is-ready' : ''}`);
+      chip.title = c.desc;
+      chip.append(node('i', 'devices-cap-dot'), node('span', '', c.label));
+      capGrid.append(chip);
+    }
+    capWrap.append(capHead, capGrid);
+    card.append(capWrap);
+
+    // 6 Quick Linkage Actions
+    const actionsBar = node('div', 'devices-quick-actions');
+    const addAction = (key, label, onClick, primary = false) => {
+      const btn = node('button', `devices-quick-btn${primary ? ' is-primary' : ''}`, busyAction === key ? `${label}…` : label);
+      btn.type = 'button';
+      btn.disabled = !online || Boolean(busyAction);
+      btn.onclick = onClick;
+      actionsBar.append(btn);
+    };
+
+    addAction('chat', '去对话操控手机', async () => {
+      closeDevices();
+      await core.startNewConversation?.();
+      const input = ui.byId('message-text');
+      if (input) {
+        input.value = '帮我在手机上';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      }
+      ui.toast?.('已切到新对话，直接说要让手机做什么即可');
+    }, true);
+
+    addAction('shot', '截一张手机当前屏', () => void runPhoneAction('shot', 'observe_screen', { includeScreenshot: true, screenshot: true }, res => {
+      const data = res.result || {};
+      const b64 = data.screenshotBase64 || data.imageBase64 || data.base64 || '';
+      if (!b64) {
+        ui.toast?.(res.summary || '手机已读取当前界面，但未返回截图（请确认无障碍或 Root 权限）');
+        return;
+      }
+      const img = document.createElement('img');
+      img.className = 'devices-phone-shot-img';
+      img.alt = '手机当前屏幕截图';
+      img.src = b64.startsWith('data:') ? b64 : `data:image/jpeg;base64,${b64}`;
+      const caption = node('p', 'muted', [data.packageName ? `应用：${data.packageName}` : '', Number.isFinite(data.elementCount) ? `${data.elementCount} 个界面元素` : ''].filter(Boolean).join(' · ') || res.summary || '实时画面');
+      showInfoDialog({
+        title: `${dedupeName(phone.deviceName)} · 当前画面`,
+        bodyNodes: [caption, img],
+      });
+    }));
+
+    addAction('otp', '取最近验证码', () => void runPhoneAction('otp', 'get_verification_code', {}, async res => {
+      const data = res.result || {};
+      const code = data.code || data.otp || '';
+      if (!data.found || !code) {
+        ui.toast?.(res.summary || '最近 15 分钟内未收到验证码通知');
+        return;
+      }
+      try { await navigator.clipboard?.writeText(String(code)); } catch { /* ignore */ }
+      const big = node('div', 'devices-otp-box');
+      big.append(node('strong', 'devices-otp-code', String(code)), node('p', 'muted', `${data.appName || data.sender || '短信/通知'} · 已自动复制到剪贴板`));
+      if (data.text || data.body) big.append(node('p', 'devices-otp-raw', String(data.text || data.body)));
+      showInfoDialog({
+        title: '最近验证码',
+        bodyNodes: [big],
+        footerActions: [{ label: '再次复制', primary: true, onClick: async () => { await navigator.clipboard?.writeText(String(code)); ui.toast?.('验证码已复制'); } }],
+      });
+    }));
+
+    addAction('notify', '看手机通知', () => void runPhoneAction('notify', 'read_notifications', { limit: 10 }, res => {
+      const items = res.result?.notifications || [];
+      if (!items.length) {
+        ui.toast?.(res.summary || '手机近期暂无可读通知');
+        return;
+      }
+      const list = node('ul', 'devices-notify-list');
+      for (const n of items.slice(0, 12)) {
+        const li = node('li', 'devices-notify-item');
+        const head = node('div', 'devices-notify-head');
+        head.append(node('strong', '', n.appName || n.packageName || '通知'), node('span', 'muted', n.timeText || formatRelativeTime(n.timestamp || n.at)));
+        li.append(head);
+        if (n.title) li.append(node('div', 'devices-notify-title', n.title));
+        if (n.text || n.body) li.append(node('p', 'muted devices-notify-body', n.text || n.body));
+        list.append(li);
+      }
+      showInfoDialog({ title: `${dedupeName(phone.deviceName)} · 最近通知`, bodyNodes: [list] });
+    }));
+
+    const capLabel = tel.capsuleVisible === true ? '关闭悬浮胶囊' : tel.capsuleVisible === false ? '打开悬浮胶囊' : '开关悬浮胶囊';
+    addAction('capsule', capLabel, () => void runPhoneAction('capsule', 'toggle_capsule', { mode: tel.capsuleVisible === true ? 'hide' : tel.capsuleVisible === false ? 'show' : 'toggle' }, res => {
+      ui.toast?.(res.summary || '已切换手机悬浮胶囊状态');
+    }));
+
+    addAction('health', '同步健康数据', () => void runPhoneAction('health', 'get_health_summary', { days: 7 }, async res => {
+      const synced = Number(res.syncedDays || 0);
+      if (synced > 0) {
+        ui.toast?.(`已同步 ${synced} 天健康记录到本机`);
+        await core.readHealth?.();
+      } else {
+        ui.toast?.(res.summary || '手机暂未返回可用健康记录（请确认 Health Connect 已授权）');
+      }
+    }));
+
+    card.append(actionsBar);
+    return card;
+  }
+
+  function renderPcHeroCard() {
+    const card = node('section', 'devices-pc-hero');
+    const top = node('div', 'devices-hero-top');
+    const left = node('div', 'devices-hero-ident');
+    const iconWrap = node('span', 'devices-hero-icon is-pc');
+    iconWrap.setAttribute('aria-hidden', 'true');
+    iconWrap.append(WeftIcons.create('desktop', 22));
+    const copy = node('div', 'devices-hero-copy');
+    const titleRow = node('div', 'devices-hero-title');
+    const hostName = dedupeName(core.state.hostName || core.workComputers?.()?.find(h => h.hostId === core.state.hostId)?.displayName || '这台电脑');
+    titleRow.append(
+      node('h2', '', hostName),
+      node('span', `devices-live-pill${core.state.online !== false ? ' is-online' : ''}`, core.state.online !== false ? '本机在线' : '连接中断')
+    );
+    copy.append(titleRow, node('p', 'muted', '个人宿主运行中 · 负责本地对话、文件、桌面操控与手机中继'));
+    left.append(iconWrap, copy);
+    top.append(left);
+    card.append(top);
+
+    // Default Workspace Box
+    const wsBox = node('div', 'devices-pc-box');
+    const wsHead = node('div', 'devices-pc-box-head');
+    wsHead.append(node('span', 'muted', '默认工作目录（最大空闲盘）'));
+    const wsProj = defaultWorkspaceProject();
+    if (!wsProj && core.state.personalCapabilities?.defaultWorkspace === 1 && typeof core.ensureDefaultWorkspace === 'function') {
+      const initBtn = node('button', 'devices-inline-link', '立即创建'); initBtn.type = 'button';
+      initBtn.onclick = async () => {
+        initBtn.disabled = true;
+        try {
+          const res = await core.ensureDefaultWorkspace();
+          await core.refreshSessionProjects?.();
+          ui.toast?.(`默认工作目录已就绪：${res?.project?.pathHint || '默认工作区'}`);
+          renderDevicesPage();
+        } catch (cause) { ui.toast?.(core.failureMessage?.(cause) || '默认目录创建失败'); initBtn.disabled = false; }
+      };
+      wsHead.append(initBtn);
+    } else if (globalThis.weftmateDesktop?.pickProjectFolder) {
+      const addFolder = node('button', 'devices-inline-link', '添加目录'); addFolder.type = 'button';
+      addFolder.onclick = () => void ui.folderChoice?.pick?.();
+      wsHead.append(addFolder);
+    }
+    wsBox.append(wsHead, node('div', 'devices-pc-path', wsProj ? (wsProj.pathHint || wsProj.rootPath || wsProj.name) : '进入工作模式时自动创建'));
+    card.append(wsBox);
+
+    // 2 Mini Status Tiles
+    const miniGrid = node('div', 'devices-pc-mini-grid');
+    const m1 = node('div', 'devices-pc-mini');
+    m1.append(node('span', 'devices-tel-label', '电脑操控引擎'), node('strong', 'devices-tel-val', '内置就绪'), node('span', 'devices-tel-sub', 'UIA + 视觉兜底'));
+    const modelCount = Array.isArray(core.state.modelServices) ? core.state.modelServices.length : (core.state.models?.length || 0);
+    const m2 = node('div', 'devices-pc-mini');
+    m2.append(node('span', 'devices-tel-label', '本地记忆与模型'), node('strong', 'devices-tel-val', '运行正常'), node('span', 'devices-tel-sub', modelCount ? `已接入 ${modelCount} 项模型配置` : '可在设置中配置模型'));
+    miniGrid.append(m1, m2);
+    card.append(miniGrid);
+
+    const foot = node('div', 'devices-pc-foot');
+    foot.append(node('span', 'muted', `当前审批策略：${approvalModeLabel()}`));
+    const cfgLink = node('button', 'devices-inline-link', '管理设置'); cfgLink.type = 'button';
+    cfgLink.onclick = () => ui.openSettings?.('approvals');
+    foot.append(cfgLink);
+    card.append(foot);
+
+    return card;
+  }
+
   function renderDeviceRow(device) {
     const isComputer = Boolean(device.hostId || device.type === 'computer' || ['windows', 'macos'].includes(device.type));
     const isPhone = ['android', 'ios', 'phone'].includes(device.type);
@@ -279,7 +675,7 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     const header = node('header', 'devices-head');
     const headCopy = node('div', 'devices-head-copy');
     const h1 = node('h1', '', '设备'); h1.tabIndex = -1;
-    headCopy.append(h1, node('p', 'muted', '管理当前账号下的电脑、手机与本机工作环境'));
+    headCopy.append(h1, node('p', 'muted', '查看本机与手机实时状态、联动权限，管理当前账号设备'));
     const headActions = node('div', 'devices-head-actions');
     const addBtn = node('button', 'button primary small'); addBtn.type = 'button';
     addBtn.append(WeftIcons.create('plus', 15), node('span', '', '添加设备'));
@@ -299,65 +695,10 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     header.append(headCopy, headActions);
     wrap.append(header);
 
-    // Host PC overview card
-    const hostCard = node('section', 'devices-host-card');
-    const hostTop = node('div', 'devices-host-top');
-    const hostBadge = node('span', 'device-icon-badge'); hostBadge.dataset.kind = 'computer'; hostBadge.setAttribute('aria-hidden', 'true');
-    hostBadge.append(WeftIcons.create('desktop', 22));
-    const hostInfo = node('div', 'devices-host-info');
-    const hostTitle = node('div', 'devices-host-title');
-    const hostName = dedupeName(core.state.hostName || core.workComputers?.()?.find(h => h.hostId === core.state.hostId)?.displayName || '这台电脑');
-    hostTitle.append(
-      node('strong', '', hostName),
-      node('span', `device-status-pill${core.state.online !== false ? ' is-online' : ''}`, core.state.online !== false ? '本机在线' : '连接中断')
-    );
-    hostInfo.append(hostTitle, node('p', 'muted', '当前电脑提供本地对话、文件工作区、桌面操控与手机中继服务'));
-    hostTop.append(hostBadge, hostInfo);
-
-    const tiles = node('div', 'devices-host-grid');
-    // Tile 1: Default Workspace
-    const wsTile = node('div', 'devices-tile');
-    const wsProj = defaultWorkspaceProject();
-    wsTile.append(
-      node('span', 'devices-tile-label', '默认工作目录'),
-      node('strong', 'devices-tile-value', wsProj ? (wsProj.pathHint || wsProj.rootPath || wsProj.name) : '最大空闲磁盘 · 自动准备')
-    );
-    const wsFoot = node('div', 'devices-tile-actions');
-    if (!wsProj && core.state.personalCapabilities?.defaultWorkspace === 1 && typeof core.ensureDefaultWorkspace === 'function') {
-      const initBtn = node('button', 'button secondary small', '立即创建默认目录'); initBtn.type = 'button';
-      initBtn.onclick = async () => {
-        initBtn.disabled = true;
-        try {
-          const res = await core.ensureDefaultWorkspace();
-          await core.refreshSessionProjects?.();
-          ui.toast?.(`默认工作目录已就绪：${res?.project?.pathHint || '默认工作区'}`);
-          renderDevicesPage();
-        } catch (cause) { ui.toast?.(core.failureMessage?.(cause) || '默认目录创建失败'); initBtn.disabled = false; }
-      };
-      wsFoot.append(initBtn);
-    }
-    if (globalThis.weftmateDesktop?.pickProjectFolder) {
-      const pickBtn = node('button', 'button quiet small', '添加项目文件夹'); pickBtn.type = 'button';
-      pickBtn.onclick = () => void ui.folderChoice?.pick?.();
-      wsFoot.append(pickBtn);
-    } else {
-      const resBtn = node('button', 'button quiet small', '目录设置'); resBtn.type = 'button';
-      resBtn.onclick = () => ui.openSettings?.('resources');
-      wsFoot.append(resBtn);
-    }
-    wsTile.append(wsFoot);
-
-    // Tile 2: Phone Bridge
-    const bridgeTile = node('div', 'devices-tile');
-    const bridged = viewState.phoneBridge?.devices || [];
-    bridgeTile.append(
-      node('span', 'devices-tile-label', '手机联动通道'),
-      node('strong', 'devices-tile-value', bridged.length ? `已连接 ${bridged.map(d => d.deviceName || d.deviceId).join('、')}` : '当前未连接手机')
-    );
-    bridgeTile.append(node('p', 'muted devices-tile-desc', bridged.length ? '电脑端可直接远程操作已连接的安卓手机' : '在手机上打开 M-Weft 并登录同一账号，即自动连入'));
-    tiles.append(wsTile, bridgeTile);
-    hostCard.append(hostTop, tiles);
-    wrap.append(hostCard);
+    // Bento Top: Phone Live Status + This PC
+    const bentoTop = node('div', 'devices-bento-top');
+    bentoTop.append(renderPhoneHeroCard(), renderPcHeroCard());
+    wrap.append(bentoTop);
 
     if (viewState.error) {
       wrap.append(node('p', 'form-error devices-status-msg', viewState.error));
@@ -368,13 +709,49 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     } else {
       const active = viewState.devices.filter(isRecentlyActive);
       const history = viewState.devices.filter(d => !isRecentlyActive(d));
+      const removable = history.filter(d => !d.isCurrent && (!d.hostOnly || (d.hostId && core.state.cloudAuth?.multiHostSupported)));
 
       const activeSec = node('section', 'devices-section');
       const activeHead = node('div', 'devices-section-head');
-      activeHead.append(node('h2', '', `活跃设备`), node('span', 'devices-count', `${active.length}`));
+      const activeLeft = node('div', 'devices-section-title-group');
+      activeLeft.append(node('h2', '', '当前账号设备'), node('span', 'devices-count', `${active.length} 台活跃`));
+      activeHead.append(activeLeft);
+      if (removable.length >= 2) {
+        const cleanBtn = node('button', 'button secondary small devices-clean-btn', `清理 ${removable.length} 台离线旧设备`);
+        cleanBtn.type = 'button';
+        cleanBtn.disabled = cleaning;
+        cleanBtn.onclick = () => showConfirmDialog({
+          title: '批量清理离线旧设备',
+          description: `将移除 ${removable.length} 台已离线超过 7 天的历史设备，保留当前设备与所有活跃设备。被移除的设备后续仍可重新登录。`,
+          confirmLabel: `清理 ${removable.length} 台设备`,
+          onConfirm: async setProgress => {
+            cleaning = true;
+            let removed = 0, failed = 0;
+            try {
+              const localBatch = removable.filter(d => d._source === 'local');
+              const cloudBatch = removable.filter(d => d._source !== 'local');
+              for (let i = 0; i < localBatch.length; i += 5) {
+                const chunk = localBatch.slice(i, i + 5);
+                const res = await Promise.allSettled(chunk.map(d => core.revokeDevice(d.id)));
+                for (const r of res) if (r.status === 'fulfilled') removed++; else failed++;
+                setProgress(`正在清理 ${removed + failed} / ${removable.length}…`);
+              }
+              for (const d of cloudBatch) {
+                try { await removeSingleDevice(d); removed++; } catch { failed++; }
+                setProgress(`正在清理 ${removed + failed} / ${removable.length}…`);
+              }
+              ui.toast?.(failed ? `已清理 ${removed} 台旧设备，${failed} 台未能移除。` : `已清理 ${removed} 台离线旧设备。`);
+              await loadDevicesPage();
+            } finally {
+              cleaning = false;
+            }
+          },
+        });
+        activeHead.append(cleanBtn);
+      }
       activeSec.append(activeHead);
       if (active.length) {
-        const list = node('ul', 'devices-list');
+        const list = node('ul', 'devices-list is-grid');
         for (const d of active) list.append(renderDeviceRow(d));
         activeSec.append(list);
       } else {
@@ -383,50 +760,10 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
       wrap.append(activeSec);
 
       if (history.length) {
-        const removable = history.filter(d => !d.isCurrent && (!d.hostOnly || (d.hostId && core.state.cloudAuth?.multiHostSupported)));
         const histSec = node('section', 'devices-section is-history');
-        const histHead = node('div', 'devices-section-head');
-        const histLeft = node('div', 'devices-section-title-group');
-        histLeft.append(node('h2', '', '离线与历史设备'), node('span', 'devices-count', `${history.length}`));
-        histHead.append(histLeft);
-        if (removable.length >= 2) {
-          const cleanBtn = node('button', 'button secondary small devices-clean-btn', `清理 ${removable.length} 台离线旧设备`);
-          cleanBtn.type = 'button';
-          cleanBtn.disabled = cleaning;
-          cleanBtn.onclick = () => showConfirmDialog({
-            title: '批量清理离线旧设备',
-            description: `将移除 ${removable.length} 台已离线超过 7 天的历史设备，保留当前设备与所有活跃设备。被移除的设备后续仍可重新登录。`,
-            confirmLabel: `清理 ${removable.length} 台设备`,
-            onConfirm: async setProgress => {
-              cleaning = true;
-              let removed = 0, failed = 0;
-              try {
-                const localBatch = removable.filter(d => d._source === 'local');
-                const cloudBatch = removable.filter(d => d._source !== 'local');
-                for (let i = 0; i < localBatch.length; i += 5) {
-                  const chunk = localBatch.slice(i, i + 5);
-                  const res = await Promise.allSettled(chunk.map(d => core.revokeDevice(d.id)));
-                  for (const r of res) if (r.status === 'fulfilled') removed++; else failed++;
-                  setProgress(`正在清理 ${removed + failed} / ${removable.length}…`);
-                }
-                for (const d of cloudBatch) {
-                  try { await removeSingleDevice(d); removed++; } catch { failed++; }
-                  setProgress(`正在清理 ${removed + failed} / ${removable.length}…`);
-                }
-                ui.toast?.(failed ? `已清理 ${removed} 台旧设备，${failed} 台未能移除。` : `已清理 ${removed} 台离线旧设备。`);
-                await loadDevicesPage();
-              } finally {
-                cleaning = false;
-              }
-            },
-          });
-          histHead.append(cleanBtn);
-        }
-        histSec.append(histHead);
-
         const fold = node('details', 'devices-history-fold');
-        if (history.length <= 8) fold.open = true;
-        const summary = node('summary', 'devices-history-summary', history.length <= 8 ? '收起历史设备列表' : `展开查看全部 ${history.length} 台历史设备`);
+        if (history.length <= 6) fold.open = true;
+        const summary = node('summary', 'devices-history-summary', `离线与历史设备（${history.length} 台，点此${history.length <= 6 ? '收起' : '展开查看'}）`);
         const list = node('ul', 'devices-list');
         for (const d of history) list.append(renderDeviceRow(d));
         fold.append(summary, list);
@@ -442,6 +779,8 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     if (!opened) return;
     const was = opened;
     opened = false;
+    clearInterval(refreshTimer);
+    refreshTimer = null;
     if (panel) panel.hidden = true;
     chat().hidden = false;
     document.body.classList.remove('devices-open');
@@ -462,6 +801,10 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     ui.closeRail();
     renderDevicesPage();
     panel.querySelector('h1')?.focus();
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => {
+      if (opened && document.visibilityState === 'visible' && !busyAction && !cleaning) void refreshBridgeOnly();
+    }, 15000);
     await loadDevicesPage();
   }
 
@@ -517,7 +860,7 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
     },
     resetIdentityControls(...args) {
       closeDevices();
-      viewState = { loading: false, error: '', devices: [], hosts: [], sync: [], phoneBridge: { connected: false, devices: [] } };
+      viewState = { loading: false, error: '', devices: [], hosts: [], sync: [], phoneBridge: { connected: false, devices: [] }, selectedPhoneId: null };
       return reset(...args);
     },
   };

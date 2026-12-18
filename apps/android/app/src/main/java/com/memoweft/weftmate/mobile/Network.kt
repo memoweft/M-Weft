@@ -41,6 +41,7 @@ internal fun validBusinessPath(path: String): Boolean {
         return query.isEmpty() && route.matches(Regex("/personal/v1/workspaces/[A-Za-z0-9_-]{1,128}/(review/(status|diff)|files/(list|search|read|save))"))
     if (query.isEmpty() && route.matches(Regex("/personal/v1/terminals(/terminal-[0-9a-f-]{36}(/release)?)?"))) return true
     if (route.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/events/[0-9]+/detail"))) return query.isEmpty() || query.matches(Regex("outputOffset=[0-9]{1,15}"))
+    if (query.isEmpty() && route.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/events/[0-9]+/file"))) return true
     // Conversation-only selection is a POST body option on the same exact /select path.
     if (query.isEmpty() && route.matches(Regex("/personal/v1/model-services(/(check|model-service-[0-9a-f-]{36}(/(refresh|select))?))?"))) return true
     if (route == "/personal/v1/execution-records" && query.matches(Regex("[A-Za-z0-9._~=&%+-]*"))) return true
@@ -84,7 +85,7 @@ internal fun validBusinessPath(path: String): Boolean {
     if (route.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/suggestions")) &&
         (query.isEmpty() || query.replace(Regex("(?i)%3a"), ":").matches(Regex("requestId=[A-Za-z0-9_.:-]{1,128}")))) return true
     if (query.isEmpty() && route in setOf("/personal/v1/data", "/personal/v1/data/operations", "/personal/v1/data/scan", "/personal/v1/data/clean", "/personal/v1/data/export", "/personal/v1/data/delete", "/personal/v1/data/close-account", "/personal/v1/data/cancel", "/personal/v1/data/confirm")) return true
-    if (query.isEmpty() && route in setOf("/personal/v1/phone-bridge/status", "/personal/v1/phone-bridge/poll", "/personal/v1/phone-bridge/result")) return true
+    if (query.isEmpty() && route in setOf("/personal/v1/phone-bridge/status", "/personal/v1/phone-bridge/poll", "/personal/v1/phone-bridge/result", "/personal/v1/phone-bridge/invoke")) return true
     if (query.isEmpty() && (route == "/personal/v1/system" || route == "/personal/v1/settings/models" ||
         route == "/personal/v1/settings/approvals" ||
         route == "/personal/v1/settings/notifications" || route == "/personal/v1/settings/notifications/test" ||
@@ -144,7 +145,7 @@ internal fun validBusinessMethod(path: String, method: String): Boolean =
             path.matches(Regex("/personal/v1/daily-summaries/[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])/health"))))
 
 internal fun businessReadTimeout(path: String, method: String): Int {
-    if (method == "POST" && path == "/personal/v1/phone-bridge/poll") return 32_000
+    if (method == "POST" && (path == "/personal/v1/phone-bridge/poll" || path == "/personal/v1/phone-bridge/invoke")) return 35_000
     if (method == "POST" && path.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/slash-commands"))) return 125_000
     if (method == "POST" && path.matches(Regex("/personal/v1/system/(model|host|memory)/restart"))) return 360_000
     if (path.endsWith("/message-branches")) return 120_000

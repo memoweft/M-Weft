@@ -6,7 +6,7 @@ globalThis.WeftUiComponents.factories.health=(core,ui)=>{
   return {mountHealth(){
     const select=core.selectSession;core.selectSession=(...args)=>{close();return select(...args);};
     entry=ui.element('button','rail-link health-entry');entry.type='button';entry.dataset.fixedPage='health';entry.append(WeftIcons.create('health',16),ui.element('span','','健康'));entry.onclick=()=>void open();const nav=ui.fixedPageNavigation();nav.insertBefore(entry,nav.querySelector('.goals-entry'));
-    panel=ui.element('section','health-surface');panel.hidden=true;panel.setAttribute('aria-label','健康');chat().after(panel);view=WeftHealthView.mount({target:panel,core,toast:ui.toast});
+    panel=ui.element('section','health-surface');panel.hidden=true;panel.setAttribute('aria-label','健康');chat().after(panel);view=WeftHealthView.mount({target:panel,core,toast:ui.toast,openDevices:()=>ui.openDevices?.(),openSettings:()=>ui.openSettings?.('reviewHealth')});
     document.addEventListener('weftmate:fixed-page',event=>{if(event.detail!=='health')close();});
   },closeFixedPage(){close();closeFixed?.();},openHealth:open,healthNotice:ui.toast,renderHealth(){if(opened)view?.render();},
   quoteHealth(text){close();const draft=ui.readMessageDraft();ui.restoreMainChatDraft(`${draft?draft+'\n\n':''}${text}`);ui.byId('message-text').focus();},

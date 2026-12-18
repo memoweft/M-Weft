@@ -69,5 +69,8 @@ globalThis.WeftUiCore.factories.client = (core) => {
         readTimelineDetail,
         writePhoneEvents: events => write('/sync/events', { events }),
         readPhoneEvents: afterSeq => core.accessApi(`/sync/events?afterSeq=${afterSeq}&limit=100`),
+        readPhoneBridgeStatus: () => core.accessApi('/phone-bridge/status'),
+        invokePhoneBridge: (action, args = {}, deviceId = null) =>
+            write('/phone-bridge/invoke', { action, args, ...(deviceId ? { deviceId } : {}) }, 'POST', { timeoutMs: 30000 }),
     };
 };
