@@ -53,8 +53,16 @@ async function relevantProcesses() { return queryProcesses([state.executable,sta
 await save('monitor-ready.json', { token: state.token, pid: process.pid });
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // Installation must start only after the previous host has completed shutdown.
+const oldPidDeadline = Date.now() + 60_000;
+let oldPidRecheckAt = Date.now() + 10_000;
 while (alive(state.oldPid)) {
   if ((await json('pending.json'))?.token !== state.token) process.exit(0);
+  if (Date.now() >= oldPidDeadline) break;
+  if (Date.now() >= oldPidRecheckAt) {
+    oldPidRecheckAt = Date.now() + 5_000;
+    const running = await relevantProcesses().catch(() => null);
+    if (Array.isArray(running) && !running.some(row => Number(row.ProcessId) === Number(state.oldPid))) break;
+  }
   await pause(200);
 }
 // A timeout/unknown enumeration must not move or overwrite the installation.

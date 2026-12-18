@@ -161,7 +161,11 @@
     }
     async function stopIfRunningBeforeBranch(sessionId, captured) {
       if (!core.conversationRunning?.(sessionId) && !core.state.sessions.find(row => row.sessionId === sessionId)?.running) return;
-      await core.stopCurrentTurn?.({ silent: true, force: true });
+      const stopResult = await core.stopCurrentTurn?.({ silent: true, force: true, sessionId });
+      if (stopResult === null && !core.state.cancelSubmitting) {
+        await core.refreshSessions?.().catch(() => {});
+        return;
+      }
       for (let i = 0; i < 15; i++) {
         await new Promise(resolve => setTimeout(resolve, 200));
         if (!current(captured)) return;

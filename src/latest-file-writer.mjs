@@ -13,13 +13,19 @@ export function createLatestFileWriter(file) {
       written = text;
     }
   }
-  return text => {
-    pending = text;
-    if (!running) running = Promise.resolve().then(async () => {
+  function start() {
+    running = Promise.resolve().then(async () => {
       try {
         do { await drain(); } while (pending !== undefined);
-      } finally { running = undefined; }
+      } finally {
+        running = undefined;
+        if (pending !== undefined) void start().catch(() => {});
+      }
     });
     return running;
+  }
+  return text => {
+    pending = text;
+    return running ?? start();
   };
 }

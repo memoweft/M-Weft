@@ -1,23 +1,65 @@
 // Preserve the existing OpenAI-shaped personal proxy while native Claude services
 // use their own messages protocol. Secrets stay in the caller's request headers.
+function anthropicContentBlocks(raw) {
+  if (typeof raw === 'string') return raw ? [{ type: 'text', text: raw }] : [];
+  if (!Array.isArray(raw)) return [];
+  const blocks = [];
+  for (const part of raw) {
+    if (typeof part === 'string') { if (part) blocks.push({ type: 'text', text: part }); continue; }
+    if (!part || typeof part !== 'object') continue;
+    if (part.type === 'text' && typeof part.text === 'string' && part.text) {
+      blocks.push({ type: 'text', text: part.text });
+    } else if (part.type === 'image_url') {
+      const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
+      const dataUri = typeof url === 'string' ? /^data:([^;,]+);base64,(.+)$/i.exec(url) : null;
+      if (dataUri) blocks.push({ type: 'image', source: { type: 'base64', media_type: dataUri[1], data: dataUri[2] } });
+      else if (typeof url === 'string' && /^https?:\/\//i.test(url)) blocks.push({ type: 'image', source: { type: 'url', url } });
+    } else if (part.type === 'image' && part.source) {
+      blocks.push({ type: 'image', source: part.source });
+    }
+  }
+  return blocks;
+}
+
+function anthropicSystemText(raw) {
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) return raw.map(part => typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : '').filter(Boolean).join('\n');
+  return '';
+}
+
+function anthropicToolChoice(choice) {
+  if (choice && typeof choice === 'object' && choice.type === 'function' && typeof choice.function?.name === 'string') {
+    return { type: 'tool', name: choice.function.name };
+  }
+  if (choice && typeof choice === 'object' && choice.type === 'tool' && typeof choice.name === 'string') {
+    return { type: 'tool', name: choice.name };
+  }
+  return { type: choice === 'required' ? 'any' : 'auto' };
+}
+
 export function anthropicCompletionBody(body) {
   const system = [], messages = [];
   for (const message of body.messages) {
-    if (message.role === 'system') { system.push(message.content); continue; }
-    if (message.role === 'tool') {
-      messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: message.tool_call_id, content: message.content }] });
+    if (message.role === 'system') {
+      const text = anthropicSystemText(message.content);
+      if (text) system.push(text);
       continue;
     }
-    const content = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : [];
+    if (message.role === 'tool') {
+      messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: message.tool_call_id, content: typeof message.content === 'string' ? message.content : anthropicContentBlocks(message.content) }] });
+      continue;
+    }
+    const content = anthropicContentBlocks(message.content);
     for (const call of message.tool_calls ?? []) content.push({ type: 'tool_use', id: call.id, name: call.function.name,
       input: JSON.parse(call.function.arguments || '{}') });
-    messages.push({ role: message.role, content });
+    if (!content.length && typeof message.content === 'string') content.push({ type: 'text', text: '' });
+    messages.push({ role: message.role, content: content.length ? content : [{ type: 'text', text: ' ' }] });
   }
   return { model: body.model, messages, max_tokens: body.max_tokens ?? 4096, stream: body.stream === true,
     ...(system.length ? { system: system.join('\n\n') } : {}), ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
     ...(body.tools?.length && body.tool_choice !== 'none' ? { tools: body.tools.map(tool => ({ name: tool.function.name,
       ...(tool.function.description ? { description: tool.function.description } : {}), input_schema: tool.function.parameters ?? { type: 'object', properties: {} } })),
-      tool_choice: { type: body.tool_choice === 'required' ? 'any' : 'auto' } } : {}) };
+      tool_choice: anthropicToolChoice(body.tool_choice) } : {}) };
 }
 const finishReason = reason => reason === 'max_tokens' ? 'length' : reason === 'tool_use' ? 'tool_calls' : 'stop';
 const usage = value => ({ prompt_tokens: value.input_tokens ?? 0, completion_tokens: value.output_tokens ?? 0,

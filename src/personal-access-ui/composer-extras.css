@@ -13,10 +13,14 @@
 .subtasks-dot.is-running { background:var(--accent); animation:wm-voice-pulse 1.2s ease-in-out infinite; }
 .subtasks-dot.is-done { background:var(--success, #16a34a); }
 .subtasks-dot.is-failed { background:var(--danger, #dc2626); }
-.subtasks-popover { width:min(420px, calc(100vw - 32px)); max-height:min(52vh, 360px); overflow:auto; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:var(--wm-radius-12); padding:var(--wm-space-8); box-shadow:var(--shadow); display:flex; flex-direction:column; gap:var(--wm-space-6); }
-.subtasks-popover button,.subtasks-popover .subagent-card { display:flex; flex-direction:column; align-items:stretch; gap:4px; width:100%; padding:var(--wm-space-10); border:1px solid color-mix(in srgb,var(--line) 75%,transparent); border-radius:var(--wm-radius-8); font:inherit; text-align:left; color:var(--ink); background:var(--surface-soft); box-sizing:border-box; }
+.subtasks-popover { width:min(420px, calc(100vw - 32px)); max-height:min(56vh, 420px); overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-gutter:stable; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:var(--wm-radius-12); padding:var(--wm-space-8); box-shadow:var(--shadow); display:flex; flex-direction:column; gap:var(--wm-space-6); }
+.subtasks-popover > * { flex-shrink:0; }
+.subtasks-popover button,.subtasks-popover .subagent-card { display:flex; flex-direction:column; align-items:stretch; gap:4px; width:100%; padding:var(--wm-space-10); border:1px solid color-mix(in srgb,var(--line) 75%,transparent); border-radius:var(--wm-radius-8); font:inherit; text-align:left; color:var(--ink); background:var(--surface-soft); box-sizing:border-box; flex-shrink:0; }
 .subtasks-popover button { cursor:pointer; border-color:transparent; background:transparent; }
 .subtasks-popover button:hover { background:var(--surface-soft); }
+.subtasks-popover button.subagent-card,.panel-subtasks button.subagent-card { cursor:pointer; border:1px solid color-mix(in srgb,var(--line) 85%,transparent); background:var(--surface-soft); transition:border-color .16s ease, background-color .16s ease, box-shadow .16s ease; }
+.subtasks-popover button.subagent-card:hover,.panel-subtasks button.subagent-card:hover { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); background:color-mix(in srgb,var(--accent) 5%,var(--surface)); box-shadow:0 2px 8px color-mix(in srgb,var(--ink) 5%,transparent); }
+.subagent-open-hint { display:flex; align-items:center; justify-content:space-between; margin-top:4px; padding-top:4px; border-top:1px dashed color-mix(in srgb,var(--line) 65%,transparent); font-size:11.5px; color:var(--accent); }
 .subtask-head { display:flex; align-items:center; gap:var(--wm-space-8); min-width:0; }
 .subtask-head strong { flex:1; min-width:0; font-size:var(--wm-font-size-13); font-weight:550; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .subtask-meta { flex:none; color:var(--ink-muted); font-size:var(--wm-font-size-12); font-variant-numeric:tabular-nums; }
@@ -28,6 +32,31 @@
 .subagent-step-chip.is-running { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); color:var(--accent); }
 .subagent-step-chip.is-failed { border-color:color-mix(in srgb,var(--danger) 45%,var(--line)); color:var(--danger); }
 .panel-subtasks .subagent-card { padding:var(--wm-space-10); border:1px solid var(--line); border-radius:var(--wm-radius-10); background:var(--surface-soft); display:flex; flex-direction:column; gap:4px; margin-bottom:var(--wm-space-8); }
+.subagent-detail-panel { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--ink); }
+.subagent-detail-head { flex:none; padding:12px 14px 10px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:6px; background:var(--surface); }
+.subagent-detail-nav { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.subagent-detail-title-row { display:flex; align-items:center; gap:8px; min-width:0; }
+.subagent-detail-title { margin:0; font-size:14px; font-weight:600; line-height:1.4; overflow-wrap:anywhere; }
+.subagent-detail-meta { font-size:12px; font-variant-numeric:tabular-nums; }
+.subagent-detail-body { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:12px 14px 24px; display:flex; flex-direction:column; gap:8px; }
+.subagent-detail-empty { padding:24px 8px; text-align:center; font-size:13px; }
+.subagent-prompt-box,.subagent-thinking-box,.subagent-step-item { border:1px solid var(--line); border-radius:10px; background:var(--surface-soft); overflow:hidden; flex-shrink:0; }
+.subagent-prompt-box > summary,.subagent-thinking-box > summary { padding:8px 10px; cursor:pointer; font-size:12.5px; color:var(--ink-secondary); list-style:none; user-select:none; }
+.subagent-thinking-box.is-live { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); }
+.subagent-thinking-text { padding:0 10px 10px; font-size:12px; line-height:1.6; color:var(--ink-secondary); white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow-y:auto; }
+.subagent-step-item.is-running { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); background:color-mix(in srgb,var(--accent) 4%,var(--surface)); }
+.subagent-step-item.is-failed { border-color:color-mix(in srgb,var(--danger) 40%,var(--line)); }
+.subagent-step-summary { display:flex; align-items:center; gap:7px; padding:8px 10px; cursor:pointer; font-size:12.5px; list-style:none; user-select:none; }
+.subagent-step-idx { font-size:11px; color:var(--ink-muted); font-variant-numeric:tabular-nums; flex:none; min-width:22px; }
+.subagent-step-label { flex:1; min-width:0; font-weight:500; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.subagent-step-badge { flex:none; font-size:11px; color:var(--ink-muted); font-variant-numeric:tabular-nums; }
+.subagent-step-item.is-failed .subagent-step-badge { color:var(--danger); }
+.subagent-step-detail { padding:8px 10px 10px; border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent); background:var(--surface); display:flex; flex-direction:column; gap:6px; font-size:12px; }
+.subagent-detail-block-label { display:flex; align-items:center; justify-content:space-between; font-size:11px; font-weight:600; color:var(--ink-muted); }
+.subagent-detail-code { margin:0; padding:8px 10px; border-radius:8px; background:var(--surface-soft); border:1px solid color-mix(in srgb,var(--line) 70%,transparent); font-family:var(--wm-font-family-mono-desktop, monospace); font-size:11.5px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; }
+.subagent-message-box { border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--surface); flex-shrink:0; }
+.subagent-message-box.is-live { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); }
+.subagent-message-label { font-size:11.5px; font-weight:600; color:var(--accent); margin-bottom:6px; }
 .subtasks-trigger:focus-visible,.subtasks-popover button:focus-visible { outline:var(--wm-space-2) solid var(--accent); outline-offset:var(--wm-space-2); }
 
 /* The input is the quiet continuation of the reading column. */

@@ -41,9 +41,15 @@
       menu.setAttribute('popover', 'manual');
       if (!menu.matches(':popover-open')) menu.showPopover();
     }
+    const prevScrollTop = menu.scrollTop;
+    const prevScrollLeft = menu.scrollLeft;
+    const customMaxHeight = Number(menu.dataset?.maxHeight);
+    const maxAllowedHeight = Number.isFinite(customMaxHeight) && customMaxHeight > 0
+      ? Math.min(Math.max(0, bottom - top), customMaxHeight)
+      : Math.max(0, bottom - top);
     Object.assign(menu.style, { position: 'fixed', inset: 'auto', margin: '0',
       boxSizing: 'border-box', minWidth: '0', minHeight: '0',
-      maxWidth: `${Math.max(0, right - left)}px`, maxHeight: `${Math.max(0, bottom - top)}px`,
+      maxWidth: `${Math.max(0, right - left)}px`, maxHeight: `${maxAllowedHeight}px`,
       overflow: 'auto', overscrollBehavior: 'contain' });
     const anchor = trigger.getBoundingClientRect();
     const width = menu.offsetWidth, naturalHeight = Math.max(menu.offsetHeight, menu.scrollHeight);
@@ -63,7 +69,7 @@
     const preferred = side === 'top' ? above : below, opposite = side === 'top' ? below : above;
     if (naturalHeight > preferred && opposite > preferred) side = side === 'top' ? 'bottom' : 'top';
     const space = side === 'top' ? above : below;
-    menu.style.maxHeight = `${Math.min(bottom - top, space)}px`;
+    menu.style.maxHeight = `${Math.min(maxAllowedHeight, space)}px`;
     const height = menu.offsetHeight;
     let x = align === 'end' ? anchor.right - width : anchor.left;
     if (x < left || x + width > right) x = align === 'end' ? anchor.left : anchor.right - width;
@@ -71,6 +77,8 @@
     menu.style.top = `${clamp(side === 'top' ? anchor.top - 8 - height : anchor.bottom + 8, top, bottom - height)}px`;
     menu.dataset.popoverSide = side;
     }
+    if (prevScrollTop > 0) menu.scrollTop = prevScrollTop;
+    if (prevScrollLeft > 0) menu.scrollLeft = prevScrollLeft;
     if (!active.has(menu)) {
       const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => refresh()) : null;
       active.set(menu, { trigger, options: { side, align }, observer });
@@ -91,8 +99,17 @@
       }
     });
   }
+  function refreshOnScroll(event) {
+    const target = event?.target;
+    if (target && target instanceof Node) {
+      for (const menu of active.keys()) {
+        if (menu === target || menu.contains(target)) return;
+      }
+    }
+    refresh();
+  }
   globalThis.window?.addEventListener?.('resize', refresh);
-  globalThis.window?.addEventListener?.('scroll', refresh, true);
+  globalThis.window?.addEventListener?.('scroll', refreshOnScroll, true);
   globalThis.window?.visualViewport?.addEventListener('resize', refresh);
   globalThis.window?.visualViewport?.addEventListener('scroll', refresh);
   function bindTooltips() {

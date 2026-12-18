@@ -186,7 +186,7 @@
                     (typeof result.output === 'string' && /<type>\s*image\s*<\/type>/i.test(result.output)) ||
                     (typeof raw === 'string' && /<type>\s*image\s*<\/type>/i.test(raw)) ||
                     (/^(?:read|read_file|view|view_file|str_replace_editor)$/.test(step.toolName) && /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(String(filePath || '')));
-                const stepImgUrl = isImageRead && step.detailRef?.seq !== undefined && typeof options.stepImageUrl === 'function'
+                const stepImgUrl = isImageRead && Number.isSafeInteger(step.detailRef?.seq) && step.detailRef.seq >= 0 && typeof options.stepImageUrl === 'function'
                     ? options.stepImageUrl(step.detailRef.seq) : null;
                 if (stepImgUrl) {
                     const outText = extractOutput();

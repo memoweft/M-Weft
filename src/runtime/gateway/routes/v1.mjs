@@ -264,6 +264,25 @@ export function createGatewayV1({ client, readLog, lifecycle, nativeCommands, na
         if (!questions.pending(sessionId, questionRpcId)) return writeJson(res, 200, { accepted: false, reason: 'not-pending' })
         return writeJson(res, 200, await sessions.respondUserQuestion({ sessionId, questionRpcId, answer: payload.answer }))
       }
+      const subagentHistoryMatch = new RegExp(`^${BASE}/sessions/([^/]+)/subagents/([^/]+)/history$`).exec(pathname)
+      if (subagentHistoryMatch && req.method === 'GET') {
+        const parentId = subagentHistoryMatch[1], subagentId = subagentHistoryMatch[2]
+        if (requestUrl.searchParams.has('detailSeq')) {
+          const seq = Number(requestUrl.searchParams.get('detailSeq'))
+          const outputOffset = requestUrl.searchParams.has('outputOffset') ? Number(requestUrl.searchParams.get('outputOffset')) : undefined
+          return writeJson(res, 200, await sessions.subagentHistoryDetail(parentId, subagentId, seq, { outputOffset }))
+        }
+        const afterRaw = requestUrl.searchParams.get('afterSeq')
+        const beforeRaw = requestUrl.searchParams.get('beforeSeq')
+        const limitRaw = requestUrl.searchParams.get('limit') ?? '200'
+        if (afterRaw !== null && !/^-?\d+$/.test(afterRaw) || beforeRaw !== null && !/^\d+$/.test(beforeRaw) || !/^\d+$/.test(limitRaw)) throw new TypeError('invalid history cursor')
+        return writeJson(res, 200, await sessions.subagentHistoryPage(parentId, subagentId, {
+          ...(afterRaw === null ? {} : { afterSeq: Number(afterRaw) }),
+          ...(beforeRaw === null ? {} : { beforeSeq: Number(beforeRaw) }),
+          limit: Number(limitRaw),
+          includeThinking: requestUrl.searchParams.get('includeThinking') === 'true',
+        }))
+      }
       if (!match) return writeJson(res, 404, { error: { code: 'not-found', message: 'Gateway request failed' } })
       const [, sessionId, action] = match
       if (!action && req.method === 'GET') return writeJson(res, 200, await sessions.describe(sessionId))

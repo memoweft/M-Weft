@@ -33,7 +33,7 @@ export function reconcileDirectory(feed, candidates, descriptions, activityTime)
     if (session.title == null && typeof nativeTitle !== 'string') partial = true;
     const title = (session.title ?? nativeTitle ?? prior?.title ?? '').slice(0,256);
     const times = [chat.createdAt,activityTime(id), info?.updatedAt, prior?.updatedAt].map(t => Date.parse(t)).filter(Number.isFinite);
-    const updatedAt = new Date(Math.max(...times)).toISOString();
+    const updatedAt = new Date(times.length ? Math.max(...times) : Date.now()).toISOString();
     const contentRevision=chat.contentRevision??1;
     if (!prior || title !== prior.title || updatedAt !== prior.updatedAt || contentRevision!==prior.contentRevision)
       rows.set(chat.chatId,{id:chat.chatId,title,updatedAt,contentRevision,seq:++seq});

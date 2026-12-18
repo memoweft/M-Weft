@@ -166,8 +166,8 @@ async function atomicWrite(file, value, shouldCommit) {
         break;
       }
       catch (error) {
-        if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code) || attempt >= 3) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+        if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code) || attempt >= 5) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1) * (attempt + 1)));
       }
     }
     await ensurePrivateFile(file);
@@ -213,7 +213,17 @@ export async function createPersonalSyncStore({ root, ownerId }) {
       const canonical = events.map(canonicalSyncEvent);
       return serial(async () => {
         authorize();
-        if (storageFault) throw new PersonalSyncError('STORAGE_UNAVAILABLE', 503);
+        if (storageFault) {
+          try {
+            await ensurePrivateFile(file);
+            const recovered = JSON.parse(await readFile(file, 'utf8'));
+            validateStore(recovered, ownerId);
+            state = recovered;
+            storageFault = false;
+          } catch {
+            throw new PersonalSyncError('STORAGE_UNAVAILABLE', 503);
+          }
+        }
         const next = structuredClone(state);
         const byId = new Map(next.events.map((row) => [row.eventId, row]));
         const usedClientSeq = new Map();

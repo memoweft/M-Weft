@@ -69,14 +69,30 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
     catch { store.useBuiltIn(); }
   }
   async function loaded() {
-    if (!store.pointer.trial || !window || window.isDestroyed()) return;
+    if (!store.pointer.trial || switching || !window || window.isDestroyed()) return;
     if (typeof window.webContents.getURL === 'function' && !isPersonalUiUrl(window.webContents.getURL())) return;
+    switching = true;
     try {
       const healthy = await window.webContents.executeJavaScript(`globalThis.__WeftUiStarted === true`);
-      if (!healthy || startFailed) return await failed();
+      if (!healthy || startFailed) {
+        clearTimeout(healthTimer);
+        await rollback();
+        if (window && !window.isDestroyed() && (typeof window.webContents.getURL !== 'function' || window.webContents.getURL())) {
+          try { window.webContents.reload(); } catch { /* ignore reload failure before first navigation */ }
+        }
+        return;
+      }
       await store.healthy();
       clearTimeout(healthTimer);
-    } catch { await failed(); }
+    } catch {
+      clearTimeout(healthTimer);
+      await rollback();
+      if (window && !window.isDestroyed() && (typeof window.webContents.getURL !== 'function' || window.webContents.getURL())) {
+        try { window.webContents.reload(); } catch { /* ignore reload failure before first navigation */ }
+      }
+    } finally {
+      switching = false;
+    }
   }
   async function reopen() {
     if (!window || window.isDestroyed() || switching || !store.pointer.staged || store.pointer.trial) return false;
@@ -100,9 +116,10 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
     win.webContents.on('did-finish-load', () => void loaded());
     win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => { if (isMainFrame && code !== -3) void failed(); });
     win.webContents.on('render-process-gone', () => void failed());
-    win.webContents.on('console-message', (event, _level, legacyMessage) => {
+    win.webContents.on('console-message', (event, level, legacyMessage) => {
       const text = typeof event?.message === 'string' ? event.message : (typeof legacyMessage === 'string' ? legacyMessage : '');
-      if (store.pointer.trial && /Uncaught|SyntaxError/.test(text)) { startFailed = true; void failed(); }
+      const isError = typeof event?.level === 'string' ? event.level === 'error' : (level === 3 || level === undefined);
+      if (store.pointer.trial && isError && /\bUncaught\s+(?:SyntaxError|ReferenceError|TypeError|RangeError|Error)\b/.test(text)) { startFailed = true; void failed(); }
     });
     if (store.pointer.trial) {
       healthTimer = setTimeout(() => void failed(), selfCheckTimeout);
@@ -160,7 +177,11 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
   }
   if (feed || updateState().enabled) { checkTimer = setInterval(() => void check(), 60 * 60 * 1000); checkTimer.unref(); void check(); }
   return { store, state, check, reopen, attach, restart, async confirmAppStartup(showWindow) {
-    if (appStartupConfirmed || !await window.webContents.executeJavaScript('globalThis.__WeftUiStarted === true')) return false;
+    if (appStartupConfirmed || !window || window.isDestroyed()) return false;
+    let started = false;
+    try { started = await window.webContents.executeJavaScript('globalThis.__WeftUiStarted === true') === true; }
+    catch { return false; }
+    if (!started) return false;
     appStartupConfirmed = true;
     // The watchdog's hidden launch and any pending tray/minimized shell must
     // hand off to the ready updated app once. Ordinary startup and UI trials

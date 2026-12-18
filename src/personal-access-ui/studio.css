@@ -630,6 +630,12 @@
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
+.preview-heading .preview-collapse-fallback {
+  display: none;
+}
+.weftmate-desktop body:is(.activity-open, .goals-open, .library-open, .health-open, .memory-open) .preview-heading .preview-collapse-fallback {
+  display: inline-flex;
+}
 .preview-heading {
   height: 44px;
   min-height: 44px;
@@ -1907,11 +1913,12 @@ body.preview-open .welcome-cards {
   border-radius: 14px;
 }
 
-/* Activity Page — Editorial Feed Cards + Pill Chips + Real Action Buttons */
+/* Activity Page — Full-width scroll container with centered reading column (no gray right strip) */
 .activity-page {
-  max-width: 840px;
-  margin-inline: auto;
-  padding: 28px 32px 48px;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 28px max(32px, calc((100% - 840px) / 2)) 48px;
 }
 .activity-heading {
   padding-bottom: 6px;
@@ -2286,8 +2293,14 @@ body.preview-open .welcome-cards {
   box-shadow: var(--wm-pane-shadow, 0 1px 3px rgba(15, 23, 42, 0.045), 0 0 0 1px rgba(15, 23, 42, 0.048));
   overflow: hidden;
 }
-.weftmate-desktop .assistant-active .timeline-preview > .preview-content:not(:has(> .browser-panel)) {
+.weftmate-desktop .assistant-active .timeline-preview > .preview-content:not(:has(> .browser-panel, > .subagent-detail-panel)) {
   overflow: auto;
+}
+.weftmate-desktop .assistant-active .timeline-preview > .preview-content:has(> .subagent-detail-panel) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .weftmate-desktop .assistant-active .timeline-preview > .panel-launcher {
   overflow: auto;

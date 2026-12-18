@@ -11,10 +11,13 @@ export async function checkModelConnection({ baseUrl, modelId, apiKey, sendTestM
   const result = { configured: !!apiKey, reachable: false, modelListed: false, inferenceVerified: false,
     address: 'unreachable', authentication: apiKey ? 'unchecked' : 'missing', catalog: 'unchecked', model: 'unchecked' };
   if (!apiKey) return result;
-  const canonical = canonicalProviderModelId(baseUrl, modelId);
-  if (canonical !== modelId) result.suggestedModelId = canonical;
-  const headers = { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
-    ...(new URL(baseUrl).hostname === 'api.anthropic.com' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : {}) };
+  let canonical, headers;
+  try {
+    canonical = canonicalProviderModelId(baseUrl, modelId);
+    if (canonical !== modelId) result.suggestedModelId = canonical;
+    headers = { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
+      ...(new URL(baseUrl).hostname === 'api.anthropic.com' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : {}) };
+  } catch { return result; }
   let response;
   try { response = await fetchImpl(openAICompatibleEndpoint(baseUrl, 'models'), {
     headers, redirect: 'error', signal: AbortSignal.timeout(15_000) }); }

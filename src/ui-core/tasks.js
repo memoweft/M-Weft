@@ -129,6 +129,11 @@ globalThis.WeftUiCore.factories.tasks = (core, effects, environment) => {
             void core.refreshHistory?.(false);
             return false;
         }
+        if (!row.localOnly && row.state && row.state !== 'queued') {
+            if (!silent) effects.toast('这条消息已进入执行，可以直接点停止');
+            void core.refreshHistory?.(false);
+            return false;
+        }
         const canonicalId = row.taskId;
         const key = queueScopeKey(context);
         if (core.queueOperationScope !== key) { core.queueOperationScope = key; core.queueOperations = new Map(); }

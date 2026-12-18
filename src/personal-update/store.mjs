@@ -174,19 +174,26 @@ export class UpdateStore {
     await this.persist(); this.state.currentVersion = manifest.version; this.state.status = 'starting'; return true;
   }
   async healthy() {
-    if (!this.pointer.trial) return;
-    await this.verifyVersion(this.pointer.active);
+    const candidate = this.pointer.active;
+    if (!this.pointer.trial || !candidate) return;
+    await this.verifyVersion(candidate);
+    if (!this.pointer.trial || this.pointer.active !== candidate) return;
     this.pointer.trial = false; await this.persist(); this.state.status = 'current'; this.state.error = null;
     void this.pruneUnusedVersions();
   }
   async rollback(reason = 'startup self-check failed') {
     const failed = this.pointer.active;
+    const requireTrial = !/invalid/.test(reason);
+    if (requireTrial && !this.pointer.trial) return;
     let previous = this.pointer.previous;
-    try { if (previous) this.state.currentVersion = (await this.verifyVersion(previous)).version; }
+    let previousVersion = this.builtInVersion;
+    try { if (previous) previousVersion = (await this.verifyVersion(previous)).version; }
     catch { previous = null; }
-    if (!previous) this.state.currentVersion = this.builtInVersion;
+    if (requireTrial && (!this.pointer.trial || this.pointer.active !== failed)) return;
+    this.state.currentVersion = previousVersion;
     if (failed && !this.pointer.rejected.includes(failed)) this.pointer.rejected.push(failed);
-    Object.assign(this.pointer, { active: previous, previous: null, staged: null, trial: false, lastFailure: { versionId: failed, reason, at: new Date().toISOString() } });
+    const keepStaged = this.pointer.staged && this.pointer.staged !== failed ? this.pointer.staged : null;
+    Object.assign(this.pointer, { active: previous, previous: null, staged: keepStaged, trial: false, lastFailure: { versionId: failed, reason, at: new Date().toISOString() } });
     try { await this.persist(); }
     catch { this.useBuiltIn(); }
     this.state.status = 'failed'; this.state.error = '新界面启动失败，已恢复可用界面';

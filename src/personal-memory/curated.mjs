@@ -138,7 +138,7 @@ export function createCuratedMemoryStore({ root }) {
       return sanitizeStore(JSON.parse(await readFile(file, 'utf8')));
     } catch (error) {
       if (error?.code === 'ENOENT') return emptyStore();
-      return emptyStore();
+      throw error;
     }
   }
 

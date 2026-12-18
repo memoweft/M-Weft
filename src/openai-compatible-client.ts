@@ -34,7 +34,7 @@ export async function verifyOpenAICompatibleModel(input: { baseUrl: string; apiK
     const response = await requestFetch(fetchImpl, openAICompatibleEndpoint(input.baseUrl, 'chat/completions'), {
       method: 'POST', signal: controller.signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${input.apiKey}` },
-      body: JSON.stringify({ model: input.model.trim(), messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 256, stream: false }),
+      body: JSON.stringify({ model: input.model.trim(), messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 1024, stream: false }),
     });
     if (!response.ok) throw new Error('model rejected configuration');
     parseVerifiedOpenAICompletion(await response.json());

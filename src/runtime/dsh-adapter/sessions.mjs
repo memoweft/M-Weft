@@ -749,6 +749,101 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
     return trimmed;
   };
 
+  async function verifySubagentOf(parentSessionId, subagentId) {
+    await ordinaryNative(parentSessionId)
+    const known = readLog?.subagents?.(parentSessionId) ?? []
+    const matched = known.find(item => item.sessionId === subagentId)
+    if (matched) return matched
+    const listed = await listNative()
+    const items = Array.isArray(listed?.items) ? listed.items : []
+    const found = items.find(item => sessionIdOf(item) === subagentId && item?.origin === 'subagent' && (item?.parentSessionId === parentSessionId || item?.parentSession === parentSessionId))
+    if (!found) throw new DshAdapterError('session-not-found', 'subagent')
+    return {
+      sessionId: subagentId,
+      title: sanitizeTitle(found.title),
+      status: found.running === true ? 'running' : 'completed',
+    }
+  }
+
+  async function readHistoryDetailCore(sessionId, seq, { outputOffset } = {}) {
+    const entries = await logFor(sessionId), index = lowerBound(entries, seq)
+    const event = entries[index]?.event ?? entries[index]
+    const messageType = event?.seq === seq ? projectHistoryEvent(event)?.type : null;
+    if (['user.message', 'assistant.message'].includes(messageType)) {
+      if(outputOffset!==undefined)throw new TypeError('output requires a tool result');
+      const message = event.data?.message ?? event.data;
+      const raw = (message.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
+      return { seq, type: messageType, text: safeHistoryText(raw, Infinity).text,
+        ...(messageType === 'user.message' ? { messageHash: createHash('sha256').update(raw, 'utf8').digest('hex'),
+          receiptId: event.data?.source?.rpcId } : {}) };
+    }
+    if (event?.seq === seq && (event.type === 'compaction/start' || event.type === 'compaction/end')) {
+      const targetId = event.data?.compactionId;
+      const targetTurn = event.data?.turn;
+      let summaryEvent = null;
+      if (event.type === 'compaction/start') {
+        for (let i = index + 1; i < entries.length; i++) {
+          const candidate = entries[i]?.event ?? entries[i];
+          if (candidate.type === 'turn/end' || candidate.type === 'turn/start') break;
+          if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
+            summaryEvent = candidate;
+            break;
+          }
+        }
+      } else {
+        for (let i = index - 1; i >= 0; i--) {
+          const candidate = entries[i]?.event ?? entries[i];
+          if (candidate.type === 'turn/start' || candidate.type === 'turn/end') break;
+          if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
+            summaryEvent = candidate;
+            break;
+          }
+        }
+      }
+      const rawSummary = Array.isArray(summaryEvent?.data?.summary)
+        ? summaryEvent.data.summary.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n')
+        : '';
+      const summaryText = rawSummary.replace(/\n## Native continuation state\n[\s\S]*$/u, '').trim();
+      const errText = event.type === 'compaction/end' && typeof event.data?.error === 'string' && event.data.error.trim()
+        ? `上下文压缩未完成：${safeHistoryText(event.data.error, 4000).text}`
+        : '';
+      const compactionOutput = errText
+        || summaryText
+        || (event.type === 'compaction/start'
+          ? '正在自动压缩较早的对话上下文以释放窗口空间，完成后将继续执行当前回复。'
+          : '已完成历史对话上下文压缩。');
+      const offset = outputOffset ?? 0;
+      let end = Math.min(compactionOutput.length, offset + 64000);
+      if (end < compactionOutput.length && /[\uD800-\uDBFF]/.test(compactionOutput[end - 1]) && /[\uDC00-\uDFFF]/.test(compactionOutput[end])) end--;
+      return {
+        seq,
+        text: '',
+        output: compactionOutput.slice(offset, end),
+        nextOutputOffset: end < compactionOutput.length ? end : null,
+        ...(Number.isSafeInteger(targetTurn) ? { turn: targetTurn } : {}),
+      };
+    }
+    if (event?.seq !== seq || !['tool/call', 'tool/result', 'approval/asked', 'approval/decided'].includes(event.type))
+      throw new DshAdapterError('session-not-found', 'history.detail')
+    const call = event.type === 'tool/call' ? event : relatedCall(entries, index, callIndex(sessionId, entries))
+    const visibleParts = parts => Array.isArray(parts) ? parts.filter(part => !['reasoning', 'reasoning-delta'].includes(part?.type))
+      .map(part => Array.isArray(part.content) ? { ...part, content: visibleParts(part.content) } : part) : parts
+    const output = event.type === 'tool/result' ? visibleParts(event.data?.message?.content) : undefined
+    const collect=parts=>(parts || []).flatMap(part=>part.type==='text'?[part.text || '']:part.content?collect(part.content):[]);
+    const outputText=collect(output).join('\n'), offset=outputOffset ?? 0;
+    let end=Math.min(outputText.length,offset+64000);
+    if(end<outputText.length && /[\uD800-\uDBFF]/.test(outputText[end-1]) && /[\uDC00-\uDFFF]/.test(outputText[end]))end--;
+    const outputPage={output:outputText.slice(offset,end),nextOutputOffset:end<outputText.length?end:null};
+    if(outputOffset!==undefined) {
+      if(event.type!=='tool/result')throw new TypeError('output requires a tool result');
+      return {seq,...outputPage};
+    }
+    const args=toolArguments(call?.data?.arguments), command=args.command ?? args.cmd ?? args.script;
+    const raw = JSON.stringify({ arguments: call?.data?.arguments, output, approval: event.type.startsWith('approval/') ? event.data : undefined }, null, 2)
+    const text = raw.slice(0, 64_000)
+    return { seq, text, ...(typeof command==='string'?{command}:{}), ...(typeof args.description==='string'?{description:args.description.trim().slice(0,180)}:{}), ...(event.type==='tool/result'?{...outputPage,fileDiffs:fileChangeDetails(event.data?.meta)}:{}), ...(raw.length > text.length ? { truncated: true } : {}) }
+  }
+
   return {
     async describe(sessionId) {
       const item = await ordinaryNative(sessionId)
@@ -896,82 +991,36 @@ export function createDshSessionAdapter(client, { readLog, lifecycle } = {}) {
       if(outputOffset!==undefined && (!Number.isSafeInteger(outputOffset) || outputOffset<0))throw new TypeError('invalid output cursor');
       if (!Number.isSafeInteger(seq) || seq < 0) throw new TypeError('invalid detail seq')
       await ordinaryNative(sessionId)
-      const entries = await logFor(sessionId), index = lowerBound(entries, seq)
-      const event = entries[index]?.event ?? entries[index]
-      const messageType = event?.seq === seq ? projectHistoryEvent(event)?.type : null;
-      if (['user.message', 'assistant.message'].includes(messageType)) {
-        if(outputOffset!==undefined)throw new TypeError('output requires a tool result');
-        const message = event.data?.message ?? event.data;
-        const raw = (message.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
-        return { seq, type: messageType, text: safeHistoryText(raw, Infinity).text,
-          ...(messageType === 'user.message' ? { messageHash: createHash('sha256').update(raw, 'utf8').digest('hex'),
-            receiptId: event.data?.source?.rpcId } : {}) };
+      return readHistoryDetailCore(sessionId, seq, { outputOffset })
+    },
+
+    async subagentHistoryPage(parentSessionId, subagentId, options = {}) {
+      const { afterSeq, beforeSeq, limit = 200 } = options
+      if (typeof parentSessionId !== 'string' || !parentSessionId || typeof subagentId !== 'string' || !subagentId) {
+        throw new TypeError('parentSessionId and subagentId are required')
       }
-      if (event?.seq === seq && (event.type === 'compaction/start' || event.type === 'compaction/end')) {
-        const targetId = event.data?.compactionId;
-        const targetTurn = event.data?.turn;
-        let summaryEvent = null;
-        if (event.type === 'compaction/start') {
-          for (let i = index + 1; i < entries.length; i++) {
-            const candidate = entries[i]?.event ?? entries[i];
-            if (candidate.type === 'turn/end' || candidate.type === 'turn/start') break;
-            if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
-              summaryEvent = candidate;
-              break;
-            }
-          }
-        } else {
-          for (let i = index - 1; i >= 0; i--) {
-            const candidate = entries[i]?.event ?? entries[i];
-            if (candidate.type === 'turn/start' || candidate.type === 'turn/end') break;
-            if (candidate.type === 'compaction/summary' && (!targetId || candidate.data?.compactionId === targetId)) {
-              summaryEvent = candidate;
-              break;
-            }
-          }
-        }
-        const rawSummary = Array.isArray(summaryEvent?.data?.summary)
-          ? summaryEvent.data.summary.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n')
-          : '';
-        const summaryText = rawSummary.replace(/\n## Native continuation state\n[\s\S]*$/u, '').trim();
-        const errText = event.type === 'compaction/end' && typeof event.data?.error === 'string' && event.data.error.trim()
-          ? `上下文压缩未完成：${safeHistoryText(event.data.error, 4000).text}`
-          : '';
-        const compactionOutput = errText
-          || summaryText
-          || (event.type === 'compaction/start'
-            ? '正在自动压缩较早的对话上下文以释放窗口空间，完成后将继续执行当前回复。'
-            : '已完成历史对话上下文压缩。');
-        const offset = outputOffset ?? 0;
-        let end = Math.min(compactionOutput.length, offset + 64000);
-        if (end < compactionOutput.length && /[\uD800-\uDBFF]/.test(compactionOutput[end - 1]) && /[\uDC00-\uDFFF]/.test(compactionOutput[end])) end--;
-        return {
-          seq,
-          text: '',
-          output: compactionOutput.slice(offset, end),
-          nextOutputOffset: end < compactionOutput.length ? end : null,
-          ...(Number.isSafeInteger(targetTurn) ? { turn: targetTurn } : {}),
-        };
+      if (afterSeq !== undefined && beforeSeq !== undefined ||
+          afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < -1) ||
+          beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 0)) throw new TypeError('invalid history cursor')
+      pageHistoryEvents([], afterSeq ?? -1, limit)
+      const summary = await verifySubagentOf(parentSessionId, subagentId)
+      const entries = await logFor(subagentId)
+      const durableLastSeq = (entries.at(-1)?.event ?? entries.at(-1))?.seq ?? -1
+      return {
+        ...projectedPage(subagentId, entries, options),
+        ...(beforeSeq === undefined ? {
+          liveSeq: Math.max(durableLastSeq, readLog?.liveSeq?.(subagentId) ?? -1),
+          liveEvents: liveMessages(entries, text => safeHistoryText(text, Infinity).text, options.includeThinking === true, readLog?.liveAttempt?.(subagentId) ?? null),
+          ...(summary ? { subagent: summary } : {}),
+        } : {}),
       }
-      if (event?.seq !== seq || !['tool/call', 'tool/result', 'approval/asked', 'approval/decided'].includes(event.type))
-        throw new DshAdapterError('session-not-found', 'history.detail')
-      const call = event.type === 'tool/call' ? event : relatedCall(entries, index, callIndex(sessionId, entries))
-      const visibleParts = parts => Array.isArray(parts) ? parts.filter(part => !['reasoning', 'reasoning-delta'].includes(part?.type))
-        .map(part => Array.isArray(part.content) ? { ...part, content: visibleParts(part.content) } : part) : parts
-      const output = event.type === 'tool/result' ? visibleParts(event.data?.message?.content) : undefined
-      const collect=parts=>(parts || []).flatMap(part=>part.type==='text'?[part.text || '']:part.content?collect(part.content):[]);
-      const outputText=collect(output).join('\n'), offset=outputOffset ?? 0;
-      let end=Math.min(outputText.length,offset+64000);
-      if(end<outputText.length && /[\uD800-\uDBFF]/.test(outputText[end-1]) && /[\uDC00-\uDFFF]/.test(outputText[end]))end--;
-      const outputPage={output:outputText.slice(offset,end),nextOutputOffset:end<outputText.length?end:null};
-      if(outputOffset!==undefined) {
-        if(event.type!=='tool/result')throw new TypeError('output requires a tool result');
-        return {seq,...outputPage};
-      }
-      const args=toolArguments(call?.data?.arguments), command=args.command ?? args.cmd ?? args.script;
-      const raw = JSON.stringify({ arguments: call?.data?.arguments, output, approval: event.type.startsWith('approval/') ? event.data : undefined }, null, 2)
-      const text = raw.slice(0, 64_000)
-      return { seq, text, ...(typeof command==='string'?{command}:{}), ...(typeof args.description==='string'?{description:args.description.trim().slice(0,180)}:{}), ...(event.type==='tool/result'?{...outputPage,fileDiffs:fileChangeDetails(event.data?.meta)}:{}), ...(raw.length > text.length ? { truncated: true } : {}) }
+    },
+
+    async subagentHistoryDetail(parentSessionId, subagentId, seq, { outputOffset } = {}) {
+      if (outputOffset !== undefined && (!Number.isSafeInteger(outputOffset) || outputOffset < 0)) throw new TypeError('invalid output cursor')
+      if (!Number.isSafeInteger(seq) || seq < 0) throw new TypeError('invalid detail seq')
+      await verifySubagentOf(parentSessionId, subagentId)
+      return readHistoryDetailCore(subagentId, seq, { outputOffset })
     },
 
     /** Internal source evidence cut at the original subscribed/question watermark. */

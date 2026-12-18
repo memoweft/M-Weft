@@ -10,7 +10,7 @@
   let preferredWidth = Math.max(380, Math.min(480, Math.round((window.innerWidth || 1280) * 0.38)))
   try { const saved = Number(localStorage.getItem('weftmate-panel-width')); if (Number.isFinite(saved) && saved >= 300) preferredWidth = saved } catch { /* Optional device preference. */ }
   let context = { conversationId: null, mode: 'chat', computerId: null, workDir: null }, contextKey = '', lastSide = 'left'
-  let previewHideTimer = null, previewShowTimer = null
+  let previewHideTimer = null, previewShowTimer = null, autoHiddenForFixedPage = false
   const compact = () => window.innerWidth <= 1100
   const isReducedMotion = () => document.documentElement.hasAttribute('data-reduced-motion') || Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
   function lifecycle(tab, method, value) { tab?.instance?.[method](value) }
@@ -64,7 +64,7 @@
     if (preview) renderLauncher()
   }
   function panelMenu(trigger) {
-    WeftPopover.openMenu(trigger, [...registry].map(([kind, entry]) => ({ name: entry.title, icon: entry.icon, action: () => openPanel(kind, trigger) })), { label: '打开面板' })
+    WeftPopover.openMenu(trigger, [...registry].filter(([, entry]) => !entry.internal).map(([kind, entry]) => ({ name: entry.title, icon: entry.icon, action: () => openPanel(kind, trigger) })), { label: '打开面板' })
   }
   const PANEL_META = {
     review: { desc: '查看文件改动与代码差异', tone: 'emerald' },
@@ -84,6 +84,7 @@
     )
     const grid = node('div', 'panel-launcher-grid')
     for (const [kind, entry] of registry) {
+      if (entry.internal) continue
       const meta = PANEL_META[kind] || { desc: '打开工作台工具', tone: 'slate' }
       const button = node('button', 'panel-launcher-item'); button.type = 'button'; button.dataset.panelKind = kind; button.dataset.tone = meta.tone
       const topRow = node('div', 'panel-launcher-top')
@@ -134,8 +135,8 @@
     const shouldFocus = options.focus !== false
     if (trigger && !preview?.panel.contains(trigger)) returnFocus = trigger
     if (tabs.has(key)) { selectTab(key, shouldFocus); return tabs.get(key).instance }
-    const instance = entry.create({ ...context, tabId: key })
-    addTab(options.title || entry.title, key, entry.icon, instance, false, shouldFocus)
+    const instance = entry.create({ ...context, tabId: key, ...(options.data || {}) })
+    addTab(options.title || entry.title, key, entry.icon, instance, options.resource === true, shouldFocus)
     return instance
   }
   const media = window.matchMedia?.('(prefers-color-scheme: dark)')
@@ -277,7 +278,7 @@
     }
     renderLauncher()
     if (preview?.overflow) preview.overflow.hidden = tabs.size <= 1
-    if (!tabs.size && visible && focus) preview.launcher.querySelector('button')?.focus()
+    if (!tabs.size && visible) hidePreview(false)
   }
   function addTab(title, key, kind, instance, resource = false, focus = true) {
     if (!preview) createPreview()
@@ -317,9 +318,10 @@
       expand.replaceChildren(icon(expanded ? 'collapse' : 'expand')); expand.setAttribute('aria-pressed', String(expanded)); expand.setAttribute('aria-label', expanded ? '还原右侧面板' : '放大右侧面板')
       expand.title = expand.getAttribute('aria-label')
     }); expand.setAttribute('aria-pressed', 'false')
+    const collapseFallback = control('收起右侧面板', 'panel', () => hidePreview(), 'preview-collapse-fallback')
     const overflow = control('更多面板标签', 'chevron', () => WeftPopover.openMenu(overflow, [...tabs].map(([key, tab]) => ({ name: tab.select.textContent, icon: 'file', action: () => selectTab(key, true) })), { label: '面板标签' }))
     overflow.setAttribute('aria-haspopup', 'menu'); overflow.hidden = true
-    const launcher = node('div', 'panel-launcher'); header.append(tablist, overflow, add, expand); panel.append(resize, header, launcher)
+    const launcher = node('div', 'panel-launcher'); header.append(tablist, overflow, add, expand, collapseFallback); panel.append(resize, header, launcher)
     globalThis.WeftUiLayout.mountPreview(panel)
     preview = { panel, tablist, launcher, expand, overflow }
     const maximum = () => Math.max(300, window.innerWidth - (compact() || document.body.classList.contains('rail-collapsed') ? 0 : byId('session-rail').getBoundingClientRect().width) - 360)
@@ -384,7 +386,29 @@
     actions = callbacks
     Object.assign(globalThis.WeftPanels.services, { resources: callbacks.resources, openResource: callbacks.openResource, addFiles: callbacks.addFiles })
     const panelButton = byId('workspace-panels')
-    panelButton.onclick = () => preview && !preview.panel.hidden && !preview.panel.classList.contains('is-closing') ? hidePreview() : showPanels(panelButton)
+    panelButton.onclick = () => {
+      autoHiddenForFixedPage = false
+      if (preview && !preview.panel.hidden && !preview.panel.classList.contains('is-closing')) hidePreview()
+      else showPanels(panelButton)
+    }
+    const conversationPane = byId('conversation-pane')
+    if (conversationPane) {
+      let wasHidden = conversationPane.hidden
+      new MutationObserver(() => {
+        const nowHidden = conversationPane.hidden
+        if (nowHidden === wasHidden) return
+        wasHidden = nowHidden
+        if (nowHidden) {
+          if (preview && !preview.panel.hidden && !preview.panel.classList.contains('is-closing')) {
+            autoHiddenForFixedPage = true
+            hidePreview(false)
+          }
+        } else if (autoHiddenForFixedPage) {
+          autoHiddenForFixedPage = false
+          if (tabs.size > 0) showPanels(null, false)
+        }
+      }).observe(conversationPane, { attributes: true, attributeFilter: ['hidden'] })
+    }
     window.addEventListener('resize', () => {
       if (compact() && preview && !preview.panel.hidden) { if (lastSide === 'right') toggleRail(true); else hidePreview(false) }
       if (preview) { preview.setWidth(); byId('conversation-pane').inert = !preview.panel.hidden && (window.innerWidth <= 720 || document.body.classList.contains('preview-expanded')) }
@@ -469,6 +493,6 @@
     })
     applyAppearance()
   }
-  globalThis.WeftPanels = { register, open: openPanel, show: showPanels, hide: hidePreview, close: closeTab, update: updateContext, reset: () => closePreview(false), get context() { return { ...context } }, get entries() { return [...registry].map(([kind, entry]) => ({ kind, title: entry.title, icon: entry.icon })) }, services: {} }
+  globalThis.WeftPanels = { register, open: openPanel, show: showPanels, hide: hidePreview, close: closeTab, update: updateContext, reset: () => closePreview(false), get context() { return { ...context } }, get entries() { return [...registry].filter(([, entry]) => !entry.internal).map(([kind, entry]) => ({ kind, title: entry.title, icon: entry.icon })) }, services: {} }
   window.WeftDesktop = { configureLibraryPreview(items,open) { if(preview) { preview.libraryItems=items;preview.libraryOpen=open; } }, getAppearance: () => appearanceStore.value, setAppearance(patch) { applyAppearance(appearanceStore.set({ ...appearance, ...patch })); }, init, markdown, fileLabel, sessionGroup, sortSessions, toggleRail, showResources:showPicker, openPreview, closePreview, showImage, openCollection, usageText, icon }
 })()

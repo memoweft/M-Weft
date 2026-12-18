@@ -123,6 +123,7 @@ export async function createCloudBackupManager({root,identity,backupManager,vaul
       }
       const credentials=await decryptBackup({manifest,directory,accountId:acc.accountId,masterKey,outputFile,appVersion});
       await verify(outputFile);
+      for(const chunk of manifest.chunks) await rm(cloudBackupChunkFile(directory,chunk.index),{force:true}).catch(()=>{});
       credentials[keyRef(acc)]=JSON.stringify({masterKey:masterKey.toString('base64url'),recoveryCode:check.normalized,keyId:remote.key.keyId,revision:remote.revision});
       await stageCredentials(credentials,{outputFile});
       let result;
@@ -138,7 +139,7 @@ export async function createCloudBackupManager({root,identity,backupManager,vaul
     await rm(path.join(control,sha(acc.accountId)),{recursive:true,force:true});await rm(stateFile(acc),{force:true});
     return result;
   });}
-  async function dismiss(ownerId,{id}) {const acc=account(ownerId),state=await read(stateFile(acc),{});await durableWrite(stateFile(acc),{...state,dismissedId:id});return {dismissed:true};}
+  async function dismiss(ownerId,{id}) {return exclusive(async()=>{const acc=account(ownerId),state=await read(stateFile(acc),{});await durableWrite(stateFile(acc),{...state,dismissedId:id});return {dismissed:true};});}
   async function remove(ownerId,{id,confirm}) {return exclusive(async()=>{
     account(ownerId);if(confirm!==true)throw error('INVALID_REQUEST');
     const result=await call(ownerId,'delete',{id});

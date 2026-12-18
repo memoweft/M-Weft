@@ -1892,6 +1892,48 @@ export function createHttpHandler(context) {
         if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
         return context.json(response, 200, result);
       }
+      const subagentDetailMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/subagents\/([A-Za-z0-9_-]+)\/events\/(\d+)\/detail$/.exec(pathname);
+      if (request.method === 'GET' && subagentDetailMatch) {
+        const sessionId = id(subagentDetailMatch[1]), subagentId = id(subagentDetailMatch[2]), seq = Number(subagentDetailMatch[3]);
+        const outputRaw = url.searchParams.get('outputOffset'), outputOffset = outputRaw === null ? undefined : Number(outputRaw);
+        if ((url.search && !/^\?outputOffset=\d+$/.test(url.search)) || !Number.isSafeInteger(seq) || outputOffset !== undefined && !Number.isSafeInteger(outputOffset)) throw failure('INVALID_REQUEST');
+        if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+        if (typeof context.backend.readSubagentEventDetail !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
+        const detail = await context.callBackend(() => context.backend.readSubagentEventDetail({
+          parentSessionId: sessionId, subagentId, seq, ownerId, ...(outputOffset === undefined ? {} : { outputOffset }),
+        }));
+        const current = context.authenticate(request, 'sessions:read');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        return context.json(response, 200, detail);
+      }
+      const subagentEventsMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/subagents\/([A-Za-z0-9_-]+)\/events$/.exec(pathname);
+      if (request.method === 'GET' && subagentEventsMatch) {
+        const sessionId = id(subagentEventsMatch[1]), subagentId = id(subagentEventsMatch[2]);
+        const allowedKeys = new Set(['afterSeq', 'beforeSeq', 'limit']);
+        if ([...url.searchParams.keys()].some(k => !allowedKeys.has(k))) throw failure('INVALID_REQUEST');
+        const afterRaw = url.searchParams.get('afterSeq'), beforeRaw = url.searchParams.get('beforeSeq'), limitRaw = url.searchParams.get('limit') ?? '200';
+        const afterSeq = afterRaw === null ? undefined : Number(afterRaw);
+        const beforeSeq = beforeRaw === null ? undefined : Number(beforeRaw);
+        const limit = Number(limitRaw);
+        if (afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < -1) ||
+            beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 0) ||
+            afterSeq !== undefined && beforeSeq !== undefined ||
+            !Number.isInteger(limit) || limit < 1 || limit > 200) throw failure('INVALID_REQUEST');
+        if (!Object.hasOwn(state.sessions, sessionId)) throw failure('SESSION_UNAVAILABLE', 404);
+        if (typeof context.backend.readSubagentEvents !== 'function') throw failure('BACKEND_UNAVAILABLE', 503);
+        const page = await context.callBackend(() => context.backend.readSubagentEvents({
+          parentSessionId: sessionId, subagentId, ...(afterSeq === undefined ? {} : { afterSeq }), ...(beforeSeq === undefined ? {} : { beforeSeq }), limit, ownerId,
+        }));
+        const current = context.authenticate(request, 'sessions:read');
+        if (current.ownerId !== ownerId || current.deviceId !== deviceId) throw failure('UNAUTHORIZED', 401);
+        return context.json(response, 200, {
+          events: Array.isArray(page.events) ? page.events : [],
+          nextSeq: Number.isSafeInteger(page.nextSeq) ? page.nextSeq : -1,
+          hasMore: Boolean(page.hasMore),
+          ...(beforeSeq === undefined && page.liveEvents ? { liveSeq: page.liveSeq, liveEvents: page.liveEvents } : {}),
+          ...(plainObject(page.subagent) ? { subagent: page.subagent } : {}),
+        });
+      }
       const detailMatch = /^\/personal\/v1\/sessions\/([A-Za-z0-9_-]+)\/events\/(\d+)\/detail$/.exec(pathname);
       if (request.method === 'GET' && detailMatch) {
         const sessionId = id(detailMatch[1]), seq = Number(detailMatch[2]);
@@ -2114,11 +2156,15 @@ export function createHttpHandler(context) {
               const removed = result?.outcomes?.length === 1 && result.outcomes[0].receiptId === source.receiptId &&
                 result.outcomes[0].status === 'queue_removed';
               if (!removed) {
-                // If DSH reports the queue item is already gone AND the session is not running, reconcile cancel cleanly instead of trapping the UI in 409.
-                const described = typeof context.backend.describeSession === 'function'
+                const outcomeStatus = result?.outcomes?.[0]?.status;
+                const alreadyExecuted = Boolean(source.observedAt || Number.isSafeInteger(source.observedSeq)) ||
+                  ['already_running', 'already_completed', 'completed', 'running'].includes(outcomeStatus);
+                // Reconcile only when the session is idle AND this receipt was never observed as executed,
+                // avoiding dumping already-executed text back into the composer for duplicate re-sends.
+                const described = !alreadyExecuted && typeof context.backend.describeSession === 'function'
                   ? await context.callBackend(() => context.backend.describeSession(source.sessionId, ownerId)).catch(() => null)
                   : null;
-                if (described && described.running !== true) {
+                if (!alreadyExecuted && described && described.running !== true) {
                   outcomes = [{ receiptId: source.receiptId, status: 'queue_removed' }];
                 } else {
                   throw failure('TASK_NOT_READY', 409);

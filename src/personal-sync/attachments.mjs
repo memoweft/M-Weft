@@ -217,12 +217,18 @@ export async function createAttachmentStore({ root }) {
     async removeConversation(conversationId) {
       if (!validUuid(conversationId)) invalid();
       for (const name of await readdir(root)) {
-        if (!name.endsWith('.image')) continue;
-        const attachmentId = name.slice(0, -'.image'.length);
-        const found = await get(attachmentId);
-        if (found.conversationId === conversationId) {
-          await rm(found.file, { force: true });
-          await rm(fileFor(attachmentId, true), { force: true });
+        const isImage = name.endsWith('.image');
+        const isDisplay = !isImage && name.endsWith('.display');
+        if (!isImage && !isDisplay) continue;
+        const attachmentId = name.slice(0, -(isImage ? '.image' : '.display').length);
+        try {
+          const found = await get(attachmentId, isDisplay);
+          if (found.conversationId === conversationId) {
+            await rm(found.file, { force: true });
+            if (isImage) await rm(fileFor(attachmentId, true), { force: true });
+          }
+        } catch {
+          // One corrupted attachment record must not block deleting the remaining attachments.
         }
       }
     },

@@ -641,6 +641,22 @@ export function createPersonalAccessBackend({ currentOrigin, referenceScan, prof
       if(outputOffset!==undefined && (!Number.isSafeInteger(outputOffset) || outputOffset<0))fail('INVALID_COMMAND');
       return gateway(`/sessions/${encodeURIComponent(sessionId)}/history?detailSeq=${seq}${outputOffset===undefined?'':`&outputOffset=${outputOffset}`}`)
     },
+    async readSubagentEvents({ parentSessionId, subagentId, afterSeq, beforeSeq, limit = 200 }) {
+      requireRuntime()
+      if (typeof parentSessionId !== 'string' || !idPattern.test(parentSessionId) ||
+          typeof subagentId !== 'string' || !idPattern.test(subagentId) ||
+          afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < -1) ||
+          beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 0) ||
+          afterSeq !== undefined && beforeSeq !== undefined || !Number.isInteger(limit) || limit < 1 || limit > 200) fail('INVALID_COMMAND')
+      const query = `includeThinking=true&limit=${limit}${afterSeq === undefined ? '' : `&afterSeq=${afterSeq}`}${beforeSeq === undefined ? '' : `&beforeSeq=${beforeSeq}`}`
+      return gateway(`/sessions/${encodeURIComponent(parentSessionId)}/subagents/${encodeURIComponent(subagentId)}/history?${query}`)
+    },
+    async readSubagentEventDetail({ parentSessionId, subagentId, seq, outputOffset }) {
+      requireRuntime()
+      if (!idPattern.test(parentSessionId) || !idPattern.test(subagentId) || !Number.isSafeInteger(seq) || seq < 0) fail('INVALID_COMMAND')
+      if (outputOffset !== undefined && (!Number.isSafeInteger(outputOffset) || outputOffset < 0)) fail('INVALID_COMMAND')
+      return gateway(`/sessions/${encodeURIComponent(parentSessionId)}/subagents/${encodeURIComponent(subagentId)}/history?detailSeq=${seq}${outputOffset === undefined ? '' : `&outputOffset=${outputOffset}`}`)
+    },
     async describeSession(sessionId) {
       requireRuntime()
       const item = await readSession(sessionId)

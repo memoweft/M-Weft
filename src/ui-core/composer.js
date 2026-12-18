@@ -246,7 +246,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         const unfinishedSessions = new Set();
         const sortedByPos = [...result].sort((a, b) => a.position - b.position);
         const snapshotMs = Date.parse(core.state.sessionSnapshotAt);
-        const hasPendingSendFor = sid => pending.some(row => (!row.sessionId || row.sessionId === sid) && ['sending', 'confirming'].includes(row.status));
+        const hasPendingSendFor = sid => pending.some(row => (sid ? row.sessionId === sid : !row.sessionId) && ['sending', 'confirming'].includes(row.status));
         for (const process of sortedByPos) {
             const sessionKey = process.sessionId || '';
             let ended = process.events.some(event => event.type === 'turn.ended');
@@ -830,8 +830,8 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         if (row.captured.length) {core.state.attachmentDrafts.set(key,row.captured);core.invalidateAttachmentAttempt(key);effects.renderAttachmentDrafts();}
         effects.restoreMainChatDraft(row.text); effects.updateAvailability();
     }
-    async function stopCurrentTurn({ silent = false, force = false } = {}) {
-        const session = core.state.activeChatSource === 'phone' ? core.phoneBinding()?.sessionId : core.state.selectedSessionId;
+    async function stopCurrentTurn({ silent = false, force = false, sessionId: explicitSessionId = null } = {}) {
+        const session = explicitSessionId || (core.state.activeChatSource === 'phone' ? core.phoneBinding()?.sessionId : core.state.selectedSessionId);
         const context = core.conversationTaskContext();
         const hasUnfinishedTimeline = core.state.activeChatSource !== 'phone' && (
             core.state.turnStatus === 'running' ||
@@ -847,7 +847,7 @@ globalThis.WeftUiCore.factories.composer = (core, effects, environment) => {
         };
         const safetyTimer = setTimeout(() => {
             if (core.state.cancelSubmitting) { core.state.cancelSubmitting = false; effects.updateAvailability(); }
-        }, 8000);
+        }, 20000);
         try {
             core.historyWaitAbort?.abort();
             const result = await core.submitCommand('session.cancel', { sessionId: session }, session);

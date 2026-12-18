@@ -1,6 +1,17 @@
 /* Shared desktop/phone presentation. Actions open the original timeline step or inspect live subagents. */
 globalThis.WeftComposerSubtasks = {
     snapshot: null,
+    openSubagent(row, trigger) {
+        if (!row?.sessionId || !globalThis.WeftPanels?.open) return;
+        const rawTitle = String(row.name || '子代理').trim();
+        const shortTitle = rawTitle.length > 18 ? `${rawTitle.slice(0, 18)}…` : rawTitle;
+        globalThis.WeftPanels.open('subagent-detail', trigger, {
+            key: `subagent:${row.sessionId}`,
+            title: shortTitle,
+            resource: true,
+            data: { subagent: row },
+        });
+    },
     openStep(row, root) {
         if (!row?.stepId || !root) return;
         root.revealStep?.(row.stepId);
@@ -26,12 +37,35 @@ globalThis.WeftComposerSubtasks = {
             trigger = document.createElement('button'); trigger.type = 'button'; trigger.className = 'subtasks-trigger';
             trigger.setAttribute('aria-expanded','false'); trigger.setAttribute('aria-haspopup','dialog');
             menu = document.createElement('div'); menu.className = 'subtasks-popover'; menu.hidden = true;
+            menu.tabIndex = -1;
+            menu.dataset.maxHeight = '420';
             menu.setAttribute('role','dialog'); menu.setAttribute('aria-label','当前回合子代理与子任务');
-            const close = focus => {menu.hidden=true;trigger.setAttribute('aria-expanded','false');if(focus)trigger.focus();};
-            trigger.onclick = () => { menu.hidden = !menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden));
-                if(!menu.hidden){globalThis.WeftPopover.position(menu,trigger);menu.querySelector('button')?.focus();} };
+            const close = focus => {
+                if (menu.hidden) return;
+                globalThis.WeftPopover?.hide ? globalThis.WeftPopover.hide(menu) : (menu.hidden = true);
+                trigger.setAttribute('aria-expanded','false');
+                if(focus)trigger.focus();
+            };
+            trigger.onclick = () => {
+                if (!menu.hidden) { close(false); return; }
+                menu.hidden = false;
+                trigger.setAttribute('aria-expanded','true');
+                globalThis.WeftPopover.position(menu,trigger);
+                menu.focus({ preventScroll: true });
+            };
             menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);}});
-            container.onfocusout = event => {if(!container.contains(event.relatedTarget))close(false);};
+            container.onfocusout = event => {if(event.relatedTarget && !container.contains(event.relatedTarget))close(false);};
+            if (!container._subtasksOutsideBound) {
+                container._subtasksOutsideBound = true;
+                document.addEventListener('pointerdown', event => {
+                    const activeMenu = container.querySelector('.subtasks-popover');
+                    if (!activeMenu || activeMenu.hidden) return;
+                    if (!container.contains(event.target) && !activeMenu.contains(event.target)) {
+                        globalThis.WeftPopover?.hide ? globalThis.WeftPopover.hide(activeMenu) : (activeMenu.hidden = true);
+                        container.querySelector('.subtasks-trigger')?.setAttribute('aria-expanded', 'false');
+                    }
+                });
+            }
             container.append(trigger,menu);
         }
         const subagents = rows.filter(row => row.isSubagent);
@@ -56,13 +90,16 @@ globalThis.WeftComposerSubtasks = {
             trigger.setAttribute('aria-label', label);
         }
         const signature = JSON.stringify(rows); if (menu.dataset.signature === signature) return;
+        const prevCount = Number(menu.dataset.rowCount || 0);
+        const savedScrollTop = menu.scrollTop;
         const focused = document.activeElement?.dataset.subtask;
         menu.dataset.signature = signature;
+        menu.dataset.rowCount = String(rows.length);
         const existing = new Map([...menu.children].map(item=>[item.dataset.subtask,item]));
         for(const item of existing.values())if(!rows.some(row=>row.key===item.dataset.subtask))item.remove();
         for (const row of rows) {
-            const card = existing.get(row.key) || document.createElement(row.isSubagent ? 'div' : 'button');
-            if (!row.isSubagent) card.type = 'button';
+            const card = existing.get(row.key) || document.createElement('button');
+            card.type = 'button';
             card.dataset.subtask = row.key;
             card.className = `${row.isSubagent ? 'subagent-card' : 'subtask-row'} is-${row.state}`;
             const head = document.createElement('div'); head.className = 'subtask-head';
@@ -96,18 +133,33 @@ globalThis.WeftComposerSubtasks = {
                     }
                     parts.push(chips);
                 }
+                const hint = document.createElement('div'); hint.className = 'subagent-open-hint';
+                hint.innerHTML = '<span>点开查看完整步骤与输出</span><span aria-hidden="true">→</span>';
+                parts.push(hint);
             }
             card.replaceChildren(...parts);
-            if (!row.isSubagent) {
+            if (row.isSubagent) {
+                card.setAttribute('aria-label', `${row.name}，${row.status}，${row.duration}，在右侧打开完整步骤`);
+                card.onclick = () => {
+                    globalThis.WeftPopover?.hide ? globalThis.WeftPopover.hide(menu) : (menu.hidden = true);
+                    trigger.setAttribute('aria-expanded', 'false');
+                    globalThis.WeftComposerSubtasks.openSubagent(row, trigger);
+                };
+            } else {
                 card.setAttribute('aria-label',`${row.name}，${row.status}，${row.duration}，查看步骤`);
                 card.onclick = () => {
-                    menu.hidden=true;trigger.setAttribute('aria-expanded','false');
+                    globalThis.WeftPopover?.hide ? globalThis.WeftPopover.hide(menu) : (menu.hidden = true);
+                    trigger.setAttribute('aria-expanded','false');
                     globalThis.WeftComposerSubtasks.openStep(row, root);
                 };
             }
             if(!card.parentNode)menu.append(card);
             if(focused===row.key && typeof card.focus === 'function')card.focus({preventScroll:true});
         }
-        if(!menu.hidden)globalThis.WeftPopover.position(menu,trigger);
+        menu.scrollTop = savedScrollTop;
+        if (!menu.hidden && prevCount !== rows.length) {
+            globalThis.WeftPopover.position(menu, trigger);
+            menu.scrollTop = savedScrollTop;
+        }
     }
 };

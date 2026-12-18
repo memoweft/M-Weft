@@ -20,6 +20,7 @@ export async function* meteredNativeStream(options, stream, scheduler = process.
   let usage = null;
   let phase = null;
   let phaseReport = Promise.resolve();
+  let streamError = null;
   try {
     for await (const chunk of stream(options)) {
       const next = chunk?.type === 'reasoning-delta' ? 'reasoning' : chunk?.type === 'text-delta' ? 'answering' : null;
@@ -32,8 +33,14 @@ export async function* meteredNativeStream(options, stream, scheduler = process.
       if (chunk?.type === 'usage') usage = chunk.usage;
       yield chunk;
     }
+  } catch (error) {
+    streamError = error;
+    throw error;
   } finally {
     await phaseReport;
-    if (ticket.requestId) await post('finish', { ...ticket, usage, source: 'dsh' });
+    if (ticket.requestId) {
+      try { await post('finish', { ...ticket, usage, source: 'dsh' }); }
+      catch (finishError) { if (!streamError) throw finishError; }
+    }
   }
 }

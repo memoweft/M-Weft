@@ -415,6 +415,23 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
         },
         resources: core.loadConversationResources,
         previewResource: (item, content) => openConversationResource(item, undefined, true, { content, panel: content }),
+        readSubagentEvents(ctx, subagentId, { afterSeq, limit = 200 } = {}) {
+            const sid = ctx?.sessionId || core.state.selectedSessionId;
+            if (!sid || !subagentId) return Promise.resolve({ events: [], nextSeq: -1, hasMore: false });
+            const q = new URLSearchParams({ limit: String(limit) });
+            if (Number.isSafeInteger(afterSeq) && afterSeq >= -1) q.set('afterSeq', String(afterSeq));
+            const route = `/sessions/${encodeURIComponent(sid)}/subagents/${encodeURIComponent(subagentId)}/events?${q.toString()}`;
+            if (ctx?.computerId && core.canUseComputerChannel?.()) return core.computerApi(ctx.computerId, route);
+            return core.accessApi(route);
+        },
+        readSubagentEventDetail(ctx, subagentId, seq, outputOffset) {
+            const sid = ctx?.sessionId || core.state.selectedSessionId;
+            if (!sid || !subagentId || !Number.isSafeInteger(seq)) return Promise.resolve(null);
+            const suffix = Number.isSafeInteger(outputOffset) && outputOffset >= 0 ? `?outputOffset=${outputOffset}` : '';
+            const route = `/sessions/${encodeURIComponent(sid)}/subagents/${encodeURIComponent(subagentId)}/events/${seq}/detail${suffix}`;
+            if (ctx?.computerId && core.canUseComputerChannel?.()) return core.computerApi(ctx.computerId, route);
+            return core.accessApi(route);
+        },
     });
     return { closeResourcePreview, removeResourcePreview, inlineTaskInfo, appendTimelineArtifact, openTimelinePreview, openFileChange, appendResourceArtifactActions, openConversationResource, renderTimeline, showConversation };
 };

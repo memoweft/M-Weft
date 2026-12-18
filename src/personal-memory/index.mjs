@@ -1405,11 +1405,11 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     },
     async ingest(ownerId, boundary, { offline = false, defer = false } = {}) {
       owner(ownerId);
-      await rm(path.join(root,'accounts',ownerId,'data-erased.json'),{force:true});
       if (!enabled) throw error('MEMORY_DISABLED');
       if (!boundary || typeof boundary !== 'object' || Array.isArray(boundary) ||
           typeof boundary.event_id !== 'string' || !/^[A-Za-z0-9._:-]{1,180}$/.test(boundary.event_id) ||
           Buffer.byteLength(JSON.stringify(boundary), 'utf8') > 4 * 1024 * 1024) throw error('MEMORY_REQUEST_INVALID');
+      await rm(path.join(root,'accounts',ownerId,'data-erased.json'),{force:true});
       await privateHome(ownerId);
       // Preserve the complete source, including other facts in a mixed request.
       // Core owns boundary idempotency and current/successor deduplication.

@@ -2,7 +2,7 @@ import { boundedCommand } from './personal-update/watchdog-commands.mjs';
 export const LOCAL_SERVICE_QUERY_TIMEOUT_MS = 5000;
 export async function readLocalServiceKey({ exec, timeoutMs=LOCAL_SERVICE_QUERY_TIMEOUT_MS, onFailure=()=>{} }={}) {
   const script=["$ErrorActionPreference = 'Stop'", "$items = @(Get-CimInstance Win32_Process -Filter \"Name = 'llama-server.exe'\" | Where-Object { $_.CommandLine -match '--api[-_]key' })",
-    'if ($items.Count -ne 1) { exit 41 }', "$match = [regex]::Match($items[0].CommandLine, '(?i)--api[-_]key\\s+(?:\\\"(?<key>[^\\\"]+)\\\"|(?<key>[^\\s]+))')",
+    'if ($items.Count -ne 1) { exit 41 }', "$match = [regex]::Match($items[0].CommandLine, '(?i)--api[-_]key(?:\\s+|=)(?:\\\"(?<key>[^\\\"]+)\\\"|(?<key>[^\\s]+))')",
     'if (!$match.Success) { exit 42 }', "[Console]::Out.Write($match.Groups['key'].Value)"].join('; ');
   try {
     const {stdout}=await boundedCommand('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{exec,timeoutMs,timeoutCode:'SYSTEM_QUERY_TIMEOUT',failureCode:'SYSTEM_QUERY_FAILED',windowsHide:true,maxBuffer:8192});
