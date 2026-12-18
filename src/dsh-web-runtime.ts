@@ -753,7 +753,7 @@ export interface DshWebRuntimeOptions {
       phoneArgs: Record<string, unknown>, deviceId?: string, timeoutMs?: number } |
     { id: string, action: 'desktop_bridge', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId?: string, desktopAction: string,
-      desktopArgs: Record<string, unknown>, timeoutMs?: number } |
+      desktopArgs: Record<string, unknown>, allowAll?: boolean, timeoutMs?: number } |
     { id: string, action: 'read_conversation', sessionId: string, turn: number, callId: string,
       messageHash: string, receiptId?: string, targetSessionId?: string, query?: string,
       includeSteps?: boolean, includeThinking?: boolean, offset?: number, limit?: number,
@@ -2025,9 +2025,10 @@ export class DshWebRuntime {
       const allowedDesktopActions = ['status', 'observe', 'act', 'run', 'stop']
       if (typeof row.desktopAction !== 'string' || !allowedDesktopActions.includes(row.desktopAction) ||
           (row.desktopArgs !== undefined && (!row.desktopArgs || typeof row.desktopArgs !== 'object' || Array.isArray(row.desktopArgs))) ||
+          (row.allowAll !== undefined && typeof row.allowAll !== 'boolean') ||
           (row.timeoutMs !== undefined && (!Number.isFinite(row.timeoutMs) || (row.timeoutMs as number) < 1000 || (row.timeoutMs as number) > 190_000)) ||
           Object.keys(row).some((key) => !['protocol', 'id', 'action', 'sessionId', 'turn', 'callId',
-            'rootCallId', 'messageHash', 'receiptId', 'desktopAction', 'desktopArgs', 'timeoutMs'].includes(key))) return
+            'rootCallId', 'messageHash', 'receiptId', 'desktopAction', 'desktopArgs', 'allowAll', 'timeoutMs'].includes(key))) return
     } else if (readConversation) {
       if ((row.targetSessionId !== undefined && (typeof row.targetSessionId !== 'string' || row.targetSessionId.length > 160 || /[\x00-\x1f\x7f]/.test(row.targetSessionId))) ||
           (row.query !== undefined && (typeof row.query !== 'string' || row.query.length > 200 || /[\x00-\x1f\x7f]/.test(row.query))) ||
@@ -2158,6 +2159,7 @@ export class DshWebRuntime {
         desktopAction: row.desktopAction as string,
         desktopArgs: (row.desktopArgs && typeof row.desktopArgs === 'object' && !Array.isArray(row.desktopArgs)
           ? { ...(row.desktopArgs as Record<string, unknown>) } : {}),
+        ...(typeof row.allowAll === 'boolean' ? { allowAll: row.allowAll } : {}),
         ...(typeof row.timeoutMs === 'number' && Number.isFinite(row.timeoutMs) ? { timeoutMs: row.timeoutMs } : {}) }
       : readConversation
       ? { ...identity, action: 'read_conversation' as const,

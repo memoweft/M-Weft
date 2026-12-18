@@ -128,7 +128,7 @@
       if(token===scope()&&day===model.day){model.analysisOpen.add(itemScope);if(!model.analyses.has(itemScope))await generateHealthAnalysis(itemScope);}
     }
     async function askHealthAnalysis(itemScope){const token=scope(),item=model.analyses.get(itemScope);if(!item)return;await core.startNewConversation();if(token!==scope())return;
-      effects.quoteHealth?.(`> ${item.day} · ${metrics[itemScope.replace(/^vital:/,'')]?.[0]??'健康'} AI 分析\n> ${item.text.replace(/\n/g,'\n> ')}\n\n`);
+      effects.quoteHealth?.(`> ${item.day} · ${metrics[itemScope.replace(/^vital:/,'')]?.[0]??'健康'} 解读\n> ${item.text.replace(/\n/g,'\n> ')}\n\n`);
     }
     async function askHealth(){const token=scope(),insight=model.overview?.insight;if(!insight)return;await core.startNewConversation();if(token!==scope())return;
       const quote=`> ${model.day} · ${insight.headline}\n> ${insight.text.replace(/\n/g,'\n> ')}\n\n`;

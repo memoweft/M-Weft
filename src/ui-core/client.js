@@ -45,6 +45,7 @@ globalThis.WeftUiCore.factories.client = (core) => {
         readAccountModels: () => core.accessApi('/account/models'),
         saveAccountModel: (editing, body) => write(editing ? `/account/models/${encodeURIComponent(editing.id)}` : '/account/models', body, editing ? 'PATCH' : 'POST'),
         readProjects: () => core.accessApi('/projects'),
+        ensureDefaultWorkspace: () => write('/projects/ensure-default', {}),
         registerProject: body => write('/projects', body),
         revokeProject: (id, requestId) => write(`/projects/${encodeURIComponent(id)}/revoke`, { requestId }),
         readBrowserWorkspace: () => core.accessApi('/workspaces/browser'),

@@ -11,7 +11,7 @@ globalThis.WeftUiComponents.factories.auth = (core, ui) => {
         const menuName = ui.byId('account-menu-name');
         if (menuName && menuName.textContent) menuName.textContent = effective;
         const portraitTitle = document.getElementById('memory-portrait-title');
-        if (portraitTitle) portraitTitle.textContent = callName ? `AI 眼中的${callName}` : 'AI 眼中的你';
+        if (portraitTitle) portraitTitle.textContent = callName ? `${callName}的画像` : '个人画像';
     }
     let callNameHydrateGen = 0;
     async function hydrateRememberedCallName() {

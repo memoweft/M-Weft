@@ -427,7 +427,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         const editor = maybeById('memory-portrait-editor');
         const titleEl = maybeById('memory-portrait-title');
         const callName = core.resolveRememberedCallName?.() || '';
-        if (titleEl) titleEl.textContent = callName ? `AI 眼中的${callName}` : 'AI 眼中的你';
+        if (titleEl) titleEl.textContent = callName ? `${callName}的画像` : '个人画像';
         ui.syncRememberedCallName?.();
         if (!list || !empty) return;
         const bullets = Array.isArray(portrait?.bullets) ? portrait.bullets : [];
@@ -465,7 +465,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             if (gen !== portraitGeneration || !core.memoryViewCurrent(token)) return;
             renderPortrait(portrait);
             renderMemoryItems();
-            if (force) ui.toast?.('「AI 眼中的你」已更新。');
+            if (force) ui.toast?.('个人画像已更新。');
         } catch {
             // Mock fixtures without /portrait return 404; degrade quietly.
         } finally {
@@ -1568,7 +1568,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 await core.saveMemoryPortrait(bullets);
                 if (editor) editor.hidden = true;
                 renderPortrait();
-                ui.toast?.('「AI 眼中的你」已保存。');
+                ui.toast?.('个人画像已保存。');
             } catch (error) {
                 ui.toast?.(core.memoryFailure(error));
             } finally { if (saveBtn) saveBtn.disabled = false; }

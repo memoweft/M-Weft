@@ -4,7 +4,7 @@ globalThis.WeftUiComponents.factories.library=(core,ui)=>{
     async function open(){
         if(opened||pendingOpen){ui.closeRail();return;}
         const generation=++opening;pendingOpen=true;
-        try{core.show('assistant');if(generation!==opening)return;pendingOpen=false;ui.closeFixedPage?.();opened=true;panel.hidden=false;ui.byId('conversation-pane').hidden=true;document.body.classList.add('library-open');entry.setAttribute('aria-current','page');ui.byId('assistant-title').textContent='成果库';ui.closeRail();await core.readLibrary();if(opened)view.focus();}
+        try{core.show('assistant');if(generation!==opening)return;pendingOpen=false;ui.closeFixedPage?.();opened=true;panel.hidden=false;ui.byId('conversation-pane').hidden=true;document.body.classList.add('library-open');entry?.setAttribute('aria-current','page');ui.byId('assistant-title').textContent='成果库';ui.closeRail();await core.readLibrary();if(opened)view.focus();}
         finally{if(generation===opening)pendingOpen=false;}
     }
     const timeline=ui.renderTimeline;let eventSignature;
@@ -16,7 +16,6 @@ globalThis.WeftUiComponents.factories.library=(core,ui)=>{
         const activity=ui.openActivity;ui.openActivity=(...args)=>{close();return activity(...args);};
         document.addEventListener('weftmate:fixed-page',event=>{if(event.detail!=='library')close();});
         const nav=ui.fixedPageNavigation();nav.hidden=false;
-        entry=ui.element('button','rail-link library-entry');entry.type='button';entry.dataset.fixedPage='library';entry.append(WeftIcons.create('folder',16),ui.element('span','','成果库'));entry.onclick=()=>{document.dispatchEvent(new CustomEvent('weftmate:fixed-page',{detail:'library'}));void open();};nav.append(entry);
         panel=ui.element('section','library-surface');panel.hidden=true;panel.setAttribute('aria-label','成果库');ui.byId('conversation-pane').after(panel);
         view=WeftLibraryView.mount({target:panel,core,desktop:!!globalThis.weftmateDesktop,openPreview:(item,trigger)=>WeftDesktop.openPreview(item.fileName,trigger,`library:${item.id}`).content,copyPath:text=>navigator.clipboard.writeText(text),notice:ui.toast});
     },openLibrary:open,openLibraryItem:(item)=>view.preview(item,document.activeElement),renderLibrary(){if(opened)view?.render();},clearLibraryPreview(){WeftDesktop?.closePreview();},

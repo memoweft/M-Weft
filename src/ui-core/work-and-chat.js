@@ -32,6 +32,28 @@ globalThis.WeftUiCore.factories.workAndChat = (core, effects, environment) => {
     if (!core.state.hostId || core.state.hostId === 'unconnected' || core.state.cloudAuth?.cloudOnly) return [];
     return [{ hostId: core.state.hostId, name: core.state.hostName || core.computerName?.(core.state.hostId) || '这台电脑', online: core.state.online !== false }];
   }
+  let defaultWorkspacePromise = null;
+  function findDefaultWorkspace() {
+    return (core.state.projects || []).find(row => row && !row.revoked && row.isDefaultWorkspace) || null;
+  }
+  async function ensureDefaultWorkspaceProject() {
+    const existing = findDefaultWorkspace();
+    if (existing) return existing;
+    if (core.state.personalCapabilities?.defaultWorkspace !== 1 || typeof core.ensureDefaultWorkspace !== 'function') return null;
+    if (!defaultWorkspacePromise) {
+      defaultWorkspacePromise = core.ensureDefaultWorkspace()
+        .then(res => {
+          const project = res?.project || null;
+          if (project && !core.state.projects.some(row => row.projectId === project.projectId)) {
+            core.state.projects = [...core.state.projects, project];
+          }
+          return project;
+        })
+        .catch(() => null)
+        .finally(() => { defaultWorkspacePromise = null; });
+    }
+    return defaultWorkspacePromise;
+  }
   async function startNewWork(hostId, project, { restore = false } = {}) {
     if (core.state.submitting || core.state.unresolvedSubmission) return;
     if (!restore) abandonFollow();
@@ -44,9 +66,20 @@ globalThis.WeftUiCore.factories.workAndChat = (core, effects, environment) => {
     await newConversation(true, false, { restore });
     core.state.newConversationMode = 'work';
     chooseSidebarMode('work');
-    core.state.newConversationProjectId = project?.projectId || null;
+    const resolvedProject = project || (core.state.personalCapabilities?.defaultWorkspace === 1 ? findDefaultWorkspace() : null);
+    core.state.newConversationProjectId = resolvedProject?.projectId || null;
     core.state.workDraftHostId = hostId || core.currentExecutionComputer?.() || core.state.hostId;
     effects.paintSelectedSession?.(null); effects.updateAvailability(); effects.paintWorkMode?.();
+    if (!resolvedProject && core.state.personalCapabilities?.defaultWorkspace === 1) {
+      const draftId = core.state.newConversationId;
+      void ensureDefaultWorkspaceProject().then(created => {
+        if (created && core.state.newConversation && core.state.newConversationMode === 'work' &&
+            core.state.newConversationId === draftId && !core.state.newConversationProjectId) {
+          core.state.newConversationProjectId = created.projectId;
+          effects.updateAvailability(); effects.paintWorkMode?.();
+        }
+      });
+    }
   }
   async function startSidebarConversation({ restore = false } = {}) {
     return enabled() && sidebarConversationMode() === 'work' ? startNewWork(undefined, undefined, { restore }) : core.startNewConversation(false, false, { restore });
@@ -150,9 +183,10 @@ globalThis.WeftUiCore.factories.workAndChat = (core, effects, environment) => {
   }
   core.composerState = (...args) => {
     const state = originalState(...args);
-    if (enabled() && currentMode() === 'work' && (!core.currentFolderProject?.() ||
-        !workComputers().some(row => row.hostId === ((core.state.newConversation ? core.state.workDraftHostId : null) || core.currentExecutionComputer?.() || core.state.hostId) && row.online)))
-      return { ...state, sendDisabled: true, messageDisabled: true, voiceDisabled: true, placeholder: '先选择电脑和文件夹' };
+    const hasOnlineComputer = workComputers().some(row => row.hostId === ((core.state.newConversation ? core.state.workDraftHostId : null) || core.currentExecutionComputer?.() || core.state.hostId) && row.online);
+    const canAutoDefault = core.state.personalCapabilities?.defaultWorkspace === 1;
+    if (enabled() && currentMode() === 'work' && ((!core.currentFolderProject?.() && !canAutoDefault) || !hasOnlineComputer))
+      return { ...state, sendDisabled: true, messageDisabled: true, voiceDisabled: true, placeholder: hasOnlineComputer ? '先选择电脑和文件夹' : '电脑离线，请先连接电脑' };
     return state;
   };
   core.startNewConversation = async (...args) => {
@@ -169,11 +203,20 @@ globalThis.WeftUiCore.factories.workAndChat = (core, effects, environment) => {
     if (enabled() && core.state.selectedSessionId === id) chooseSidebarMode(currentMode()); return result; };
   if (selectLogical) core.selectLogicalSession = (id, options={}) => {if(!options.restore)abandonFollow();return selectLogical(id,options);};
   if (selectPhone) core.selectPhoneConversation = (...args) => { abandonFollow();const result = selectPhone(...args); if (enabled()) chooseSidebarMode('chat'); return result; };
-  core.sendDraft = (...args) => {
-    if (enabled() && currentMode() === 'work' && !core.currentFolderProject?.()) return effects.toast('先选择项目或文件夹，再开始工作。');
+  core.sendDraft = async (...args) => {
+    if (enabled() && currentMode() === 'work' && !core.currentFolderProject?.()) {
+      if (core.state.personalCapabilities?.defaultWorkspace === 1) {
+        const created = await ensureDefaultWorkspaceProject();
+        if (created && core.state.newConversation && core.state.newConversationMode === 'work' && !core.state.newConversationProjectId) {
+          core.state.newConversationProjectId = created.projectId;
+          effects.paintWorkMode?.();
+        }
+      }
+      if (!core.currentFolderProject?.()) return effects.toast('先选择项目或文件夹，再开始工作。');
+    }
     return send(...args);
   };
   core.clearSession = (...args) => { abandonFollow();core.state.workTimeline = null; core.state.workDraftHostId = null; core.state.workProjectSelecting=null; core.state.newConversationMode = 'chat'; core.state.workSwitchMode = undefined; return clear(...args); };
   return { supportsWorkModes: enabled, currentConversationMode: currentMode, sidebarConversationMode, chooseSidebarMode, startSidebarConversation, workComputers, startNewWork, chooseWorkComputer,
-    switchConversationWork, workHandoffs, refreshWorkHandoffs, resumeWorkHandoff, openWorkHandoff, conversationMode: mode };
+    ensureDefaultWorkspaceProject, switchConversationWork, workHandoffs, refreshWorkHandoffs, resumeWorkHandoff, openWorkHandoff, conversationMode: mode };
 };

@@ -21,7 +21,7 @@
 .thinking-only > .model-thinking:not([open]) {margin:0;}
 .thinking-only > .message-actions {display:none;}
 .phone-conversation-more,.phone-header-profile { display:none; }
-.activity-open .phone-conversation-more,.goals-open .phone-conversation-more,.library-open .phone-conversation-more {display:none!important;}
+.activity-open .phone-conversation-more,.goals-open .phone-conversation-more,.library-open .phone-conversation-more,.devices-open .phone-conversation-more {display:none!important;}
 @media(max-width:640px) {
   :root:not([data-native-platform]) .assistant-topbar :is(.phone-conversation-more,.phone-header-profile) { display:inline-flex;width:var(--wm-space-44);min-height:var(--wm-space-44); }
   .phone-header-profile .rail-avatar {width:var(--wm-space-32);height:var(--wm-space-32);}

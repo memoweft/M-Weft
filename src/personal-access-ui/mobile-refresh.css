@@ -7,14 +7,14 @@ body.remote-phone { --mobile-control-size:var(--wm-space-44); --mobile-control-r
 .remote-phone #assistant-title { font-size:var(--wm-font-size-17); }
 .remote-phone .remote-connection-copy { font-size:var(--wm-font-size-12); color:var(--muted); line-height:var(--wm-line-height-1_5); }
 .remote-phone #assistant-connection:has(.presence-badge[data-state=online]) { display:none; }
-.remote-phone:not(.activity-open):not(.goals-open):not(.library-open):not(.health-open) #assistant-view .phone-header-profile { display:none; }
-.remote-phone:is(.activity-open,.goals-open,.library-open,.health-open) .remote-connection-copy { display:none; }
+.remote-phone:not(.activity-open):not(.goals-open):not(.library-open):not(.health-open):not(.devices-open) #assistant-view .phone-header-profile { display:none; }
+.remote-phone:is(.activity-open,.goals-open,.library-open,.health-open,.devices-open) .remote-connection-copy { display:none; }
 .remote-phone #assistant-connection { display:flex; justify-content:center; font-size:var(--wm-font-size-12); }
 .remote-phone #assistant-view :is(.icon-close,.phone-header-profile,.phone-conversation-more,.composer-icon) { width:var(--mobile-control-size); min-width:var(--mobile-control-size); min-height:var(--mobile-control-size); border-radius:var(--mobile-control-radius); }
 .remote-phone #assistant-view .assistant-topbar :is(.icon-close,.phone-conversation-more,.phone-header-profile) { background:var(--soft); }
 .remote-phone .assistant-main { display:flex; flex-direction:column; min-height:0; }
 .remote-phone .conversation-pane { flex:1; min-height:0; }
-.remote-phone .assistant-main > :is(.activity-surface,.goals-surface,.library-surface,.health-surface) { flex:1; min-height:0; height:auto; overflow:auto; }
+.remote-phone .assistant-main > :is(.activity-surface,.goals-surface,.library-surface,.health-surface,.devices-surface) { flex:1; min-height:0; height:auto; overflow:auto; }
 .remote-phone .composer-area { padding:var(--wm-space-8) var(--wm-space-12) var(--wm-space-12); }
 .remote-phone #message-form { background:var(--soft); border-radius:var(--mobile-card-radius); border-color:transparent; padding:var(--wm-space-12) var(--wm-space-8) var(--wm-space-8); }
 .remote-phone #message-form:focus-within { border-color:var(--accent); box-shadow:none; }

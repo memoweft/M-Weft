@@ -207,9 +207,9 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
                             const tools = ui.element('div', 'resource-viewer-tools');
                             const openLb = (edit = false, btn = null) => globalThis.WeftContent?.openGallery?.([{ url: dataUrl, name: picked.name }], 0, btn, edit ? { startInEditMode: true } : {});
                             const annotateBtn = ui.element('button', 'resource-tool-pill');
-                            annotateBtn.type = 'button'; annotateBtn.title = '在图片上画圈标记并发送给 AI';
+                            annotateBtn.type = 'button'; annotateBtn.title = '标注图片';
                             if (globalThis.WeftIcons?.create) annotateBtn.append(globalThis.WeftIcons.create('edit', 14));
-                            annotateBtn.append(ui.element('span', '', '画圈标记'));
+                            annotateBtn.append(ui.element('span', '', '标注'));
                             annotateBtn.onclick = () => openLb(true, annotateBtn);
                             tools.append(annotateBtn, makeToolIcon('expand', '全屏查看原图', () => openLb(false)), makeToolIcon('copy', '复制路径', () => void copyPlainText(picked.path, '已复制路径')));
                             bar.append(crumbs, tools);
@@ -640,9 +640,9 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
                 };
                 const annotateBtn = ui.element('button', 'resource-tool-pill');
                 annotateBtn.type = 'button';
-                annotateBtn.title = '在图片上画圈标记并发送给 AI';
+                annotateBtn.title = '标注图片';
                 if (globalThis.WeftIcons?.create) annotateBtn.append(globalThis.WeftIcons.create('edit', 14));
-                annotateBtn.append(ui.element('span', '', '画圈标记'));
+                annotateBtn.append(ui.element('span', '', '标注'));
                 annotateBtn.addEventListener('click', () => openLightbox(true, annotateBtn));
                 const zoomBtn = makeToolIcon('expand', '全屏查看原图', () => openLightbox(false, zoomBtn));
                 const dlBtn = makeToolIcon('download', '下载图片', null, imgUrl);

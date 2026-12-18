@@ -55,6 +55,7 @@ export function createDesktopBridge({
     args = {},
     ownerId = null,
     sessionId = null,
+    allowAll = false,
     timeoutMs,
     signal,
   } = {}) {
@@ -106,7 +107,7 @@ export function createDesktopBridge({
       if (!rawActions.length) throw failure('DESKTOP_PILOT_INVALID_ACTION', 400);
 
       const humanize = Boolean(args.humanize);
-      const gate = new SafetyGate({ maxSteps: 0 });
+      const gate = new SafetyGate({ enabled: !allowAll, maxSteps: 0 });
       const snap = await winExecutor.observe({ withImage: false }, combined);
       const pageRisk = gate.checkPageRisk(snap);
       if (!pageRisk.allowed) {
@@ -179,6 +180,7 @@ export function createDesktopBridge({
           maxSteps,
           timeoutSec,
           humanize: Boolean(args.humanize),
+          allowAll: Boolean(allowAll),
           signal: runController.signal,
           fetchImpl,
         });

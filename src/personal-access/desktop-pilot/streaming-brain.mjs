@@ -175,12 +175,13 @@ export async function runStreamingGuiGoal({
   maxSteps = 50,
   timeoutSec = 60,
   humanize = false,
+  allowAll = false,
   signal,
   fetchImpl = globalThis.fetch,
 }) {
   const startedAt = Date.now();
   const deadline = startedAt + Math.max(5, Math.min(300, Number(timeoutSec) || 60)) * 1000;
-  const gate = new SafetyGate({ maxSteps: Math.max(0, Number(maxSteps) || 50) });
+  const gate = new SafetyGate({ enabled: !allowAll, maxSteps: Math.max(0, Number(maxSteps) || 50) });
   const history = [];
   const executedTrace = [];
   let lastError = null;

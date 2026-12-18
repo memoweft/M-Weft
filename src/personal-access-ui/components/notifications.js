@@ -50,7 +50,7 @@ globalThis.WeftNotificationsView = (core,target,device={}) => {
   form.append(node('h2','健康数据'));
   healthNotice=node('div','','muted');healthNotice.setAttribute('role','status');form.append(healthNotice);healthNotice.append(WeftControls.skeleton({rows:1,compact:true}));
   field('modelInsightsEnabled','用模型解读','会把每天的汇总数字发给你设置的模型，不发明细。','checkbox',undefined,true);
-  field('itemAnalysisEnabled','各项 AI 分析','展开时才分析这一项；会把每天的汇总数字发给你设置的模型，不发明细。','checkbox',undefined,true);
+  field('itemAnalysisEnabled','分项解读','展开时才解读这一项；会把每天的汇总数字发给你设置的模型，不发明细。','checkbox',undefined,true);
   field('sleepTargetMinutes','睡眠目标','用来比较自己的睡眠时长。','select',[[360,'6 小时'],[390,'6.5 小时'],[420,'7 小时'],[450,'7.5 小时'],[480,'8 小时'],[510,'8.5 小时'],[540,'9 小时']],true);
   field('retentionDays','健康数据保留多久','只保存在这台电脑，独立于使用回顾。','select',[[90,'90 天'],[180,'180 天'],[400,'400 天'],['null','一直']],true);
   const healthClear=node('button','清空健康数据','button secondary');healthClear.type='button';healthClear.dataset.reserved='true';

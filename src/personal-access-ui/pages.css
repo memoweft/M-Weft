@@ -345,7 +345,7 @@ dialog.search-palette:not(.shortcuts-panel) { width:min(680px,calc(100dvw - 32px
 .session-rail .account-menu-trigger { min-height:var(--wm-space-40); }
 .session-rail .rail-avatar { width:var(--wm-space-28); height:var(--wm-space-28); flex-basis:var(--wm-space-28); font-size:var(--wm-type-secondary); }
 .assistant-topbar #show-account { display:none; }
-:is(.activity-open,.goals-open,.library-open,.health-open) .assistant-topbar :is(.conversation-mode-subtitle,#assistant-connection) { display:none; }
+:is(.activity-open,.goals-open,.library-open,.health-open,.devices-open) .assistant-topbar :is(.conversation-mode-subtitle,#assistant-connection) { display:none; }
 /* Incumbent editors and confirmations use the public dialog's frame and density. */
 dialog.dialog:not(.settings-dialog) { box-sizing:border-box; width:min(560px,calc(100dvw - var(--wm-space-32))); height:fit-content; max-height:calc(100dvh - var(--wm-space-32)); margin:auto; padding:0; border:0; border-radius:var(--wm-radius-panel); color:var(--ink); background:var(--surface); box-shadow:var(--shadow-float); font:400 var(--wm-type-body)/1.6 var(--wm-font-family-body); animation:m-enter-rise var(--dur-4) var(--ease-out) both; }
 dialog.dialog.confirm-dialog { width:min(480px,calc(100dvw - var(--wm-space-32))); }

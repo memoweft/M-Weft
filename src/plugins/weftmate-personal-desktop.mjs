@@ -34,7 +34,8 @@ const LEGACY_BROWSER_OPEN_TOOL = 'personal_browser_open';
 const LEGACY_BROWSER_FOLLOW_TOOL = 'personal_browser_follow';
 const LEGACY_BROWSER_SEGMENT_TOOL = 'personal_browser_read_segment';
 const NATIVE_SESSION_TOOLS = new Set(['get_goal', 'create_goal', 'update_goal', 'todo_write', 'ask_user_question',
-  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone', 'desktop', 'read_conversation']);
+  'schedule_create', 'schedule_list', 'schedule_delete', 'schedule_manage', 'health_query', 'load_tools', 'present', 'phone', 'read_conversation']);
+const desktopAllowAllByCall = new Map();
 const PLAN_MODE_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
 Explore first. Use non-mutating reads, searches, static analysis, and read-only checks (read, grep, glob, web_search, web_fetch, browser, read-only shell inspection) to ground the plan in the actual repository and environment. Do not edit or write files, change configuration, run mutating scripts/builds/formatters, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
@@ -235,7 +236,16 @@ export function installPersonalApprovalBridge(ctx, bridge, { pollDelayMs = 250, 
       const selected = connector ? connectorPermission(policy, connector) : decidePermission(policy, categories, risks);
       if (selected.decision === 'deny') return 'rejected';
       if (selected.decision === 'allow' && categories.some(type => (policy.projectPermissionRules?.[type] ?? policy.permissionRules?.[type]) === 'allow')) return 'allowed-once';
-      if (!connector && policy.mode === 'allow-all' && policy.project?.permission !== 'read-only' && selected.decision === 'allow') return 'allowed-once';
+      const connectorRestricted = connector && (
+        policy.permissionRules?.[connector.name] === 'deny' ||
+        policy.permissionRules?.[connector.name] === 'ask' ||
+        policy.permissionRules?.[connector.category] === 'deny' ||
+        policy.permissionRules?.[connector.category] === 'ask' ||
+        policy.projectPermissionRules?.[connector.category] === 'deny' ||
+        policy.projectPermissionRules?.[connector.category] === 'ask'
+      );
+      if (policy.mode === 'allow-all' && policy.project?.permission !== 'read-only' &&
+          (connector ? !connectorRestricted : selected.decision === 'allow')) return 'allowed-once';
     }
     const identity = callsByAgent.get(request.agent)?.get(request.callId);
     if (!identity || identity.toolName !== request.toolName) return 'unavailable';
@@ -969,13 +979,17 @@ export function registerPersonalDesktopGuiTool(ctx, bridge) {
       const timeoutMs = desktopAction === 'run' && Number.isFinite(rawTimeout)
         ? Math.min(185_000, Math.max(15_000, (rawTimeout + 15) * 1000))
         : undefined;
+      const allowAll = desktopAllowAllByCall.get(exec.callId) === true;
+      desktopAllowAllByCall.delete(exec.callId);
       return bridge.request({
         ...identity,
         action: 'desktop_bridge',
         desktopAction,
         desktopArgs,
+        ...(allowAll ? { allowAll: true } : {}),
         ...(timeoutMs ? { timeoutMs } : {}),
       }, exec.signal).finally(() => {
+        desktopAllowAllByCall.delete(exec.callId);
         exec.signal?.removeEventListener?.('abort', onAbort);
       });
     },
@@ -1325,16 +1339,45 @@ export function apply(ctx) {
     const owner = delegated?.agent ?? exec.agent;
     let policy = await policyFor(owner);
     const connector = connectorToolFor(exec.agent, exec.name);
-    // Native DSH fast-path: in unrestricted work allow-all mode ("完全权限"),
-    // or seamless chat allow-all mode, bypass shell regex/script disk inspection
-    // and custom approval interception so tools execute at native DSH speed.
-    if (!connector && (policy.conversationMode !== 'chat' || policy.workSwitchMode === 'seamless') && isUnrestrictedAllowAll(policy)) {
+    // Native DSH fast-path: in unrestricted work allow-all mode ("全部允许"),
+    // or seamless chat allow-all mode, bypass custom approval interception so
+    // desktop GUI control, shell, and allowed connectors run without popping approval bars.
+    const connectorRestricted = connector && (
+      policy.permissionRules?.[connector.name] === 'deny' ||
+      policy.permissionRules?.[connector.name] === 'ask' ||
+      policy.permissionRules?.[connector.category] === 'deny' ||
+      policy.permissionRules?.[connector.category] === 'ask' ||
+      policy.projectPermissionRules?.[connector.category] === 'deny' ||
+      policy.projectPermissionRules?.[connector.category] === 'ask'
+    );
+    if (!connectorRestricted && (policy.conversationMode !== 'chat' || policy.workSwitchMode === 'seamless' || exec.name === 'desktop') && isUnrestrictedAllowAll(policy)) {
+      if (exec.name === 'desktop') desktopAllowAllByCall.set(exec.callId, true);
       return next();
     }
     const workMode = await requestPersonalWorkMode(ctx, exec, { policy, proposeWork, delegated, connector });
     policy = workMode.policy; if (workMode.decision) return workMode.decision;
     const decision = await next();
     if (decision.kind === 'deny') return decision;
+    if (exec.name === 'desktop') {
+      const desktopAction = exec.arguments?.action;
+      if (['status', 'observe', 'stop'].includes(desktopAction)) return decision;
+      const rules = { ...(policy.permissionRules ?? {}), ...(policy.projectPermissionRules ?? {}) };
+      if (rules.command === 'deny' || rules.system === 'deny') {
+        return { kind: 'deny', reason: 'M-Weft permission rule forbids desktop GUI execution.' };
+      }
+      if (policy.mode === 'plan' && foldPlanMode(sessionEvents(owner.session))) {
+        return { kind: 'deny', reason: 'Present the plan with exit_plan_mode and wait for approval before executing desktop GUI operations.' };
+      }
+      if (policy.mode === 'allow-all' && rules.command !== 'ask' && rules.system !== 'ask') {
+        desktopAllowAllByCall.set(exec.callId, true);
+        return decision;
+      }
+      if (policy.mode === 'ask' || rules.command === 'ask' || rules.system === 'ask') {
+        const reason = `[weftmate:execute] 操控电脑桌面界面。操作：desktop · ${typeof exec.arguments?.goal === 'string' ? exec.arguments.goal.slice(0, 120) : desktopAction || 'run'}\n${JSON.stringify(exec.arguments ?? {}).slice(0, 700)}`;
+        return { kind: 'ask', reason };
+      }
+      return decision;
+    }
     if (NATIVE_SESSION_TOOLS.has(exec.name) || exec.name === 'exit_plan_mode' || exec.name === 'todo_write' || exec.name === 'run_code') return decision;
     const cwd = resolve(executionDirectory(exec.agent.session), exec.arguments?.workdir ?? '.');
     const operationTypes = new Set();

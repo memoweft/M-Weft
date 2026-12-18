@@ -582,17 +582,15 @@
     } else {
       dialog.classList.add('is-desktop-lightbox');
       reset.classList.add('render-zoom-pct'); reset.setAttribute('aria-label','恢复 100% 缩放'); reset.textContent='100%';
-      hintBadge = node('span', 'render-annotate-hint', '画圈标记 · 拖动标注，完成后可直接发给 AI');
-      hintBadge.hidden = true;
-      undoBtn = action('撤销 (Ctrl+Z)', () => { if (strokes.length) { strokes.pop(); redrawCanvas(); syncAnnotateButtons(); } }, 'undo');
-      undoBtn.classList.add('render-icon-action'); undoBtn.setAttribute('aria-label', '撤销上一笔'); undoBtn.title = '撤销上一笔 (Ctrl+Z)'; undoBtn.hidden = true;
-      clearBtn = action('清空全部标记', () => { strokes = []; activeStroke = null; redrawCanvas(); syncAnnotateButtons(); }, 'trash');
-      clearBtn.classList.add('render-icon-action'); clearBtn.setAttribute('aria-label', '清空全部标记'); clearBtn.title = '清空全部标记'; clearBtn.hidden = true;
+      undoBtn = action('', () => { if (strokes.length) { strokes.pop(); redrawCanvas(); syncAnnotateButtons(); } });
+      undoBtn.classList.add('render-icon-action'); undoBtn.setAttribute('aria-label', '撤销上一笔'); undoBtn.title = '撤销上一笔 (Ctrl+Z)'; undoBtn.replaceChildren(makeIcon('undo', 18)); undoBtn.hidden = true;
+      clearBtn = action('', () => { strokes = []; activeStroke = null; redrawCanvas(); syncAnnotateButtons(); });
+      clearBtn.classList.add('render-icon-action'); clearBtn.setAttribute('aria-label', '清空全部标注'); clearBtn.title = '清空全部标注'; clearBtn.replaceChildren(makeIcon('trash', 18)); clearBtn.hidden = true;
       const topActions=node('div','render-gallery-top-actions');
       topActions.append(undoBtn, clearBtn);
       if(typeof navigator!=='undefined'&&navigator.clipboard?.write)topActions.append(copyBtn);
       topActions.append(download,show,close);
-      head.append(title, hintBadge, topActions);
+      head.append(title, topActions);
       media = node('div', 'render-gallery-media');
       canvas = node('canvas', 'render-annotate-canvas');
       canvas.hidden = true;
@@ -660,9 +658,9 @@
       }
       annotateToggle = node('button', 'render-action render-annotate-entry');
       annotateToggle.type = 'button';
-      annotateToggle.setAttribute('aria-label', '画圈标记并发送给 AI');
-      annotateToggle.title = '画圈标记并发送给 AI (快捷键 E)';
-      annotateToggle.append(makeIcon('edit', 15), node('span', '', '画圈标记'));
+      annotateToggle.setAttribute('aria-label', '标注图片');
+      annotateToggle.title = '标注图片 (快捷键 E)';
+      annotateToggle.append(makeIcon('edit', 15), node('span', '', '标注'));
       annotateToggle.addEventListener('click', () => setAnnotating(true));
       const controlsSep = node('span', 'render-controls-sep');
       controlsSep.setAttribute('aria-hidden', 'true');
@@ -726,7 +724,7 @@
       const backBtn = node('button', 'render-annotate-secondary', '返回查看');
       backBtn.type = 'button';
       backBtn.addEventListener('click', () => setAnnotating(false));
-      applyBtn = node('button', 'render-annotate-primary', '完成并加入输入框');
+      applyBtn = node('button', 'render-annotate-primary', '完成');
       applyBtn.type = 'button';
       applyBtn.addEventListener('click', async () => {
         const item = list[index];
@@ -740,7 +738,7 @@
             options.onAnnotate(file, item);
           } else if (typeof globalThis.WeftPanels?.services?.addFiles === 'function') {
             globalThis.WeftPanels.services.addFiles([file]);
-            globalThis.WeftPanels.services.toast?.('已添加标记图片到输入框');
+            globalThis.WeftPanels.services.toast?.('已插入标注图片');
           } else {
             throw new Error('ATTACH_UNAVAILABLE');
           }
@@ -748,8 +746,8 @@
           dialog.close();
           document.getElementById('message-text')?.focus?.();
         } catch {
-          info.textContent = '无法生成标记图片，请重试或尝试下载。';
-          applyBtn.textContent = '完成并加入输入框';
+          info.textContent = '无法生成标注图片，请重试或尝试下载。';
+          applyBtn.textContent = '完成';
           syncAnnotateButtons();
         }
       });

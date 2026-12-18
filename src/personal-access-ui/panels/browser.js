@@ -205,7 +205,7 @@
       explanation.textContent = !desktop ? '请在电脑上的 M-Weft 中打开网页；手机暂不嵌入浏览器。'
         : error ? errorText(error)
           : !ready ? '正在准备浏览器…'
-            : detached ? `${pageTitle && pageTitle !== '新网页' ? `当前页面「${pageTitle}」· ` : ''}AI 助手仍可直接操作此窗口，你也可以放大查看完整页面。`
+            : detached ? `${pageTitle && pageTitle !== '新网页' ? `当前页面「${pageTitle}」· ` : ''}M-Weft 仍可直接操作此窗口，你也可以放大查看完整页面。`
               : '登录态自动保留，助手可直接帮你点击、填写与传图，你随时可手动接管。';
       shortcuts.hidden = !(ready && !url && !error && !detached);
       detachedActions.hidden = !detached;
@@ -297,7 +297,7 @@
       const items = [];
       if (current?.state?.canPopout !== false) {
         items.push({
-          name: detached ? '收回浏览器到侧栏' : '在独立窗口中打开（AI 仍可操控）',
+          name: detached ? '收回浏览器到侧栏' : '在独立窗口中打开',
           icon: detached ? 'collapse' : 'open',
           action: () => { void command(detached ? 'dock' : 'detach'); },
         });

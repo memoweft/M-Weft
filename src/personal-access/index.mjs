@@ -1266,13 +1266,17 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
     },
     async invokeDesktopBridge(input) {
       const ownerId = sessions.executionOwnerForSession(input.sessionId);
-      const session = accountState(ownerId).sessions[input.sessionId];
+      const acct = accountState(ownerId);
+      const session = acct.sessions[input.sessionId];
       if (session?.origin !== 'personal-remote') throw failure('SESSION_READ_ONLY', 409);
+      const effectiveMode = session.approvalMode ?? acct.defaultApprovalMode ?? 'auto';
+      const allowAll = input.allowAll === true || effectiveMode === 'allow-all';
       const response = await desktopBridge.invoke({
         desktopAction: input.desktopAction,
         args: input.desktopArgs ?? {},
         ownerId,
         sessionId: input.sessionId,
+        allowAll,
         timeoutMs: input.timeoutMs,
         signal: closingController.signal,
       });

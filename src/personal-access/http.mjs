@@ -76,6 +76,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { modelRouteFingerprint } from '../model-route-fingerprint.mjs';
 import { openAICompatibleEndpoint } from '../openai-compatible-client.ts';
 import { inspectProjectRoot } from '../personal-projects/index.mjs';
+import { ensureDefaultWorkspaceDir } from '../personal-projects/default-workspace.mjs';
 import { executionProject } from './work-and-chat.mjs';
 import { createProjectOperations, projectSettings } from '../personal-projects/projects.mjs';
 import { canonicalCompletion, projectCompletion } from './model-completion.mjs';
@@ -948,7 +949,7 @@ export function createHttpHandler(context) {
         return context.json(response, 200, {
           ...context.service.status(ownerId), hostName:hostName(),
           presence: presence(backendStatus),
-          personalCapabilities: { workAndChat: 1, replyWait: typeof context.backend.waitForEvents === 'function' ? 1 : 0, replyStreaming: 1, sessionStatus: 1, nextSuggestions: typeof context.backend.modelCompletion === 'function' ? 1 : 0, library: 1, libraryPreview: 1, libraryDesktopActions: context.library.desktopAvailable ? 1 : 0, taskOverview: 1, scheduleEditing: typeof context.backend.schedules === 'function' ? 1 : 0, goals: typeof context.backend.goals === 'function' ? 1 : 0, activity: 1, activityChanges: 1, activityRead: 1, activityNotification: 1, notificationSettings: 1, pushRegistration: 1, temporaryChats: 1, chats: 1, chatTimeline: 1, chatSearch: 1, sideChats: 1, creationReceipt: 1, chatLifecycle: 1, chatResources: 1, modelServices: 1 },
+          personalCapabilities: { workAndChat: 1, defaultWorkspace: 1, replyWait: typeof context.backend.waitForEvents === 'function' ? 1 : 0, replyStreaming: 1, sessionStatus: 1, nextSuggestions: typeof context.backend.modelCompletion === 'function' ? 1 : 0, library: 1, libraryPreview: 1, libraryDesktopActions: context.library.desktopAvailable ? 1 : 0, taskOverview: 1, scheduleEditing: typeof context.backend.schedules === 'function' ? 1 : 0, goals: typeof context.backend.goals === 'function' ? 1 : 0, activity: 1, activityChanges: 1, activityRead: 1, activityNotification: 1, notificationSettings: 1, pushRegistration: 1, temporaryChats: 1, chats: 1, chatTimeline: 1, chatSearch: 1, sideChats: 1, creationReceipt: 1, chatLifecycle: 1, chatResources: 1, modelServices: 1 },
           executionAccount: context.hostOwner(ownerId),
           executionAccountName: context.hostOwner(ownerId) ? null : context.executionAccountName(),
           sync: { available: true }, downloads: { android: (await context.androidPackageEntry()) !== null },
@@ -1229,6 +1230,53 @@ export function createHttpHandler(context) {
         return context.json(response, 200, { available: readerStatus?.available === true,
           hostId: state.hostId, workspaceKind: 'browser',
           ...(readerStatus?.lastFailure ? { reasonCode: readerStatus.lastFailure } : {}) });
+      }
+      if (request.method === 'POST' && pathname === '/personal/v1/projects/ensure-default') {
+        if (url.search) throw failure('INVALID_REQUEST');
+        const current = context.authenticate(request, 'sessions:read');
+        if (!context.hostOwner(ownerId)) throw failure('FORBIDDEN', 403);
+        const existingList = Object.values(state.projects ?? {}).filter(p => p && !p.revoked && !p.removed);
+        const existingDefault = existingList.find(p => p.isDefaultWorkspace === true);
+        if (existingDefault) {
+          return context.json(response, 200, { project: publicProject(existingDefault), created: false });
+        }
+        const defaultDir = (context.defaultWorkspaceResolver ?? ensureDefaultWorkspaceDir)();
+        const normDefault = defaultDir.replace(/[\\/]+$/, '').toLowerCase();
+        const existingByPath = existingList.find(p => String(p.rootPath || '').replace(/[\\/]+$/, '').toLowerCase() === normDefault);
+        if (existingByPath) {
+          const updated = await context.serial(() => context.mutate(ownerId, (next) => {
+            const target = next.projects?.[existingByPath.projectId];
+            if (!target || target.revoked) return null;
+            target.isDefaultWorkspace = true;
+            if (target.permission !== 'write') target.permission = 'write';
+            return publicProject(target);
+          }));
+          if (updated) return context.json(response, 200, { project: updated, created: false });
+        }
+        const inspected = await (context.projectRootInspector ?? inspectProjectRoot)(defaultDir);
+        const project = await context.serial(() => context.mutate(ownerId, (next) => {
+          const latest = context.authenticate(request, 'sessions:read');
+          if (latest.ownerId !== ownerId || latest.deviceId !== current.deviceId || !context.hostOwner(ownerId)) {
+            throw failure('UNAUTHORIZED', 401);
+          }
+          next.projects ??= {};
+          const already = Object.values(next.projects).find(p => p && !p.revoked && !p.removed &&
+            (p.isDefaultWorkspace === true || String(p.rootPath || '').replace(/[\\/]+$/, '').toLowerCase() === normDefault));
+          if (already) {
+            already.isDefaultWorkspace = true;
+            return publicProject(already);
+          }
+          const projectId = `project-${randomUUID()}`;
+          const now = new Date(context.timestamp()).toISOString();
+          next.projects[projectId] = {
+            projectId, ownerId, name: '默认工作区', ...inspected,
+            instructions: '', permission: 'write', isDefaultWorkspace: true,
+            fileSecret: randomBytes(32).toString('hex'), revision: 1, revoked: false,
+            createdAt: now, updatedAt: now, files: {},
+          };
+          return publicProject(next.projects[projectId]);
+        }));
+        return context.json(response, 200, { project, created: true });
       }
       if (request.method === 'POST' && pathname === '/personal/v1/projects') {
         if (url.search) throw failure('INVALID_REQUEST');

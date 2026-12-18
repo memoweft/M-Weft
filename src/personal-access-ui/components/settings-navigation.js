@@ -44,7 +44,7 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         general: '管理开机启动、系统菜单集成、后台托盘与语言偏好。',
         appearance: '自定义浅色与深色主题、强调色、字号排版与界面视觉质感。',
         notifications: '配置桌面提醒声音、勿扰时段与每周记忆小结。',
-        reviewHealth: '管理每日回顾摘要、健康数据保留策略与 AI 解读开关。',
+        reviewHealth: '管理每日回顾摘要、健康数据保留策略与趋势解读开关。',
         models: '管理本机、局域网与云端模型服务，设定对话主模型与后台模型。',
         assistant: '配置深入思考显示、联网核对、回复详细程度与补全建议。',
         voice: '配置语音识别（STT）与语音合成（TTS）API 模型，或选择内置高表现力女声。',

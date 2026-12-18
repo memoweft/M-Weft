@@ -1,19 +1,18 @@
 globalThis.WeftUiComponents.factories.activity=(core,ui)=>{
     let panel,view,entry,opened=false,preparing=false;
     const chat=()=>ui.byId('conversation-pane');
-    const badge=()=>{if(!entry)return;entry.hidden=core.state.personalCapabilities?.activity!==1;entry.setAttribute('aria-label',`动态${core.activity.unreadCount?`，${core.activity.unreadCount} 条未读`:''}`);entry.querySelector('.activity-count').textContent=core.activity.unreadCount?String(core.activity.unreadCount):'';};
+    const badge=()=>{if(!entry)return;entry.hidden=true;entry.setAttribute('aria-label',`动态${core.activity.unreadCount?`，${core.activity.unreadCount} 条未读`:''}`);const count=entry.querySelector('.activity-count');if(count)count.textContent=core.activity.unreadCount?String(core.activity.unreadCount):'';};
     function close(){if(!opened)return;const wasOpen=opened;opened=false;if(panel)panel.hidden=true;chat().hidden=false;document.body.classList.remove('activity-open');entry?.setAttribute('aria-current','false');if(wasOpen)ui.paintSelectedSession(core.state.selectedSessionId);}
-    async function open(id){if(opened&&!id){ui.closeRail();return;}document.dispatchEvent(new CustomEvent('weftmate:fixed-page',{detail:'activity'}));core.show('assistant');opened=true;panel.hidden=false;chat().hidden=true;document.body.classList.add('activity-open');entry.setAttribute('aria-current','page');ui.byId('assistant-title').textContent='动态';ui.closeRail();
+    async function open(id){if(opened&&!id){ui.closeRail();return;}document.dispatchEvent(new CustomEvent('weftmate:fixed-page',{detail:'activity'}));core.show('assistant');opened=true;panel.hidden=false;chat().hidden=true;document.body.classList.add('activity-open');entry?.setAttribute('aria-current','page');ui.byId('assistant-title').textContent='动态';ui.closeRail();
         if(id){await core.setActivityFilter('all');while(opened&&!core.activity.items.some(row=>row.id===id)&&core.activity.nextCursor)await core.readActivity(true);
             const row=panel.querySelector(`[data-activity-id="${CSS.escape(id)}"]`);row?.scrollIntoView({block:'center'});row?.focus();
             const item=core.activity.items.find(row=>row.id===id);if(item&&!item.read)await core.markActivityRead(item);else if(!item)ui.toast('这条动态已经清理。');
-        }else{await core.readActivity();panel.querySelector('h1').focus();}}
+        }else{await core.readActivity();panel.querySelector('h1')?.focus();}}
     const selected=ui.paintSelectedSession;
     const reset=ui.resetIdentityControls;
     return {mountActivity(){
         const select=core.selectSession;core.selectSession=(...args)=>{if(!preparing)close();return select(...args);};
         const nav=ui.fixedPageNavigation();nav.hidden=false;
-        entry=ui.element('button','rail-link activity-entry');entry.type='button';entry.append(WeftIcons.create('bell',16),ui.element('span','','动态'),ui.element('span','activity-count'));entry.onclick=()=>void open();nav.append(entry);
         panel=ui.element('section','activity-surface');panel.hidden=true;panel.setAttribute('aria-label','动态');chat().after(panel);
         view=WeftActivityView.mount({target:panel,core});badge();
         document.addEventListener('weftmate:fixed-page',event=>{if(event.detail!=='activity')close();});

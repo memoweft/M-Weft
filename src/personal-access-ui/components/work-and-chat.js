@@ -36,9 +36,10 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
       intro.querySelector('h1')?.after(sub);
     }
     const h1 = intro.querySelector('h1');
-    if (h1) h1.textContent = working ? '选个文件夹，一起开工' : '今天，从哪里开始？';
+    const hasDefaultWorkspace = core.state.personalCapabilities?.defaultWorkspace === 1;
+    if (h1) h1.textContent = working ? (hasDefaultWorkspace ? '开始处理手头的事' : '选个文件夹，一起开工') : '今天，从哪里开始？';
     sub.textContent = working
-      ? '选定项目目录后，可直接读写代码、运行终端并审查变更'
+      ? (hasDefaultWorkspace ? '已自动准备默认工作区，直接开口即可执行，也可随时切换项目目录' : '选定项目目录后，可直接读写代码、运行终端并审查变更')
       : '随时聊天、整理灵感，或切换工作模式让电脑帮你直接落地';
     let grid = intro.querySelector('.welcome-cards');
     if (!grid) {
@@ -232,13 +233,138 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
   }
   function mountWorkMode() {
     const rail=ui.byId('session-rail'),navigation=ui.fixedPageNavigation?.(),top=rail.querySelector('.rail-top'),search=rail.querySelector('.search-entry');
-    if(navigation){const memory=ui.byId('rail-memory');memory.hidden=false;navigation.prepend(memory);navigation.setAttribute('aria-label','记忆、动态、健康与成果库');}
+    if(navigation){const memory=ui.byId('rail-memory');memory.hidden=false;navigation.prepend(memory);navigation.setAttribute('aria-label','记忆、设备与健康');}
     const brand=ui.byId('rail-brand-row'),brandActions=ui.byId('rail-brand-actions');
     if(search){search.setAttribute('aria-label','搜索');search.title='搜索 · Ctrl K';brandActions.append(search);}
-    const notices=node('button','rail-brand-notices');notices.type='button';notices.setAttribute('aria-label','查看动态通知');notices.title='动态通知';notices.append(WeftIcons.create('bell',18));notices.onclick=()=>ui.openActivity?.();brandActions.append(notices);
+    const notices=node('button','rail-brand-notices');notices.type='button';notices.setAttribute('aria-label','通知与提醒');notices.setAttribute('aria-haspopup','dialog');notices.setAttribute('aria-expanded','false');notices.title='通知与提醒';notices.append(WeftIcons.create('bell',18));brandActions.append(notices);
     const badge=node('span','rail-brand-badge');notices.append(badge);
-    const paintBadge=()=>{const count=core.activity?.unreadCount||0;badge.hidden=!count;badge.textContent=count>99?'99+':String(count);notices.setAttribute('aria-description',count?`${count} 条未读`:'');notices.hidden=core.state.personalCapabilities?.activity!==1;};
-    const activityBadge=ui.renderActivityBadge,activityPaint=ui.renderActivity;ui.renderActivityBadge=(...args)=>{activityBadge?.(...args);paintBadge();};ui.renderActivity=(...args)=>{activityPaint?.(...args);paintBadge();};paintBadge();
+    const muteKey=()=>`weftmate:mute-notice-badge:${core.state.account?.ownerId??core.state.ownerId??'default'}`;
+    const isBadgeMuted=()=>{try{return globalThis.localStorage?.getItem(muteKey())==='1';}catch{return false;}};
+    const setBadgeMuted=muted=>{try{if(muted)globalThis.localStorage?.setItem(muteKey(),'1');else globalThis.localStorage?.removeItem(muteKey());}catch{/* ignore */}};
+    const effectiveUnread=()=>{
+      if(isBadgeMuted())return 0;
+      const act=core.activity;if(!act)return 0;
+      if(Array.isArray(act.items)&&act.items.length){
+        const important=act.items.filter(row=>!row.read&&(row.state==='pending'||!String(row.type||'').startsWith('system.'))).length;
+        return Math.max(act.actionableCount||0,important);
+      }
+      return act.actionableCount||act.unreadCount||0;
+    };
+    let noticePopover=null,noticeSettings=null,noticeSettingsLoading=false,noticeSaving=false;
+    const desktopAlertsActive=s=>Boolean(s&&!s.dndEnabled&&(['sound','notify'].includes(s.approval)||['sound','notify'].includes(s.task)));
+    const shortTime=iso=>{if(!iso)return '';const d=new Date(iso);if(Number.isNaN(d.getTime()))return '';const now=new Date();const sameDay=d.toDateString()===now.toDateString();return sameDay?d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}):d.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});};
+    const closeNoticesPopover=(restore=false)=>{
+      if(!noticePopover||noticePopover.hidden)return;
+      noticePopover.hidden=true;notices.setAttribute('aria-expanded','false');
+      if(restore)notices.focus();
+    };
+    const renderNoticesPopover=()=>{
+      if(!noticePopover||noticePopover.hidden)return;
+      const head=node('div','rail-notices-head');
+      const title=node('strong','','通知');
+      const headActions=node('div','rail-notices-head-actions');
+      const markAll=node('button','rail-notices-link','全部已读');markAll.type='button';
+      markAll.disabled=!(core.activity?.unreadCount>0)||!core.activity?.snapshotCursor;
+      markAll.onclick=async()=>{markAll.disabled=true;try{await core.markAllActivityRead();paintBadge();renderNoticesPopover();}catch(cause){ui.toast(core.failureMessage(cause));}};
+      const openSettings=node('button','icon-button rail-notices-gear');openSettings.type='button';openSettings.setAttribute('aria-label','通知设置');openSettings.title='通知设置';openSettings.append(WeftIcons.create('settings',15));
+      openSettings.onclick=()=>{closeNoticesPopover();ui.openSettings?.('notifications');};
+      headActions.append(markAll,openSettings);head.append(title,headActions);
+
+      const controls=node('div','rail-notices-toggles');
+      const makeSwitchRow=(label,desc,checked,disabled,onToggle)=>{
+        const row=node('label','rail-notice-toggle-row');
+        const copy=node('span','rail-notice-toggle-copy');
+        copy.append(node('span','rail-notice-toggle-title',label),node('small','muted',desc));
+        const sw=node('span','rail-notice-switch');
+        const input=document.createElement('input');input.type='checkbox';input.checked=checked;input.disabled=disabled;
+        input.addEventListener('change',()=>void onToggle(input.checked));
+        const slider=node('span','rail-notice-switch-track');
+        sw.append(input,slider);row.append(copy,sw);return row;
+      };
+      const alertsOn=desktopAlertsActive(noticeSettings);
+      const alertsDesc=noticeSettingsLoading?'正在读取当前提醒规则…':alertsOn?'待审批、提问和任务完成会弹窗提醒':'已静默，不弹出桌面提醒';
+      controls.append(makeSwitchRow('桌面弹窗提醒',alertsDesc,alertsOn,noticeSettingsLoading||noticeSaving,async next=>{
+        noticeSaving=true;renderNoticesPopover();
+        try{
+          const patch=next
+            ?{dndEnabled:false,approval:'sound',question:'notify',task:'notify',reminder:'sound',memory:'notify',system:'activity'}
+            :{dndEnabled:false,approval:'activity',question:'activity',task:'activity',reminder:'activity',memory:'activity',memoryReport:'activity',system:'activity'};
+          const res=await core.saveNotificationSettings(patch);
+          noticeSettings=res?.settings||noticeSettings;
+          ui.toast?.(next?'已开启桌面弹窗提醒':'已设为静默，不再弹窗打扰');
+        }catch(cause){ui.toast?.(core.failureMessage(cause));}
+        finally{noticeSaving=false;renderNoticesPopover();}
+      }));
+      const badgeOn=!isBadgeMuted();
+      controls.append(makeSwitchRow('铃铛未读红点',badgeOn?'有待处理或新消息时显示提示点':'已隐藏红点，不再提示未读',badgeOn,false,next=>{
+        setBadgeMuted(!next);paintBadge();renderNoticesPopover();
+      }));
+
+      const listWrap=node('div','rail-notices-list');
+      const items=(core.activity?.items||[]).slice(0,6);
+      if(core.activity?.loading&&!items.length){
+        listWrap.append(node('p','muted rail-notices-empty','正在读取通知…'));
+      }else if(!items.length){
+        listWrap.append(node('p','muted rail-notices-empty','暂时没有通知记录'));
+      }else{
+        for(const item of items){
+          const row=node('button',`rail-notice-item${item.read?' is-read':' is-unread'}`);row.type='button';
+          const topLine=node('div','rail-notice-item-top');
+          const itemTitle=node('strong','',item.title||'通知');
+          const time=node('span','rail-notice-time',shortTime(item.at));
+          topLine.append(itemTitle,time);
+          row.append(topLine);
+          if(item.summary)row.append(node('p','rail-notice-summary',item.summary));
+          row.onclick=async()=>{
+            closeNoticesPopover();
+            try{
+              if(item.actions?.[0])await core.activityAction(item,item.actions[0]);
+              else if(!item.read)await core.markActivityRead(item);
+            }catch(cause){ui.toast?.(core.failureMessage(cause));}
+          };
+          listWrap.append(row);
+        }
+      }
+
+      const foot=node('div','rail-notices-foot');
+      const allBtn=node('button','rail-notices-link','查看全部记录');allBtn.type='button';
+      allBtn.onclick=()=>{closeNoticesPopover();void ui.openActivity?.();};
+      foot.append(allBtn);
+
+      noticePopover.replaceChildren(head,controls,listWrap,foot);
+    };
+    const openNoticesPopover=async()=>{
+      if(!noticePopover){
+        noticePopover=node('section','rail-notices-popover');noticePopover.id='rail-notices-popover';
+        noticePopover.setAttribute('role','dialog');noticePopover.setAttribute('aria-label','通知与提醒');noticePopover.hidden=true;
+        document.body.append(noticePopover);
+        document.addEventListener('pointerdown',event=>{
+          if(!noticePopover||noticePopover.hidden)return;
+          if(noticePopover.contains(event.target)||notices.contains(event.target))return;
+          closeNoticesPopover();
+        },true);
+        document.addEventListener('keydown',event=>{if(event.key==='Escape'&&noticePopover&&!noticePopover.hidden){event.stopPropagation();closeNoticesPopover(true);}});
+        document.addEventListener('weftmate:fixed-page',()=>closeNoticesPopover());
+      }
+      if(!noticePopover.hidden){closeNoticesPopover();return;}
+      const rect=notices.getBoundingClientRect();
+      noticePopover.style.top=`${Math.round(rect.bottom+8)}px`;
+      noticePopover.style.left=`${Math.max(10,Math.min(Math.round(rect.left-12),Math.max(10,window.innerWidth-356)))}px`;
+      noticePopover.hidden=false;notices.setAttribute('aria-expanded','true');
+      noticeSettingsLoading=!noticeSettings;renderNoticesPopover();
+      await Promise.allSettled([
+        core.readActivity?.(),
+        core.loadNotificationSettings?.().then(res=>{if(res?.settings)noticeSettings=res.settings;}),
+      ]);
+      noticeSettingsLoading=false;paintBadge();renderNoticesPopover();
+    };
+    notices.onclick=()=>void openNoticesPopover();
+    const paintBadge=()=>{const count=effectiveUnread();badge.hidden=!count;badge.textContent=count>99?'99+':String(count);notices.setAttribute('aria-description',count?`${count} 条未读`:'');notices.hidden=core.state.personalCapabilities?.activity!==1;};
+    const activityBadge=ui.renderActivityBadge,activityPaint=ui.renderActivity,resetId=ui.resetIdentityControls;
+    ui.renderActivityBadge=(...args)=>{activityBadge?.(...args);paintBadge();renderNoticesPopover();};
+    ui.renderActivity=(...args)=>{activityPaint?.(...args);paintBadge();renderNoticesPopover();};
+    if(resetId)ui.resetIdentityControls=(...args)=>{closeNoticesPopover();noticeSettings=null;return resetId(...args);};
+    paintBadge();
     rail.prepend(brand);brand.after(top);if(navigation){navigation.classList.add('shell-navigation');top.after(navigation);}
     draftModes=node('div','rail-mode-switch conversation-mode-switch');draftModes.setAttribute('role','tablist');draftModes.setAttribute('aria-label','新对话模式');
     for(const [mode,label,icon] of [['chat','对话','chat'],['work','工作','folder']]) {const b=node('button','',label);b.type='button';b.dataset.mode=mode;b.setAttribute('role','tab');b.prepend(WeftIcons.create(icon,16));draftModes.append(b);}

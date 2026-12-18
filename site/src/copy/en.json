@@ -15,10 +15,10 @@
   "system": "System",
   "light": "Light",
   "dark": "Dark",
-  "badge": "Windows 1.2.3 Released",
+  "badge": "Windows 1.2.4 Released",
   "heroTitle": "Local-first personal desktop assistant",
   "heroSub": "M-Weft (MemoWeft) runs on your own computer: read files, execute commands, and organize work locally while keeping editable long-term memory and multi-device approvals.",
-  "ctaDownload": "Download Windows 1.2.3",
+  "ctaDownload": "Download Windows 1.2.4",
   "ctaChangelog": "Release Notes",
   "ctaMemoWeft": "MemoWeft Layer",
   "heroMeta": [
@@ -132,7 +132,7 @@
     {
       "icon": "desktop",
       "name": "Windows",
-      "status": "1.2.3 Released",
+      "status": "1.2.4 Released",
       "desc": "Full desktop workspace, native installer, and local host.",
       "tier": "ready"
     },
@@ -189,7 +189,7 @@
     }
   ],
   "ctaTitle": "Get M-Weft",
-  "ctaDesc": "Windows 1.2.3 installer is available now and installs per-user without admin privileges.",
+  "ctaDesc": "Windows 1.2.4 installer is available now and installs per-user without admin privileges.",
   "ctaAllPlatforms": "View all platform downloads",
   "footerDesc": "M-Weft (MemoWeft) · Local-first personal desktop assistant",
   "terms": "Terms",
