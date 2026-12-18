@@ -23,9 +23,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -95,6 +101,10 @@ object PhoneControlEngine {
     private val lastRefMap = ConcurrentHashMap<Int, Triple<Int, Int, String>>()
     @Volatile
     private var lastTappedCoords: Pair<Int, Int>? = null
+    @Volatile
+    private var lastObservedPackage: String = ""
+    @Volatile
+    private var lastEnsureA11yAt: Long = 0L
     private val liveSteerQueue = ConcurrentLinkedQueue<String>()
     private val wakeLockGuard = Any()
     @Volatile
@@ -244,6 +254,7 @@ object PhoneControlEngine {
         val component = "$pkg/${WeftAccessibilityService::class.java.name}"
         val cmd = """
             appops set "$pkg" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
+            cmd appops set --uid "$pkg" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
             CUR=$(settings get secure enabled_accessibility_services 2>/dev/null)
             case "${'$'}CUR" in
               *"$component"*) NEXT="${'$'}CUR" ;;
@@ -421,11 +432,16 @@ object PhoneControlEngine {
         updateStep(ControlPhase.Observing, "读取当前界面")
 
         val prefs = AppPreferences(context)
-        if (!WeftAccessibilityService.isConnected && prefs.rootAccessibilityKeepAliveEnabled()) {
+        val nowMs = System.currentTimeMillis()
+        if (!WeftAccessibilityService.isConnected &&
+            prefs.rootAccessibilityKeepAliveEnabled() &&
+            (nowMs - lastEnsureA11yAt) > 45_000L
+        ) {
+            lastEnsureA11yAt = nowMs
             val (hasRoot, _) = PermissionsCenter.probeRoot()
             if (hasRoot) {
                 ensureAccessibilityViaRoot(context)
-                delay(450)
+                delay(280)
             }
         }
 
@@ -482,6 +498,7 @@ object PhoneControlEngine {
                 }
             }
         }
+        lastObservedPackage = tree.optString("packageName").ifBlank { lastObservedPackage }
         tree.put("tier", activeTier.label)
         tree.put("accessibilityConnected", WeftAccessibilityService.isConnected)
         tree
@@ -587,13 +604,14 @@ object PhoneControlEngine {
         latest
     }
 
-    private suspend inline fun <T> withTouchPassthrough(block: () -> T): T {
+    private suspend inline fun <T> withTouchPassthrough(needed: Boolean = true, block: () -> T): T {
+        if (!needed) return block()
         FloatingCapsuleService.setTouchPassthrough(true)
-        delay(35)
+        delay(22)
         return try {
             block()
         } finally {
-            delay(45)
+            delay(28)
             FloatingCapsuleService.setTouchPassthrough(false)
         }
     }
@@ -616,7 +634,8 @@ object PhoneControlEngine {
 
         updateStep(ControlPhase.Acting, "点击「${effectiveLabel.take(14)}」", incrementStep = true)
         lastTappedCoords = targetX to targetY
-        return withTouchPassthrough {
+        val nearTopCapsule = targetY < 320
+        return withTouchPassthrough(needed = nearTopCapsule) {
             if (svc != null && svc.performTap(targetX.toFloat(), targetY.toFloat())) {
                 true to "已点击 $effectiveLabel ($targetX, $targetY)"
             } else {
@@ -642,7 +661,8 @@ object PhoneControlEngine {
             return false to "用户拒绝了敏感长按操作（$effectiveLabel）"
         }
         updateStep(ControlPhase.Acting, "长按「${effectiveLabel.take(14)}」", incrementStep = true)
-        return withTouchPassthrough {
+        val nearTopCapsule = targetY < 320
+        return withTouchPassthrough(needed = nearTopCapsule) {
             if (svc != null && svc.performTap(targetX.toFloat(), targetY.toFloat(), durationMs = 650L)) {
                 true to "已长按 $effectiveLabel ($targetX, $targetY)"
             } else {
@@ -656,7 +676,8 @@ object PhoneControlEngine {
         awaitReadyOrThrow()
         updateStep(ControlPhase.Acting, "滑动屏幕", incrementStep = true)
         val svc = WeftAccessibilityService.instance
-        return withTouchPassthrough {
+        val nearTopCapsule = y1 < 320 || y2 < 320
+        return withTouchPassthrough(needed = nearTopCapsule) {
             if (svc != null && svc.performSwipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), durationMs.toLong())) {
                 true to "已滑动 ($x1,$y1)->($x2,$y2)"
             } else {
@@ -796,6 +817,10 @@ object PhoneControlEngine {
 
     suspend fun launchApp(context: Context, packageName: String): Pair<Boolean, String> {
         awaitReadyOrThrow()
+        if (packageName == WeftAccessibilityService.currentPackageName || packageName == lastObservedPackage) {
+            delay(100)
+            return true to "应用 $packageName 已在前台"
+        }
         updateStep(ControlPhase.Acting, "打开应用", incrementStep = true)
         val intent = context.packageManager.getLaunchIntentForPackage(packageName)
         if (intent != null) {
@@ -804,12 +829,12 @@ object PhoneControlEngine {
                 true
             }.getOrDefault(false)
             if (ok) {
-                delay(650)
+                delay(420)
                 return true to "已启动应用 $packageName"
             }
         }
         val (ok, _) = runRootShell("monkey -p $packageName -c android.intent.category.LAUNCHER 1")
-        if (ok) delay(650)
+        if (ok) delay(420)
         return if (ok) true to "已通过 Root 启动 $packageName" else false to "无法启动应用 $packageName"
     }
 
@@ -885,18 +910,84 @@ object PhoneControlEngine {
         return tree
     }
 
+    // Persistent interactive `su` session so tap/swipe/ime commands execute in ~25ms instead of ~250ms per su fork.
+    private val rootShellLock = Any()
+    private var rootProc: Process? = null
+    private var rootStdin: BufferedWriter? = null
+    private var rootStdout: BufferedReader? = null
+    private val rootReaderPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "mweft-root-shell").apply { isDaemon = true }
+    }
+
+    private fun resetPersistentRootShell() {
+        runCatching { rootStdin?.close() }
+        runCatching { rootStdout?.close() }
+        runCatching { rootProc?.destroyForcibly() }
+        rootProc = null
+        rootStdin = null
+        rootStdout = null
+    }
+
+    private fun ensurePersistentRootShell(): Boolean {
+        val p = rootProc
+        if (p != null && p.isAlive && rootStdin != null && rootStdout != null) return true
+        resetPersistentRootShell()
+        return runCatching {
+            val proc = ProcessBuilder("su").redirectErrorStream(true).start()
+            rootProc = proc
+            rootStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+            rootStdout = BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
+            true
+        }.getOrDefault(false)
+    }
+
     suspend fun runRootShell(command: String, timeoutSec: Long = 8): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val proc = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-            val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
-            val output = proc.inputStream.bufferedReader().readText().trim()
-            if (!finished) {
-                proc.destroyForcibly()
-                false to "命令超时"
-            } else {
-                (proc.exitValue() == 0) to output
+        synchronized(rootShellLock) {
+            if (ensurePersistentRootShell()) {
+                val marker = "__MWEFT_RC_${UUID.randomUUID().toString().replace("-", "").take(12)}__"
+                val future = rootReaderPool.submit<Pair<Boolean, String>> {
+                    val writer = rootStdin ?: return@submit false to "Root 通道未就绪"
+                    val reader = rootStdout ?: return@submit false to "Root 通道未就绪"
+                    writer.write(command)
+                    writer.newLine()
+                    writer.write("echo ${marker}\$?")
+                    writer.newLine()
+                    writer.flush()
+                    val sb = StringBuilder()
+                    var exitCode = -1
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        val idx = line.indexOf(marker)
+                        if (idx >= 0) {
+                            if (idx > 0) sb.append(line.substring(0, idx)).append('\n')
+                            exitCode = line.substring(idx + marker.length).trim().toIntOrNull() ?: 1
+                            break
+                        }
+                        sb.append(line).append('\n')
+                    }
+                    if (exitCode < 0) false to "Root 会话意外断开"
+                    else (exitCode == 0) to sb.toString().trim()
+                }
+                val res = runCatching { future.get(timeoutSec, TimeUnit.SECONDS) }.getOrNull()
+                if (res != null && res.second != "Root 会话意外断开") {
+                    return@withContext res
+                }
+                future.cancel(true)
+                resetPersistentRootShell()
             }
-        }.getOrElse { false to (it.message ?: "无法执行 Root 命令") }
+            // Fallback one-shot `su -c` if persistent shell failed or timed out
+            runCatching {
+                val proc = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+                val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+                val output = proc.inputStream.bufferedReader().readText().trim()
+                if (!finished) {
+                    proc.destroyForcibly()
+                    false to "命令超时"
+                } else {
+                    (proc.exitValue() == 0) to output
+                }
+            }.getOrElse { false to (it.message ?: "无法执行 Root 命令") }
+        }
     }
 }
 
@@ -918,15 +1009,16 @@ private fun unescapeXmlAttr(raw: String): String {
 
 /**
  * Pure, crash-proof parser converting Android `uiautomator dump` XML into the exact same [ref]-numbered JSON UI tree
- * produced by WeftAccessibilityService (including chat bubble left/right detection and editable flags).
+ * produced by WeftAccessibilityService (including chat bubble left/right detection, editable flags, and WeChat noise filtering).
  */
 internal fun parseUiAutomatorXmlToTree(
     xml: String,
     screenW: Int = 1080,
     screenH: Int = 2400,
-    maxNodes: Int = 125,
+    maxNodes: Int = 130,
 ): JSONObject {
     val nodes = JSONArray()
+    val seenKeys = HashSet<String>(128)
     var detectedPkg = ""
     var refCounter = 0
 
@@ -944,42 +1036,54 @@ internal fun parseUiAutomatorXmlToTree(
         val text = attrs["text"].orEmpty().trim()
         val desc = attrs["content-desc"].orEmpty().trim()
         val cls = attrs["class"].orEmpty().trim()
+        val clsShort = cls.substringAfterLast('.')
         val resId = attrs["resource-id"].orEmpty().trim().substringAfterLast('/')
         val clickable = attrs["clickable"] == "true"
         val enabled = attrs["enabled"] != "false"
         val editable = cls.contains("EditText", ignoreCase = true) || cls.contains("AutoComplete", ignoreCase = true)
         val boundsRaw = attrs["bounds"].orEmpty()
         val match = BOUNDS_REGEX.matchEntire(boundsRaw)
-        if (enabled && match != null && (text.isNotEmpty() || desc.isNotEmpty() || clickable || editable)) {
-            val l = match.groupValues[1].toIntOrNull() ?: 0
-            val t = match.groupValues[2].toIntOrNull() ?: 0
-            val r = match.groupValues[3].toIntOrNull() ?: 0
-            val b = match.groupValues[4].toIntOrNull() ?: 0
-            val w = r - l
-            val h = b - t
-            if (w >= 8 && h >= 8 && r > 0 && b > 0 && l < screenW && t < screenH) {
-                val cx = (l + r) / 2
-                val cy = (t + b) / 2
-                refCounter += 1
-                val item = JSONObject()
-                    .put("ref", refCounter)
-                    .put("text", text.take(80))
-                    .put("desc", desc.take(80))
-                    .put("class", cls.substringAfterLast('.'))
-                    .put("id", resId.take(40))
-                    .put("clickable", clickable)
-                    .put("editable", editable)
-                    .put("cx", cx)
-                    .put("cy", cy)
-                    .put("bounds", JSONArray().put(l).put(t).put(r).put(b))
-                // Classify chat bubble side (left = other person, right = user's own bubble)
-                if (text.isNotEmpty() && w < (screenW * 0.78f) && cy in (screenH * 0.12).toInt()..(screenH * 0.86).toInt()) {
-                    if (l < screenW * 0.25f && r < screenW * 0.85f) item.put("side", "left")
-                    else if (r > screenW * 0.75f && l > screenW * 0.15f) item.put("side", "right")
-                }
-                nodes.put(item)
-            }
+        if (!enabled || match == null) continue
+
+        val l = match.groupValues[1].toIntOrNull() ?: 0
+        val t = match.groupValues[2].toIntOrNull() ?: 0
+        val r = match.groupValues[3].toIntOrNull() ?: 0
+        val b = match.groupValues[4].toIntOrNull() ?: 0
+        val w = r - l
+        val h = b - t
+        if (w < 8 || h < 8 || r <= 0 || b <= 0 || l >= screenW || t >= screenH) continue
+
+        val hasLabel = text.isNotEmpty() || desc.isNotEmpty()
+        val isGenericContainer = clsShort.endsWith("Layout") || clsShort.endsWith("ViewGroup") ||
+            clsShort.contains("RecyclerView") || clsShort.contains("ListView") ||
+            clsShort.contains("ScrollView") || clsShort.contains("ViewPager")
+        // Filter out unlabeled layout containers so WeChat's real contacts, Search icon, and tabs are never truncated.
+        val keepUnlabeledIcon = !hasLabel && clickable && !isGenericContainer && w in 12..240 && h in 12..240
+        if (!hasLabel && !editable && !keepUnlabeledIcon) continue
+
+        val cx = (l + r) / 2
+        val cy = (t + b) / 2
+        val dedupKey = "${text.ifBlank { desc }}|${cx / 14}|${cy / 14}|$editable"
+        if (!seenKeys.add(dedupKey)) continue
+
+        refCounter += 1
+        val item = JSONObject()
+            .put("ref", refCounter)
+            .put("text", text.take(80))
+            .put("desc", desc.take(80))
+            .put("class", clsShort)
+            .put("id", resId.take(40))
+            .put("clickable", clickable)
+            .put("editable", editable)
+            .put("cx", cx)
+            .put("cy", cy)
+            .put("bounds", JSONArray().put(l).put(t).put(r).put(b))
+        // Classify chat bubble side (left = other person, right = user's own bubble)
+        if (text.isNotEmpty() && w < (screenW * 0.78f) && cy in (screenH * 0.12).toInt()..(screenH * 0.86).toInt()) {
+            if (l < screenW * 0.25f && r < screenW * 0.85f) item.put("side", "left")
+            else if (r > screenW * 0.75f && l > screenW * 0.15f) item.put("side", "right")
         }
+        nodes.put(item)
     }
     return JSONObject()
         .put("packageName", detectedPkg)

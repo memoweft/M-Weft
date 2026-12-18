@@ -13,8 +13,27 @@ hljs.registerLanguage('dart', dart);
 hljs.registerLanguage('dockerfile', dockerfile);
 export const languages = hljs.listLanguages();
 const escape = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const LOCAL_FILE_EXT_RE = /\.(?:md|markdown|txt|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|toml|ini|log|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|kt|java|go|rs|c|cpp|h|hpp|cs|sh|ps1|bat|sql|png|jpe?g|webp|gif|svg|zip|tar|gz)$/i;
+function encodeLocalFileHref(value) {
+  let clean = String(value || '').trim();
+  if (!clean || /^(?:javascript|vbscript|data):/i.test(clean)) return null;
+  try { clean = decodeURIComponent(clean); } catch {}
+  let path = '';
+  if (/^file:\/\//i.test(clean)) {
+    path = clean.replace(/^file:\/\/\/?/i, '');
+  } else if (/^[A-Za-z]:[\\/]/.test(clean) || (!clean.includes('://') && !clean.startsWith('#') && LOCAL_FILE_EXT_RE.test(clean.split(/[?#]/)[0]))) {
+    path = clean;
+  }
+  if (!path) return null;
+  const bytes = new TextEncoder().encode(path);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return '#weftmate:file:' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
 export function safeLink(value) {
   if (/^#[\w:.-]+$/.test(value)) return value;
+  const local = encodeLocalFileHref(value);
+  if (local) return local;
   try { const url = new URL(value); return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null; } catch { return null; }
 }
 export function safeImage(value) {
@@ -29,6 +48,7 @@ export function math(source, display = false) {
   catch { return `<code class="math-fallback">${escape(original)}</code>`; }
 }
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false }).use(footnote);
+markdown.linkify.set({ fuzzyLink: false });
 markdown.validateLink = value => !!safeLink(value) || !!safeImage(value);
 markdown.inline.ruler.before('escape', 'math_inline', (state, silent) => {
   const start = state.pos;
@@ -79,7 +99,9 @@ markdown.renderer.rules.table_close = () => '</table></div>\n';
 const linkOpen = markdown.renderer.rules.link_open || ((tokens,i,options,env,self) => self.renderToken(tokens,i,options));
 markdown.renderer.rules.link_open = (tokens,i,options,env,self) => {
   const token = tokens[i], href = safeLink(token.attrGet('href') || '');
-  if (!href) { token.attrSet('href', '#'); } else if (!href.startsWith('#')) {
+  if (!href) { token.attrSet('href', '#'); }
+  else if (href.startsWith('#weftmate:file:')) { token.attrSet('href', href); token.attrJoin('class', 'local-file-link'); }
+  else if (!href.startsWith('#')) {
     token.attrSet('target', '_blank'); token.attrSet('rel', 'noopener noreferrer'); token.attrJoin('class', 'external-link');
   }
   return linkOpen(tokens,i,options,env,self);

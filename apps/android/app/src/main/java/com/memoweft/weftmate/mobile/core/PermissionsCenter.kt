@@ -87,7 +87,15 @@ object PermissionsCenter {
 
     fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-    suspend fun probeRoot(): Pair<Boolean, String> = probeRootAccess()
+    @Volatile
+    private var cachedRootOkAt: Long = 0L
+
+    suspend fun probeRoot(forceRefresh: Boolean = false): Pair<Boolean, String> {
+        if (!forceRefresh && cachedRootOkAt > 0L && (System.currentTimeMillis() - cachedRootOkAt) < 60_000L) {
+            return true to "已授予 Root (uid=0)"
+        }
+        return probeRootAccess()
+    }
 
     suspend fun inspectWithPrivileges(context: Context): PermissionStatusSnapshot = withContext(Dispatchers.IO) {
         val base = inspectSync(context)
@@ -103,6 +111,7 @@ object PermissionsCenter {
             val out = proc.inputStream.bufferedReader().readText().trim()
             val code = proc.waitFor()
             if (code == 0 && out.contains("uid=0")) {
+                cachedRootOkAt = System.currentTimeMillis()
                 true to "已授予 Root (uid=0)"
             } else if (binaryFound) {
                 false to "检测到 su，但未授权给 M-Weft"

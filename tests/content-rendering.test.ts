@@ -123,4 +123,28 @@ test('shared offline content: parsing, injection set, streaming, controls and fa
     await page.locator('a').click();assert.equal(await page.evaluate(()=>capturedCalls.length),1);assert.equal(await page.evaluate(()=>externalCalls.length),0);assert.equal(await page.locator('a strong').textContent(),'宿主标题');
     await page.evaluate(()=>{delete globalThis.WeftOpenCapturedSource;delete globalThis.weftmateDesktop;});
   });
+  await t.test('bare filenames (.md/.py) never auto-linkify as websites and local file links route to WeftOpenLocalFile',async()=>{
+    const result=await page.evaluate(()=>{
+      globalThis.localFileCalls=[];globalThis.externalCalls=[];
+      globalThis.WeftOpenLocalFile=async path=>{localFileCalls.push(path);return true;};
+      globalThis.weftmateDesktop={openExternal:async url=>externalCalls.push(url)};
+      const bare=WeftContent.create('初稿在 2026-12-18-工控新品推文初稿.md 和 app.py，官网 https://weftmate.com');
+      const mdLink=WeftContent.create('初稿在 [2026-12-18-工控新品推文初稿.md](<Y:\\AIProjects\\WeftMate\\公众号\\2026-12-18-工控新品推文初稿.md>)');
+      document.body.replaceChildren(bare,mdLink);
+      return {
+        bareHrefs:[...bare.querySelectorAll('a')].map(a=>a.getAttribute('href')),
+        localHref:mdLink.querySelector('a')?.getAttribute('href'),
+        localClass:mdLink.querySelector('a')?.className,
+        localText:mdLink.textContent,
+      };
+    });
+    assert.deepEqual(result.bareHrefs,['https://weftmate.com']);
+    assert.match(result.localHref||'',/^#weftmate:file:[A-Za-z0-9_-]+$/);
+    assert.match(result.localClass||'',/local-file-link/);
+    assert.equal(result.localText?.trim(),'初稿在 2026-12-18-工控新品推文初稿.md');
+    await page.locator('a.local-file-link').click();
+    assert.deepEqual(await page.evaluate(()=>localFileCalls),['Y:\\AIProjects\\WeftMate\\公众号\\2026-12-18-工控新品推文初稿.md']);
+    assert.equal(await page.evaluate(()=>externalCalls.length),0);
+    await page.evaluate(()=>{delete globalThis.WeftOpenLocalFile;delete globalThis.weftmateDesktop;});
+  });
 });

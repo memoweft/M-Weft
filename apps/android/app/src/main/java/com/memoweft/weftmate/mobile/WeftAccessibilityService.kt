@@ -106,6 +106,7 @@ class WeftAccessibilityService : AccessibilityService() {
         maxNodes: Int,
         depth: Int,
         screenW: Int,
+        seenKeys: HashSet<String> = HashSet(),
     ) {
         if (out.length() >= maxNodes || depth > 24) return
         if (node.packageName?.toString() == packageName) return
@@ -113,40 +114,54 @@ class WeftAccessibilityService : AccessibilityService() {
         node.getBoundsInScreen(rect)
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val clsShort = node.className?.toString()?.substringAfterLast('.').orEmpty()
         val resId = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
         val clickable = node.isClickable
         val editable = node.isEditable
         val scrollable = node.isScrollable
-        val visible = node.isVisibleToUser && rect.width() > 2 && rect.height() > 2
+        val w = rect.width()
+        val h = rect.height()
+        val visible = node.isVisibleToUser && w > 4 && h > 4
 
-        val meaningful = visible && (text.isNotEmpty() || desc.isNotEmpty() || clickable || editable || scrollable)
+        val hasLabel = text.isNotEmpty() || desc.isNotEmpty()
+        val isGenericContainer = clsShort.endsWith("Layout") || clsShort.endsWith("ViewGroup") ||
+            clsShort.contains("RecyclerView") || clsShort.contains("ListView") ||
+            clsShort.contains("ScrollView") || clsShort.contains("ViewPager")
+        // Drop unlabeled layout containers that flood WeChat's UI tree and push contacts/search off-list.
+        val keepUnlabeledIcon = !hasLabel && clickable && !isGenericContainer && w in 12..240 && h in 12..240
+        val meaningful = visible && (hasLabel || editable || keepUnlabeledIcon)
         if (meaningful) {
-            val refId = out.length() + 1
             val cx = rect.centerX()
-            val side = when {
-                cx < (screenW * 0.42f) -> "left"
-                cx > (screenW * 0.58f) -> "right"
-                else -> "center"
+            val cy = rect.centerY()
+            val dedupKey = "${text.ifBlank { desc }}|${cx / 14}|${cy / 14}|$editable"
+            if (seenKeys.add(dedupKey)) {
+                val refId = out.length() + 1
+                val side = when {
+                    cx < (screenW * 0.42f) -> "left"
+                    cx > (screenW * 0.58f) -> "right"
+                    else -> "center"
+                }
+                val obj = JSONObject()
+                    .put("ref", refId)
+                    .put("cx", cx)
+                    .put("cy", cy)
+                    .put("side", side)
+                    .put("bounds", "[${rect.left},${rect.top},${rect.right},${rect.bottom}]")
+                if (clsShort.isNotEmpty()) obj.put("class", clsShort)
+                if (text.isNotEmpty()) obj.put("text", text.take(120))
+                if (desc.isNotEmpty() && desc != text) obj.put("desc", desc.take(100))
+                if (resId.isNotEmpty()) obj.put("id", resId.take(48))
+                if (clickable) obj.put("clickable", true)
+                if (editable) obj.put("editable", true)
+                if (scrollable) obj.put("scrollable", true)
+                out.put(obj)
             }
-            val obj = JSONObject()
-                .put("ref", refId)
-                .put("cx", cx)
-                .put("cy", rect.centerY())
-                .put("side", side)
-                .put("bounds", "[${rect.left},${rect.top},${rect.right},${rect.bottom}]")
-            if (text.isNotEmpty()) obj.put("text", text.take(120))
-            if (desc.isNotEmpty() && desc != text) obj.put("desc", desc.take(100))
-            if (resId.isNotEmpty()) obj.put("id", resId.take(48))
-            if (clickable) obj.put("clickable", true)
-            if (editable) obj.put("editable", true)
-            if (scrollable) obj.put("scrollable", true)
-            out.put(obj)
         }
         val count = node.childCount
         for (i in 0 until count) {
             if (out.length() >= maxNodes) break
             val child = node.getChild(i) ?: continue
-            collectNodes(child, out, maxNodes, depth + 1, screenW)
+            collectNodes(child, out, maxNodes, depth + 1, screenW, seenKeys)
         }
     }
 

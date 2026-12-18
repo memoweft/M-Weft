@@ -1,9 +1,70 @@
 /* Desktop resources component: paint data, bind controls, invoke shared actions. */
 globalThis.WeftUiComponents.factories.resources = (core, ui) => {
+    const FAKE_FILE_HOST_RE = /\.(?:md|markdown|txt|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|toml|ini|log|py|js|mjs|ts|tsx|jsx|kt|java|go|rs|pl|sh|ps1|so|zip|mov)$/i;
+    async function openLocalFileLink(rawPath, trigger) {
+        let decodedPath = String(rawPath || '').trim();
+        try { decodedPath = decodeURIComponent(decodedPath); } catch {}
+        const clean = decodedPath.replace(/^file:\/\/\/?/i, '').split(/[?#]/)[0];
+        const norm = clean.replace(/\\/g, '/').replace(/\/+$/, '');
+        const base = norm.split('/').at(-1) || '';
+        const baseLower = base.toLowerCase();
+        const label = String(trigger?.textContent || '').trim();
+        const labelBase = label.replace(/\\/g, '/').split('/').at(-1)?.toLowerCase() || '';
+        const matchName = candidate => {
+            const c = String(candidate || '').replace(/\\/g, '/').toLowerCase();
+            if (!c) return false;
+            const cBase = c.split('/').at(-1);
+            return (baseLower && (c === norm.toLowerCase() || c.endsWith('/' + baseLower) || cBase === baseLower)) ||
+                (labelBase && (c === labelBase || cBase === labelBase));
+        };
+        const context = core.conversationTaskContext();
+        // 1. Check artifacts directly in active conversation tasks
+        for (const entry of core.conversationTasks.entries.values()) {
+            const art = (entry.payload?.artifacts || []).find(a => matchName(a.fileName) || matchName(a.relativePath) || matchName(a.path));
+            if (art?.artifactId) {
+                await ui.openTimelinePreview(context, core.artifactPreviewPath(art.artifactId), art.fileName || base || '成果文件');
+                return true;
+            }
+        }
+        // 2. Check full conversation outputs & sources
+        try {
+            const items = await core.loadConversationResources();
+            if (!core.conversationTaskCurrent(context)) return true;
+            const all = [...(items.outputs || []), ...(items.sources || [])];
+            const hit = all.find(item =>
+                matchName(item.name) || matchName(item.location) || matchName(item.artifact?.fileName) || matchName(item.artifact?.relativePath)
+            );
+            if (hit) {
+                ui.openConversationResource(hit, trigger, true);
+                return true;
+            }
+        } catch {}
+        // 3. Fallback: open the conversation's Output & Sources drawer so user can find the file without seeing a Blocked browser tab
+        if (window.WeftDesktop?.openCollection) {
+            void window.WeftDesktop.openCollection(null, trigger);
+            ui.toast(`未找到直接预览，已打开「输出与来源」${base ? `（${base}）` : ''}`);
+            return true;
+        }
+        ui.toast(`本地文件「${base || label || clean}」暂无法直接打开，请在输出与来源或项目文件夹查看。`);
+        return true;
+    }
+    globalThis.WeftOpenLocalFile = openLocalFileLink;
     globalThis.WeftOpenCapturedSource = async (url, trigger) => {
+        const rawUrl = String(url || '');
+        if (/^https?:\/\//i.test(rawUrl)) {
+            try {
+                const parsed = new URL(rawUrl);
+                const label = String(trigger?.textContent || '').trim();
+                const isBareFakeFileUrl = (parsed.pathname === '/' || parsed.pathname === '') && !parsed.search &&
+                    (FAKE_FILE_HOST_RE.test(parsed.hostname) || (parsed.hostname.startsWith('xn--') && FAKE_FILE_HOST_RE.test(label)));
+                if (isBareFakeFileUrl) {
+                    return await openLocalFileLink(label || parsed.hostname, trigger);
+                }
+            } catch {}
+        }
         if (typeof globalThis.weftmateDesktop?.browser === 'function' &&
             typeof globalThis.WeftPanels?.services?.openBrowserUrl === 'function' &&
-            /^https?:\/\//i.test(String(url || ''))) {
+            /^https?:\/\//i.test(rawUrl)) {
             const opened = await globalThis.WeftPanels.services.openBrowserUrl(url, trigger);
             if (opened) return true;
         }

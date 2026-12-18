@@ -101,6 +101,20 @@
       const href = link.getAttribute('href') || '';
       const daily=/^#weftmate:(session|library):([A-Za-z0-9_-]+)$/.exec(href);
       if(daily){link.addEventListener('click',event=>{event.preventDefault();Promise.resolve(globalThis.WeftOpenDailySource?.(daily[1],daily[2])).catch(()=>{link.setAttribute('aria-label','来源暂时无法打开，请在对话或成果库中查看');});});continue;}
+      const localFile=/^#weftmate:file:([A-Za-z0-9_-]+)$/.exec(href);
+      if(localFile){
+        link.addEventListener('click',event=>{
+          event.preventDefault();
+          let decoded='';
+          try{
+            const b64=localFile[1].replace(/-/g,'+').replace(/_/g,'/');
+            const bin=atob(b64+'='.repeat((4-b64.length%4)%4));
+            decoded=new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)));
+          }catch{}
+          Promise.resolve(globalThis.WeftOpenLocalFile?.(decoded||link.textContent?.trim()||'',link)).catch(()=>{});
+        });
+        continue;
+      }
       if (href.startsWith('#')) {
         link.addEventListener('click', event => { event.preventDefault(); const target = content.querySelector(`[id="${href.slice(1).replace(/[^\w:.-]/g,'')}"]`); target?.scrollIntoView({block:'nearest'}); }); continue;
       }

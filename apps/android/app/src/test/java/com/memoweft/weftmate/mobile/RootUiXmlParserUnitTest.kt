@@ -44,4 +44,35 @@ class RootUiXmlParserUnitTest {
         assertEquals("发送", sendBtn.getString("text"))
         assertTrue(sendBtn.getBoolean("clickable"))
     }
+
+    @Test
+    fun filtersEmptyLayoutContainersSoContactsAndSearchIconsSurvive() {
+        val sb = StringBuilder()
+        sb.append("<hierarchy rotation=\"0\">")
+        // 50 unlabeled clickable layout wrappers (common in large list UIs)
+        for (i in 0 until 50) {
+            sb.append(
+                "<node index=\"$i\" text=\"\" resource-id=\"\" class=\"android.widget.LinearLayout\" " +
+                    "package=\"com.tencent.mm\" content-desc=\"\" clickable=\"true\" enabled=\"true\" " +
+                    "bounds=\"[0,${100 + i * 20}][1080,${180 + i * 20}]\" />"
+            )
+        }
+        // Compact unlabeled icon button (should survive)
+        sb.append(
+            "<node index=\"51\" text=\"\" resource-id=\"com.tencent.mm:id/search_btn\" class=\"android.widget.ImageView\" " +
+                "package=\"com.tencent.mm\" content-desc=\"搜索\" clickable=\"true\" enabled=\"true\" bounds=\"[860,110][950,200]\" />"
+        )
+        // Actual contact label (should survive)
+        sb.append(
+            "<node index=\"52\" text=\"Account\" resource-id=\"com.tencent.mm:id/name\" class=\"android.widget.TextView\" " +
+                "package=\"com.tencent.mm\" content-desc=\"\" clickable=\"false\" enabled=\"true\" bounds=\"[180,320][420,390]\" />"
+        )
+        sb.append("</hierarchy>")
+
+        val tree = parseUiAutomatorXmlToTree(sb.toString(), screenW = 1080, screenH = 2400)
+        val nodes = tree.getJSONArray("nodes")
+        assertEquals(2, nodes.length())
+        assertEquals("搜索", nodes.getJSONObject(0).getString("desc"))
+        assertEquals("Account", nodes.getJSONObject(1).getString("text"))
+    }
 }
