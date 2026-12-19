@@ -11,8 +11,11 @@ import {
   stripReferenceFileExcerpts,
   deriveTopicFromText,
   containsSecretMaterial,
+  isIsolatedUrlText,
+  isEphemeralStatusChatter,
+  stripMarkdownForSummary,
 } from './quality-filter.mjs';
-import { computeRetentionMetrics } from './retention.mjs';
+import { computeRetentionMetrics, maskSecretText } from './retention.mjs';
 
 const MAX_EPISODES = 800;
 const DAY_MS = 86_400_000;
@@ -62,6 +65,13 @@ function sanitizeTimeline(raw) {
 
 export function episodeItemView(row, now = Date.now()) {
   const expired = Boolean(row.expiresAt && Date.parse(row.expiresAt) <= now);
+  const rawSummary = String(row.summary ?? '')
+    .replace(/^「[^」]{1,40}」(?:中提到|说过)[:：]\s*/u, '')
+    .replace(/^说过[:：]\s*/u, '')
+    .trim();
+  const maskedSummary = maskSecretText(rawSummary || row.summary).text;
+  const maskedQuote = maskSecretText(row.userQuote || '').text;
+  const cleanOutcome = stripMarkdownForSummary(maskSecretText(row.assistantOutcome || '').text, 140);
   const base = {
     id: row.id,
     kind: 'episode',
@@ -70,9 +80,9 @@ export function episodeItemView(row, now = Date.now()) {
     topic: row.topic,
     topicKey: row.topicKey,
     version: 1,
-    text: row.summary,
-    userQuote: row.userQuote,
-    assistantOutcome: row.assistantOutcome,
+    text: maskedSummary,
+    userQuote: maskedQuote,
+    assistantOutcome: cleanOutcome,
     truncated: false,
     pinned: false,
     tags: row.tags ?? [],
@@ -117,23 +127,23 @@ function extractTurnEpisode({ sessionId, sessionTitle = '', turn = null, boundar
 
   const combinedUser = userMsgs.map(m => m.clean).join('；').trim();
   const compact = combinedUser.replace(/[\s，。！？,.!?~～…\-—]+/g, '');
-  if (compact.length < 4 || TRIVIAL_EPISODE_RE.test(combinedUser)) return null;
+  if (compact.length < 4 || TRIVIAL_EPISODE_RE.test(combinedUser) || isEphemeralStatusChatter(combinedUser)) return null;
+  if (isIsolatedUrlText(combinedUser)) return null;
   // Never store raw secret strings directly inside searchable episode quotes.
   if (containsSecretMaterial(combinedUser)) return null;
 
   const detectedChannel = userMsgs.some(m => m.raw.includes('【来自手机悬浮窗')) ? 'capsule_voice' : channel;
   const lastAssistant = messages.findLast(m => m?.role === 'assistant' && typeof m.content === 'string' && m.content.trim());
   const assistantOutcome = lastAssistant
-    ? lastAssistant.content.replace(/```[\s\S]*?```/g, '[代码]').replace(/\s+/g, ' ').trim().slice(0, 140)
+    ? stripMarkdownForSummary(maskSecretText(lastAssistant.content).text, 140)
     : '';
   const occurredMs = userMsgs[0].timestamp && userMsgs[0].timestamp > 946_684_800_000
     ? userMsgs[0].timestamp
     : Date.now();
   const occurredAt = new Date(occurredMs).toISOString();
   const topicInfo = deriveTopicFromText(combinedUser, 'episode');
-  const summaryPrefix = sessionTitle && !['新对话', '小纬'].includes(sessionTitle) ? `「${sessionTitle.slice(0, 24)}」` : '';
   const summaryBody = combinedUser.length > 130 ? `${combinedUser.slice(0, 128)}…` : combinedUser;
-  const summary = `${summaryPrefix}${summaryPrefix ? '中提到：' : '说过：'}${summaryBody}`.slice(0, LAYER_MAX_CHARS.episode);
+  const summary = summaryBody.slice(0, LAYER_MAX_CHARS.episode);
   const stableId = `ep-${createHash('sha256').update(`${sessionId}|${boundary?.event_id ?? turn ?? occurredAt}|${combinedUser.slice(0, 80)}`).digest('hex').slice(0, 20)}`;
 
   return sanitizeEpisode({
@@ -246,6 +256,13 @@ export function createConversationTimelineStore({ root }) {
       const data = await serial(ownerId, () => read(ownerId));
       const now = Date.now();
       return data.episodes
+        .filter(row => {
+          const q = (row.userQuote || row.summary || '')
+            .replace(/^「[^」]{1,40}」(?:中提到|说过)[:：]\s*/u, '')
+            .replace(/^说过[:：]\s*/u, '')
+            .trim();
+          return Boolean(q) && !isIsolatedUrlText(q) && !isEphemeralStatusChatter(q);
+        })
         .map(row => episodeItemView(row, now))
         .filter(item => includeExpired || item.status !== 'expired')
         .sort((a, b) => String(b.occurredAt).localeCompare(String(a.occurredAt)))
@@ -259,6 +276,13 @@ export function createConversationTimelineStore({ root }) {
       const trimmedQuery = String(query ?? '').trim();
       const isGenericHistoryAsk = !trimmedQuery || /^(?:我之前说过什么|之前说过什么|上次聊了什么|最近聊了什么|我们聊过什么|对话历史|历史记录)$/u.test(trimmedQuery);
       const candidates = data.episodes
+        .filter(row => {
+          const q = (row.userQuote || row.summary || '')
+            .replace(/^「[^」]{1,40}」(?:中提到|说过)[:：]\s*/u, '')
+            .replace(/^说过[:：]\s*/u, '')
+            .trim();
+          return Boolean(q) && !isIsolatedUrlText(q) && !isEphemeralStatusChatter(q);
+        })
         .map(row => {
           const ts = Date.parse(row.occurredAt) || 0;
           const expired = Boolean(row.expiresAt && Date.parse(row.expiresAt) <= now);
@@ -301,6 +325,22 @@ export function createConversationTimelineStore({ root }) {
         const before = data.episodes.length;
         data.episodes = data.episodes.filter(row =>
           !needles.some(needle => row.userQuote.includes(needle) || row.summary.includes(needle)));
+        return { removed: before - data.episodes.length };
+      });
+    },
+    async pruneNoise(ownerId) {
+      return update(ownerId, data => {
+        const before = data.episodes.length;
+        data.episodes = data.episodes.filter(row => {
+          const quote = (row.userQuote || row.summary || '')
+            .replace(/^「[^」]{1,40}」(?:中提到|说过)[:：]\s*/u, '')
+            .replace(/^说过[:：]\s*/u, '')
+            .trim();
+          if (!quote || isIsolatedUrlText(quote) || isEphemeralStatusChatter(quote) || containsSecretMaterial(quote)) {
+            return false;
+          }
+          return true;
+        });
         return { removed: before - data.episodes.length };
       });
     },

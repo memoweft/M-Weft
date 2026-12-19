@@ -31,7 +31,9 @@ const ONE_OFF_OPERATIONAL_TOPIC_RE = /(?:定时|提醒|闹钟|日程|文件|代�
 
 const UI_FEEDBACK_FRAGMENT_RE = /^(?:就是它|而且不要显示|不要显示|所以我重启软件|它记录的时间应该是|如果你自己实在删不掉|你去操作电脑端)/u;
 
-const SECRET_MATERIAL_RE = /(?:(?:密码|口令|密钥|秘钥|通行码|授权码|令牌|password|passwd|pwd|secret|api[ _-]?key|access[ _-]?token)\s*[:：=是为]\s*\S{3,}|\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@)/iu;
+const EPHEMERAL_STATUS_RE = /^(?:(?:亲爱的)?(?:宝贝|宝宝)|用户)?[，,\s]*(?:(?:点错了|发错了|按错了|说错了)(?:[，,\s]*(?:你)?(?:继续|别管|没事|不用管|重来))?|(?:现在|刚刚|刚才|目前|已经)?(?:手机|电脑|软件|网络|代理|界面|页面|服务|它)?(?:已经)?(?:正常了|好了|修好了|恢复了|可以了|没问题了|通了|连上了|跑起来了|不卡了|行了)|(?:你)?(?:继续吧?|继续执行|接着来|接着做|重新来|再试一次|重跑一下|发给我|发一下))[。！!？?~～….,，、\s]*$/iu;
+
+const SECRET_MATERIAL_RE = /(?:(?:密码|口令|密钥|秘钥|通行码|授权码|令牌|password|passwd|pwd|secret|api[ _-]?key|access[ _-]?token)\s*[:：=是为]\s*\S{3,}|\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@|https?:\/\/[^\s]*(?:\/s\/[A-Za-z0-9_-]{8,}|\/(?:shadowrocket|clash(?:\.ya?ml)?)|[?&](?:token|secret|key|auth)=[A-Za-z0-9._-]{8,})|\b(?:vless|vmess|trojan|ss|ssr|hy2|hysteria2):\/\/[^\s]{8,})/iu;
 
 const GARBAGE_COGNITION_PATTERNS = [
   { re: /^用户(?:目前|暂时|现在)?(?:还)?(?:不知道|不清楚|没想好|不确定|没有想法|说不知道|表示不知道)[。！!？?~～\s]*$/u, reason: '无实质信息的短答碎片' },
@@ -39,6 +41,7 @@ const GARBAGE_COGNITION_PATTERNS = [
   { re: /^用户(?:好的?|嗯+|哦+|行|可以|继续|问|测试|谢谢|收到|明白|知道了|哈哈+|ok|okay|yes|no|猜错了|哈哈猜错了|嘅玩意)[。！!？?~～\s]*$/iu, reason: '无意义应答/口语碎片' },
   { re: /^用户(?:说|回复|回答|表示)?[“"「]?(?:好的?|嗯+|哦+|哈哈+|哈哈猜错了|继续|不知道|还不知道|问|测试|嘅玩意|1|2|A|B)[”"」]?[。！!？?~～\s]*$/iu, reason: '无意义应答/ASR碎片' },
   { re: /【来自手机悬浮窗实时语音指令/u, reason: '混入了手机悬浮窗内部指令前缀' },
+  { re: EPHEMERAL_STATUS_RE, reason: '一次性临时状态或口语插话，不属于长期记忆' },
   { re: /^用户(?:你|帮我|请|那就|给我|看看|查一下|打开|运行|执行|去操作)/u, reason: '对话原话生硬拼接，未提炼成清晰事实' },
   { re: /^(?:宝贝|宝宝)?(?:你)?去操作电脑端.*删除/u, reason: '一次性调试/操作指令，不属于长期记忆' },
   { re: /^(?:就是它记录的时间|而且不要显示本月预估)/u, reason: '一次性界面修改反馈碎片，不属于个人画像' },
@@ -77,6 +80,34 @@ export function stripReferenceFileExcerpts(text) {
 export function containsSecretMaterial(text) {
   if (typeof text !== 'string' || !text.trim()) return false;
   return SECRET_MATERIAL_RE.test(text);
+}
+
+export function isIsolatedUrlText(text) {
+  if (typeof text !== 'string') return false;
+  return ISOLATED_URL_RE.test(text.trim());
+}
+
+export function isEphemeralStatusChatter(text) {
+  if (typeof text !== 'string') return false;
+  const clean = stripInternalPromptPrefixes(text).replace(/\s+/g, ' ').trim();
+  if (!clean) return true;
+  return PURE_NOISE_RE.test(clean) || EPHEMERAL_STATUS_RE.test(clean);
+}
+
+export function stripMarkdownForSummary(text, maxLen = 140) {
+  if (typeof text !== 'string' || !text.trim()) return '';
+  return text
+    .replace(/```[\s\S]*?```/g, '[代码]')
+    .replace(/^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/gm, ' ')
+    .replace(/^\s*#{1,6}\s*/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\|+/g, ' · ')
+    .replace(/\s*·\s*(?:·\s*)+/g, ' · ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[·\s]+|[·\s]+$/g, '')
+    .trim()
+    .slice(0, maxLen);
 }
 
 export function isExplicitRememberRequest(text) {
@@ -194,8 +225,8 @@ export function shouldIngestBoundary(boundary) {
     return { accept: false, reason: 'isolated_url' };
   }
 
-  // Drop pure filler, ASR noise, acknowledgments, single tokens, and "还不知道" style non-answers.
-  if (combined.length <= 28 && PURE_NOISE_RE.test(combined)) {
+  // Drop pure filler, ASR noise, ephemeral status remarks, acknowledgments, and non-answers.
+  if (combined.length <= 36 && (PURE_NOISE_RE.test(combined) || EPHEMERAL_STATUS_RE.test(combined))) {
     return { accept: false, reason: 'pure_noise' };
   }
 
@@ -285,7 +316,7 @@ export function cleanExtractedCognitionText(text) {
   if (!cleaned) return null;
   if (ISOLATED_URL_RE.test(cleaned) || PURE_NOISE_RE.test(cleaned.replace(/^用户/, '').trim())) return null;
   // Drop clear noise / one-off operational fragments outright.
-  for (const rule of GARBAGE_COGNITION_PATTERNS.slice(0, 5)) {
+  for (const rule of GARBAGE_COGNITION_PATTERNS.slice(0, 6)) {
     if (rule.re.test(cleaned)) return null;
   }
   if (UI_FEEDBACK_FRAGMENT_RE.test(cleaned)) return null;

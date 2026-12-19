@@ -72,7 +72,11 @@ function toHexColor(value, fallback = '#1f2328') {
     // dialogs stay in sync. A fullscreen image paints over the titlebar itself.
     const scrim = top && getComputedStyle(top, top.classList.contains('phone-image-preview') ? null : '::backdrop').backgroundColor;
     const isDark = document.documentElement.dataset.theme === 'dark';
-    const baseSymbol = toHexColor(style.color, isDark ? '#eceef3' : '#1f2328');
+    const isMemoryFull = document.body.classList.contains('memory-fullscreen-active');
+    const memoryLook = document.body.dataset.memoryLook;
+    const baseSymbol = isMemoryFull
+      ? (memoryLook === 'cosmos' ? '#eef2f7' : '#0f172a')
+      : toHexColor(style.color, isDark ? '#eceef3' : '#1f2328');
     const palette = {
       color: native.platform === 'win32' ? '#00000000' : style.backgroundColor,
       symbolColor: baseSymbol,

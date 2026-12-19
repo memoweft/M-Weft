@@ -128,6 +128,7 @@ export function createMemoryConsolidator({
   listAutoItems = async () => [],
   refreshPortrait = async () => null,
   enqueueCleanup = null,
+  pruneTimelineNoise = null,
   isOwnerIdle = null,
   nowFn = () => Date.now(),
 }) {
@@ -310,6 +311,10 @@ export function createMemoryConsolidator({
           await enqueueCleanup(ownerId, autoCleanupBatch).catch(() => {});
           archived += autoCleanupBatch.length;
         }
+        if (typeof pruneTimelineNoise === 'function') {
+          const pruned = await pruneTimelineNoise(ownerId).catch(() => ({ removed: 0 }));
+          if (pruned?.removed > 0) archived += pruned.removed;
+        }
       }
 
       // 4. Count naturally faded dormant items after consolidation.
@@ -321,9 +326,9 @@ export function createMemoryConsolidator({
       ];
       dormant = allFinal.filter(item => item.retentionStage === 'dormant').length;
 
-      // 5. Refresh personal portrait if anything changed or portrait is empty (never overrides manual portrait unless forced).
-      if (polished > 0 || merged > 0 || archived > 0 || !finalStore.portrait?.bullets?.length) {
-        const refreshed = await refreshPortrait(ownerId, { force: false }).catch(() => null);
+      // 5. Refresh personal portrait if anything changed, triggered manually, or portrait is empty (never overrides manual portrait unless forced).
+      if (manual || polished > 0 || merged > 0 || archived > 0 || !finalStore.portrait?.bullets?.length) {
+        const refreshed = await refreshPortrait(ownerId, { force: manual && !finalStore.portrait?.manual }).catch(() => null);
         if (refreshed?.bullets) portraitRefreshed = true;
       }
 

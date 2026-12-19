@@ -105,6 +105,7 @@
       view: 'sphere', // 'sphere' | 'profile' | 'timeline' | 'auto'
       visible: false,
       stars: [],
+      episodes: [],
       starMap: new Map(),
       chronoStars: [],
       stats: { totalCount: 0, activeCount: 0, fadingCount: 0, dormantCount: 0, pinnedCount: 0, companionDays: 0 },
@@ -168,6 +169,13 @@
     // Top bar
     const topbar = el('header', 'ms-topbar');
     const topLeft = el('div', 'ms-top-left');
+    const backBtn = el('button', 'ms-back-btn ms-glass');
+    backBtn.type = 'button';
+    backBtn.title = '返回对话 (Esc)';
+    backBtn.setAttribute('aria-label', '返回对话');
+    if (globalThis.WeftIcons) backBtn.append(WeftIcons.create('back', 15));
+    else backBtn.append(el('span', '', '←'));
+    backBtn.append(el('span', '', '返回'));
     const titleBtn = el('button', 'ms-title-btn', '记忆');
     titleBtn.type = 'button';
     const topMeta = el('span', 'ms-top-meta', '');
@@ -175,7 +183,7 @@
     issuePill.type = 'button';
     issuePill.hidden = true;
     issuePill.append(el('span', 'ms-issue-dot'), el('span', 'ms-issue-text', ''));
-    topLeft.append(titleBtn, topMeta, issuePill);
+    topLeft.append(backBtn, titleBtn, topMeta, issuePill);
 
     const nav = el('nav', 'ms-top-nav ms-glass');
     const navButtons = new Map();
@@ -207,9 +215,15 @@
     searchInput.placeholder = '搜索记忆或原话…';
     searchBox.append(searchBtn, searchInput);
 
-    const lookBtn = el('button', 'ms-pill-btn ms-glass', state.look === 'cosmos' ? '深空' : '纯白');
-    lookBtn.type = 'button';
-    lookBtn.title = '切换纯白 / 深空观感';
+    // Crystal-clear 2-segment 纯白 | 深空 toggle (never ambiguous!)
+    const lookSwitch = el('div', 'ms-look-switch ms-glass');
+    lookSwitch.setAttribute('role', 'group');
+    lookSwitch.setAttribute('aria-label', '记忆界面观感');
+    const lookPorcelainBtn = el('button', 'ms-look-opt', '纯白');
+    lookPorcelainBtn.type = 'button';
+    const lookCosmosBtn = el('button', 'ms-look-opt', '深空');
+    lookCosmosBtn.type = 'button';
+    lookSwitch.append(lookPorcelainBtn, lookCosmosBtn);
 
     const addBtn = el('button', 'ms-icon-btn ms-glass');
     addBtn.type = 'button';
@@ -225,7 +239,7 @@
     if (globalThis.WeftIcons) moreBtn.append(WeftIcons.create('more', 15));
     else moreBtn.textContent = '···';
 
-    topRight.append(searchBox, lookBtn, addBtn, moreBtn);
+    topRight.append(searchBox, lookSwitch, addBtn, moreBtn);
     topbar.append(topLeft, nav, topRight);
 
     // Empty subtle hint (only visible when 0 memories)
@@ -1899,7 +1913,7 @@
       input.type = 'search';
       input.value = state.timelineQuery;
       input.placeholder = '搜索我之前说过什么…';
-      const btn = el('button', 'ms-foot-btn is-active', '查找');
+      const btn = el('button', 'ms-search-submit', '查找');
       btn.type = 'submit';
       searchForm.append(input, btn);
       searchForm.addEventListener('submit', e => {
@@ -1909,13 +1923,16 @@
       });
       card.append(searchForm);
 
-      const localEps = state.stars.filter(m => m.layer === 'episode').slice(0, 20);
+      const localEps = (state.episodes.length ? state.episodes : state.stars.filter(m => m.layer === 'episode')).slice(0, 30);
       const rows = Array.isArray(state.timelineHits) && state.timelineHits.length > 0
         ? state.timelineHits
         : localEps.map(ep => ({
-          id: ep.id, key: ep.key, topic: ep.title, occurredAt: ep.occurredAt,
-          quote: ep.userQuote || ep.text, assistantOutcome: ep.assistantOutcome || '',
-          sessionId: ep.sourceConversationIds[0] || ep.source?.sessionId || '',
+          id: ep.id, key: `${ep.kind || 'episode'}:${ep.id}`,
+          topic: ep.topic || ep.source?.sessionTitle || ep.title || '对话记录',
+          occurredAt: ep.occurredAt || ep.updatedAt,
+          quote: ep.userQuote || ep.text,
+          assistantOutcome: ep.assistantOutcome || '',
+          sessionId: ep.sourceConversationIds?.[0] || ep.source?.sessionId || '',
           channel: channelLabel(ep.source),
         }));
 
@@ -1954,84 +1971,101 @@
       overlayInner.append(card);
     }
 
+    function buildSwitchControl(checked, onToggle, ariaLabel) {
+      const btn = el('button', `ms-switch${checked ? ' is-on' : ''}`);
+      btn.type = 'button';
+      btn.setAttribute('role', 'switch');
+      btn.setAttribute('aria-checked', String(checked));
+      if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
+      btn.append(el('span', 'ms-switch-thumb'));
+      btn.addEventListener('click', () => onToggle(!checked));
+      return btn;
+    }
+
     function renderAutoView() {
       const cons = state.consolidation || {
         config: { enabled: true, windowMode: 'idle_30m', autoPolish: true, autoMerge: true, autoCleanNoise: true, archiveOnly: true },
         logs: [],
       };
       const cfg = cons.config || {};
+      const enabled = cfg.enabled !== false;
 
-      // 1. Idle Consolidation & Forgetting Card
+      // 1. Idle Consolidation & Forgetting Settings Card (clean switches + segmented window pills, zero native <select> bugs!)
       const card = el('section', 'ms-card ms-drawer-glass');
       const head = el('div', 'ms-card-head');
       const tw = el('div');
       tw.append(
         el('h2', 'ms-card-title', '空闲时段自主整理与遗忘'),
-        el('p', 'ms-card-sub', '仅在无活跃对话时静默润色、合并摘要与自然淡化，无需人工维护'),
+        el('p', 'ms-card-sub', '仅在无活跃对话时静默润色、去重与自然淡化，不打扰当前使用'),
       );
-      const toggleLbl = el('label', 'ms-foot-btn ms-check-lbl');
-      const toggleCb = el('input');
-      toggleCb.type = 'checkbox';
-      toggleCb.checked = cfg.enabled !== false;
-      toggleCb.addEventListener('change', async () => {
-        try {
-          state.consolidation = await core.updateMemoryConsolidation?.({ enabled: toggleCb.checked });
-          renderOverlay();
-        } catch (e) { ui.toast?.(core.memoryFailure?.(e) || '保存失败'); }
-      });
-      toggleLbl.append(toggleCb, document.createTextNode(cfg.enabled !== false ? '已开启' : '已暂停'));
-      head.append(tw, toggleLbl);
+      const masterWrap = el('div', 'ms-master-toggle');
+      masterWrap.append(
+        el('span', 'ms-master-label', enabled ? '已开启' : '已暂停'),
+        buildSwitchControl(enabled, async next => {
+          try {
+            state.consolidation = await core.updateMemoryConsolidation?.({ enabled: next });
+            renderOverlay();
+          } catch (e) { ui.toast?.(core.memoryFailure?.(e) || '保存失败'); }
+        }, '启用空闲自主整理'),
+      );
+      head.append(tw, masterWrap);
       card.append(head);
 
-      const grid = el('div', 'ms-cfg-grid');
-      const winBox = el('div', 'ms-cfg-box');
-      winBox.append(el('div', 'ms-section-label', '执行窗口'));
-      const sel = el('select', 'ms-select');
-      for (const [val, txt] of [
-        ['night_02_05', '凌晨安静时段（02:00 – 05:00）'],
-        ['night_23_06', '夜间窗口（23:30 – 06:00）'],
-        ['idle_30m', '全天任意空闲满 30 分钟'],
+      // Execution window segmented cards (replaces buggy Windows native <select>)
+      const winSection = el('div', 'ms-cfg-section');
+      winSection.append(el('div', 'ms-section-label', '执行窗口'));
+      const winPills = el('div', 'ms-win-pills');
+      const curWin = cfg.windowMode || 'idle_30m';
+      for (const [val, title, sub] of [
+        ['idle_30m', '全天空闲满 30 分钟', '无活跃对话即静默整理'],
+        ['night_02_05', '凌晨 02:00 – 05:00', '深夜无人打扰时运行'],
+        ['night_23_06', '夜间 23:30 – 06:00', '夜间宽窗口自动执行'],
       ]) {
-        const opt = el('option', '', txt);
-        opt.value = val;
-        if ((cfg.windowMode || 'idle_30m') === val) opt.selected = true;
-        sel.append(opt);
-      }
-      sel.addEventListener('change', async () => {
-        try { state.consolidation = await core.updateMemoryConsolidation?.({ windowMode: sel.value }); }
-        catch (e) { ui.toast?.(core.memoryFailure?.(e) || '保存失败'); }
-      });
-      winBox.append(sel);
-
-      const permBox = el('div', 'ms-cfg-box');
-      permBox.append(el('div', 'ms-section-label', '自主权限'));
-      const cGrid = el('div', 'ms-checks-grid');
-      for (const [key, label] of [
-        ['autoPolish', '自动润色'],
-        ['autoMerge', '同主题合并'],
-        ['autoCleanNoise', '清理碎片'],
-        ['archiveOnly', '淡忘仅休眠'],
-      ]) {
-        const lbl = el('label', 'ms-check-lbl');
-        const cb = el('input');
-        cb.type = 'checkbox';
-        cb.checked = cfg[key] !== false;
-        cb.addEventListener('change', async () => {
-          try { state.consolidation = await core.updateMemoryConsolidation?.({ [key]: cb.checked }); }
-          catch (e) { ui.toast?.(core.memoryFailure?.(e) || '保存失败'); }
+        const pill = el('button', `ms-win-pill${curWin === val ? ' is-active' : ''}`);
+        pill.type = 'button';
+        pill.append(el('span', 'ms-win-pill-title', title), el('span', 'ms-win-pill-sub', sub));
+        pill.addEventListener('click', async () => {
+          if (curWin === val) return;
+          try {
+            state.consolidation = await core.updateMemoryConsolidation?.({ windowMode: val });
+            renderOverlay();
+          } catch (e) { ui.toast?.(core.memoryFailure?.(e) || '保存失败'); }
         });
-        lbl.append(cb, document.createTextNode(label));
-        cGrid.append(lbl);
+        winPills.append(pill);
       }
-      permBox.append(cGrid);
-      grid.append(winBox, permBox);
-      card.append(grid);
+      winSection.append(winPills);
+      card.append(winSection);
+
+      // Autonomous permissions clean switch list
+      const permSection = el('div', 'ms-cfg-section');
+      permSection.append(el('div', 'ms-section-label', '整理与遗忘规则'));
+      const permList = el('div', 'ms-setting-rows');
+      for (const [key, title, desc] of [
+        ['autoPolish', '自动润色口语表达', '把零散口语整理为简洁可读的事实，保留修订历史可回退'],
+        ['autoMerge', '同主题去重合并', '仅合并高度重复的同主题条目，不误删独立记忆或敏感凭据'],
+        ['autoCleanNoise', '自动清理碎片与临时状态', '移除无长期价值的口语插话、孤立链接与过期对话碎片'],
+        ['archiveOnly', '淡忘仅休眠归档', '长期未提及的记忆移至边界淡化休眠，不物理删除、随时可恢复'],
+      ]) {
+        const row = el('div', 'ms-setting-row');
+        const info = el('div', 'ms-setting-info');
+        info.append(el('div', 'ms-setting-title', title), el('div', 'ms-setting-desc', desc));
+        const val = cfg[key] !== false;
+        row.append(info, buildSwitchControl(val, async next => {
+          try {
+            state.consolidation = await core.updateMemoryConsolidation?.({ [key]: next });
+            renderOverlay();
+          } catch (e) { ui.toast?.(core.memoryFailure?.(e) || '保存失败'); }
+        }, title));
+        permList.append(row);
+      }
+      permSection.append(permList);
+      card.append(permSection);
 
       // Recent logs + run now button
       const logHead = el('div', 'ms-meter-row');
       logHead.append(el('span', 'ms-section-label', '最近整理报告'));
       logHead.firstChild.style.marginBottom = '0';
-      const runBtn = el('button', 'ms-text-btn is-accent', state.consolidatingNow ? '正在整理…' : '立即整理一次');
+      const runBtn = el('button', 'ms-search-submit', state.consolidatingNow ? '正在整理…' : '立即整理一次');
       runBtn.type = 'button';
       runBtn.disabled = state.consolidatingNow;
       runBtn.addEventListener('click', async () => {
@@ -2189,25 +2223,31 @@
         overlayInner.append(qCard);
       }
 
-      // 4. Low-frequency tools footer card
+      // 4. Clean 2x3 Data & Migration Tools Grid
       const toolsCard = el('section', 'ms-card ms-drawer-glass');
       const toolsHead = el('div', 'ms-card-head');
-      toolsHead.append(el('h3', 'ms-card-title', '更多工具'));
-      const btnRow = el('div', 'ms-link-chips');
-      for (const [label, fn] of [
-        ['扫描碎片', () => callbacks.onOpenSmartClean?.()],
-        ['整理过去对话', () => callbacks.onOpenTools?.('backfill')],
-        ['导入历史对话', () => callbacks.onOpenTools?.('import')],
-        ['导出 Markdown', () => callbacks.onExport?.('markdown')],
-        ['导出 JSON', () => callbacks.onExport?.('json')],
-        ['切换列表批量管理', () => callbacks.onToggleLegacyList?.(true)],
+      const tt = el('div');
+      tt.append(
+        el('h3', 'ms-card-title', '数据与工具'),
+        el('p', 'ms-card-sub', '扫描历史碎片、导入外部对话记录或导出本地备份'),
+      );
+      toolsHead.append(tt);
+      const toolsGrid = el('div', 'ms-tools-grid');
+      for (const [label, desc, fn] of [
+        ['扫描碎片', '识别并清理低质口语条目', () => callbacks.onOpenSmartClean?.()],
+        ['整理过去对话', '从旧对话补提长期记忆', () => callbacks.onOpenTools?.('backfill')],
+        ['导入历史对话', '迁移其他助手的聊天记录', () => callbacks.onOpenTools?.('import')],
+        ['导出 Markdown', '保存可读文档便于查看', () => callbacks.onExport?.('markdown')],
+        ['导出 JSON', '完整结构化数据备份', () => callbacks.onExport?.('json')],
+        ['列表批量管理', '切换到传统表格勾选操作', () => callbacks.onToggleLegacyList?.(true)],
       ]) {
-        const b = el('button', 'ms-foot-btn', label);
+        const b = el('button', 'ms-tool-tile');
         b.type = 'button';
+        b.append(el('span', 'ms-tool-title', label), el('span', 'ms-tool-desc', desc));
         b.addEventListener('click', fn);
-        btnRow.append(b);
+        toolsGrid.append(b);
       }
-      toolsCard.append(toolsHead, btnRow);
+      toolsCard.append(toolsHead, toolsGrid);
       overlayInner.append(toolsCard);
     }
 
@@ -2243,13 +2283,27 @@
       }
     }
 
+    function syncBodyFullscreen() {
+      const body = globalThis.document?.body;
+      if (!body?.classList) return;
+      if (state.visible) {
+        body.classList.add('memory-fullscreen-active');
+        body.dataset.memoryLook = state.look;
+      } else {
+        body.classList.remove('memory-fullscreen-active');
+        delete body.dataset.memoryLook;
+      }
+    }
+
     function syncUI() {
       stage.dataset.look = state.look;
-      lookBtn.textContent = state.look === 'cosmos' ? '深空' : '纯白';
+      lookPorcelainBtn.classList.toggle('is-active', state.look === 'porcelain');
+      lookCosmosBtn.classList.toggle('is-active', state.look === 'cosmos');
       for (const [id, btn] of navButtons) {
         btn.classList.toggle('is-active', id === state.view);
       }
       bottomHud.hidden = state.view !== 'sphere';
+      syncBodyFullscreen();
       updateTopTelemetry();
       renderDrawer();
       renderOverlay();
@@ -2276,12 +2330,29 @@
     }
 
     // ==================== CONTROLS & CANVAS POINTER EVENTS ====================
+    backBtn.addEventListener('click', () => {
+      state.selectedKey = null;
+      state.view = 'sphere';
+      callbacks.onBack?.();
+    });
     titleBtn.addEventListener('click', () => { state.view = 'sphere'; state.selectedKey = null; syncUI(); });
     issuePill.addEventListener('click', () => { state.view = 'auto'; syncUI(); });
-    lookBtn.addEventListener('click', () => {
+    lookPorcelainBtn.addEventListener('click', () => {
       state.userPinnedLook = true;
-      state.look = state.look === 'cosmos' ? 'porcelain' : 'cosmos';
+      state.look = 'porcelain';
       syncUI();
+    });
+    lookCosmosBtn.addEventListener('click', () => {
+      state.userPinnedLook = true;
+      state.look = 'cosmos';
+      syncUI();
+    });
+    globalThis.addEventListener?.('keydown', e => {
+      if (!state.visible || e.key !== 'Escape') return;
+      if (globalThis.document?.querySelector?.('dialog[open]')) return;
+      if (state.selectedKey) { state.selectedKey = null; syncUI(); return; }
+      if (state.view !== 'sphere') { state.view = 'sphere'; syncUI(); return; }
+      callbacks.onBack?.();
     });
     addBtn.addEventListener('click', () => callbacks.onAddMemory?.());
     moreBtn.addEventListener('click', () => callbacks.onOpenMoreMenu?.(moreBtn));
@@ -2356,6 +2427,7 @@
         const next = Boolean(visible);
         if (state.visible === next) return;
         state.visible = next;
+        syncBodyFullscreen();
         if (next) {
           if (!state.userPinnedLook) state.look = detectAppLook();
           syncUI();
@@ -2364,7 +2436,8 @@
           stopAnimationLoop();
         }
       },
-      setData({ items, stats, portrait, consolidation, cleanupQueue, status } = {}) {
+      setData({ items, episodes, stats, portrait, consolidation, cleanupQueue, status } = {}) {
+        if (Array.isArray(episodes)) state.episodes = episodes;
         if (Array.isArray(items)) buildStarsFromItems(items);
         if (stats) state.stats = stats;
         else if (Array.isArray(items)) {

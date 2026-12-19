@@ -60,7 +60,10 @@ export function normalizePortraitBullets(bullets) {
   const result = [];
   for (const raw of bullets) {
     if (typeof raw !== 'string') continue;
-    const cleaned = stripInternalPromptPrefixes(raw).replace(/^[\s\-*•·0-9.、]+/, '').trim().slice(0, MAX_BULLET_LENGTH);
+    const cleaned = stripInternalPromptPrefixes(raw)
+      .replace(/^\s*(?:(?:[-*•·]+|\d{1,2}[.、)）])\s*)+/u, '')
+      .trim()
+      .slice(0, MAX_BULLET_LENGTH);
     if (!cleaned) continue;
     const key = cleaned.normalize('NFKC').toLocaleLowerCase();
     if (seen.has(key)) continue;

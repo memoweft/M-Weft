@@ -35,6 +35,8 @@ class NativeActivity : ComponentActivity() {
     private var pendingAudioAction: (() -> Unit)? = null
     private var pendingCameraFile: File? = null
     private var pendingCameraAction: (() -> Unit)? = null
+    private var lastBarDark: Boolean = false
+    private var lastBarMode: String = "system"
 
     private val pickAttachmentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -128,8 +130,12 @@ class NativeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val saved = savedAppearance(this)
+        val initialDark = resolvedAppearanceDark(saved, systemAppearanceDark())
+        lastBarDark = initialDark
+        lastBarMode = saved
         SystemBars.prepare(this, saved)
         super.onCreate(savedInstanceState)
+        SystemBars.apply(this, initialDark, saved)
         RuntimeLog.init(applicationContext)
 
         appState = WeftAppState(applicationContext, appScope)
@@ -192,7 +198,11 @@ class NativeActivity : ComponentActivity() {
                 },
                 onVoiceInput = { appState.startVoiceCall() },
                 onShareDiagnostics = { RunDiagnostics.share(this) },
-                onApplySystemBars = { dark, modeKey -> SystemBars.apply(this, dark, modeKey) },
+                onApplySystemBars = { dark, modeKey ->
+                    lastBarDark = dark
+                    lastBarMode = modeKey
+                    SystemBars.apply(this, dark, modeKey)
+                },
                 onMoveToBackground = { moveTaskToBack(true) },
                 onExitApp = { finish() },
             )
@@ -201,6 +211,7 @@ class NativeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SystemBars.apply(this, lastBarDark, lastBarMode)
         FloatingCapsuleService.setAppInForeground(true)
         if (::appState.isInitialized) {
             appState.onAppResumed()

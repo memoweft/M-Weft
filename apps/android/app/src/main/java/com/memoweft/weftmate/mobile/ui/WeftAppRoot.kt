@@ -62,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,9 +114,16 @@ fun WeftAppRoot(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var lastBackPressAt by remember { mutableLongStateOf(0L) }
+    var memoryLookDarkOverride by remember { mutableStateOf<Boolean?>(null) }
 
-    LaunchedEffect(state.isDark, state.appearanceMode) {
-        onApplySystemBars(state.isDark, state.appearanceMode.key)
+    val effectiveSystemBarDark = if (state.currentTab == AppTab.Memory) {
+        memoryLookDarkOverride ?: state.isDark
+    } else {
+        state.isDark
+    }
+
+    LaunchedEffect(effectiveSystemBarDark, state.appearanceMode) {
+        onApplySystemBars(effectiveSystemBarDark, state.appearanceMode.key)
     }
 
     // Dismiss IME cleanly whenever a drawer, overlay, sheet, or tab switch happens
@@ -263,9 +271,7 @@ fun WeftAppRoot(
                     .graphicsLayer {
                         // Subtle native parallax shift as the drawer slides over from the left
                         translationX = drawerWidthPx * 0.14f * drawerProgress.value
-                    }
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
+                    },
             ) {
                 AnimatedContent(
                     targetState = state.currentTab,
@@ -302,6 +308,7 @@ fun WeftAppRoot(
                         AppTab.Memory -> MemoryScreen(
                             state = state,
                             onBack = { state.currentTab = AppTab.Chat },
+                            onLookDarkChanged = { memoryLookDarkOverride = it },
                         )
                         AppTab.Devices -> DevicesScreen(
                             state = state,

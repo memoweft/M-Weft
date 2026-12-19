@@ -51,6 +51,7 @@ data class MemorySphereItem(
     val retentionStage: String = "active", // pinned | active | fading | dormant
     val agentNote: String = "",
     val userQuote: String = "",
+    val assistantOutcome: String = "",
     val sourceChannel: String = "desktop",
     val sourceSessionId: String = "",
     val sourceConversationIds: List<String> = emptyList(),
@@ -84,7 +85,7 @@ data class MemoryPortrait(
 @Immutable
 data class MemoryConsolidationConfig(
     val enabled: Boolean = true,
-    val windowMode: String = "night_02_05", // night_02_05 | night_23_06 | idle_30m
+    val windowMode: String = "idle_30m", // idle_30m | night_02_05 | night_23_06
     val autoPolish: Boolean = true,
     val autoMerge: Boolean = true,
     val autoCleanNoise: Boolean = true,
@@ -159,6 +160,7 @@ data class MemorySphereSnapshot(
     val state: String = "ready",
     val worldRevision: Int = 0,
     val items: List<MemorySphereItem> = emptyList(),
+    val episodes: List<MemorySphereItem> = emptyList(),
     val stats: MemoryCompanionStats = MemoryCompanionStats(),
     val portrait: MemoryPortrait? = null,
     val consolidation: MemoryConsolidationState? = null,
@@ -174,27 +176,91 @@ data class MemorySphereSnapshot(
 
 object MemoryJsonParser {
     private val SECRET_REGEX = Regex(
-        """(?i)(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._-]{16,}|(密码|口令|token|apikey|api_key|secret|验证码)\s*[:：=]?\s*\S{4,})""",
+        """(?i)(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._-]{16,}|https?://[^\s/]+/s/[A-Za-z0-9_-]{8,}(?:/[^\s]*)?|[?&](?:token|secret|key|auth|pwd|password)=[^&\s]{4,}|\b(?:vless|vmess|trojan|ss|ssr|hy2|hysteria2)://[^\s]{8,}|(密码|口令|token|apikey|api_key|secret|验证码)\s*[:：=]?\s*\S{4,})""",
     )
+    private val SUB_URL_REGEX = Regex("""(?i)(https?://[^\s/]+/s/)([A-Za-z0-9_-]{8,})(/[^\s]*)?""")
+    private val QUERY_SECRET_REGEX = Regex("""(?i)([?&](?:token|secret|key|auth|pwd|password)=)([^&\s]{4,})""")
+    private val PROXY_URI_REGEX = Regex("""(?i)\b(vless|vmess|trojan|ss|ssr|hy2|hysteria2)://[^\s]{8,}""")
 
     fun isLikelySecret(text: String): Boolean = SECRET_REGEX.containsMatchIn(text)
 
     fun maskSecret(text: String): String {
         if (!isLikelySecret(text)) return text
-        return SECRET_REGEX.replace(text) { m ->
+        var out = SUB_URL_REGEX.replace(text) { m ->
+            "${m.groupValues[1]}••••••••${m.groupValues[3]}"
+        }
+        out = QUERY_SECRET_REGEX.replace(out) { m -> "${m.groupValues[1]}••••••••" }
+        out = PROXY_URI_REGEX.replace(out) { m -> "${m.groupValues[1]}://••••••••" }
+        return SECRET_REGEX.replace(out) { m ->
             val v = m.value
-            if (v.length <= 8) "••••••"
+            if (v.contains("••••••••")) v
+            else if (v.length <= 8) "••••••"
             else "${v.take(4)}••••${v.takeLast(3)}"
         }
+    }
+
+    private val NON_CALL_NAMES = setOf(
+        "用户", "自己", "我", "你", "您", "他", "她", "它", "什么", "名字", "昵称", "称呼",
+        "语气", "亲切", "礼貌", "温暖", "自然", "随意", "对方", "本人", "先生", "女士",
+    )
+    private val QUOTED_CALL_NAME_RE = Regex(
+        """(?:称呼(?:用户|自己|我|他|她)?(?:为)?|叫(?:我|用户|自己|他|她)|希望被(?:称呼为|称为|叫作?|唤作?)|喜欢被(?:称呼为|称为|叫作?)|偏好称呼(?:为)?|怎么称呼)\s*[「『“"《【'‘]([^「『“”"《》【】'’\n，。；,;、]{1,16})[」』”"》】'’]""",
+    )
+    private val UNQUOTED_CALL_NAME_RE = Regex(
+        """(?:以后|平时|请|希望|要求|改为|改叫|想让(?:我|你|助手|AI)?)?(?:称呼(?:用户|自己|我)(?:为)?|叫(?:我|用户|自己)|叫作|唤作|偏好称呼(?:为)?)\s*[:：]?\s*([^\s「『“”"《》【】'’\n，。；,;、()（）]{1,12})""",
+    )
+
+    private fun cleanCallName(raw: String): String {
+        var name = raw.trim().trim('「', '」', '『', '』', '“', '”', '"', '《', '》', '【', '】', '\'', '‘', '’', '(', ')', '[', ']')
+        name = name.replace(Regex("""(?:就好|就行|即可|吧|呀|哦|啊|呢|了)$"""), "").trim()
+        if (name.isBlank() || name.length > 16 || name in NON_CALL_NAMES) return ""
+        return name
+    }
+
+    fun extractCallNameFromText(text: String): String {
+        if (text.isBlank()) return ""
+        QUOTED_CALL_NAME_RE.find(text)?.groupValues?.getOrNull(1)?.let { m ->
+            val cleaned = cleanCallName(m)
+            if (cleaned.isNotBlank()) return cleaned
+        }
+        UNQUOTED_CALL_NAME_RE.find(text)?.groupValues?.getOrNull(1)?.let { m ->
+            val cleaned = cleanCallName(m)
+            if (cleaned.isNotBlank()) return cleaned
+        }
+        return ""
+    }
+
+    fun extractRememberedCallName(items: List<MemorySphereItem>, portrait: MemoryPortrait?): String {
+        var best = ""
+        var bestTime = ""
+        for (item in items) {
+            if (item.muted || item.expired) continue
+            val found = extractCallNameFromText(item.text)
+            if (found.isBlank()) continue
+            val ts = item.effectiveTime
+            if (best.isBlank() || ts >= bestTime) {
+                best = found
+                bestTime = ts
+            }
+        }
+        if (best.isNotBlank()) return best
+        for (bullet in portrait?.bullets.orEmpty()) {
+            val found = extractCallNameFromText(bullet)
+            if (found.isNotBlank()) return found
+        }
+        return ""
     }
 
     fun deriveShortTitle(text: String, explicitTitle: String = "", topic: String = ""): String {
         val t1 = explicitTitle.trim()
         if (t1.isNotBlank()) return t1.take(22)
         val t2 = topic.trim()
-        if (t2.isNotBlank() && t2 !in setOf("通用", "其他", "未分类", "general")) return t2.take(22)
+        if (t2.isNotBlank() && t2 !in setOf("通用", "其他", "未分类", "general", "个人情况", "任务上下文", "对话记录")) return t2.take(22)
         val clean = text
             .replace(Regex("""[\r\n]+"""), " ")
+            .replace(Regex("""^「[^」]{1,40}」(?:中提到|说过)[:：]\s*"""), "")
+            .replace(Regex("""^说过[:：]\s*"""), "")
+            .replace(Regex("""^(?:用户|宝贝|宝宝)(?:本人)?(?:为|是)(?=[^\s，。；])"""), "")
             .replace(Regex("""^(用户|我|喜欢|偏好|希望|要求|记得|需要|正在|准备|计划)[：:\s]*"""), "")
             .trim()
         val firstClause = clean.split(Regex("""[，。；！？,;!?\n]""")).firstOrNull()?.trim().orEmpty().ifBlank { clean }
@@ -220,7 +286,7 @@ object MemoryJsonParser {
         val kind = obj.optString("kind").ifBlank { "cognition" }
         val id = obj.optString("id")
         val text = obj.optString("text").ifBlank { obj.optString("summary") }
-        val isSecret = obj.optBoolean("isSecret", false) || isLikelySecret(text)
+        val isSecret = obj.optBoolean("secret", false) || obj.optBoolean("isSecret", false) || isLikelySecret(text)
         val rawDisplay = obj.optString("displayText")
         val displayText = when {
             rawDisplay.isNotBlank() -> rawDisplay
@@ -292,6 +358,7 @@ object MemoryJsonParser {
             retentionStage = retentionStage,
             agentNote = obj.optString("agentNote"),
             userQuote = obj.optString("userQuote"),
+            assistantOutcome = obj.optString("assistantOutcome"),
             sourceChannel = sourceChannel,
             sourceSessionId = sourceSessionId,
             sourceConversationIds = sourceConversationIds,
@@ -313,7 +380,7 @@ object MemoryJsonParser {
         val cfgObj = obj.optJSONObject("config") ?: obj
         val config = MemoryConsolidationConfig(
             enabled = cfgObj.optBoolean("enabled", true),
-            windowMode = cfgObj.optString("windowMode", "night_02_05").ifBlank { "night_02_05" },
+            windowMode = cfgObj.optString("windowMode", "idle_30m").ifBlank { "idle_30m" },
             autoPolish = cfgObj.optBoolean("autoPolish", true),
             autoMerge = cfgObj.optBoolean("autoMerge", true),
             autoCleanNoise = cfgObj.optBoolean("autoCleanNoise", true),
@@ -389,6 +456,7 @@ object MemoryJsonParser {
         cachedAtMs: Long = System.currentTimeMillis(),
     ): MemorySphereSnapshot {
         val items = sphereObj.optJSONArray("items").toObjects().map { parseItem(it) }
+        val episodes = sphereObj.optJSONArray("episodes").toObjects().map { parseItem(it) }
         val statsObj = sphereObj.optJSONObject("stats")
         val stats = if (statsObj != null) {
             MemoryCompanionStats(
@@ -416,6 +484,7 @@ object MemoryJsonParser {
             state = state,
             worldRevision = sphereObj.optInt("worldRevision", 0),
             items = items,
+            episodes = episodes,
             stats = stats,
             portrait = parsePortrait(sphereObj.optJSONObject("portrait")),
             consolidation = parseConsolidation(sphereObj.optJSONObject("consolidation")),

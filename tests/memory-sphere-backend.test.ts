@@ -8,12 +8,15 @@ import {
   buildMemoryLinks,
   computeCompanionStats,
   computeRetentionMetrics,
+  deriveStarTitle,
   isSecretMemoryText,
   maskSecretText,
 } from '../src/personal-memory/retention.mjs';
-import { createCuratedMemoryStore } from '../src/personal-memory/curated.mjs';
+import { createCuratedMemoryStore, normalizePortraitBullets } from '../src/personal-memory/curated.mjs';
 import { createMemoryCleanupQueue } from '../src/personal-memory/cleanup-queue.mjs';
 import { createMemoryConsolidator, isInConsolidationWindow } from '../src/personal-memory/consolidator.mjs';
+import { createConversationTimelineStore } from '../src/personal-memory/timeline-store.mjs';
+import { assessMemoryQuality, containsSecretMaterial } from '../src/personal-memory/quality-filter.mjs';
 import { createPersonalMemoryManager } from '../src/personal-memory/index.mjs';
 import { handlePersonalMemoryHttp } from '../src/personal-memory/http.mjs';
 
@@ -231,6 +234,113 @@ test('HTTP /sphere, /consolidation, /activate, and secret-free portrait work end
       const ran = await call('POST', '/personal/v1/memory/consolidation/run', {});
       assert.equal(ran.status, 200);
       assert.equal(ran.body.consolidation.logs.length, 1);
+    } finally {
+      await manager.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('portrait keeps leading years, secret masking covers subscription URLs, and timeline separates/prunes transient chatter', async () => {
+  // 1. Leading digits like "2000年生" must NOT be stripped as list bullets, while "1. " / "- " are stripped.
+  const bullets = normalizePortraitBullets([
+    '2000年生，平时喜欢极简纯白风格',
+    '- 1. 常用电脑与手机协同工作',
+    '• 喜欢直接给结论',
+  ]);
+  assert.deepEqual(bullets, [
+    '2000年生，平时喜欢极简纯白风格',
+    '常用电脑与手机协同工作',
+    '喜欢直接给结论',
+  ]);
+
+  // 2. Subscription URLs, token query params, and proxy scheme URIs are treated as secrets and masked.
+  const subUrl = '订阅地址：https://example.invalid/s/FakeTokenAbCd1234/shadowrocket';
+  const queryUrl = '接口：https://example.invalid/api?token=FakeQuerySecret999';
+  const proxyUri = '节点：vless://11111111-2222-3333-4444-555555555555@example.invalid:443';
+  assert.equal(containsSecretMaterial(subUrl), true);
+  assert.equal(containsSecretMaterial(queryUrl), true);
+  assert.equal(containsSecretMaterial(proxyUri), true);
+  assert.equal(maskSecretText(subUrl).text.includes('FakeTokenAbCd1234'), false);
+  assert.equal(maskSecretText(queryUrl).text.includes('FakeQuerySecret999'), false);
+  assert.equal(maskSecretText(proxyUri).text.includes('11111111-2222'), false);
+
+  // 3. Star title cleans legacy "「会话」中提到：" and awkward "用户为/宝贝为" prefixes.
+  assert.equal(deriveStarTitle('「日常沟通」中提到：偏好极简纯白风格', '对话记录', false), '偏好极简纯白风格');
+  assert.equal(deriveStarTitle('宝贝为男生，2000年生', '个人情况', false), '男生，2000年生');
+
+  // 4. Ephemeral status remarks are caught as noise fragments for smart clean / consolidator.
+  assert.equal(assessMemoryQuality({ text: '宝贝现在手机正常了' }).suspect, true);
+  assert.equal(assessMemoryQuality({ text: '点错了，你继续' }).suspect, true);
+
+  // 5. Timeline rejects bare URLs & ephemeral status chatter, strips Markdown tables in outcomes, and /sphere separates items vs episodes.
+  const root = mkdtempSync(join(tmpdir(), 'weftmate-timeline-quality-'));
+  try {
+    const timeline = createConversationTimelineStore({ root });
+    const noisy1 = await timeline.recordBoundary(OWNER, {
+      sessionId: 's-noise',
+      sessionTitle: '问候',
+      boundary: {
+        event_id: 'ev-1',
+        source_messages: [{ role: 'user', content: '点错了，你继续' }],
+      },
+    });
+    const noisy2 = await timeline.recordBoundary(OWNER, {
+      sessionId: 's-noise',
+      sessionTitle: '问候',
+      boundary: {
+        event_id: 'ev-2',
+        source_messages: [{ role: 'user', content: 'https://example.invalid/s/FakeTokenAbCd1234/shadowrocket' }],
+      },
+    });
+    const noisy3 = await timeline.recordBoundary(OWNER, {
+      sessionId: 's-noise',
+      sessionTitle: '问候',
+      boundary: {
+        event_id: 'ev-3',
+        source_messages: [{ role: 'user', content: '现在手机正常了' }],
+      },
+    });
+    assert.equal(noisy1, null);
+    assert.equal(noisy2, null);
+    assert.equal(noisy3, null);
+
+    const valid = await timeline.recordBoundary(OWNER, {
+      sessionId: 's-good',
+      sessionTitle: '样式讨论',
+      boundary: {
+        event_id: 'ev-4',
+        source_messages: [
+          { role: 'user', content: '记忆页面我希望做成全屏深空，左上角加返回按钮' },
+          { role: 'assistant', content: '## ✅ 已整理方案\n| 模块 | 状态 |\n|---|---|\n| **全屏记忆** | 已完成 |' },
+        ],
+      },
+    });
+    assert.ok(valid);
+    assert.equal(valid.summary.includes('中提到'), false);
+    assert.equal(valid.assistantOutcome.includes('|---|'), false);
+    assert.equal(valid.assistantOutcome.includes('**'), false);
+
+    // End-to-end /sphere separates durable memories (items) from conversation timeline (episodes)
+    const manager = createPersonalMemoryManager({ root, enabled: false });
+    try {
+      const call = (method: string, path: string, body?: object) => {
+        const url = new URL(`http://localhost${path}`);
+        return handlePersonalMemoryHttp({
+          manager, ownerId: OWNER, request: { method }, pathname: url.pathname, url,
+          readJson: async () => body ?? {}, beforeSubmit: undefined,
+        } as any);
+      };
+      await call('POST', '/personal/v1/memory/manual', {
+        text: '2000年生，喜欢纯白克制风格界面', pinned: true, tags: ['偏好'],
+      });
+      const sphere = await call('GET', '/personal/v1/memory/sphere');
+      assert.equal(sphere.status, 200);
+      assert.equal(sphere.body.items.length, 1, '3D stars should only hold durable long-term memories');
+      assert.equal(sphere.body.episodes.length, 1, 'episodes should be returned separately for the timeline tab');
+      assert.equal(sphere.body.episodes[0].userQuote, '记忆页面我希望做成全屏深空，左上角加返回按钮');
+      assert.ok(sphere.body.portrait.bullets.some((b: string) => b.includes('2000年生')));
     } finally {
       await manager.close();
     }
