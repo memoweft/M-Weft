@@ -152,4 +152,47 @@ class MemorySphereModelsTest {
         }
         assertEquals(4 * 1024 * 1024, businessHttpResponseLimit("/personal/v1/memory/sphere?limit=400"))
     }
+
+    @Test
+    fun parsesSeparateEpisodesMasksSubscriptionUrlsAndCleansEpisodeTitles() {
+        val sphere = JSONObject()
+            .put("worldRevision", 15)
+            .put(
+                "items",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "man-sub")
+                        .put("kind", "manual")
+                        .put("text", "订阅链接 https://example.invalid/s/FakeTokenAbCd1234/shadowrocket"),
+                ),
+            )
+            .put(
+                "episodes",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "ep-1")
+                        .put("kind", "episode")
+                        .put("layer", "episode")
+                        .put("topic", "M-Weft 项目")
+                        .put("text", "「日常沟通」中提到：昨天调整了记忆页深空视觉")
+                        .put("userQuote", "昨天调整了记忆页深空视觉")
+                        .put("assistantOutcome", "已同步更新电脑和手机两端")
+                        .put("occurredAt", "2026-12-19T13:40:00Z"),
+                ),
+            )
+
+        val snap = MemoryJsonParser.parseSphereResponse(sphere, null, 999L)
+        assertEquals(1, snap.items.size)
+        assertTrue(snap.items[0].isSecret)
+        assertFalse(snap.items[0].safeDisplayText.contains("FakeTokenAbCd1234"))
+        assertTrue(snap.items[0].safeDisplayText.contains("••••••••"))
+
+        assertEquals(1, snap.episodes.size)
+        assertEquals("昨天调整了记忆页深空视觉", snap.episodes[0].userQuote)
+        assertEquals("已同步更新电脑和手机两端", snap.episodes[0].assistantOutcome)
+
+        val cleanedTitle = MemoryJsonParser.deriveShortTitle("「问候」中提到：偏好极简纯白样式")
+        assertFalse(cleanedTitle.contains("中提到"))
+        assertTrue(cleanedTitle.contains("极简纯白"))
+    }
 }

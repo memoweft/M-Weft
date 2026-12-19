@@ -34,6 +34,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 if (Array.isArray(payload?.items)) {
                     sphereView.setData({
                         items: payload.items,
+                        episodes: Array.isArray(payload.episodes) ? payload.episodes : [],
                         stats: payload.stats,
                         portrait: payload.portrait ?? core.memory.portrait,
                         consolidation: payload.consolidation ?? core.memory.consolidation,
@@ -1841,6 +1842,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 core,
                 ui,
                 callbacks: {
+                    onBack: () => { revealedSecretKeys.clear(); core.closeMemoryDetail(); void core.enterAssistant(); },
                     onAddMemory: () => openAddMemoryModal(),
                     onOpenMoreMenu: trigger => {
                         if (!globalThis.WeftPopover?.menu) return;

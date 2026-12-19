@@ -78,6 +78,19 @@ export function maskSecretText(rawText) {
       masked = true;
       return MASK_STARS;
     });
+    // Mask private subscription link tokens (/s/<token>/...) and token query params
+    next = next.replace(/(https?:\/\/[^\s/]+\/s\/)([A-Za-z0-9_-]{8,})(\/[^\s]*)?/gi, (_m, p1, _tok, p3 = '') => {
+      masked = true;
+      return `${p1}${MASK_STARS}${p3}`;
+    });
+    next = next.replace(/([?&](?:token|secret|key|auth|pwd|password)=)([^&\s]{4,})/gi, (_m, p1) => {
+      masked = true;
+      return `${p1}${MASK_STARS}`;
+    });
+    next = next.replace(/\b(vless|vmess|trojan|ss|ssr|hy2|hysteria2):\/\/[^\s]{8,}/gi, (_m, scheme) => {
+      masked = true;
+      return `${scheme}://${MASK_STARS}`;
+    });
     return next;
   });
   return { text: lines.join('\n'), masked };
@@ -109,9 +122,16 @@ export function deriveStarTitle(text, topic = '', secret = false) {
     return cleanTopic;
   }
   const safe = secret ? maskSecretText(String(text ?? '')).text : String(text ?? '');
-  const clean = stripInternalPromptPrefixes(safe)
-    .replace(/^用户(?:的|偏好|习惯|希望|要求|平时|目前)?/u, '')
+  let clean = stripInternalPromptPrefixes(safe)
+    .replace(/^「[^」]{1,40}」(?:中提到|说过)[:：]\s*/u, '')
+    .replace(/^说过[:：]\s*/u, '')
     .replace(/\s+/g, ' ')
+    .trim();
+  // Strip noisy subject wrappers only when the remaining phrase reads naturally
+  clean = clean
+    .replace(/^(?:用户|宝贝|宝宝)(?:本人)?(?:为|是)(?=[^\s，。；])/u, '')
+    .replace(/^用户(?:的|偏好|习惯|希望|要求|平时|目前)?/u, '')
+    .replace(/^(?:宝贝|宝宝)(?:的|平时|目前|本人)?(?=[^\s，。；])/u, '')
     .trim();
   const firstClause = clean.split(/[。\n；;！!？?]/u)[0]?.trim() || clean;
   if (firstClause.length >= 4 && firstClause.length <= 18) return firstClause;

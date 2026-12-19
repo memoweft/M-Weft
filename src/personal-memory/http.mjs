@@ -210,9 +210,13 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
       } catch { /* World may be temporarily unavailable; serve curated + timeline cleanly. */ }
     }
     const manualItems = store ? store.manualItems.map(row => manualItemView(row, now)) : [];
-    const episodeItems = (includeEpisodes && manager.timeline)
-      ? await manager.timeline.list(ownerId, { includeExpired: true, limit: 180 }).catch(() => [])
+    const rawEpisodeItems = (includeEpisodes && manager.timeline)
+      ? await manager.timeline.list(ownerId, { includeExpired: false, limit: 120 }).catch(() => [])
       : [];
+    const episodeItems = rawEpisodeItems.filter(ep => {
+      const q = String(ep.userQuote || ep.text || '').trim();
+      return q.length >= 4 && !ep.secret;
+    });
     // Attach sourceConversationIds for auto items in one batch query when available.
     const evidenceIds = [...new Set(rawWorldItems.flatMap(raw =>
       (raw?.provenance ?? []).filter(s => !['evidence_deleted', 'evidence_missing', 'evidence_subject_mismatch'].includes(s.currentness_state))
@@ -234,7 +238,9 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
         .map(row => row.parent_session_id)
         .filter(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(id)))];
     }
-    const combined = [...manualItems, ...autoItems, ...episodeItems]
+    // Keep the 3D star sphere purely for durable long-term memories (manual + world);
+    // conversation episodes belong in the dedicated `episodes` timeline array so transient chat turns don't clutter stars.
+    const combined = [...manualItems, ...autoItems]
       .sort((a, b) =>
         (Number(b.pinned === true) - Number(a.pinned === true)) ||
         ((b.strength ?? 0.5) - (a.strength ?? 0.5)) ||
@@ -259,6 +265,7 @@ export async function handlePersonalMemoryHttp({ manager, ownerId, request, path
       status: 200,
       body: {
         items: enriched,
+        episodes: episodeItems,
         worldRevision,
         stats,
         portrait,

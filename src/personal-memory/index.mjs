@@ -134,6 +134,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       requireApproval: false,
       reason: '空闲时段自动整理',
     }),
+    pruneTimelineNoise: ownerId => timeline.pruneNoise(ownerId),
     isOwnerIdle: ownerId => (typeof idleChecker === 'function' ? idleChecker(ownerId) : { hasActiveRun: false, lastActivityMs: 0 }),
   });
   const entries = new Map();
@@ -1189,7 +1190,9 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       const fingerprint = createHash('sha256')
         .update(JSON.stringify(allActive.map(item => [item.kind, item.id, item.pinned === true, item.version ?? 1, item.text])))
         .digest('hex').slice(0, 16);
-      if (!force && store.portrait && (store.portrait.manual || store.portrait.fingerprint === fingerprint)) {
+      const hasTruncatedAutoBullet = !store.portrait?.manual && Array.isArray(store.portrait?.bullets) &&
+        store.portrait.bullets.some(b => typeof b === 'string' && /^年生(?:[，,、\s]|$)/u.test(b.trim()));
+      if (!force && store.portrait && (store.portrait.manual || (store.portrait.fingerprint === fingerprint && !hasTruncatedAutoBullet))) {
         return { ...store.portrait, sourceCount: allActive.length };
       }
       if (!allActive.length) {

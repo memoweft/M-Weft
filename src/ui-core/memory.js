@@ -50,6 +50,19 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
                 masked = true;
                 return MASK_STARS;
             });
+            // 7. Private subscription link tokens (/s/<token>/...), token query params, and proxy URIs
+            next = next.replace(/(https?:\/\/[^\s/]+\/s\/)([A-Za-z0-9_-]{8,})(\/[^\s]*)?/gi, (_m, p1, _tok, p3 = '') => {
+                masked = true;
+                return `${p1}${MASK_STARS}${p3}`;
+            });
+            next = next.replace(/([?&](?:token|secret|key|auth|pwd|password)=)([^&\s]{4,})/gi, (_m, p1) => {
+                masked = true;
+                return `${p1}${MASK_STARS}`;
+            });
+            next = next.replace(/\b(vless|vmess|trojan|ss|ssr|hy2|hysteria2):\/\/[^\s]{8,}/gi, (_m, scheme) => {
+                masked = true;
+                return `${scheme}://${MASK_STARS}`;
+            });
             return next;
         });
         return { text: lines.join('\n'), masked };

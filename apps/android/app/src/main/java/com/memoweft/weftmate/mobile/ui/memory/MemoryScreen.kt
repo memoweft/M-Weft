@@ -246,7 +246,9 @@ fun MemoryScreen(
                     )
                     "timeline" -> MemoryTimelineOverlay(
                         state = state,
-                        items = items,
+                        episodes = snapshot?.episodes.orEmpty().ifEmpty {
+                            items.filter { it.layer == "episode" || it.kind == "episode" }
+                        },
                         p = p,
                         onOpenConversation = { sid -> state.openMemorySourceConversation(sid) },
                     )
@@ -357,33 +359,34 @@ fun MemoryScreen(
                     )
                 }
 
-                // Pure White / Deep Space look toggle
+                // 2-segment Pure White | Deep Space look switch (mirrors Windows)
                 Surface(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { userPinnedDark = !dark },
                     shape = RoundedCornerShape(999.dp),
                     color = p.glassBg,
                     border = BorderStroke(1.dp, p.glassBorder),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(if (dark) R.drawable.wm_sun else R.drawable.wm_moon),
-                            contentDescription = "切换纯白/深空",
-                            modifier = Modifier.size(14.dp),
-                            tint = p.ink1,
-                        )
-                        Text(
-                            text = if (dark) "纯白" else "深空",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = p.ink1,
-                        )
+                        listOf(false to "纯白", true to "深空").forEach { (isDarkOpt, label) ->
+                            val selected = dark == isDarkOpt
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) p.accentSoft else Color.Transparent)
+                                    .clickable { userPinnedDark = isDarkOpt }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) p.accent else p.ink2,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1400,14 +1403,13 @@ private fun MemoryPortraitOverlay(
 @Composable
 private fun MemoryTimelineOverlay(
     state: WeftAppState,
-    items: List<MemorySphereItem>,
+    episodes: List<MemorySphereItem>,
     p: SpherePalette,
     onOpenConversation: (String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val episodes = remember(items) {
-        items.filter { it.layer == "episode" || it.kind == "episode" }
-            .sortedByDescending { it.effectiveTime }
+    val sortedEpisodes = remember(episodes) {
+        episodes.sortedByDescending { it.effectiveTime }
     }
 
     LazyColumn(
@@ -1483,7 +1485,7 @@ private fun MemoryTimelineOverlay(
 
         item {
             Text(
-                text = "对话事件时间线（${episodes.size}）",
+                text = "对话事件时间线（${sortedEpisodes.size}）",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = p.ink2,
@@ -1491,7 +1493,7 @@ private fun MemoryTimelineOverlay(
             )
         }
 
-        if (episodes.isEmpty()) {
+        if (sortedEpisodes.isEmpty()) {
             item {
                 GlassOverlayCard(p = p) {
                     Text(
@@ -1502,7 +1504,7 @@ private fun MemoryTimelineOverlay(
                 }
             }
         } else {
-            items(episodes, key = { it.key }) { ep ->
+            items(sortedEpisodes, key = { it.key }) { ep ->
                 GlassOverlayCard(p = p) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1510,7 +1512,7 @@ private fun MemoryTimelineOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${formatShortIso(ep.effectiveTime)} · ${ep.domain}",
+                            text = "${formatShortIso(ep.effectiveTime)} · ${ep.topic.ifBlank { ep.domain }}",
                             fontSize = 11.5.sp,
                             color = p.ink3,
                         )
@@ -1524,9 +1526,14 @@ private fun MemoryTimelineOverlay(
                             )
                         }
                     }
-                    Text(ep.title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = p.ink1)
-                    if (ep.safeDisplayText != ep.title) {
-                        Text(ep.safeDisplayText, fontSize = 12.5.sp, color = p.ink2)
+                    Text(
+                        text = "「${ep.userQuote.ifBlank { ep.safeDisplayText }}」",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = p.ink1,
+                    )
+                    if (ep.assistantOutcome.isNotBlank()) {
+                        Text(ep.assistantOutcome, fontSize = 12.sp, color = p.ink2)
                     }
                 }
             }
@@ -1575,7 +1582,8 @@ private fun MemoryConsolidationOverlay(
                     )
                 }
 
-                // Execution window pills
+                // Execution window pills (mirrors Windows segmented cards)
+                Text("执行窗口", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink2)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1583,41 +1591,62 @@ private fun MemoryConsolidationOverlay(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(
-                        "night_02_05" to "深夜 02:00–05:00",
-                        "night_23_06" to "夜间 23:00–06:00",
                         "idle_30m" to "全天空闲满 30 分钟",
+                        "night_02_05" to "凌晨 02:00–05:00",
+                        "night_23_06" to "夜间 23:30–06:00",
                     ).forEach { (mode, label) ->
                         val active = cfg.windowMode == mode
                         Surface(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable { state.updateMemoryConsolidation(JSONObject().put("windowMode", mode)) },
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = if (active) p.accentSoft else Color.Transparent,
-                            border = BorderStroke(1.dp, if (active) p.accent.copy(alpha = 0.5f) else p.glassBorder),
+                            border = BorderStroke(1.dp, if (active) p.accent.copy(alpha = 0.55f) else p.glassBorder),
                         ) {
                             Text(
                                 text = label,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (active) p.accent else p.ink2,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                             )
                         }
                     }
                 }
 
                 HorizontalDivider(color = p.glassBorder)
-                CompactToggleRow("自动润色口语表达", cfg.autoPolish, p) {
+                Text("整理与遗忘规则", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink2)
+                CompactToggleRow(
+                    label = "自动润色口语表达",
+                    subtitle = "把零散口语整理为简洁可读的事实，保留修订历史可回退",
+                    checked = cfg.autoPolish,
+                    p = p,
+                ) {
                     state.updateMemoryConsolidation(JSONObject().put("autoPolish", it))
                 }
-                CompactToggleRow("合并高度重复的同主题记忆", cfg.autoMerge, p) {
+                CompactToggleRow(
+                    label = "同主题去重合并",
+                    subtitle = "仅合并高度重复的同主题条目，不误删独立记忆或敏感凭据",
+                    checked = cfg.autoMerge,
+                    p = p,
+                ) {
                     state.updateMemoryConsolidation(JSONObject().put("autoMerge", it))
                 }
-                CompactToggleRow("清理过期与无意义碎片", cfg.autoCleanNoise, p) {
+                CompactToggleRow(
+                    label = "自动清理碎片与临时状态",
+                    subtitle = "移除无长期价值的口语插话、孤立链接与过期对话碎片",
+                    checked = cfg.autoCleanNoise,
+                    p = p,
+                ) {
                     state.updateMemoryConsolidation(JSONObject().put("autoCleanNoise", it))
                 }
-                CompactToggleRow("淡忘仅休眠归档（不物理删除）", cfg.archiveOnly, p) {
+                CompactToggleRow(
+                    label = "淡忘仅休眠归档",
+                    subtitle = "长期未提及的记忆移至边界淡化休眠，不物理删除、随时可恢复",
+                    checked = cfg.archiveOnly,
+                    p = p,
+                ) {
                     state.updateMemoryConsolidation(JSONObject().put("archiveOnly", it))
                 }
 
@@ -1822,6 +1851,7 @@ private fun MemoryConsolidationOverlay(
 @Composable
 private fun CompactToggleRow(
     label: String,
+    subtitle: String = "",
     checked: Boolean,
     p: SpherePalette,
     onCheckedChange: (Boolean) -> Unit,
@@ -1831,7 +1861,17 @@ private fun CompactToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, fontSize = 13.sp, color = p.ink1, modifier = Modifier.weight(1f))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.ink1)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, fontSize = 11.5.sp, color = p.ink3, lineHeight = 15.sp)
+            }
+        }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
