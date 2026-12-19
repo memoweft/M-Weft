@@ -12,12 +12,12 @@
 **本地优先的个人桌面助手。**  
 在你的电脑上直接处理本地文件与任务，保留可查看、可更正的跨对话长期记忆，并支持多设备协同。
 
-[![Windows 1.2.9](https://img.shields.io/badge/Windows-v1.2.9%20正式版-2563EB?style=flat-square&logo=windows)](https://github.com/memoweft/M-Weft/releases/tag/v1.2.9)
-[![Android 1.5.7](https://img.shields.io/badge/Android-v1.5.7%20预览版-0EA5E9?style=flat-square&logo=android)](https://weftmate.com/downloads/?platform=android)
+[![Windows 1.3.0](https://img.shields.io/badge/Windows-v1.3.0%20正式版-2563EB?style=flat-square&logo=windows)](https://github.com/memoweft/M-Weft/releases/tag/v1.3.0)
+[![Android 1.6.0](https://img.shields.io/badge/Android-v1.6.0%20预览版-0EA5E9?style=flat-square&logo=android)](https://weftmate.com/downloads/?platform=android)
 [![Official Site](https://img.shields.io/badge/官网-weftmate.com-1F2937?style=flat-square)](https://weftmate.com/)
 [![Downloads](https://img.shields.io/badge/下载页-全平台安装包-10B981?style=flat-square)](https://weftmate.com/downloads/?platform=windows)
 
-[下载 Windows 1.2.9](https://weftmate.com/downloads/?platform=windows) · [下载 Android 1.5.7](https://weftmate.com/downloads/?platform=android) · [访问官网](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
+[下载 Windows 1.3.0](https://weftmate.com/downloads/?platform=windows) · [下载 Android 1.6.0](https://weftmate.com/downloads/?platform=android) · [访问官网](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
 
 </div>
 
@@ -75,8 +75,8 @@
 
 | 端 | 当前状态 | 说明 / 位置 |
 |---|---|---|
-| **Windows 桌面 + 个人宿主** | **v1.2.5 正式版已发布** | [下载 `M-Weft-Setup-1.2.5.exe`](https://weftmate.com/downloads/?platform=windows) · [GitHub Release](https://github.com/memoweft/M-Weft/releases/tag/v1.2.5) · 源码：`src/` |
-| **Android** | **v1.5.5 预览版已发布** | [下载 APK](https://weftmate.com/downloads/?platform=android) · 源码：[apps/android](apps/android/README.md) |
+| **Windows 桌面 + 个人宿主** | **v1.3.0 正式版已发布** | [下载 `M-Weft-Setup-1.3.0.exe`](https://weftmate.com/downloads/?platform=windows) · [GitHub Release](https://github.com/memoweft/M-Weft/releases/tag/v1.3.0) · 源码：`src/` |
+| **Android** | **v1.6.0 预览版已发布** | [下载 APK](https://weftmate.com/downloads/?platform=android) · 源码：[apps/android](apps/android/README.md) |
 | **macOS / iOS / watchOS** | 规划推进中 | [apps/apple](apps/apple/README.md) |
 | **云服务（账号 / 连接 / 通知）** | 运行中 | [services/cloud](services/cloud/README.md) |
 
