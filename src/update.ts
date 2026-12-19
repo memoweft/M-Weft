@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sanitizeUpdateFailure } from './update-policy.ts'
 import { readAppUpdateManifest, verifyDownloadedApp } from './personal-update/app-package.mjs'
+import { createResilientUpdateFetcher } from './personal-update/store.mjs'
 import type { UpdateManifest } from './personal-update/manifest.mjs'
 import { compareVersions } from './personal-update/manifest.mjs'
 import { rejectedAppVersion } from './personal-update/app-rollback.mjs'
@@ -167,10 +168,7 @@ export async function checkForUpdates(getWindow: () => BrowserWindow | null): Pr
     // UPD-3 must provide the companion signed manifest URL for a packaged provider.
     const manifestFeed = process.env.WEFTMATE_APP_MANIFEST_FEED || (feed !== 'packaged' ? feed : null)
     if (!manifestFeed) throw new Error('signature manifest source missing')
-    const netMod = (electron as any).net
-    const updateFetcher: typeof fetch | undefined = typeof netMod?.fetch === 'function'
-      ? ((input, init) => netMod.fetch(String(input), init)) as typeof fetch
-      : undefined
+    const updateFetcher: typeof fetch = createResilientUpdateFetcher((electron as any).net) as typeof fetch
     signedAppManifest = await readAppUpdateManifest(manifestFeed, app.getVersion(), process.env.WEFTMATE_UPDATE_CHANNEL || defaultUpdateChannel(app.getVersion()), updateFetcher)
     if (await rejectedAppVersion(signedAppManifest.version)) throw new Error('startup version rejected')
     state.releaseNotes = typeof signedAppManifest.releaseNotes === 'string' ? signedAppManifest.releaseNotes : ''

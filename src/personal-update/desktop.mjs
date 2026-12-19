@@ -2,7 +2,7 @@ import * as electron from 'electron';
 const { app, ipcMain } = electron;
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { UpdateStore, updateSource } from './store.mjs';
+import { UpdateStore, updateSource, createResilientUpdateFetcher } from './store.mjs';
 import { personalAccessUiResources, setPersonalAccessUiResourceReader } from '../personal-access-ui/index.mjs';
 import { updateState, checkForUpdates, quitAndInstall, changeUpdateChannel, requiresManualAppInstall, showPreparedInstaller } from '../update.ts';
 import { manualUpdateMessage } from '../desktop-installation.mjs';
@@ -24,7 +24,7 @@ export async function createDesktopUpdates({ isIdle, appVersion = app.getVersion
   trustedKeys = null, selfCheckTimeout = 10000, mobileUiDir = null, beforeAppInstall = async () => {}, onAppInstall = () => {}, desktopConfig = null } = {}) {
   let channel = process.env.WEFTMATE_UPDATE_CHANNEL || defaultUpdateChannel(appVersion);
   const completedVersion = await appUpdateVersionAtBoot();
-  const updateFetcher = typeof electron.net?.fetch === 'function' ? (url, init) => electron.net.fetch(String(url), init) : fetch;
+  const updateFetcher = createResilientUpdateFetcher(electron.net);
   const store = await new UpdateStore({ root, trustedKeys: trustedKeys || await updateTrustedKeys({ development: !app.isPackaged, feed }),
     versions: { app: appVersion, host: appVersion, bridge: 1 }, channel, builtInVersion: appVersion,
     allowedPaths: new Set(personalAccessUiResources.keys()), builtInFile: name => personalAccessUiResources.get(name),

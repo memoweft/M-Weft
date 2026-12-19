@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:http'
 import { keyId, sha256, signManifest } from '../src/personal-update/manifest.mjs'
-import { UpdateStore } from '../src/personal-update/store.mjs'
+import { UpdateStore, downloadBytes, createResilientUpdateFetcher } from '../src/personal-update/store.mjs'
 import { packageRelease } from '../scripts/release/package.mjs'
 import { verifyRelease } from '../scripts/release/verify.mjs'
 import { verifyDownloadedApp } from '../src/personal-update/app-package.mjs'
@@ -233,4 +233,31 @@ test('shipped UI release keeps catalog browser paths separate from physical sour
   assert.equal(requested, name); assert.equal(status, 200); assert.deepEqual(body, expected)
   await assert.rejects(packageRelease({ layer: 'ui', version: '1.0.1', outputDir, privateKey: f.privateKey,
     resources: new Map([['ui-core/../model-service-catalog.mjs', source]]) }), /invalid release resource/)
+})
+
+test('resilient update fetcher falls back on proxy failure and downloadBytes retries transient network blips once', async () => {
+  let primaryCalls = 0, fallbackCalls = 0
+  const resilient = createResilientUpdateFetcher(
+    { fetch: async () => { primaryCalls++; throw new Error('net::ERR_PROXY_CONNECTION_FAILED') } },
+    async () => { fallbackCalls++; return new Response('ok', { status: 200 }) },
+  )
+  const fallbackRes = await resilient('https://weftmate.com/updates/windows/x64/stable/manifest-ui.json', {})
+  assert.equal(await fallbackRes.text(), 'ok')
+  assert.equal(primaryCalls, 1); assert.equal(fallbackCalls, 1)
+
+  let attempts = 0
+  const bytes = await downloadBytes('https://weftmate.com/updates/windows/x64/stable/manifest-ui.json', 1024, async () => {
+    attempts++
+    if (attempts === 1) throw new TypeError('fetch failed')
+    return new Response('recovered', { status: 200 })
+  }, true, { retries: 1, retryDelayMs: 10 })
+  assert.equal(bytes.toString(), 'recovered')
+  assert.equal(attempts, 2)
+
+  let notFoundAttempts = 0
+  await assert.rejects(downloadBytes('https://weftmate.com/updates/windows/x64/stable/manifest-ui.json', 1024, async () => {
+    notFoundAttempts++
+    return new Response('', { status: 404 })
+  }, true, { retries: 1, retryDelayMs: 10 }), { code: 'UPDATE_CHANNEL_EMPTY' })
+  assert.equal(notFoundAttempts, 1, '404 empty channel must not retry')
 })

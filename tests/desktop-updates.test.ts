@@ -38,6 +38,9 @@ const manifest = signManifest({ schemaVersion: 1, layer: 'app', version: '0.2.0-
 let empty = true;
 const server = createServer((_req, res) => { res.writeHead(empty ? 404 : 200); res.end(empty ? '' : JSON.stringify(manifest)); });
 await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+delete process.env.WEFTMATE_APP_MANIFEST_FEED;
+delete process.env.WEFTMATE_UI_UPDATE_FEED;
+delete process.env.WEFTMATE_UPDATES_DISABLED;
 process.env.WEFTMATE_UPDATE_FEED = `http://127.0.0.1:${(server.address() as any).port}/`;
 process.env.WEFTMATE_UPDATE_CHANNEL = 'preview';
 const updates = await import('../src/update.ts');

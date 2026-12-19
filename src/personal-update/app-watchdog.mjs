@@ -53,15 +53,20 @@ async function relevantProcesses() { return queryProcesses([state.executable,sta
 await save('monitor-ready.json', { token: state.token, pid: process.pid });
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // Installation must start only after the previous host has completed shutdown.
+let oldPidExited = !alive(state.oldPid);
 const oldPidDeadline = Date.now() + 60_000;
 let oldPidRecheckAt = Date.now() + 10_000;
-while (alive(state.oldPid)) {
+while (!oldPidExited) {
   if ((await json('pending.json'))?.token !== state.token) process.exit(0);
+  if (!alive(state.oldPid)) { oldPidExited = true; break; }
   if (Date.now() >= oldPidDeadline) break;
   if (Date.now() >= oldPidRecheckAt) {
     oldPidRecheckAt = Date.now() + 5_000;
     const running = await relevantProcesses().catch(() => null);
-    if (Array.isArray(running) && !running.some(row => Number(row.ProcessId) === Number(state.oldPid))) break;
+    if (Array.isArray(running) && !running.some(row => Number(row.ProcessId) === Number(state.oldPid))) {
+      oldPidExited = true;
+      break;
+    }
   }
   await pause(200);
 }
@@ -70,10 +75,31 @@ try {
   // Main can exit just before Electron's auxiliary processes / --quit requester.
   // Wait for those exact executables; an unknown query still fails immediately.
   const closedDeadline = Date.now() + 5000;
-  while ((await relevantProcesses()).length) {
-    if (Date.now() >= closedDeadline) throw Object.assign(new Error('SYSTEM_QUERY_FAILED'), { code: 'SYSTEM_QUERY_FAILED' });
+  let remaining = await relevantProcesses();
+  if (!oldPidExited && !remaining.some(row => Number(row.ProcessId) === Number(state.oldPid))) oldPidExited = true;
+  while (remaining.length) {
+    if (Date.now() >= closedDeadline) break;
     await pause(200);
+    remaining = await relevantProcesses();
+    if (!oldPidExited && !remaining.some(row => Number(row.ProcessId) === Number(state.oldPid))) oldPidExited = true;
   }
+  // Once state.oldPid has cleanly exited, any lingering process running from
+  // state.executable is a stale auxiliary helper (for example Electron's
+  // crashpad-handler kept open by an inherited handle). Terminate only those
+  // verified target PIDs so future upgrades are never deadlocked.
+  if (remaining.length && oldPidExited) {
+    for (const row of remaining) {
+      if (Number(row.ProcessId) === process.pid) continue;
+      await run('taskkill.exe', ['/pid', String(row.ProcessId), '/T', '/F'], { windowsHide: true }).catch(() => {});
+    }
+    const cleanupDeadline = Date.now() + 3000;
+    remaining = await relevantProcesses();
+    while (remaining.length && Date.now() < cleanupDeadline) {
+      await pause(200);
+      remaining = await relevantProcesses();
+    }
+  }
+  if (remaining.length) throw Object.assign(new Error('SYSTEM_QUERY_FAILED'), { code: 'SYSTEM_QUERY_FAILED' });
 }
 catch(error) {
   recordFailure(error);
@@ -183,7 +209,7 @@ try {
   await rm(join(root, 'pending.json'), { force: true });
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(state.executable, [`--desktop-config=${state.configFile}`, '--start-in-tray'], { detached: true, windowsHide: true, stdio: 'ignore', env });
-  child.unref();
+  child.on('error', () => {}); child.unref();
   if (movedFailedProgram) await removePhysicalTree(failedProgram).catch(() => {});
   if (movedProgram) await removePhysicalTree(replacedProgram).catch(() => {});
 } catch (error) {

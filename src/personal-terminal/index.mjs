@@ -64,9 +64,9 @@ export function createTerminalManager({ shell = terminalShell(), maxBufferBytes 
         else { await prior.started; return { ...project(prior), releaseToken: prior.releaseToken }; }
       }
       if ([...terminals.values()].filter(t => t.ownerId === ownerId && !t.exited).length >= 24) throw failure('SESSION_BUSY', 409);
-      // Do not put host model/connector credentials in a user shell's environment.
+      // Do not put host model/connector credentials or Electron crashpad pipe vars in a user shell's environment.
       const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-        !/(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|AUTHORIZATION|ELECTRON_RUN_AS_NODE|NODE_OPTIONS)/i.test(key)));
+        !/(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|AUTHORIZATION|ELECTRON_RUN_AS_NODE|NODE_OPTIONS|^CHROME_CRASHPAD_)/i.test(key)));
       const processHandle = fork(fileURLToPath(new URL('./worker.mjs', import.meta.url)), [], {
         execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         env: { ...env, ELECTRON_RUN_AS_NODE: '1' },

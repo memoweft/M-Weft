@@ -54,10 +54,13 @@ export function createPersonalDesktopTask({
     await preflight(appId);
     const before = (await listWindows()).filter((window) => isNotepadWindow(window, systemRoot, programFilesRoot));
     if (before.length) return { accepted: true, observed: true, outcome: 'already_open' };
+    const childEnv = { ...process.env };
+    delete childEnv.CHROME_CRASHPAD_PIPE_NAME;
+    delete childEnv.CHROME_CRASHPAD_SERVER_URL;
     const child = spawnProcess(executable, [], {
       // This verified GUI action intentionally opens Notepad. SW_HIDE would
       // hide its requested application window; notepad.exe has no console.
-      shell: false, detached: true, stdio: 'ignore', windowsHide: false,
+      shell: false, detached: true, stdio: 'ignore', windowsHide: false, env: childEnv,
     });
     try {
       await new Promise((resolve, reject) => {

@@ -76,6 +76,8 @@ export class EmbeddedWinExecutorClient {
 
     return new Promise((resolve, reject) => {
       const env = { ...process.env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' };
+      delete env.CHROME_CRASHPAD_PIPE_NAME;
+      delete env.CHROME_CRASHPAD_SERVER_URL;
       if (vendorDir) env.WEFTMATE_PILOT_VENDOR = vendorDir;
 
       const child = spawn(pythonPath, ['-B', '-u', scriptPath], {

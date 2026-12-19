@@ -15,17 +15,50 @@ export function updateSource(url) {
       !(parsed.protocol === 'https:' || parsed.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(parsed.hostname))) throw new Error('invalid update source');
   return parsed;
 }
-export async function downloadBytes(url, size, fetcher = fetch, channelManifest = false) {
-  const response = await fetcher(updateSource(url), { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(60000) });
-  if (response.status === 404 && channelManifest) throw Object.assign(new Error('empty update channel'), { code: 'UPDATE_CHANNEL_EMPTY' });
-  if (!response.ok) throw new Error('http update download failed');
-  const chunks = []; let total = 0;
-  for await (const chunk of response.body) {
-    total += chunk.length;
-    if (total > size) { await response.body.cancel?.().catch(() => {}); throw new Error('hash size exceeded'); }
-    chunks.push(Buffer.from(chunk));
+export function createResilientUpdateFetcher(netMod, fallbackFetch = fetch) {
+  if (typeof netMod?.fetch !== 'function') return fallbackFetch;
+  return async (url, init) => {
+    try {
+      return await netMod.fetch(String(url), init);
+    } catch (primaryError) {
+      try {
+        return await fallbackFetch(url, init);
+      } catch {
+        throw primaryError;
+      }
+    }
+  };
+}
+const TRANSIENT_FETCH_ERROR_RE = /fetch failed|failed to fetch|timeout|timed out|econn|enotfound|etimedout|ehostunreach|enetunreach|eai_again|socket|network|offline|net::err_|err_timed_out|err_connection_|err_proxy_|err_tunnel_|err_name_not_resolved|err_internet_disconnected|err_ssl_|err_address_unreachable|err_network_/i;
+function isRetryableDownloadError(error) {
+  if (!error || error.code === 'UPDATE_CHANNEL_EMPTY') return false;
+  if (error.retryable === true) return true;
+  const text = `${error.name || ''} ${error.code || ''} ${error.message || ''}`;
+  if (/invalid update source|hash size exceeded|empty update channel/i.test(text)) return false;
+  return TRANSIENT_FETCH_ERROR_RE.test(text);
+}
+export async function downloadBytes(url, size, fetcher = fetch, channelManifest = false, { retries = 1, retryDelayMs = 250 } = {}) {
+  const target = updateSource(url);
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await fetcher(target, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(60000) });
+      if (response.status === 404 && channelManifest) throw Object.assign(new Error('empty update channel'), { code: 'UPDATE_CHANNEL_EMPTY' });
+      if (!response.ok) throw Object.assign(new Error('http update download failed'), { retryable: response.status >= 500 });
+      const chunks = []; let total = 0;
+      for await (const chunk of response.body) {
+        total += chunk.length;
+        if (total > size) { await response.body.cancel?.().catch(() => {}); throw new Error('hash size exceeded'); }
+        chunks.push(Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks);
+    } catch (error) {
+      lastError = error;
+      if (attempt >= retries || !isRetryableDownloadError(error)) throw error;
+      await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+    }
   }
-  return Buffer.concat(chunks);
+  throw lastError;
 }
 
 /** Complete immutable versions plus one atomic pointer; no executable main-process code. */
@@ -162,7 +195,7 @@ export class UpdateStore {
       } finally { await rm(staging, { recursive: true, force: true }); }
     } catch (error) {
       if (error.code === 'UPDATE_CHANNEL_EMPTY') { this.state.status = 'empty'; this.state.error = null; this.state.availableVersion = null; }
-      else { this.state.status = 'failed'; this.state.error = /signature/.test(error.message) ? '更新签名校验失败' : /incompatible/.test(error.message) ? '此版本与当前程序不兼容' : /hash/.test(error.message) ? '更新文件校验失败' : /startup/.test(error.message) ? '此版本启动失败，已保留上一版' : '更新下载失败，请稍后重试'; }
+      else { this.state.status = 'failed'; this.state.error = /signature/.test(error.message) ? '更新签名校验失败' : /incompatible/.test(error.message) ? '此版本与当前程序不兼容' : /hash/.test(error.message) ? '更新文件校验失败' : /startup/.test(error.message) ? '此版本启动失败，已保留上一版' : TRANSIENT_FETCH_ERROR_RE.test(error.message) ? '无法连接更新源，请检查网络后重试' : '更新下载失败，请稍后重试'; }
     }
     return this.state;
   }

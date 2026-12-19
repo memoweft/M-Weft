@@ -1522,6 +1522,11 @@ export class DshWebRuntime {
         || key.endsWith('_API_KEY') || key.endsWith('_API_TOKEN') || key.endsWith('_API_SECRET')
         || key.startsWith('WEFTMATE_LLM_KEY_')) delete env[key]
     }
+    // Never let DSH or tools/apps spawned by the agent inherit Electron's
+    // Crashpad pipe; otherwise a launched Chromium/Electron app keeps
+    // WeftMate's crashpad-handler alive across app shutdown and blocks updates.
+    delete env.CHROME_CRASHPAD_PIPE_NAME
+    delete env.CHROME_CRASHPAD_SERVER_URL
     env.DSH_HOME = this.opts.homeDir
     // 官方 session-telemetry 行默认 DISABLED；桌面壳再显式关掉整行（隐私默认关，官方开关语义）。
     env.DSH_TELEMETRY_DISABLED = '1'

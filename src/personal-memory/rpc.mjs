@@ -43,8 +43,11 @@ export class MemoWeftRpc {
     // disconnected worker, after charging its retry budget and initializing it.
     if (this.started) throw failed('MEMORY_PROCESS_UNAVAILABLE');
     this.started = true;
+    const childEnv = { ...process.env, ...this.env, PYTHONPATH: this.pythonPath };
+    delete childEnv.CHROME_CRASHPAD_PIPE_NAME;
+    delete childEnv.CHROME_CRASHPAD_SERVER_URL;
     const child = spawn(this.python, this.pythonArgs, {
-      env: { ...process.env, ...this.env, PYTHONPATH: this.pythonPath },
+      env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
     this.child = child;
