@@ -12,6 +12,7 @@ import {
   deriveTopicFromText,
   containsSecretMaterial,
 } from './quality-filter.mjs';
+import { computeRetentionMetrics } from './retention.mjs';
 
 const MAX_EPISODES = 800;
 const DAY_MS = 86_400_000;
@@ -61,7 +62,7 @@ function sanitizeTimeline(raw) {
 
 export function episodeItemView(row, now = Date.now()) {
   const expired = Boolean(row.expiresAt && Date.parse(row.expiresAt) <= now);
-  return {
+  const base = {
     id: row.id,
     kind: 'episode',
     layer: 'episode',
@@ -76,6 +77,7 @@ export function episodeItemView(row, now = Date.now()) {
     pinned: false,
     tags: row.tags ?? [],
     status: expired ? 'expired' : 'active',
+    expired,
     currentState: expired ? 'not_current' : 'current',
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -97,6 +99,7 @@ export function episodeItemView(row, now = Date.now()) {
     sourceCount: row.sessionId ? 1 : 0,
     sourceConversationIds: row.sessionId ? [row.sessionId] : [],
   };
+  return { ...base, ...computeRetentionMetrics(base, now) };
 }
 
 function extractTurnEpisode({ sessionId, sessionTitle = '', turn = null, boundary, channel = 'desktop' }) {

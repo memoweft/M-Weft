@@ -240,34 +240,42 @@ fun ChatDrawerSheet(
                     },
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    val memCount = state.memorySphere?.items?.size ?: 0
+                    val todaySteps = state.healthDays.firstOrNull()?.steps
                     DrawerModuleRow(
-                        iconRes = R.drawable.wm_bell,
-                        label = "动态",
-                        badgeCount = state.unreadFeedCount,
+                        iconRes = R.drawable.wm_memory,
+                        label = "记忆",
+                        trailingText = if (memCount > 0) "$memCount" else "",
                         onClick = {
                             onClose()
-                            state.currentTab = AppTab.Feed
-                            state.refreshFeed(force = false)
+                            state.currentTab = AppTab.Memory
+                            state.refreshMemorySphere(silent = state.memorySphere != null)
                         },
                     )
                     DrawerModuleRow(
-                        iconRes = R.drawable.wm_goal,
-                        label = "目标与计划",
-                        trailingText = if (state.goals.isNotEmpty()) "${state.goals.size}" else "",
+                        iconRes = R.drawable.wm_device,
+                        label = "设备",
+                        trailingText = when {
+                            state.connection.isComputerConnected && state.connection.isOnline -> "已连接"
+                            state.connection.isComputerConnected -> "离线"
+                            else -> "本机"
+                        },
                         onClick = {
                             onClose()
-                            state.currentTab = AppTab.Goals
-                            state.refreshGoals(force = false)
+                            state.currentTab = AppTab.Devices
+                            state.refreshDeviceOverview()
                         },
                     )
                     DrawerModuleRow(
-                        iconRes = R.drawable.wm_folder,
-                        label = "资料库",
-                        trailingText = if (state.libraryItems.isNotEmpty()) "${state.libraryItems.size}" else "",
+                        iconRes = R.drawable.wm_heart,
+                        label = "健康",
+                        trailingText = todaySteps?.let { "${it}步" } ?: "概览",
                         onClick = {
                             onClose()
-                            state.currentTab = AppTab.Library
-                            state.refreshLibrary(force = false)
+                            state.currentTab = AppTab.Health
+                            if (state.healthDays.isEmpty()) {
+                                state.refreshHealth(syncToHost = false)
+                            }
                         },
                     )
                 }

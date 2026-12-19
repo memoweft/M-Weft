@@ -4,6 +4,9 @@ import androidx.compose.runtime.Immutable
 
 enum class AppTab(val id: String, val label: String) {
     Chat("chat", "对话"),
+    Memory("memory", "记忆"),
+    Devices("devices", "设备"),
+    Health("health", "健康"),
     Feed("feed", "动态"),
     Goals("goals", "目标"),
     Library("library", "资料"),

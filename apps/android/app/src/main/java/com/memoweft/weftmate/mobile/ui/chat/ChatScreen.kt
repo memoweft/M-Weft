@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.memoweft.weftmate.mobile.R
+import com.memoweft.weftmate.mobile.core.AppTab
 import com.memoweft.weftmate.mobile.core.AndroidTurnCoordinator
 import com.memoweft.weftmate.mobile.core.ApprovalItem
 import com.memoweft.weftmate.mobile.core.ApprovalMode
@@ -375,25 +376,13 @@ private fun ChatTopBar(state: WeftAppState) {
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box {
-            IconButton(onClick = { state.drawerOpen = true }) {
-                Icon(
-                    painter = painterResource(R.drawable.wm_menu),
-                    contentDescription = "打开侧栏导航",
-                    modifier = Modifier.size(22.dp),
-                    tint = scheme.onSurface,
-                )
-            }
-            if (state.unreadFeedCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 10.dp, end = 10.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(scheme.secondary),
-                )
-            }
+        IconButton(onClick = { state.drawerOpen = true }) {
+            Icon(
+                painter = painterResource(R.drawable.wm_menu),
+                contentDescription = "打开侧栏导航",
+                modifier = Modifier.size(22.dp),
+                tint = scheme.onSurface,
+            )
         }
 
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -511,13 +500,40 @@ private fun ChatTopBar(state: WeftAppState) {
             }
         }
 
-        IconButton(onClick = { state.createNewChat() }) {
-            Icon(
-                painter = painterResource(R.drawable.wm_plus),
-                contentDescription = "新建对话",
-                modifier = Modifier.size(22.dp),
-                tint = scheme.onSurface,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                IconButton(
+                    onClick = {
+                        state.currentTab = AppTab.Feed
+                        state.refreshFeed(force = false)
+                    },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.wm_bell),
+                        contentDescription = "动态与通知",
+                        modifier = Modifier.size(20.dp),
+                        tint = scheme.onSurface,
+                    )
+                }
+                if (state.unreadFeedCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 10.dp, end = 10.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(scheme.secondary),
+                    )
+                }
+            }
+            IconButton(onClick = { state.createNewChat() }) {
+                Icon(
+                    painter = painterResource(R.drawable.wm_plus),
+                    contentDescription = "新建对话",
+                    modifier = Modifier.size(22.dp),
+                    tint = scheme.onSurface,
+                )
+            }
         }
     }
 }

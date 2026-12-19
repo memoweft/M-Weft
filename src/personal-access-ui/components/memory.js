@@ -20,6 +20,39 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     const revealedSecretKeys = new Set();
     let lastDetailItem = null;
     let lastDetailSources = [];
+    let sphereView = null;
+    let sphereLoadGeneration = 0;
+
+    async function refreshSphereData() {
+        if (!sphereView) return;
+        const token = core.memoryIdentity();
+        const gen = ++sphereLoadGeneration;
+        if (typeof core.loadMemorySphere === 'function') {
+            try {
+                const payload = await core.loadMemorySphere({ limit: 400, includeEpisodes: true });
+                if (gen !== sphereLoadGeneration || !core.memoryViewCurrent(token)) return;
+                if (Array.isArray(payload?.items)) {
+                    sphereView.setData({
+                        items: payload.items,
+                        stats: payload.stats,
+                        portrait: payload.portrait ?? core.memory.portrait,
+                        consolidation: payload.consolidation ?? core.memory.consolidation,
+                        cleanupQueue: payload.cleanupQueue ?? core.memory.cleanupQueue,
+                        status: core.memory.status,
+                    });
+                    return;
+                }
+            } catch { /* Mock fixtures without /sphere fall back cleanly to loaded page items. */ }
+        }
+        if (gen !== sphereLoadGeneration || !core.memoryViewCurrent(token)) return;
+        sphereView.setData({
+            items: Array.isArray(core.memory.items) ? core.memory.items : [],
+            portrait: core.memory.portrait,
+            consolidation: core.memory.consolidation,
+            cleanupQueue: core.memory.cleanupQueue,
+            status: core.memory.status,
+        });
+    }
 
     const maybeById = id => {
         try { return ui.byId?.(id) ?? null; } catch { return null; }
@@ -425,7 +458,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             const main = ui.element('div', 'memory-queue-item-main');
             main.append(
                 ui.element('span', `memory-queue-badge is-${row.status}`, statusLabelMap[row.status] || row.status),
-                ui.element('span', 'memory-queue-text', row.textPreview || `${row.kind}:${row.targetId}`),
+                ui.element('span', 'memory-queue-text', row.textPreview || '已清理的记忆条目'),
             );
             if (row.lastErrorMessage) {
                 main.append(ui.element('p', 'memory-queue-error', row.lastErrorMessage));
@@ -1088,6 +1121,14 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         ui.byId('memory-more').hidden = !core.memory.hasMore;
         ui.paintMemoryHealth?.(core.memory.status);
         updateHealthPill(core.memory.status);
+        if (sphereView && (!core.memory.sphere || !Array.isArray(core.memory.sphere.items))) {
+            sphereView.setData({
+                items: core.memory.items,
+                portrait: core.memory.portrait,
+                cleanupQueue: core.memory.cleanupQueue,
+                status: core.memory.status,
+            });
+        }
         globalThis.WeftMotion?.content(list, JSON.stringify(memoryFilterInput()));
     }
 
@@ -1358,6 +1399,8 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
     }
 
     function resetMemoryControls() {
+        sphereView?.reset?.();
+        sphereView?.setVisible?.(false);
         revealedSecretKeys.clear();
         lastDetailItem = null;
         lastDetailSources = [];
@@ -1768,12 +1811,80 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 void readDeviceCleanup();
                 void refreshPortraitQuietly(false);
                 void refreshCleanupQueuePanel();
+                void refreshSphereData();
             }
             return result;
         };
 
         mountIngestion();
-        ui.byId('memory-view').classList.add('auxiliary-memory-page');
+        const memoryView = ui.byId('memory-view');
+        memoryView.classList.add('auxiliary-memory-page');
+
+        if (globalThis.WeftMemorySphere?.create) {
+            const setFallbackList = on => {
+                if (on) {
+                    memoryView.dataset.listFallback = 'true';
+                    sphereView?.setVisible(false);
+                } else {
+                    delete memoryView.dataset.listFallback;
+                    sphereView?.setVisible(!memoryView.hidden);
+                }
+            };
+            const legacyBackBtn = ui.element('button', 'button secondary small', '返回记忆视图');
+            legacyBackBtn.type = 'button';
+            legacyBackBtn.id = 'memory-return-sphere';
+            legacyBackBtn.addEventListener('click', () => setFallbackList(false));
+            maybeById('memory-add-open')?.before(legacyBackBtn);
+
+            sphereView = globalThis.WeftMemorySphere.create({
+                host: memoryView,
+                core,
+                ui,
+                callbacks: {
+                    onAddMemory: () => openAddMemoryModal(),
+                    onOpenMoreMenu: trigger => {
+                        if (!globalThis.WeftPopover?.menu) return;
+                        WeftPopover.menu(trigger, [
+                            { name: '刷新记忆', icon: 'sync', action: () => { void core.openMemory(); } },
+                            { name: '扫描碎片记忆', icon: 'filter', action: () => { void openSmartCleanModal(); } },
+                            { name: '切换列表批量管理', icon: 'filter', action: () => setFallbackList(true) },
+                            { name: '整理过去的对话', icon: 'history', action: () => openToolsDialog('backfill') },
+                            { name: '导入已有对话', icon: 'download', action: () => openToolsDialog('import') },
+                            { name: '导出我的记忆 · JSON', icon: 'download', action: () => exportMemories('json') },
+                            { name: '导出我的记忆 · Markdown', icon: 'download', action: () => exportMemories('markdown') },
+                        ]);
+                    },
+                    onRunDiagnostic: (action, btn) => { void runDiagnosticRecovery(action, btn); },
+                    onOpenSmartClean: () => { void openSmartCleanModal(); },
+                    onOpenTools: mode => openToolsDialog(mode),
+                    onExport: fmt => { void exportMemories(fmt); },
+                    onToggleLegacyList: on => setFallbackList(on),
+                    onOpenLegacyDetail: async (kind, id, mode) => {
+                        await core.openMemoryDetail(kind, id);
+                        if (mode && core.memory.selected && core.memoryActionAllowed(mode)) {
+                            await core.setMemoryMode(mode);
+                            renderMemoryMode();
+                        }
+                    },
+                    onRefreshAll: async () => {
+                        await core.loadMemoryPage().catch(() => {});
+                        await refreshSphereData();
+                    },
+                },
+            });
+            memoryView.classList.add('is-sphere-mode');
+            ui.memorySphere = sphereView;
+
+            if (typeof globalThis.MutationObserver === 'function') {
+                const syncVisibility = () => {
+                    const vis = !memoryView.hidden && memoryView.dataset.listFallback !== 'true' && memoryView.dataset.syncedMemory !== 'true';
+                    sphereView?.setVisible(vis);
+                };
+                const obs = new MutationObserver(syncVisibility);
+                obs.observe(memoryView, { attributes: true, attributeFilter: ['hidden', 'data-list-fallback', 'data-synced-memory'] });
+                syncVisibility();
+            }
+        }
 
         const detailBody = ui.byId('memory-detail-body');
         const sourcesHeading = detailBody?.querySelector?.('#memory-drawer-sources-wrap h3') ?? detailBody?.querySelector?.('h3:not(.memory-drawer-section-title)');
@@ -1988,6 +2099,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
                 ui.toast?.(pinned ? '已添加并置顶为核心记忆。' : '已添加到记忆。');
                 await core.loadMemoryPage();
                 void refreshPortraitQuietly();
+                void refreshSphereData();
             } catch (error) {
                 if (err) { err.textContent = core.memoryFailure(error); err.hidden = false; }
             } finally { if (submit) submit.disabled = false; }

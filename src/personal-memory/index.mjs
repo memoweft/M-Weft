@@ -18,6 +18,8 @@ import { createConversationTimelineStore } from './timeline-store.mjs';
 import { createMemoryCleanupQueue, cleanupReasonMessage } from './cleanup-queue.mjs';
 import { buildMemoryDiagnostics } from './diagnostics.mjs';
 import { assessMemoryQuality, containsSecretMaterial, stripInternalPromptPrefixes } from './quality-filter.mjs';
+import { isSecretMemoryText } from './retention.mjs';
+import { createMemoryConsolidator } from './consolidator.mjs';
 import { openAICompatibleEndpoint } from '../openai-compatible-client.ts';
 
 const OWNER = /^owner-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -90,6 +92,49 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       id: item.targetId,
       deleteConversationSnippets: item.deleteConversationSnippets === true,
     }),
+  });
+  let idleChecker = null;
+  const listAutoItemsForOwner = async (ownerId, store, now = Date.now()) => {
+    const autoItems = [];
+    if (!enabled || closing || erasingOwners.has(ownerId)) return autoItems;
+    for (const kind of ['cognition', 'entity', 'relationship', 'event']) {
+      try {
+        const world = await manager.query(ownerId, 'query_world', { operation: 'list', object_kind: kind, include_history: false });
+        for (const raw of world?.items ?? []) {
+          const text = typeof (raw?.value?.content ?? raw?.value?.canonical_name) === 'string'
+            ? (raw.value.content ?? raw.value.canonical_name).slice(0, 4000) : '';
+          const base = {
+            id: raw.item_id,
+            kind: raw.object_kind,
+            text,
+            currentState: raw.current_state === 'current' ? 'current' : 'not_current',
+            createdAt: raw.created_at ?? raw.updated_at ?? '',
+            updatedAt: raw.updated_at ?? '',
+            lifecycle: {
+              invalidAt: raw.lifecycle?.invalid_at ?? null,
+              archivedAt: raw.lifecycle?.archived_at ?? null,
+              mutedAt: raw.lifecycle?.muted_at ?? null,
+            },
+            sourceCount: Array.isArray(raw.provenance) ? raw.provenance.length : 0,
+          };
+          autoItems.push(curated.applyOverlayToAutoItem(base, store, now));
+        }
+      } catch { /* World may be unavailable; continue with manual items. */ }
+    }
+    return autoItems;
+  };
+  const consolidator = createMemoryConsolidator({
+    root,
+    curated,
+    listAutoItems: listAutoItemsForOwner,
+    refreshPortrait: (ownerId, opts) => manager.generatePortrait(ownerId, opts),
+    enqueueCleanup: (ownerId, items) => cleanupQueue.enqueue(ownerId, {
+      items,
+      source: 'idle_consolidation',
+      requireApproval: false,
+      reason: '空闲时段自动整理',
+    }),
+    isOwnerIdle: ownerId => (typeof idleChecker === 'function' ? idleChecker(ownerId) : { hasActiveRun: false, lastActivityMs: 0 }),
   });
   const entries = new Map();
   const erasingOwners=new Set();
@@ -706,7 +751,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     const bullets = [];
     for (const item of ordered) {
       let text = stripInternalPromptPrefixes(String(item.text ?? '')).replace(/\s+/g, ' ').trim();
-      if (!text || containsSecretMaterial(text)) continue;
+      if (!text || item.secret === true || isSecretMemoryText(text)) continue;
       if (text.startsWith('用户') && text.length > 4) text = text.slice(2).trim();
       if (text.length > 36) text = `${text.slice(0, 35)}…`;
       if (text && !bullets.includes(text)) bullets.push(text);
@@ -815,7 +860,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     const aggregatedManual = [];
     for (const view of manualViews) {
       if (view.lifecycle?.mutedAt) continue;
-      if (view.expired && !includeExpired) continue;
+      if ((view.expired || view.retentionStage === 'dormant') && !includeExpired) continue;
       if (layer !== 'all' && view.layer !== layer) continue;
       if (view.topicKey && !view.topicKey.endsWith(':general')) {
         const prevIdx = seenTopics.get(view.topicKey);
@@ -908,6 +953,47 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
     curated,
     timeline,
     cleanupQueue,
+    consolidator,
+    setIdleChecker(fn) {
+      idleChecker = typeof fn === 'function' ? fn : null;
+    },
+    async activateItem(ownerId, { kind, id }) {
+      owner(ownerId);
+      if (kind === 'manual') {
+        return { item: await curated.activateItem(ownerId, 'manual', id), worldRevision: 0 };
+      }
+      if (!['cognition', 'entity', 'relationship', 'event'].includes(kind)) {
+        throw error('INVALID_REQUEST');
+      }
+      await curated.activateItem(ownerId, kind, id);
+      const store = await curated.read(ownerId);
+      if (enabled && !closing && !erasingOwners.has(ownerId)) {
+        try {
+          const result = await this.query(ownerId, 'query_world', { operation: 'get', object_kind: kind, item_id: id, include_history: true });
+          const raw = result?.item;
+          if (raw) {
+            const text = typeof (raw?.value?.content ?? raw?.value?.canonical_name) === 'string'
+              ? (raw.value.content ?? raw.value.canonical_name).slice(0, 4000) : '';
+            const base = {
+              id: raw.item_id,
+              kind: raw.object_kind,
+              text,
+              currentState: raw.current_state === 'current' ? 'current' : 'not_current',
+              createdAt: raw.created_at ?? raw.updated_at ?? '',
+              updatedAt: raw.updated_at ?? '',
+              lifecycle: {
+                invalidAt: raw.lifecycle?.invalid_at ?? null,
+                archivedAt: raw.lifecycle?.archived_at ?? null,
+                mutedAt: raw.lifecycle?.muted_at ?? null,
+              },
+              sourceCount: Array.isArray(raw.provenance) ? raw.provenance.length : 0,
+            };
+            return { item: curated.applyOverlayToAutoItem(base, store), worldRevision: result.world_revision ?? 0 };
+          }
+        } catch { /* Fall back to curated annotation confirmation when world is unavailable. */ }
+      }
+      return { item: { id, kind, retentionStage: 'active', strength: 1 }, worldRevision: 0 };
+    },
     async fastDeleteItem(ownerId, { kind, id, deleteConversationSnippets = false } = {}) {
       owner(ownerId);
       if (kind === 'manual') {
@@ -1085,35 +1171,15 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       owner(ownerId);
       const store = await curated.read(ownerId);
       const now = Date.now();
-      const autoItems = [];
-      if (enabled && !closing && !erasingOwners.has(ownerId)) {
-        for (const kind of ['cognition', 'entity', 'relationship', 'event']) {
-          try {
-            const world = await this.query(ownerId, 'query_world', { operation: 'list', object_kind: kind, include_history: false });
-            for (const raw of world?.items ?? []) {
-              const text = typeof (raw?.value?.content ?? raw?.value?.canonical_name) === 'string'
-                ? (raw.value.content ?? raw.value.canonical_name).slice(0, 4000) : '';
-              const base = {
-                id: raw.item_id,
-                kind: raw.object_kind,
-                text,
-                currentState: raw.current_state === 'current' ? 'current' : 'not_current',
-                updatedAt: raw.updated_at ?? '',
-                lifecycle: {
-                  invalidAt: raw.lifecycle?.invalid_at ?? null,
-                  archivedAt: raw.lifecycle?.archived_at ?? null,
-                  mutedAt: raw.lifecycle?.muted_at ?? null,
-                },
-              };
-              autoItems.push(curated.applyOverlayToAutoItem(base, store, now));
-            }
-          } catch { /* World may be unavailable; continue with manual items. */ }
-        }
-      }
+      const autoItems = await listAutoItemsForOwner(ownerId, store, now);
       const portraitEligible = item =>
         item.currentState === 'current' &&
         !item.expired &&
+        item.retentionStage !== 'dormant' &&
+        (item.confidence ?? 0.8) >= 0.55 &&
         item.layer === 'profile' &&
+        item.secret !== true &&
+        !isSecretMemoryText(item.text) &&
         !containsSecretMaterial(item.text) &&
         (item.pinned || !assessMemoryQuality(item).suspect);
       const allActive = [
@@ -1326,6 +1392,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       await curated.clearOwner(ownerId);
       await timeline.clearOwner(ownerId);
       await cleanupQueue.clearOwner(ownerId);
+      await consolidator.clearOwner(ownerId);
       await this.invalidateOwnerRoute(ownerId);
       formationOwners.delete(ownerId);
       await queueOutbox(ownerId, async () => { const state = await readOutbox(ownerId); state.items = []; await writeOutbox(ownerId, state); });
@@ -1707,6 +1774,10 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
           ...recentEvidence.flatMap(item => [item.id, item.precedingEvidenceId].filter(Boolean)
             .map(item_id => ({ object_kind: 'evidence', item_id })))].map(item => [`${item.object_kind}:${item.item_id}`, item])).values()];
         const dependenciesComplete = interactionDependencies.complete && worldDependencies.length <= 64 && interactionDependencies.ids.length <= 64;
+        // Reinforce Ebbinghaus retention on every recalled memory (fire-and-forget, never delays reply).
+        if (memories.length) {
+          void curated.recordRecalls(ownerId, memories.map(m => ({ kind: m.kind, id: m.id }))).catch(() => {});
+        }
         return { state: 'ready', contextText, memories, ...(recentEvidence.length ? { recentEvidence } : {}), worldRevision: Number.isSafeInteger(world?.world_revision)
           ? world.world_revision : null, sourceCount: memories.length,
           ...(expandedRecall ? { model_context_dependencies: { schema_version: 1,
@@ -1925,6 +1996,7 @@ export function createPersonalMemoryManager({ root, enabled = false, python, pyt
       await Promise.allSettled([...repairFlights.values()]);
       await Promise.all([...outboxQueues.values()].map((pending) => pending.catch(() => {})));
       await Promise.all([...commandFlights.values()].map((pending) => pending.catch(() => {})));
+      await consolidator.close();
       await cleanupQueue.close();
       await actions.close();
       await journal.close();

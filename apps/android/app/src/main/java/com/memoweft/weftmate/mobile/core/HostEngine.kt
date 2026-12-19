@@ -833,7 +833,7 @@ class HostEngine(
             val state = status?.optString("state")?.ifBlank { "unknown" } ?: "unavailable"
             val params = buildList {
                 if (kind != "all") add("kind=$kind")
-                if (query.isNotBlank()) add("q=${URLEncoder.encode(query.trim(), "UTF-8")}")
+                if (query.isNotBlank()) add("query=${URLEncoder.encode(query.trim(), "UTF-8")}")
                 add("limit=50")
             }.joinToString("&")
             val itemsRes = runCatching {
@@ -849,6 +849,148 @@ class HostEngine(
             }
             MemoryOverview(state = state, items = items)
         }
+
+    private fun encodeMemoryId(id: String): String = id.replace(":", "%3A")
+
+    suspend fun loadMemorySphere(host: HostIdentity, limit: Int = 400): Pair<MemorySphereSnapshot, String> =
+        withContext(Dispatchers.IO) {
+            val statusObj = runCatching {
+                api.business(host, "/personal/v1/memory/status", "GET", null)
+            }.getOrNull()
+            val sphereObj = runCatching {
+                api.business(host, "/personal/v1/memory/sphere?limit=${limit.coerceIn(20, 400)}&includeEpisodes=true", "GET", null)
+            }.getOrElse {
+                // Graceful fallback for older desktop hosts without /sphere
+                val legacy = api.business(host, "/personal/v1/memory/items?kind=all&limit=50", "GET", null)
+                val portraitRes = runCatching { api.business(host, "/personal/v1/memory/portrait", "GET", null) }.getOrNull()
+                val queueRes = runCatching { api.business(host, "/personal/v1/memory/cleanup-queue", "GET", null) }.getOrNull()
+                JSONObject()
+                    .put("items", legacy.optJSONArray("items") ?: JSONArray())
+                    .put("worldRevision", legacy.optInt("worldRevision", 0))
+                    .apply {
+                        portraitRes?.optJSONObject("portrait")?.let { put("portrait", it) }
+                        if (queueRes != null) put("cleanupQueue", queueRes)
+                    }
+            }
+            val nowMs = System.currentTimeMillis()
+            val snapshot = MemoryJsonParser.parseSphereResponse(sphereObj, statusObj, nowMs)
+            val cacheJson = MemoryJsonParser.buildCachePayload(sphereObj, statusObj)
+            snapshot to cacheJson
+        }
+
+    suspend fun addManualMemory(
+        host: HostIdentity,
+        text: String,
+        layer: String = "profile",
+        pinned: Boolean = false,
+        topic: String = "",
+    ): MemorySphereItem = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("text", text.trim())
+            .put("layer", if (layer == "task") "task" else "profile")
+            .put("pinned", pinned)
+        if (topic.isNotBlank()) body.put("topic", topic.trim().take(60))
+        val res = api.business(host, "/personal/v1/memory/manual", "POST", body)
+        MemoryJsonParser.parseItem(res.optJSONObject("item") ?: res)
+    }
+
+    suspend fun patchMemoryItem(
+        host: HostIdentity,
+        kind: String,
+        id: String,
+        text: String? = null,
+        pinned: Boolean? = null,
+        muted: Boolean? = null,
+    ): MemorySphereItem? = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+        if (text != null) body.put("text", text.trim())
+        if (pinned != null) body.put("pinned", pinned)
+        if (muted != null) body.put("muted", muted)
+        val res = api.business(host, "/personal/v1/memory/items/$kind/${encodeMemoryId(id)}", "PATCH", body)
+        res.optJSONObject("item")?.let { MemoryJsonParser.parseItem(it) }
+    }
+
+    suspend fun activateMemoryItem(host: HostIdentity, kind: String, id: String) = withContext(Dispatchers.IO) {
+        api.business(host, "/personal/v1/memory/items/$kind/${encodeMemoryId(id)}/activate", "POST", JSONObject())
+    }
+
+    suspend fun deleteMemoryItem(host: HostIdentity, kind: String, id: String) = withContext(Dispatchers.IO) {
+        when (kind) {
+            "manual" -> api.business(host, "/personal/v1/memory/manual/${encodeMemoryId(id)}", "DELETE", null)
+            "episode" -> api.business(host, "/personal/v1/memory/items/episode/${encodeMemoryId(id)}", "DELETE", null)
+            else -> {
+                val item = JSONObject().put("kind", kind).put("id", id)
+                val body = JSONObject()
+                    .put("items", JSONArray().put(item))
+                    .put("deleteConversationSnippets", false)
+                api.business(host, "/personal/v1/memory/batch-delete", "POST", body)
+            }
+        }
+    }
+
+    suspend fun loadMemorySources(host: HostIdentity, kind: String, id: String): List<MemorySourceItem> =
+        withContext(Dispatchers.IO) {
+            if (kind == "manual" || kind == "episode") return@withContext emptyList()
+            val res = api.business(host, "/personal/v1/memory/items/$kind/${encodeMemoryId(id)}/sources", "GET", null)
+            MemoryJsonParser.parseSources(res)
+        }
+
+    suspend fun restoreMemoryRevision(host: HostIdentity, id: String, version: Int) = withContext(Dispatchers.IO) {
+        api.business(
+            host,
+            "/personal/v1/memory/items/manual/${encodeMemoryId(id)}/restore-revision",
+            "POST",
+            JSONObject().put("version", version),
+        )
+    }
+
+    suspend fun refreshMemoryPortrait(host: HostIdentity): MemoryPortrait? = withContext(Dispatchers.IO) {
+        val res = api.business(host, "/personal/v1/memory/portrait", "POST", JSONObject().put("action", "refresh"))
+        MemoryJsonParser.parsePortrait(res.optJSONObject("portrait"))
+    }
+
+    suspend fun saveMemoryPortrait(host: HostIdentity, bullets: List<String>): MemoryPortrait? =
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray()
+            bullets.map { it.trim() }.filter { it.isNotBlank() }.forEach { arr.put(it) }
+            val body = JSONObject().put("action", "save").put("bullets", arr)
+            val res = api.business(host, "/personal/v1/memory/portrait", "POST", body)
+            MemoryJsonParser.parsePortrait(res.optJSONObject("portrait"))
+        }
+
+    suspend fun searchMemoryHistory(host: HostIdentity, query: String, limit: Int = 18): List<MemoryTimelineHit> =
+        withContext(Dispatchers.IO) {
+            val q = URLEncoder.encode(query.trim().take(120), "UTF-8")
+            val path = if (q.isNotBlank()) "/personal/v1/memory/history?query=$q&limit=$limit" else "/personal/v1/memory/history?limit=$limit"
+            val res = api.business(host, path, "GET", null)
+            MemoryJsonParser.parseTimelineHits(res)
+        }
+
+    suspend fun updateMemoryConsolidation(host: HostIdentity, patch: JSONObject): MemoryConsolidationState? =
+        withContext(Dispatchers.IO) {
+            val res = api.business(host, "/personal/v1/memory/consolidation", "PATCH", patch)
+            MemoryJsonParser.parseConsolidation(res.optJSONObject("consolidation"))
+        }
+
+    suspend fun runMemoryConsolidation(host: HostIdentity): MemoryConsolidationState? = withContext(Dispatchers.IO) {
+        val res = api.business(host, "/personal/v1/memory/consolidation/run", "POST", JSONObject())
+        MemoryJsonParser.parseConsolidation(res.optJSONObject("consolidation") ?: res)
+    }
+
+    suspend fun cleanupQueueAction(host: HostIdentity, action: String, ids: List<String>? = null) =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("action", action)
+            if (!ids.isNullOrEmpty()) {
+                val arr = JSONArray()
+                ids.forEach { arr.put(it) }
+                body.put("ids", arr)
+            }
+            api.business(host, "/personal/v1/memory/cleanup-queue", "POST", body)
+        }
+
+    suspend fun recoverMemoryDiagnostic(host: HostIdentity, action: String) = withContext(Dispatchers.IO) {
+        api.business(host, "/personal/v1/memory/diagnostics/recover", "POST", JSONObject().put("action", action))
+    }
 
     suspend fun loadUsage(
         host: HostIdentity,

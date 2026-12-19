@@ -69,7 +69,7 @@ export function createMemoryHttpHandler(context) {
       if(['applied','no_change','revision_conflict','rejected'].includes(receipt.state)&&state.pending)delete state.pending[receipt.requestId];
     }));}
     if(mutation&&receipt?.state==='applied')await context.activity.refresh(ownerId);
-    if (mutation && (request.method === 'PATCH' || /\/(correct|mute|manual|portrait|batch-delete|cleanup-queue|restore-revision|recover)$/.test(pathname)) && result.status < 300) await context.offline?.invalidate(ownerId);
+    if (mutation && (request.method === 'PATCH' || /\/(correct|mute|manual|portrait|batch-delete|cleanup-queue|restore-revision|recover|consolidation|run|activate)$/.test(pathname)) && result.status < 300) await context.offline?.invalidate(ownerId);
     if (result.body?.sources) for (const source of result.body.sources) {
       const imported = context.historyImport.source(ownerId, source.evidenceId);
       if (imported) source.importSource = imported;

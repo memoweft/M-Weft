@@ -82,12 +82,15 @@ import com.memoweft.weftmate.mobile.ui.chat.VoiceModelDownloadDialog
 import com.memoweft.weftmate.mobile.ui.components.AvatarCropperOverlay
 import com.memoweft.weftmate.mobile.ui.components.ImageViewerAndAnnotatorOverlay
 import com.memoweft.weftmate.mobile.ui.components.WeftNoticeToast
+import com.memoweft.weftmate.mobile.ui.memory.MemoryScreen
 import com.memoweft.weftmate.mobile.ui.settings.SettingsScreen
 import com.memoweft.weftmate.mobile.ui.sheets.AddModelServiceBottomSheet
 import com.memoweft.weftmate.mobile.ui.sheets.ConnectComputerBottomSheet
 import com.memoweft.weftmate.mobile.ui.sheets.ModelPickerBottomSheet
+import com.memoweft.weftmate.mobile.ui.tabs.DevicesScreen
 import com.memoweft.weftmate.mobile.ui.tabs.FeedScreen
 import com.memoweft.weftmate.mobile.ui.tabs.GoalsScreen
+import com.memoweft.weftmate.mobile.ui.tabs.HealthScreen
 import com.memoweft.weftmate.mobile.ui.tabs.LibraryScreen
 import com.memoweft.weftmate.mobile.ui.theme.WeftTheme
 
@@ -200,7 +203,8 @@ fun WeftAppRoot(
                     },
                 )
                 .pointerInput(state.currentTab, state.drawerOpen, state.settingsPage, overlaysBlockingGestures) {
-                    if (overlaysBlockingGestures) return@pointerInput
+                    // Disable root horizontal swipe-back on 3D Memory Star-Sphere so 360° touch rotation never conflicts!
+                    if (overlaysBlockingGestures || (state.currentTab == AppTab.Memory && !state.drawerOpen)) return@pointerInput
                     var totalDx = 0f
                     var triggered = false
                     var draggingDrawer = false
@@ -294,6 +298,18 @@ fun WeftAppRoot(
                             state = state,
                             onPickAttachment = onPickAttachment,
                             onVoiceInput = onVoiceInput,
+                        )
+                        AppTab.Memory -> MemoryScreen(
+                            state = state,
+                            onBack = { state.currentTab = AppTab.Chat },
+                        )
+                        AppTab.Devices -> DevicesScreen(
+                            state = state,
+                            onBack = { state.currentTab = AppTab.Chat },
+                        )
+                        AppTab.Health -> HealthScreen(
+                            state = state,
+                            onBack = { state.currentTab = AppTab.Chat },
                         )
                         AppTab.Feed -> FeedScreen(
                             state = state,

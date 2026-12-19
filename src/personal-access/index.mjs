@@ -1430,5 +1430,18 @@ export async function createPersonalAccessService({ root, port, backend, uiHandl
   if (relay) hostRelay = await createHostRelay({ root, identity: hostCloudIdentity, options: relay,
     setPublicOrigin(value) { if (!allowedOrigins.includes(value)) allowedOrigins.push(value); trustedProxy = true; } });
   for (const ownerId of Object.keys(rootState.accounts)) await modelServices.migrate(ownerId);
+  if (memoryManager?.consolidator) {
+    memoryManager.setIdleChecker?.(ownerId => {
+      const account = rootState.accounts[ownerId];
+      const hasActiveRun = active.size > 0 || Object.values(account?.commands ?? {}).some(cmd => cmd?.status === 'running');
+      let lastActivityMs = 0;
+      for (const sess of Object.values(account?.sessions ?? {})) {
+        const ms = Date.parse(sess?.updatedAt || sess?.lastMessageAt || '');
+        if (Number.isFinite(ms) && ms > lastActivityMs) lastActivityMs = ms;
+      }
+      return { hasActiveRun, lastActivityMs };
+    });
+    memoryManager.consolidator.startScheduler(() => Object.keys(rootState.accounts));
+  }
   return service;
 }

@@ -34,7 +34,7 @@ internal fun validBusinessPath(path: String): Boolean {
     // Pairing is an authentication exchange with DPoP, not a host.business operation.
     if (route.startsWith("/personal/v1/cloud/pairings")) return false
     // Opaque chat cursors plus an encoded 256-character search exceed the old memory-route budget.
-    if (path.length > if (route.startsWith("/personal/v1/chats") || route == "/personal/v1/sessions" || route.startsWith("/personal/v1/library") || route.startsWith("/personal/v1/activity") || route.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/suggestions"))) 4096 else 512) return false
+    if (path.length > if (route.startsWith("/personal/v1/chats") || route == "/personal/v1/sessions" || route.startsWith("/personal/v1/library") || route.startsWith("/personal/v1/activity") || route == "/personal/v1/memory/history" || route.matches(Regex("/personal/v1/sessions/[A-Za-z0-9_-]{1,128}/suggestions"))) 4096 else 512) return false
     if (path == "/personal/v1/sessions/temporary") return true
     val query = path.substringAfter('?', "")
     if (route.startsWith("/personal/v1/workspaces/") && route != "/personal/v1/workspaces/browser" && !route.startsWith("/personal/v1/workspaces/browser/"))
@@ -223,6 +223,7 @@ internal fun businessHttpResponseLimit(path: String): Int = when {
     path.matches(Regex("/personal/v1/workspaces/[A-Za-z0-9_-]{1,128}/review/diff")) -> 24 * 1024 * 1024
     path == "/personal/v1/offline/sync" -> nativeBusinessResponseLimit(path)
     path.matches(Regex("/personal/v1/library/[A-Za-z0-9_-]{1,128}/preview")) -> 28 * 1024 * 1024
+    path.substringBefore('?') == "/personal/v1/memory/sphere" -> 4 * 1024 * 1024
     else -> 1024 * 1024
 }
 

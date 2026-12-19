@@ -15,6 +15,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.memoweft.weftmate.mobile.ActivityNotificationPolicy
@@ -343,6 +344,19 @@ class WeftAppState(
         private set
     var memoryOverview by mutableStateOf<MemoryOverview?>(null)
         private set
+    var memorySphere by mutableStateOf<MemorySphereSnapshot?>(null)
+        private set
+    var memorySphereLoading by mutableStateOf(false)
+        private set
+    var memorySphereError by mutableStateOf("")
+        private set
+    var memoryTimelineHits by mutableStateOf<List<MemoryTimelineHit>>(emptyList())
+        private set
+    var memoryTimelineLoading by mutableStateOf(false)
+        private set
+    var memoryConsolidatingNow by mutableStateOf(false)
+        private set
+    val memorySourcesByKey = mutableStateMapOf<String, List<MemorySourceItem>>()
     var usageSummary by mutableStateOf<UsageSummaryData?>(null)
         private set
     var systemStatus by mutableStateOf<SystemStatusData?>(null)
@@ -588,6 +602,7 @@ class WeftAppState(
                     authSource = savedHost.authSource,
                 )
                 refreshPhoneModels(phoneScope)
+                loadMemorySphereCache(ownerKey)
                 refreshHostSession(savedHost)
             } else {
                 enterPhoneLocalMode()
@@ -813,6 +828,7 @@ class WeftAppState(
                 timeline = emptyList()
             }
             refreshSecondaryTabs()
+            scope.launch { refreshMemorySphere(silent = true) }
             startNotificationSync(host)
             if (remotePhoneBridgeEnabled) {
                 PhoneBridgeWorker.start(context, api, host, connection.hostName)
@@ -3029,6 +3045,12 @@ class WeftAppState(
     // ---- Host Settings Sub-page Actions ----
 
     fun openSettingsPage(page: String) {
+        if (page == "memory") {
+            closeSettingsPage()
+            currentTab = AppTab.Memory
+            refreshMemorySphere(silent = memorySphere != null)
+            return
+        }
         settingsPage = page
         settingsError = ""
         val lastAt = settingsLastLoadedAt[page] ?: 0L
@@ -3200,6 +3222,300 @@ class WeftAppState(
                 settingsError = friendlyError(e)
             } finally {
                 settingsLoading = false
+            }
+        }
+    }
+
+    private fun memoryCacheFile(ownerKey: String): java.io.File {
+        val safe = ownerKey.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "default" }
+        return java.io.File(context.filesDir, "memory_sphere_cache_$safe.json")
+    }
+
+    private fun loadMemorySphereCache(ownerKey: String) {
+        scope.launch(Dispatchers.IO) {
+            val file = memoryCacheFile(ownerKey)
+            if (!file.exists()) return@launch
+            val parsed = runCatching { MemoryJsonParser.parseCachePayload(file.readText()) }.getOrNull()
+            if (parsed != null) {
+                withContext(Dispatchers.Main) {
+                    if (memorySphere == null) {
+                        memorySphere = parsed
+                    }
+                }
+            }
+        }
+    }
+
+    private fun saveMemorySphereCache(ownerKey: String, payload: String) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val file = memoryCacheFile(ownerKey)
+                val tmp = java.io.File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(payload)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(payload)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    fun refreshMemorySphere(silent: Boolean = false) {
+        val host = activeHost
+        if (host == null) {
+            if (!silent && memorySphere == null) {
+                memorySphereError = ""
+            }
+            return
+        }
+        val ownerKey = Endpoints.ownerKey(host.origin, host.ownerId)
+        scope.launch {
+            if (!silent || memorySphere == null) memorySphereLoading = true
+            memorySphereError = ""
+            try {
+                val (snap, rawJson) = hostEngine.loadMemorySphere(host, limit = 400)
+                memorySphere = snap
+                saveMemorySphereCache(ownerKey, rawJson)
+            } catch (e: Exception) {
+                if (!silent || memorySphere == null) {
+                    memorySphereError = friendlyError(e)
+                }
+            } finally {
+                memorySphereLoading = false
+            }
+        }
+    }
+
+    fun addManualMemoryItem(text: String, layer: String = "profile", pinned: Boolean = false) {
+        val host = activeHost ?: run {
+            showNotice("连接电脑后可添加长期记忆")
+            return
+        }
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        scope.launch {
+            try {
+                hostEngine.addManualMemory(host, clean, layer = layer, pinned = pinned)
+                showNotice("已记住")
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("添加失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun updateMemoryItem(
+        item: MemorySphereItem,
+        text: String? = null,
+        pinned: Boolean? = null,
+        muted: Boolean? = null,
+    ) {
+        val host = activeHost ?: run {
+            showNotice("连接电脑后可修改记忆")
+            return
+        }
+        scope.launch {
+            try {
+                hostEngine.patchMemoryItem(host, item.kind, item.id, text = text, pinned = pinned, muted = muted)
+                when {
+                    text != null -> showNotice("已更新记忆")
+                    pinned == true -> showNotice("已置顶保留")
+                    pinned == false -> showNotice("已取消置顶")
+                }
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("更新失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun activateMemoryItem(item: MemorySphereItem) {
+        val host = activeHost ?: run {
+            showNotice("连接电脑后可重新激活记忆")
+            return
+        }
+        scope.launch {
+            try {
+                hostEngine.activateMemoryItem(host, item.kind, item.id)
+                showNotice("已重新激活这条记忆")
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("激活失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun deleteMemoryItem(item: MemorySphereItem, onDeleted: () -> Unit = {}) {
+        val host = activeHost ?: run {
+            showNotice("连接电脑后可忘掉记忆")
+            return
+        }
+        scope.launch {
+            try {
+                hostEngine.deleteMemoryItem(host, item.kind, item.id)
+                showNotice("已忘掉这条记忆")
+                onDeleted()
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("删除失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun loadMemoryItemSources(item: MemorySphereItem) {
+        val host = activeHost ?: return
+        if (item.kind == "manual" || item.kind == "episode") return
+        if (memorySourcesByKey.containsKey(item.key)) return
+        scope.launch {
+            val loaded = runCatching { hostEngine.loadMemorySources(host, item.kind, item.id) }.getOrDefault(emptyList())
+            memorySourcesByKey[item.key] = loaded
+        }
+    }
+
+    fun restoreMemoryItemRevision(item: MemorySphereItem, version: Int) {
+        val host = activeHost ?: return
+        if (item.kind != "manual") return
+        scope.launch {
+            try {
+                hostEngine.restoreMemoryRevision(host, item.id, version)
+                showNotice("已恢复到第 $version 版")
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("恢复失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun refreshMemoryPortrait() {
+        val host = activeHost ?: return
+        scope.launch {
+            try {
+                val p = hostEngine.refreshMemoryPortrait(host)
+                if (p != null) {
+                    memorySphere = memorySphere?.copy(portrait = p)
+                }
+                showNotice("画像已刷新")
+            } catch (e: Exception) {
+                showNotice("刷新画像失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun saveMemoryPortrait(bullets: List<String>) {
+        val host = activeHost ?: return
+        scope.launch {
+            try {
+                val p = hostEngine.saveMemoryPortrait(host, bullets)
+                if (p != null) {
+                    memorySphere = memorySphere?.copy(portrait = p)
+                }
+                showNotice("画像已保存")
+            } catch (e: Exception) {
+                showNotice("保存画像失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun searchMemoryHistory(query: String) {
+        val host = activeHost ?: return
+        scope.launch {
+            memoryTimelineLoading = true
+            try {
+                memoryTimelineHits = hostEngine.searchMemoryHistory(host, query, limit = 18)
+            } catch (e: Exception) {
+                showNotice("检索时间线失败：${friendlyError(e)}")
+            } finally {
+                memoryTimelineLoading = false
+            }
+        }
+    }
+
+    fun updateMemoryConsolidation(patch: org.json.JSONObject) {
+        val host = activeHost ?: return
+        scope.launch {
+            try {
+                val updated = hostEngine.updateMemoryConsolidation(host, patch)
+                if (updated != null) {
+                    memorySphere = memorySphere?.copy(consolidation = updated)
+                }
+            } catch (e: Exception) {
+                showNotice("保存整理设置失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun runMemoryConsolidationNow() {
+        val host = activeHost ?: return
+        if (memoryConsolidatingNow) return
+        scope.launch {
+            memoryConsolidatingNow = true
+            try {
+                val updated = hostEngine.runMemoryConsolidation(host)
+                if (updated != null) {
+                    memorySphere = memorySphere?.copy(consolidation = updated)
+                }
+                showNotice("整理已完成")
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("整理失败：${friendlyError(e)}")
+            } finally {
+                memoryConsolidatingNow = false
+            }
+        }
+    }
+
+    fun performMemoryCleanupAction(action: String, ids: List<String>? = null) {
+        val host = activeHost ?: return
+        scope.launch {
+            try {
+                hostEngine.cleanupQueueAction(host, action, ids)
+                showNotice(
+                    when (action) {
+                        "approve" -> "已放行清理队列"
+                        "retry" -> "已重新尝试失败项"
+                        "clear_completed" -> "已清空已完成记录"
+                        else -> "队列已更新"
+                    },
+                )
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("操作失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun recoverMemoryDiagnostic(action: String) {
+        val host = activeHost ?: return
+        scope.launch {
+            try {
+                hostEngine.recoverMemoryDiagnostic(host, action)
+                showNotice("已触发恢复处理")
+                refreshMemorySphere(silent = true)
+            } catch (e: Exception) {
+                showNotice("恢复失败：${friendlyError(e)}")
+            }
+        }
+    }
+
+    fun openMemorySourceConversation(sessionId: String) {
+        val sid = sessionId.trim()
+        if (sid.isBlank()) return
+        currentTab = AppTab.Chat
+        val existing = conversations.firstOrNull { it.sessionId == sid || it.id == sid }
+        if (existing != null) {
+            openConversation(existing)
+        } else {
+            openWorkSessionById(sid)
+        }
+    }
+
+    fun refreshDeviceOverview() {
+        refreshPermissions(probeRoot = true)
+        val host = activeHost ?: return
+        scope.launch {
+            runCatching { hostDevices = hostEngine.listDevices(host) }
+            if (cloudSession != null) {
+                runCatching { cloudComputers = cloudAuthEngine.listComputers() }
             }
         }
     }

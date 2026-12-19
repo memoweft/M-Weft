@@ -4,6 +4,7 @@ import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { durableWrite } from '../personal-access/store.mjs';
 import { ensurePrivateDirectory, ensurePrivateFile } from '../private-host-storage.mjs';
+import { maskSecretText } from './retention.mjs';
 
 const MAX_QUEUE_ITEMS = 200;
 const MAX_ATTEMPTS = 5;
@@ -61,7 +62,7 @@ function sanitizeQueue(raw) {
       batchId: typeof row.batchId === 'string' && row.batchId ? row.batchId : row.id,
       kind: row.kind,
       targetId: row.targetId,
-      textPreview: typeof row.textPreview === 'string' ? row.textPreview.slice(0, 120) : '',
+      textPreview: typeof row.textPreview === 'string' ? maskSecretText(row.textPreview).text.slice(0, 120) : '',
       reason: typeof row.reason === 'string' ? row.reason.slice(0, 160) : '',
       deleteConversationSnippets: row.deleteConversationSnippets === true,
       status,
@@ -191,7 +192,9 @@ export function createMemoryCleanupQueue({ root, executeItem, onChanged = () => 
             row.lastErrorCode = null;
             row.lastErrorMessage = null;
             row.nextRetryAt = null;
-            row.textPreview = '';
+            if (row.textPreview) {
+              row.textPreview = maskSecretText(row.textPreview).text.slice(0, 80);
+            }
           } else if (outcome?.requireApproval === true) {
             row.status = 'awaiting_approval';
             row.lastErrorCode = outcome.code ?? 'APPROVAL_NO_ANSWERER';
@@ -273,7 +276,7 @@ export function createMemoryCleanupQueue({ root, executeItem, onChanged = () => 
             batchId,
             kind: raw.kind,
             targetId,
-            textPreview: typeof raw.textPreview === 'string' ? raw.textPreview.trim().slice(0, 120) : '',
+            textPreview: typeof raw.textPreview === 'string' ? maskSecretText(raw.textPreview.trim()).text.slice(0, 120) : '',
             reason: typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim().slice(0, 160) : String(reason || '').slice(0, 160),
             deleteConversationSnippets: raw.deleteConversationSnippets === true || deleteConversationSnippets === true,
             status: requireApproval ? 'awaiting_approval' : 'queued',

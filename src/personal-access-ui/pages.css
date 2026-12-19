@@ -133,9 +133,9 @@
 .memory-diag-head span, .memory-queue-stats { font-size:12px; }
 .memory-diag-list, .memory-queue-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
 .memory-diag-row, .memory-queue-item { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:10px 12px; border-radius:10px; background:var(--surface); border:1px solid var(--line); }
-.memory-diag-body, .memory-queue-item-main { flex:1; min-width:0; display:grid; gap:3px; }
+.memory-diag-body, .memory-queue-item-main { flex:1; min-width:0; display:grid; gap:3px; justify-items:start; }
 .memory-diag-title-row { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
-.memory-diag-level, .memory-queue-badge { display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; font-size:11px; font-weight:600; background:var(--surface-soft); color:var(--ink-secondary); }
+.memory-diag-level, .memory-queue-badge { display:inline-flex; align-items:center; justify-self:start; width:fit-content; padding:1px 7px; border-radius:999px; font-size:11px; font-weight:600; background:var(--surface-soft); color:var(--ink-secondary); }
 .memory-diag-level.is-degraded, .memory-queue-badge.is-failed_retryable, .memory-queue-badge.is-awaiting_approval { background:color-mix(in srgb,#f59e0b 16%,transparent); color:#b45309; }
 .memory-diag-level.is-blocked, .memory-diag-level.is-unavailable, .memory-queue-badge.is-failed_terminal { background:var(--danger-soft); color:var(--danger); }
 .memory-queue-badge.is-succeeded { background:color-mix(in srgb,#10b981 16%,transparent); color:#047857; }

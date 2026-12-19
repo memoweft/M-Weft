@@ -12,6 +12,11 @@ import {
   normalizeTopicKey,
   stripInternalPromptPrefixes,
 } from './quality-filter.mjs';
+import {
+  computeRetentionMetrics,
+  defaultStabilityDays,
+  reinforcedStabilityDays,
+} from './retention.mjs';
 
 const MAX_MANUAL_ITEMS = 500;
 const MAX_TEXT_LENGTH = 2000;
@@ -143,6 +148,11 @@ function sanitizeStore(raw) {
           pinned,
           muted: item.muted === true,
           expiresAt,
+          recallCount: Number.isSafeInteger(item.recallCount) && item.recallCount >= 0 ? item.recallCount : 0,
+          lastAccessedAt: typeof item.lastAccessedAt === 'string' && Number.isFinite(Date.parse(item.lastAccessedAt)) ? item.lastAccessedAt : null,
+          stabilityDays: Number.isFinite(item.stabilityDays) && item.stabilityDays > 0 ? Math.min(3650, item.stabilityDays) : null,
+          confidence: Number.isFinite(item.confidence) && item.confidence > 0 && item.confidence <= 1 ? item.confidence : null,
+          agentNote: typeof item.agentNote === 'string' && item.agentNote.trim() ? item.agentNote.trim().slice(0, 160) : null,
           createdAt,
           updatedAt,
         };
@@ -164,6 +174,11 @@ function sanitizeStore(raw) {
         ...(Number.isSafeInteger(value.version) && value.version >= 1 ? { version: value.version } : {}),
         ...(Array.isArray(value.revisions) && value.revisions.length ? { revisions: sanitizeRevisions(value.revisions) } : {}),
         ...(typeof value.expiresAt === 'string' && Number.isFinite(Date.parse(value.expiresAt)) ? { expiresAt: value.expiresAt } : {}),
+        ...(Number.isSafeInteger(value.recallCount) && value.recallCount > 0 ? { recallCount: value.recallCount } : {}),
+        ...(typeof value.lastAccessedAt === 'string' && Number.isFinite(Date.parse(value.lastAccessedAt)) ? { lastAccessedAt: value.lastAccessedAt } : {}),
+        ...(Number.isFinite(value.stabilityDays) && value.stabilityDays > 0 ? { stabilityDays: Math.min(3650, value.stabilityDays) } : {}),
+        ...(Number.isFinite(value.confidence) && value.confidence > 0 && value.confidence <= 1 ? { confidence: value.confidence } : {}),
+        ...(typeof value.agentNote === 'string' && value.agentNote.trim() ? { agentNote: value.agentNote.trim().slice(0, 160) } : {}),
         ...(typeof value.updatedAt === 'string' ? { updatedAt: value.updatedAt } : {}),
       };
       if (Object.keys(annotations[key]).length === 0) delete annotations[key];
@@ -189,7 +204,7 @@ export function manualItemView(item, now = Date.now()) {
   const expiresAt = pinned ? null : (item.expiresAt ?? null);
   const expired = Boolean(expiresAt && Date.parse(expiresAt) <= now);
   const status = muted ? 'muted' : expired ? 'expired' : item.corrected ? 'corrected' : 'active';
-  return {
+  const base = {
     id: item.id,
     kind: 'manual',
     layer,
@@ -219,6 +234,15 @@ export function manualItemView(item, now = Date.now()) {
     sourceCount: item.source?.sessionId ? 1 : 0,
     sourceConversationIds: item.source?.sessionId ? [item.source.sessionId] : [],
   };
+  const metrics = computeRetentionMetrics({
+    ...base,
+    recallCount: item.recallCount,
+    lastAccessedAt: item.lastAccessedAt,
+    stabilityDays: item.stabilityDays,
+    confidence: item.confidence,
+    agentNote: item.agentNote,
+  }, now);
+  return { ...base, ...metrics };
 }
 
 export function createCuratedMemoryStore({ root }) {
@@ -334,6 +358,11 @@ export function createCuratedMemoryStore({ root }) {
           pinned: pinned === true,
           muted: false,
           expiresAt,
+          recallCount: 0,
+          lastAccessedAt: now,
+          stabilityDays: defaultStabilityDays({ layer: resolvedLayer, origin: 'manual', pinned: pinned === true }),
+          confidence: pinned === true ? 0.98 : 0.92,
+          agentNote: null,
           createdAt: now,
           updatedAt: now,
         };
@@ -372,6 +401,10 @@ export function createCuratedMemoryStore({ root }) {
           if (item.pinned) item.expiresAt = null;
         }
         if (typeof patch.muted === 'boolean') item.muted = patch.muted;
+        if (typeof patch.agentNote === 'string') item.agentNote = patch.agentNote.trim().slice(0, 160) || null;
+        if (patch.agentNote === null) item.agentNote = null;
+        if (Number.isFinite(patch.confidence) && patch.confidence > 0 && patch.confidence <= 1) item.confidence = patch.confidence;
+        if (Number.isFinite(patch.stabilityDays) && patch.stabilityDays > 0) item.stabilityDays = Math.min(3650, patch.stabilityDays);
         if (patch.ttlDays !== undefined || patch.expiresAt !== undefined) {
           item.expiresAt = computeExpiresAt({
             layer: item.layer,
@@ -436,6 +469,26 @@ export function createCuratedMemoryStore({ root }) {
           else delete current.tags;
         }
         if (typeof patch.muted === 'boolean') current.muted = patch.muted;
+        if (typeof patch.agentNote === 'string') {
+          const cleanNote = patch.agentNote.trim().slice(0, 160);
+          if (cleanNote) current.agentNote = cleanNote;
+          else delete current.agentNote;
+        } else if (patch.agentNote === null) {
+          delete current.agentNote;
+        }
+        if (Number.isFinite(patch.confidence) && patch.confidence > 0 && patch.confidence <= 1) {
+          current.confidence = patch.confidence;
+        }
+        if (Number.isFinite(patch.stabilityDays) && patch.stabilityDays > 0) {
+          current.stabilityDays = Math.min(3650, patch.stabilityDays);
+        }
+        if (Number.isSafeInteger(patch.recallCount) && patch.recallCount >= 0) {
+          if (patch.recallCount > 0) current.recallCount = patch.recallCount;
+          else delete current.recallCount;
+        }
+        if (typeof patch.lastAccessedAt === 'string' && Number.isFinite(Date.parse(patch.lastAccessedAt))) {
+          current.lastAccessedAt = patch.lastAccessedAt;
+        }
         if (patch.layer !== undefined && MEMORY_LAYERS.includes(patch.layer)) {
           current.layer = patch.layer;
         }
@@ -481,6 +534,97 @@ export function createCuratedMemoryStore({ root }) {
         delete data.annotations[key];
       });
     },
+    async recordRecalls(ownerId, refs = [], nowMs = Date.now()) {
+      if (!Array.isArray(refs) || !refs.length) return;
+      const nowIso = new Date(nowMs).toISOString();
+      return update(ownerId, data => {
+        for (const ref of refs.slice(0, 24)) {
+          if (!ref || typeof ref.kind !== 'string' || typeof ref.id !== 'string') continue;
+          if (ref.kind === 'manual') {
+            const item = data.manualItems.find(row => row.id === ref.id);
+            if (!item || item.muted) continue;
+            item.recallCount = (item.recallCount ?? 0) + 1;
+            item.lastAccessedAt = nowIso;
+            item.stabilityDays = reinforcedStabilityDays(item.stabilityDays, item.recallCount, item.layer, 'manual');
+          } else if (['cognition', 'entity', 'relationship', 'event'].includes(ref.kind)) {
+            const key = `${ref.kind}:${ref.id}`;
+            const cur = { ...(data.annotations[key] ?? {}) };
+            if (cur.muted === true) continue;
+            cur.recallCount = (cur.recallCount ?? 0) + 1;
+            cur.lastAccessedAt = nowIso;
+            cur.stabilityDays = reinforcedStabilityDays(cur.stabilityDays, cur.recallCount, cur.layer ?? 'profile', 'auto');
+            cur.updatedAt = cur.updatedAt ?? nowIso;
+            data.annotations[key] = cur;
+          }
+        }
+      });
+    },
+    async activateItem(ownerId, kind, id, nowMs = Date.now()) {
+      const nowIso = new Date(nowMs).toISOString();
+      return update(ownerId, data => {
+        if (kind === 'manual') {
+          const item = data.manualItems.find(row => row.id === id);
+          if (!item) throw failure('NOT_FOUND', 404);
+          item.muted = false;
+          if (item.expiresAt && Date.parse(item.expiresAt) <= nowMs) item.expiresAt = null;
+          item.recallCount = (item.recallCount ?? 0) + 1;
+          item.lastAccessedAt = nowIso;
+          item.stabilityDays = Math.max(30, reinforcedStabilityDays(item.stabilityDays, item.recallCount, item.layer, 'manual'));
+          item.agentNote = '已重新激活';
+          item.updatedAt = nowIso;
+          return manualItemView(item, nowMs);
+        }
+        const key = `${kind}:${id}`;
+        const cur = { ...(data.annotations[key] ?? {}) };
+        cur.muted = false;
+        delete cur.expiresAt;
+        cur.recallCount = (cur.recallCount ?? 0) + 1;
+        cur.lastAccessedAt = nowIso;
+        cur.stabilityDays = Math.max(30, reinforcedStabilityDays(cur.stabilityDays, cur.recallCount, cur.layer ?? 'profile', 'auto'));
+        cur.agentNote = '已重新激活';
+        cur.updatedAt = nowIso;
+        data.annotations[key] = cur;
+        return cur;
+      });
+    },
+    async mergeManualDuplicate(ownerId, { targetId, duplicateId, mergedText = null, reason = 'auto_merged' }, nowMs = Date.now()) {
+      const nowIso = new Date(nowMs).toISOString();
+      return update(ownerId, data => {
+        const target = data.manualItems.find(row => row.id === targetId);
+        const dupIdx = data.manualItems.findIndex(row => row.id === duplicateId);
+        if (!target || dupIdx < 0 || targetId === duplicateId) return null;
+        const dup = data.manualItems[dupIdx];
+        const prevRevs = [...(target.revisions ?? [])];
+        prevRevs.push({
+          version: target.version ?? 1,
+          text: dup.text,
+          updatedAt: dup.updatedAt ?? dup.createdAt ?? nowIso,
+          reason,
+          source: dup.source,
+        });
+        if (mergedText && mergedText.trim() && mergedText.trim() !== target.text) {
+          prevRevs.push({
+            version: (target.version ?? 1) + 1,
+            text: target.text,
+            updatedAt: target.updatedAt ?? nowIso,
+            reason: 'auto_polished',
+            source: target.source,
+          });
+          target.text = mergedText.trim().slice(0, MAX_TEXT_LENGTH);
+          target.version = (target.version ?? 1) + 2;
+        } else {
+          target.version = (target.version ?? 1) + 1;
+        }
+        target.revisions = sanitizeRevisions(prevRevs);
+        target.tags = normalizeTags([...(target.tags ?? []), ...(dup.tags ?? [])]);
+        target.recallCount = (target.recallCount ?? 0) + (dup.recallCount ?? 0);
+        target.confidence = Math.max(target.confidence ?? 0.9, dup.confidence ?? 0.85, 0.92);
+        target.agentNote = '空闲整理已合并同主题重复记录';
+        target.updatedAt = nowIso;
+        data.manualItems.splice(dupIdx, 1);
+        return manualItemView(target, nowMs);
+      });
+    },
     async savePortrait(ownerId, { bullets, manual = false, fingerprint = '' }) {
       const cleanBullets = normalizePortraitBullets(bullets);
       return update(ownerId, data => {
@@ -515,7 +659,7 @@ export function createCuratedMemoryStore({ root }) {
       const effectiveCurrent = !mutedAt && !expired && !item.lifecycle?.invalidAt && !item.lifecycle?.archivedAt && item.currentState === 'current';
       const status = mutedAt ? 'muted'
         : (item.lifecycle?.invalidAt ? 'corrected' : expired ? 'expired' : corrected ? 'corrected' : (effectiveCurrent ? 'active' : 'expired'));
-      return {
+      const overlaid = {
         ...item,
         origin: 'auto',
         layer,
@@ -538,6 +682,15 @@ export function createCuratedMemoryStore({ root }) {
         },
         ...(ann?.editedText ? { originalText: item.text } : {}),
       };
+      const metrics = computeRetentionMetrics({
+        ...overlaid,
+        recallCount: ann?.recallCount,
+        lastAccessedAt: ann?.lastAccessedAt,
+        stabilityDays: ann?.stabilityDays,
+        confidence: ann?.confidence,
+        agentNote: ann?.agentNote,
+      }, now);
+      return { ...overlaid, ...metrics };
     },
   };
 }

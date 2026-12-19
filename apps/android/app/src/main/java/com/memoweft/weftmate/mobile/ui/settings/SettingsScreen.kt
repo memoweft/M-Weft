@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.memoweft.weftmate.mobile.BuildConfig
 import com.memoweft.weftmate.mobile.R
+import com.memoweft.weftmate.mobile.core.AppTab
 import com.memoweft.weftmate.mobile.core.WeftAppState
 import com.memoweft.weftmate.mobile.ui.components.WeftStatusDot
 import com.memoweft.weftmate.mobile.ui.tabs.TabHeaderBar
@@ -262,9 +263,14 @@ fun SettingsScreen(
                     HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
                     SettingsNavRow(
                         iconRes = R.drawable.wm_memory,
-                        title = "记忆管理",
-                        subtitle = "查看与搜索电脑记住的长期事实与偏好",
-                        onClick = { state.openSettingsPage("memory") },
+                        title = "记忆",
+                        subtitle = state.memorySphere?.stats?.totalCount?.takeIf { it > 0 }?.let { "已织入 $it 条记忆 · 画像、时间线与空闲整理" }
+                            ?: "查看长期记忆、画像、时间线与空闲整理",
+                        onClick = {
+                            state.closeSettingsPage()
+                            state.currentTab = AppTab.Memory
+                            state.refreshMemorySphere(silent = state.memorySphere != null)
+                        },
                     )
                     HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
                     SettingsNavRow(
@@ -276,6 +282,28 @@ fun SettingsScreen(
                 }
 
                 SettingsGroupContainer(title = "记录与数据") {
+                    SettingsNavRow(
+                        iconRes = R.drawable.wm_goal,
+                        title = "目标与计划",
+                        subtitle = if (state.goals.isNotEmpty()) "${state.goals.size} 项进行中目标与定时任务" else "后台计划、提醒与长期目标",
+                        onClick = {
+                            state.closeSettingsPage()
+                            state.currentTab = AppTab.Goals
+                            state.refreshGoals(force = false)
+                        },
+                    )
+                    HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
+                    SettingsNavRow(
+                        iconRes = R.drawable.wm_folder,
+                        title = "资料库",
+                        subtitle = if (state.libraryItems.isNotEmpty()) "${state.libraryItems.size} 份文件与文档" else "查看与预览同步的资料与成果",
+                        onClick = {
+                            state.closeSettingsPage()
+                            state.currentTab = AppTab.Library
+                            state.refreshLibrary(force = false)
+                        },
+                    )
+                    HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 52.dp))
                     SettingsNavRow(
                         iconRes = R.drawable.wm_chart,
                         title = "用量统计",

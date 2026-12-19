@@ -1052,6 +1052,38 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
     async function scanSmartCleanMemories() {
         return core.memoryRequest('/smart-clean', { method: 'POST', body: {} });
     }
+    async function loadMemorySphere({ limit = 400, includeEpisodes = true } = {}) {
+        const params = new URLSearchParams({ limit: String(limit), includeEpisodes: includeEpisodes ? 'true' : 'false' });
+        const result = await core.memoryRequest(`/sphere?${params.toString()}`);
+        core.memory.sphere = result ?? null;
+        if (result?.portrait) core.memory.portrait = result.portrait;
+        if (result?.consolidation) core.memory.consolidation = result.consolidation;
+        if (result?.cleanupQueue) core.memory.cleanupQueue = result.cleanupQueue;
+        return result;
+    }
+    async function activateMemoryItem(kind, id) {
+        return core.memoryRequest(`/items/${kind}/${encodeURIComponent(id)}/activate`, { method: 'POST', body: {} });
+    }
+    async function loadMemoryConsolidation() {
+        const result = await core.memoryRequest('/consolidation');
+        core.memory.consolidation = result?.consolidation ?? null;
+        return core.memory.consolidation;
+    }
+    async function updateMemoryConsolidation(patch) {
+        const result = await core.memoryRequest('/consolidation', { method: 'PATCH', body: patch });
+        core.memory.consolidation = result?.consolidation ?? null;
+        return core.memory.consolidation;
+    }
+    async function runMemoryConsolidation() {
+        const result = await core.memoryRequest('/consolidation/run', { method: 'POST', body: {} });
+        if (result?.consolidation) core.memory.consolidation = result.consolidation;
+        return result;
+    }
+    async function searchMemoryHistory({ query = '', limit = 16 } = {}) {
+        const params = new URLSearchParams({ limit: String(limit) });
+        if (query.trim()) params.set('query', query.trim().slice(0, 200));
+        return core.memoryRequest(`/history?${params.toString()}`);
+    }
     async function openDigestMemoryDetail(target,mode){
         core.memory.activityContext=true;core.memory.viewGeneration++;
         if(!await core.refreshMemoryStatus()){core.memory.activityContext=false;return;}
@@ -1138,5 +1170,5 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         core.memory.receiptNotice = { message, requestId, action };
         effects.paintMemoryReceipt(message, requestId, action);
     }
-    return { maskMemorySecrets, memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryViewFilter, setMemoryLayer, addManualMemory, patchMemoryItem, deleteManualMemory, deleteEpisodeMemory, restoreMemoryRevision, batchDeleteMemories, loadCleanupQueue, enqueueCleanupQueue, approveCleanupQueue, retryCleanupQueue, removeCleanupQueueItems, clearCompletedCleanupQueue, recoverMemoryDiagnostic, loadMemoryPortrait, refreshMemoryPortrait, saveMemoryPortrait, scanSmartCleanMemories, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
+    return { maskMemorySecrets, memoryHealthText, memoryIdentity, memoryIdentityCurrent, memoryViewCurrent, memoryRequest, memoryFailure, memoryLifecycle, refreshMemoryStatus, memoryActionAllowed, memoryMarkerKey, persistMemoryMarker, clearMemoryMarker, storedMemoryMarker, memoryCleanupKey, storedCleanupMarkers, setCleanupMarker, clearCleanupMarker, memoryReceiptMessage, applyMemoryReceipt, recoverMemoryReceipt, resetMemoryIdentity, invalidateMemorySnapshot, loadMemoryPage, openMemoryDetail, staleMemoryProjection, submitMemoryAction, retryMemoryCleanup, closeMemoryDetail, openMemory, setMemoryFilters, setMemoryViewFilter, setMemoryLayer, addManualMemory, patchMemoryItem, deleteManualMemory, deleteEpisodeMemory, restoreMemoryRevision, batchDeleteMemories, loadCleanupQueue, enqueueCleanupQueue, approveCleanupQueue, retryCleanupQueue, removeCleanupQueueItems, clearCompletedCleanupQueue, recoverMemoryDiagnostic, loadMemoryPortrait, refreshMemoryPortrait, saveMemoryPortrait, scanSmartCleanMemories, loadMemorySphere, activateMemoryItem, loadMemoryConsolidation, updateMemoryConsolidation, runMemoryConsolidation, searchMemoryHistory, setMemoryMode, setMemoryCorrectionText, showMemoryReceipt };
 };
