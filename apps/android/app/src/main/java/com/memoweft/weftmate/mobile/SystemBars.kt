@@ -37,6 +37,8 @@ internal fun savedAppearance(context: Context): String {
 /** Transparent bars on API 26+, including Android 15's enforced edge-to-edge.
  * Insets are geometry; their backgrounds belong to the actual page, never a system colour. */
 internal object SystemBars {
+    private var lastAppliedNightMode: Int? = null
+
     fun surface(activity: Activity, dark: Boolean) =
         if (dark) DesignTokens.nativeDarkCanvas else DesignTokens.nativeSurface
 
@@ -70,11 +72,14 @@ internal object SystemBars {
             isAppearanceLightNavigationBars = style.darkNavigationIcons
         }
         // Android 12+ remembers this for the next system-created splash screen.
+        // Only write when the selected app mode actually changes (avoid churn on Memory 纯白/深空 local toggle).
         if (Build.VERSION.SDK_INT >= 31) {
-            val manager = activity.getSystemService(UiModeManager::class.java)
-            // AUTO maps to UI_MODE_NIGHT_UNDEFINED in the package configuration,
-            // clearing a previous forced override and inheriting future system changes.
-            manager.setApplicationNightMode(applicationAppearanceMode(selected))
+            val targetNightMode = applicationAppearanceMode(selected)
+            if (lastAppliedNightMode != targetNightMode) {
+                lastAppliedNightMode = targetNightMode
+                val manager = activity.getSystemService(UiModeManager::class.java)
+                manager.setApplicationNightMode(targetNightMode)
+            }
         }
     }
 

@@ -199,6 +199,58 @@ object MemoryJsonParser {
         }
     }
 
+    private val NON_CALL_NAMES = setOf(
+        "用户", "自己", "我", "你", "您", "他", "她", "它", "什么", "名字", "昵称", "称呼",
+        "语气", "亲切", "礼貌", "温暖", "自然", "随意", "对方", "本人", "先生", "女士",
+    )
+    private val QUOTED_CALL_NAME_RE = Regex(
+        """(?:称呼(?:用户|自己|我|他|她)?(?:为)?|叫(?:我|用户|自己|他|她)|希望被(?:称呼为|称为|叫作?|唤作?)|喜欢被(?:称呼为|称为|叫作?)|偏好称呼(?:为)?|怎么称呼)\s*[「『“"《【'‘]([^「『“”"《》【】'’\n，。；,;、]{1,16})[」』”"》】'’]""",
+    )
+    private val UNQUOTED_CALL_NAME_RE = Regex(
+        """(?:以后|平时|请|希望|要求|改为|改叫|想让(?:我|你|助手|AI)?)?(?:称呼(?:用户|自己|我)(?:为)?|叫(?:我|用户|自己)|叫作|唤作|偏好称呼(?:为)?)\s*[:：]?\s*([^\s「『“”"《》【】'’\n，。；,;、()（）]{1,12})""",
+    )
+
+    private fun cleanCallName(raw: String): String {
+        var name = raw.trim().trim('「', '」', '『', '』', '“', '”', '"', '《', '》', '【', '】', '\'', '‘', '’', '(', ')', '[', ']')
+        name = name.replace(Regex("""(?:就好|就行|即可|吧|呀|哦|啊|呢|了)$"""), "").trim()
+        if (name.isBlank() || name.length > 16 || name in NON_CALL_NAMES) return ""
+        return name
+    }
+
+    fun extractCallNameFromText(text: String): String {
+        if (text.isBlank()) return ""
+        QUOTED_CALL_NAME_RE.find(text)?.groupValues?.getOrNull(1)?.let { m ->
+            val cleaned = cleanCallName(m)
+            if (cleaned.isNotBlank()) return cleaned
+        }
+        UNQUOTED_CALL_NAME_RE.find(text)?.groupValues?.getOrNull(1)?.let { m ->
+            val cleaned = cleanCallName(m)
+            if (cleaned.isNotBlank()) return cleaned
+        }
+        return ""
+    }
+
+    fun extractRememberedCallName(items: List<MemorySphereItem>, portrait: MemoryPortrait?): String {
+        var best = ""
+        var bestTime = ""
+        for (item in items) {
+            if (item.muted || item.expired) continue
+            val found = extractCallNameFromText(item.text)
+            if (found.isBlank()) continue
+            val ts = item.effectiveTime
+            if (best.isBlank() || ts >= bestTime) {
+                best = found
+                bestTime = ts
+            }
+        }
+        if (best.isNotBlank()) return best
+        for (bullet in portrait?.bullets.orEmpty()) {
+            val found = extractCallNameFromText(bullet)
+            if (found.isNotBlank()) return found
+        }
+        return ""
+    }
+
     fun deriveShortTitle(text: String, explicitTitle: String = "", topic: String = ""): String {
         val t1 = explicitTitle.trim()
         if (t1.isNotBlank()) return t1.take(22)

@@ -194,5 +194,8 @@ class MemorySphereModelsTest {
         val cleanedTitle = MemoryJsonParser.deriveShortTitle("「问候」中提到：偏好极简纯白样式")
         assertFalse(cleanedTitle.contains("中提到"))
         assertTrue(cleanedTitle.contains("极简纯白"))
+
+        assertEquals("小织", MemoryJsonParser.extractCallNameFromText("希望助手称呼自己为「小织」"))
+        assertEquals("阿云", MemoryJsonParser.extractCallNameFromText("以后叫我阿云就好"))
     }
 }

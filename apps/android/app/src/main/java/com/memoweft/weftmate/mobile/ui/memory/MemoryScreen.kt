@@ -17,13 +17,19 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -69,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.memoweft.weftmate.mobile.R
 import com.memoweft.weftmate.mobile.core.MemoryConsolidationConfig
+import com.memoweft.weftmate.mobile.core.MemoryJsonParser
 import com.memoweft.weftmate.mobile.core.MemorySphereItem
 import com.memoweft.weftmate.mobile.core.MemorySphereSnapshot
 import com.memoweft.weftmate.mobile.core.WeftAppState
@@ -145,12 +152,17 @@ private fun spherePalette(dark: Boolean): SpherePalette = if (dark) {
 fun MemoryScreen(
     state: WeftAppState,
     onBack: () -> Unit,
+    onLookDarkChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Follow app theme initially, user can toggle freely between 纯白 / 深空
     var userPinnedDark by remember { mutableStateOf<Boolean?>(null) }
     val dark = userPinnedDark ?: state.isDark
     val p = remember(dark) { spherePalette(dark) }
+
+    LaunchedEffect(dark) {
+        onLookDarkChanged(dark)
+    }
 
     var activeTab by remember { mutableStateOf("sphere") } // sphere | profile | timeline | auto
     var selectedKey by remember { mutableStateOf<String?>(null) }
@@ -183,9 +195,13 @@ fun MemoryScreen(
     val snapshot = state.memorySphere
     val items = snapshot?.items.orEmpty()
     val stats = snapshot?.stats
+    val rememberedCallName = remember(items, snapshot?.portrait) {
+        MemoryJsonParser.extractRememberedCallName(items, snapshot?.portrait)
+    }
     val callName = state.userProfile.aiCallName.trim()
-        .ifBlank { state.userProfile.displayName.trim() }
+        .ifBlank { rememberedCallName }
         .ifBlank { state.personalizationSettings.optString("preferredName").trim() }
+        .ifBlank { state.userProfile.displayName.trim() }
     val meTitle = if (callName.isNotBlank()) "我 · $callName" else "我"
 
     val selectedItem = remember(selectedKey, items) {
@@ -233,6 +249,7 @@ fun MemoryScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(p.overlayScrim)
+                    .statusBarsPadding()
                     .padding(top = 108.dp),
             ) {
                 when (activeTab) {
@@ -265,11 +282,12 @@ fun MemoryScreen(
             }
         }
 
-        // 3. Floating Top Header + 4-Tab Capsule
+        // 3. Floating Top Header + 4-Tab Capsule (edge-to-edge behind status bar)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -496,6 +514,7 @@ fun MemoryScreen(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 84.dp),
                 shape = RoundedCornerShape(18.dp),
                 color = p.glassBg,
@@ -549,6 +568,7 @@ fun MemoryScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Row(
@@ -636,6 +656,8 @@ fun MemoryScreen(
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
                 .fillMaxWidth(),
         ) {
             if (selectedKey == "me") {
@@ -1271,9 +1293,10 @@ private fun MemoryPortraitOverlay(
     var editing by remember { mutableStateOf(false) }
     var draftText by remember(portrait?.bullets) { mutableStateOf(portrait?.bullets?.joinToString("\n").orEmpty()) }
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
@@ -1412,9 +1435,10 @@ private fun MemoryTimelineOverlay(
         episodes.sortedByDescending { it.effectiveTime }
     }
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
@@ -1559,9 +1583,10 @@ private fun MemoryConsolidationOverlay(
     val diagnostics = snapshot?.diagnostics.orEmpty()
     val queue = snapshot?.cleanupQueue
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 1. Idle-time autonomous consolidation & forgetting

@@ -84,13 +84,13 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
         if (typeof rawText !== 'string' || !rawText.trim()) return '';
         const text = rawText.trim();
         // 1. Quoted forms (highest precision, e.g. 称呼「亲爱的宝贝」 / 叫我“云”)
-        const quoted = text.match(/(?:称呼(?:用户|我|他|她)?(?:为)?|叫(?:我|用户|他|她)|希望被(?:称呼为|称为|叫作?|唤作?)|喜欢被(?:称呼为|称为|叫作?)|偏好称呼(?:为)?|怎么称呼)\s*[「『“"《【'‘]([^「『“”"《》【】'’\n，。；,;、]{1,16})[」』”"》】'’]/u);
+        const quoted = text.match(/(?:称呼(?:用户|自己|我|他|她)?(?:为)?|叫(?:我|用户|自己|他|她)|希望被(?:称呼为|称为|叫作?|唤作?)|喜欢被(?:称呼为|称为|叫作?)|偏好称呼(?:为)?|怎么称呼)\s*[「『“"《【'‘]([^「『“”"《》【】'’\n，。；,;、]{1,16})[」』”"》】'’]/u);
         if (quoted) {
             const name = cleanCallName(quoted[1]);
             if (name) return name;
         }
         // 2. Unquoted explicit preference (e.g. 以后叫我云 / 用户要求叫我宝贝 / 称呼用户为：云)
-        const unquoted = text.match(/(?:以后|平时|请|希望|要求|改为|改叫|想让(?:我|你|助手|AI)?)?(?:称呼(?:用户|我)(?:为)?|叫(?:我|用户)|叫作|唤作|偏好称呼(?:为)?)\s*[:：]?\s*([^\s「『“”"《》【】'’\n，。；,;、()（）]{1,12})/u);
+        const unquoted = text.match(/(?:以后|平时|请|希望|要求|改为|改叫|想让(?:我|你|助手|AI)?)?(?:称呼(?:用户|自己|我)(?:为)?|叫(?:我|用户|自己)|叫作|唤作|偏好称呼(?:为)?)\s*[:：]?\s*([^\s「『“”"《》【】'’\n，。；,;、()（）]{1,12})/u);
         if (unquoted) {
             const name = cleanCallName(unquoted[1]);
             if (name) return name;
