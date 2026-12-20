@@ -12,7 +12,7 @@ use uuid::Uuid;
 use weft_agent::{
     mcp, skills,
 };
-use super::chats_helpers::session_row_to_json;
+use super::chats_helpers::{attach_sessions_telemetry, session_row_to_json};
 use super::helpers::*;
 
 // ==================== PROJECTS & WORKSPACES ====================
@@ -278,7 +278,7 @@ pub(super) async fn project_sessions_list(
     Path(proj_id): Path<String>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let sessions = state
+    let mut sessions = state
         .db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
@@ -292,6 +292,7 @@ pub(super) async fn project_sessions_list(
             Ok(out)
         })
         .unwrap_or_default();
+    attach_sessions_telemetry(&state, &owner, &mut sessions);
     Json(json!({ "sessions": sessions }))
 }
 

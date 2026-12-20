@@ -466,36 +466,35 @@ mod tests {
 
         let pb_status: serde_json::Value = client
             .get(format!("{base}/personal/v1/phone-bridge/status"))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
         assert_eq!(pb_status["connected"], false);
 
         let health_ov: serde_json::Value = client
             .get(format!("{base}/personal/v1/health/overview"))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
         assert_eq!(health_ov["capabilities"]["record"], 3);
+
+        // Regression test: main chat + sessions list + chat dates must never deadlock SQLite mutex
+        let main_chat: serde_json::Value = client
+            .get(format!("{base}/personal/v1/chats/main"))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(main_chat["chat"]["title"], "Mweft");
+        let mcid = main_chat["chat"]["chatId"].as_str().unwrap();
+        let dates: serde_json::Value = client
+            .get(format!("{base}/personal/v1/chats/{mcid}/dates?from=2026-01-01&to=2026-12-31"))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(dates["contentRevision"], 1);
+        let sess_list: serde_json::Value = client
+            .get(format!("{base}/personal/v1/sessions"))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert!(!sess_list["sessions"].as_array().unwrap().is_empty());
 
         // Cross-origin browser mutations from untrusted public origins must be blocked with 403
         let blocked = client
             .post(format!("{base}/personal/v1/desktop/action"))
             .header("Origin", "https://evil.example")
             .json(&serde_json::json!({ "cmd": "open_data_folder", "args": {} }))
-            .send()
-            .await
-            .unwrap();
+            .send().await.unwrap();
         assert_eq!(blocked.status(), axum::http::StatusCode::FORBIDDEN);
 
         host.shutdown();

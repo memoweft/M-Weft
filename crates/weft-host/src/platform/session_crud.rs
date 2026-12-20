@@ -25,7 +25,7 @@ pub(super) async fn sessions_list(
     let owner = owner_id_of(&state, &headers);
     ensure_owner_bootstrap(&state, &owner);
     let archived_filter = q.get("archived").map(String::as_str).unwrap_or("false");
-    let sessions = state
+    let mut sessions = state
         .db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
@@ -46,6 +46,7 @@ pub(super) async fn sessions_list(
             Ok(out)
         })
         .unwrap_or_default();
+    attach_sessions_telemetry(&state, &owner, &mut sessions);
     Json(json!({
         "sessions": sessions,
         "groups": [],

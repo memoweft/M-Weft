@@ -14,7 +14,7 @@ use super::chats_helpers::*;
 pub(super) async fn chats_main(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
     ensure_owner_bootstrap(&state, &owner);
-    let chat = state
+    let mut chat = state
         .db
         .with_conn(|conn| {
             conn.query_row(
@@ -25,13 +25,14 @@ pub(super) async fn chats_main(State(state): State<Arc<AppState>>, headers: Head
             .map_err(Into::into)
         })
         .unwrap_or_else(|_| json!({ "chatId": format!("chat-main-{owner}"), "kind": "main", "title": "Mweft" }));
+    attach_session_telemetry(&state, &owner, &mut chat);
     Json(json!({ "chat": chat }))
 }
 
 pub(super) async fn chats_list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
     ensure_owner_bootstrap(&state, &owner);
-    let chats = state
+    let mut chats = state
         .db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
@@ -45,6 +46,7 @@ pub(super) async fn chats_list(State(state): State<Arc<AppState>>, headers: Head
             Ok(out)
         })
         .unwrap_or_default();
+    attach_sessions_telemetry(&state, &owner, &mut chats);
     Json(json!({
         "chats": chats,
         "items": chats,
@@ -74,7 +76,10 @@ pub(super) async fn chat_get(
         .ok()
         .flatten();
     match found {
-        Some(chat) => Json(json!({ "chat": chat })).into_response(),
+        Some(mut chat) => {
+            attach_session_telemetry(&state, &owner, &mut chat);
+            Json(json!({ "chat": chat })).into_response()
+        }
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "CHAT_UNAVAILABLE" } }))).into_response(),
     }
 }
@@ -171,6 +176,7 @@ pub(super) async fn session_metadata_patch(
         .flatten();
     match found {
         Some(mut obj) => {
+            attach_session_telemetry(&state, &owner, &mut obj);
             let clone = obj.clone();
             if let Some(map) = obj.as_object_mut() {
                 map.insert("chat".to_string(), clone.clone());

@@ -36,8 +36,6 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
     } else {
         &title
     };
-    let tel = load_session_telemetry(state, &owner_id_from_row(r), &session_id);
-    let ctx_usage = tel.get("contextUsage").cloned().unwrap_or(Value::Null);
     Ok(json!({
         "sessionId": session_id,
         "chatId": chat_id,
@@ -61,8 +59,8 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
         "taskAvailable": true,
         "attention": null,
         "lastOutcome": null,
-        "contextUsage": ctx_usage,
-        "telemetry": tel,
+        "contextUsage": null,
+        "telemetry": null,
         "revision": revision,
         "contentRevision": content_revision,
         "logicalHistory": kind == "main",
@@ -72,9 +70,23 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
     }))
 }
 
-fn owner_id_from_row(r: &rusqlite::Row<'_>) -> String {
-    r.get::<_, String>("owner_id")
-        .unwrap_or_else(|_| "owner-local-default".to_string())
+/// Populate `telemetry` and `contextUsage` AFTER `with_conn` releases the SQLite mutex (never nested!).
+pub(super) fn attach_session_telemetry(state: &AppState, owner: &str, item: &mut Value) {
+    let Some(sid) = item.get("sessionId").and_then(Value::as_str).map(str::to_string) else {
+        return;
+    };
+    let tel = load_session_telemetry(state, owner, &sid);
+    let ctx_usage = tel.get("contextUsage").cloned().unwrap_or(Value::Null);
+    if let Some(map) = item.as_object_mut() {
+        map.insert("contextUsage".to_string(), ctx_usage);
+        map.insert("telemetry".to_string(), tel);
+    }
+}
+
+pub(super) fn attach_sessions_telemetry(state: &AppState, owner: &str, items: &mut [Value]) {
+    for item in items {
+        attach_session_telemetry(state, owner, item);
+    }
 }
 
 pub(super) fn load_session_telemetry(state: &AppState, owner: &str, session_id: &str) -> Value {
