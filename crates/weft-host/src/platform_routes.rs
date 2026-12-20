@@ -111,29 +111,55 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/personal/v1/projects/{id}/revoke", post(projects_delete))
         .route("/personal/v1/projects/{id}/files", get(project_files_list))
+        .route("/personal/v1/projects/{id}/sessions", get(project_sessions_list))
         .route("/personal/v1/workspaces/browser", get(browser_workspace_get))
         .route("/personal/v1/workspaces/browser/sessions", post(browser_session_create))
         // Chats, Sessions, Timeline Events & Commands
         .route("/personal/v1/chats/main", get(chats_main))
         .route("/personal/v1/chats", get(chats_list))
         .route("/personal/v1/chats/{id}", get(chat_get).patch(chat_patch))
+        .route("/personal/v1/chats/{id}/metadata", patch(session_metadata_patch))
         .route("/personal/v1/chats/{id}/events", get(chat_events))
         .route("/personal/v1/chats/{id}/changes", get(chat_changes))
         .route("/personal/v1/chats/{id}/dates", get(chat_dates))
         .route("/personal/v1/chats/{id}/locate", get(chat_dates))
         .route("/personal/v1/chats/{id}/search", get(chat_search))
+        .route("/personal/v1/chats/{id}/resources", get(chat_resources_list))
+        .route("/personal/v1/session-groups", get(session_groups_list))
         .route("/personal/v1/sessions", get(sessions_list))
         .route("/personal/v1/sessions/temporary", post(session_temporary_create))
         .route(
             "/personal/v1/sessions/{id}",
             get(session_get).patch(session_patch).delete(session_delete),
         )
+        .route("/personal/v1/sessions/{id}/metadata", patch(session_metadata_patch))
+        .route(
+            "/personal/v1/sessions/{id}/approval-mode",
+            get(session_approval_mode_get).patch(session_approval_mode_patch),
+        )
+        .route(
+            "/personal/v1/sessions/{id}/thinking",
+            get(session_thinking_get).patch(session_thinking_patch),
+        )
+        .route("/personal/v1/sessions/{id}/archive", post(session_archive))
+        .route("/personal/v1/sessions/{id}/unarchive", post(session_unarchive))
+        .route("/personal/v1/sessions/{id}/fork", post(session_fork))
+        .route("/personal/v1/sessions/{id}/export", get(session_export))
+        .route("/personal/v1/sessions/{id}/forget-preview", get(session_forget_preview))
+        .route("/personal/v1/sessions/{id}/resources", get(session_resources_list))
         .route("/personal/v1/sessions/{id}/chat", get(session_chat_resolve))
         .route("/personal/v1/sessions/{id}/events", get(session_events))
+        .route("/personal/v1/sessions/{id}/events/{seq}/detail", get(session_event_detail))
         .route("/personal/v1/sessions/{id}/changes", get(session_changes))
         .route("/personal/v1/sessions/{id}/approvals", get(empty_approvals))
+        .route("/personal/v1/sessions/{id}/approvals/{approval_id}", post(noop_ok))
         .route("/personal/v1/sessions/{id}/questions", get(empty_questions))
+        .route("/personal/v1/sessions/{id}/questions/{question_id}", post(noop_ok))
         .route("/personal/v1/sessions/{id}/tasks", get(empty_tasks))
+        .route(
+            "/personal/v1/sessions/{id}/suggestions",
+            get(empty_suggestions).post(empty_suggestions),
+        )
         .route(
             "/personal/v1/sessions/{id}/slash-commands",
             get(slash_commands_list).post(slash_commands_exec),
@@ -144,7 +170,9 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/personal/v1/commands/{id}", get(command_get))
         .route("/personal/v1/commands/by-request/{req_id}", get(command_by_request))
+        .route("/personal/v1/tasks/{id}", get(task_get))
         .route("/personal/v1/tasks/{id}/stop", post(task_stop))
+        .route("/personal/v1/tasks/{id}/cancel", post(task_stop))
         // Phone Bridge (Android <-> Windows)
         .route("/personal/v1/phone-bridge/status", get(phone_bridge_status))
         .route("/personal/v1/phone-bridge/poll", post(phone_bridge_poll))
@@ -167,7 +195,13 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/health/suggestions/{id}/remind", post(health_remind))
         // Auxiliary Views (Activity, Library, Goals, Schedules, Usage, Backups, Voice/Speech)
         .route("/personal/v1/activity", get(activity_list))
+        .route("/personal/v1/activity/unread", get(activity_unread))
+        .route("/personal/v1/activity/changes", get(activity_changes))
+        .route("/personal/v1/activity/read", post(noop_ok).patch(noop_ok))
+        .route("/personal/v1/activity/{id}/read", post(noop_ok).patch(noop_ok))
         .route("/personal/v1/library", get(library_list))
+        .route("/personal/v1/library/{id}", get(library_item_get))
+        .route("/personal/v1/library/{id}/preview", get(library_item_get))
         .route("/personal/v1/goals", get(goals_list))
         .route("/personal/v1/schedules", get(schedules_list))
         .route("/personal/v1/usage", get(usage_get))
@@ -178,7 +212,9 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/data", get(data_overview))
         .route("/personal/v1/voice/config", get(voice_config_get).patch(voice_config_patch))
         .route("/personal/v1/voice/voices", get(voice_voices))
+        .route("/personal/v1/voice/discover", get(voice_voices).post(voice_voices))
         .route("/personal/v1/speech/status", get(speech_status))
+        .route("/personal/v1/speech/prepare", post(speech_status))
         .route("/personal/v1/downloads/android", get(downloads_android))
         .route("/personal/v1/memory/evidence/{id}/forget-preview", get(forget_preview))
         .route("/personal/v1/memory/items/{kind}/{id}/forget-preview", get(forget_preview))
@@ -1693,9 +1729,312 @@ async fn chat_patch(
                 params![owner, id, mp, now],
             )?;
         }
+        if let Some(proj) = body.get("projectId") {
+            let proj_opt = proj.as_str().filter(|s| !s.is_empty());
+            conn.execute(
+                "UPDATE sessions SET project_id = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, proj_opt, now],
+            )?;
+        }
+        if let Some(unread) = body.get("unread").and_then(|v| v.as_bool()) {
+            conn.execute(
+                "UPDATE sessions SET unread = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, i32::from(unread), now],
+            )?;
+        }
+        if let Some(effort) = body.get("thinkingEffort").and_then(|v| v.as_str()) {
+            conn.execute(
+                "UPDATE sessions SET thinking_effort = ?3, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, effort, now],
+            )?;
+        }
         Ok(())
     });
     chat_get(State(state), headers, Path(id)).await
+}
+
+async fn session_metadata_patch(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let _ = chat_patch(State(state.clone()), headers, Path(id.clone()), Json(body)).await;
+    let found = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT * FROM sessions WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2) LIMIT 1",
+                params![owner, id],
+                |r| session_row_to_json(&state, r),
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+        .ok()
+        .flatten();
+    match found {
+        Some(mut obj) => {
+            let clone = obj.clone();
+            if let Some(map) = obj.as_object_mut() {
+                map.insert("chat".to_string(), clone.clone());
+                map.insert("session".to_string(), clone);
+            }
+            Json(obj).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "CHAT_UNAVAILABLE" } }))).into_response(),
+    }
+}
+
+async fn session_approval_mode_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let mode: Option<String> = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT approval_mode FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
+                params![owner, id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+        .ok()
+        .flatten();
+    match mode {
+        Some(m) => Json(json!({ "mode": m, "sessionId": id })).into_response(),
+        None => Json(json!({ "mode": "auto", "sessionId": id })).into_response(),
+    }
+}
+
+async fn session_approval_mode_patch(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let mode = body
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("auto");
+    let now = Utc::now().to_rfc3339();
+    let _ = state.db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE sessions SET approval_mode = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
+            params![owner, id, mode, now],
+        )?;
+        Ok(())
+    });
+    Json(json!({ "ok": true, "mode": mode, "sessionId": id }))
+}
+
+async fn session_thinking_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let (enabled, effort) = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT deep_thinking, thinking_effort FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
+                params![owner, id],
+                |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+        .ok()
+        .flatten()
+        .unwrap_or((false, "off".to_string()));
+    Json(json!({
+        "enabled": enabled,
+        "effort": effort,
+        "deepThinking": enabled,
+        "thinkingEffort": effort,
+    }))
+}
+
+async fn session_thinking_patch(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let enabled = body.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+    let effort = body
+        .get("effort")
+        .and_then(|v| v.as_str())
+        .unwrap_or(if enabled { "medium" } else { "off" });
+    let now = Utc::now().to_rfc3339();
+    let _ = state.db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE sessions SET deep_thinking = ?3, thinking_effort = ?4, updated_at = ?5 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
+            params![owner, id, i32::from(enabled), effort, now],
+        )?;
+        Ok(())
+    });
+    Json(json!({
+        "ok": true,
+        "enabled": enabled,
+        "effort": effort,
+        "deepThinking": enabled,
+        "thinkingEffort": effort,
+    }))
+}
+
+async fn session_archive(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    session_metadata_patch(State(state), headers, Path(id), Json(json!({ "archived": true }))).await
+}
+
+async fn session_unarchive(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    session_metadata_patch(State(state), headers, Path(id), Json(json!({ "archived": false }))).await
+}
+
+async fn session_fork(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let new_sid = format!("sess-{}", Uuid::new_v4().simple());
+    let new_cid = format!("chat-{}", Uuid::new_v4().simple());
+    let now = Utc::now().to_rfc3339();
+    let events = read_events_for_key(&state, &owner, false, &id, -1, 200);
+    let _ = state.db.with_conn(|conn| {
+        let orig_title: String = conn
+            .query_row(
+                "SELECT title FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
+                params![owner, id],
+                |r| r.get(0),
+            )
+            .unwrap_or_else(|_| "新对话".to_string());
+        let fork_title = format!("{orig_title}（分叉）");
+        conn.execute(
+            "INSERT INTO sessions (owner_id, session_id, chat_id, kind, title, approval_mode, deep_thinking, thinking_effort, pinned, archived, unread, running, revision, content_revision, created_at, updated_at)
+             VALUES (?1,?2,?3,'side',?4,'auto',0,'off',0,0,0,0,1,1,?5,?5)",
+            params![owner, new_sid, new_cid, fork_title, now],
+        )?;
+        for ev in &events {
+            let et = ev["type"].as_str().unwrap_or("user.message");
+            let data_s = serde_json::to_string(&ev["data"]).unwrap_or_else(|_| "{}".to_string());
+            let eid = format!("ev-{}", Uuid::new_v4().simple());
+            conn.execute(
+                "INSERT INTO session_events (owner_id, session_id, chat_id, event_id, event_type, data_json, created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![owner, new_sid, new_cid, eid, et, data_s, ev["at"].as_str().unwrap_or(&now)],
+            )?;
+        }
+        Ok(())
+    });
+    Json(json!({ "ok": true, "sessionId": new_sid, "chatId": new_cid })).into_response()
+}
+
+async fn session_export(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let events = read_events_for_key(&state, &owner, false, &id, -1, 500);
+    let mut md = format!("# 对话导出 ({id})\n\n");
+    for ev in &events {
+        let et = ev["type"].as_str().unwrap_or("");
+        let text = ev["data"]["text"].as_str().unwrap_or("");
+        if text.is_empty() {
+            continue;
+        }
+        if et == "user.message" {
+            md.push_str("## 我\n\n");
+            md.push_str(text);
+            md.push_str("\n\n");
+        } else if et == "assistant.message" {
+            md.push_str("## M-Weft\n\n");
+            md.push_str(text);
+            md.push_str("\n\n");
+        }
+    }
+    Json(json!({ "sessionId": id, "markdown": md }))
+}
+
+async fn session_forget_preview(Path(id): Path<String>) -> Json<Value> {
+    Json(json!({
+        "sessionId": id,
+        "safe": true,
+        "memoryCount": 0,
+        "items": [],
+        "summary": "删除该对话不会自动销毁长期记忆。"
+    }))
+}
+
+async fn session_resources_list() -> Json<Value> {
+    Json(json!({ "items": [], "resources": [], "nextSeq": 0, "hasMore": false }))
+}
+
+async fn chat_resources_list() -> Json<Value> {
+    Json(json!({ "items": [], "resources": [], "nextCursor": null, "hasMore": false, "contentRevision": 1 }))
+}
+
+async fn session_groups_list() -> Json<Value> {
+    Json(json!({ "groups": [] }))
+}
+
+async fn project_sessions_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(proj_id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let sessions = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM sessions WHERE owner_id = ?1 AND project_id = ?2 ORDER BY updated_at DESC",
+            )?;
+            let rows = stmt.query_map(params![owner, proj_id], |r| session_row_to_json(&state, r))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r?);
+            }
+            Ok(out)
+        })
+        .unwrap_or_default();
+    Json(json!({ "sessions": sessions }))
+}
+
+async fn session_event_detail(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, seq)): Path<(String, i64)>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let found = read_events_for_key(&state, &owner, false, &id, seq - 1, 5)
+        .into_iter()
+        .find(|e| e["seq"].as_i64() == Some(seq));
+    match found {
+        Some(ev) => {
+            let text = ev["data"]["text"].as_str().unwrap_or("").to_string();
+            Json(json!({ "event": ev, "text": text, "output": "", "hasMoreOutput": false })).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND" } }))).into_response(),
+    }
 }
 
 async fn chat_events(
@@ -2269,7 +2608,11 @@ async fn commands_submit(
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            let mode = body.get("mode").and_then(|v| v.as_str()).unwrap_or("normal");
+            let mode = body
+                .get("intent")
+                .or_else(|| body.get("mode"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("normal");
             let req_model_profile = body
                 .get("modelProfileId")
                 .and_then(|v| v.as_str())
@@ -2680,9 +3023,17 @@ async fn run_background_agent_turn(
     );
 }
 
+async fn task_get(Path(id): Path<String>) -> Json<Value> {
+    Json(json!({ "task": { "taskId": id, "state": "completed" } }))
+}
+
 async fn task_stop(State(state): State<Arc<AppState>>) -> Json<Value> {
     let cancelled = state.agent.cancel_active_run();
     Json(json!({ "ok": true, "cancelled": cancelled }))
+}
+
+async fn empty_suggestions() -> Json<Value> {
+    Json(json!({ "suggestions": [] }))
 }
 
 async fn empty_approvals() -> Json<Value> {
@@ -3014,11 +3365,40 @@ async fn health_remind() -> Json<Value> {
 // ==================== AUXILIARY ROUTES ====================
 
 async fn activity_list() -> Json<Value> {
-    Json(json!({ "items": [], "unreadCount": 0, "generation": 1 }))
+    Json(json!({
+        "items": [],
+        "timeZone": "Asia/Shanghai",
+        "unreadCount": 0,
+        "actionableCount": 0,
+        "nextCursor": null,
+        "syncCursor": "0",
+        "snapshotCursor": "0",
+        "generation": 1
+    }))
+}
+
+async fn activity_unread() -> Json<Value> {
+    Json(json!({ "unreadCount": 0, "actionableCount": 0 }))
+}
+
+async fn activity_changes() -> Json<Value> {
+    Json(json!({
+        "upserts": [],
+        "removals": [],
+        "nextCursor": "0",
+        "snapshotCursor": "0",
+        "unreadCount": 0,
+        "actionableCount": 0,
+        "hasMore": false
+    }))
 }
 
 async fn library_list() -> Json<Value> {
     Json(json!({ "items": [], "total": 0, "hasMore": false }))
+}
+
+async fn library_item_get(Path(id): Path<String>) -> Response {
+    (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND", "id": id } }))).into_response()
 }
 
 async fn goals_list() -> Json<Value> {
