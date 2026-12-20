@@ -178,7 +178,7 @@ fun DevicesScreen(
                                     connected && PhoneBridgeWorker.connectedToHost -> "桥接通道在线 · 电脑可实时协控本机"
                                     connected && state.connection.isOnline -> "电脑在线 · 记忆与会话已同步"
                                     connected -> "电脑当前离线，等待重连"
-                                    else -> "连接 Windows M-Weft 后可跨端协同控机与同步长期记忆"
+                                    else -> "连接 Windows Mweft 后可跨端协同控机与同步长期记忆"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
@@ -239,7 +239,7 @@ fun DevicesScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "M-Weft v${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE}",
+                                text = "Mweft v${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                             )

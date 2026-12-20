@@ -310,7 +310,7 @@ class WeftAppState(
     private var voiceDownloadJob: Job? = null
     private var pendingVoiceModeAfterDownload: String? = null
 
-    // In-App Self-Update (served from official M-Weft HTTPS update channel)
+    // In-App Self-Update (served from official Mweft HTTPS update channel)
     var availableUpdate by mutableStateOf<AppUpdateManifest?>(null)
         private set
     var showUpdateDialog by mutableStateOf(false)
@@ -564,7 +564,7 @@ class WeftAppState(
         PhoneControlEngine.onResumeQueuedTurns = {
             scope.launch { resumeQueuedTurns() }
         }
-        RuntimeLog.i("App", "启动 M-Weft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
+        RuntimeLog.i("App", "启动 Mweft v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})")
         registerNetworkMonitor()
         if (keepAliveEnabled) {
             WeftKeepAliveService.start(context)
@@ -2939,14 +2939,14 @@ class WeftAppState(
                 } else {
                     showNotice("Root 静默安装失败（$msg），已切回系统安装器")
                     val launched = runCatching { appUpdateEngine.launchApkInstaller(apk) }.getOrDefault(false)
-                    if (!launched) showNotice("请先允许 M-Weft「安装未知应用」，返回后再点「立即安装」")
+                    if (!launched) showNotice("请先允许 Mweft「安装未知应用」，返回后再点「立即安装」")
                 }
             }
             return
         }
         val launched = runCatching { appUpdateEngine.launchApkInstaller(apk) }.getOrDefault(false)
         if (!launched) {
-            showNotice("请先允许 M-Weft「安装未知应用」，返回后再点「立即安装」")
+            showNotice("请先允许 Mweft「安装未知应用」，返回后再点「立即安装」")
         }
     }
 
@@ -3712,7 +3712,7 @@ class WeftAppState(
         }
     }
 
-    // ---- M-Weft Cloud Login & One-Tap Computer Connect (Zero QR / Zero URL) ----
+    // ---- Mweft Cloud Login & One-Tap Computer Connect (Zero QR / Zero URL) ----
 
     fun requestCloudEmailCode(email: String) {
         scope.launch {
@@ -3792,7 +3792,7 @@ class WeftAppState(
         if (online.size == 1) {
             connectCloudComputerInternal(online.first())
         } else if (online.isEmpty()) {
-            showNotice("账号已登录，但暂无在线电脑（请确认电脑端 M-Weft 已打开）")
+            showNotice("账号已登录，但暂无在线电脑（请确认电脑端 Mweft 已打开）")
         } else {
             showNotice("账号已登录，请点选要连接的电脑")
         }
@@ -4192,7 +4192,7 @@ class WeftAppState(
             val status = if (connection.isComputerConnected) {
                 "已连接 ${connection.hostName} · 后台保活运行中"
             } else {
-                "M-Weft 后台运行中 · 随时响应任务"
+                "Mweft 后台运行中 · 随时响应任务"
             }
             WeftKeepAliveService.start(context, status)
             showNotice("已开启后台保活服务")
@@ -4255,7 +4255,7 @@ class WeftAppState(
         }
         val summary = when {
             cleanText.isNotEmpty() && uris.isNotEmpty() -> "已接收分享的文字与 ${uris.size} 个附件"
-            cleanText.isNotEmpty() -> "已接收分享内容，可直接发送给 M-Weft"
+            cleanText.isNotEmpty() -> "已接收分享内容，可直接发送给 Mweft"
             uris.isNotEmpty() -> "已接收 ${uris.size} 个分享文件"
             else -> ""
         }
@@ -4290,8 +4290,8 @@ class WeftAppState(
             displayName = displayName,
             hostSummary = hostSummary,
             recentTitle = recent?.title?.ifBlank { "最近对话" } ?: "开始一段新对话",
-            recentPreview = recent?.preview?.ifBlank { "点击打开 M-Weft 继续对话或随时发问。" }
-                ?: "点击打开 M-Weft 随时提问、语音或操控任务。",
+            recentPreview = recent?.preview?.ifBlank { "点击打开 Mweft 继续对话或随时发问。" }
+                ?: "点击打开 Mweft 随时提问、语音或操控任务。",
         )
     }
 
@@ -4437,7 +4437,7 @@ class WeftAppState(
         val host = activeHost
         if (enabled && host != null) {
             PhoneBridgeWorker.start(context, api, host, connection.hostName)
-            showNotice("已允许电脑通过 M-Weft 桥接操控此手机")
+            showNotice("已允许电脑通过 Mweft 桥接操控此手机")
         } else {
             PhoneBridgeWorker.stop()
             showNotice("已关闭电脑远程控机桥接")
@@ -4482,7 +4482,7 @@ class WeftAppState(
         }
         val useApiStt = isVoiceSttApiConfigured
         if (!useApiStt && !voicePackInstalled && !localVoiceEngine.isVoicePackReady()) {
-            PhoneControlEngine.updateSubtitle("请先在 M-Weft 语音设置中下载离线语音包或配置 STT API")
+            PhoneControlEngine.updateSubtitle("请先在 Mweft 语音设置中下载离线语音包或配置 STT API")
             showNotice("请先下载离线语音包或配置语音识别 API")
             return
         }
@@ -4805,7 +4805,7 @@ class WeftAppState(
             cloudNeedsDeviceConfirm = false
             hostEngine.logout()
             enterPhoneLocalMode()
-            showNotice("已退出 M-Weft 账号")
+            showNotice("已退出 Mweft 账号")
         }
     }
 
@@ -5201,7 +5201,7 @@ fun friendlyError(error: Throwable): String {
             "INVALID_LOGIN_CODE", "CODE_INVALID" -> "6 位验证码不对或已过期，请重试。"
             "CHALLENGE_INVALID" -> "验证码已失效，请重新获取。"
             "RATE_LIMITED", "LOGIN_RATE_LIMITED" -> "操作太频繁，请稍等 1 分钟后再试。"
-            "COMPUTER_OFFLINE" -> "这台电脑当前不在线，请确认电脑端 M-Weft 已启动。"
+            "COMPUTER_OFFLINE" -> "这台电脑当前不在线，请确认电脑端 Mweft 已启动。"
             "RELAY_UNAVAILABLE" -> "远程通道暂不可用，请确认电脑端已开启远程连接。"
             "OPAQUE_REQUIRED" -> "该账号已开启安全密码模式，请改用「邮箱验证码登录」。"
             "HTTP_401" -> "API Key 无效或无权限（HTTP 401）${error.detail.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"

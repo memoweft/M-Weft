@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 100% Native Embedded Streaming Phone GUI Engine inside Android M-Weft.
- * - Uses M-Weft's own active phone model via SSE streaming (line-by-line immediate execution, ~300ms TTFT)
+ * 100% Native Embedded Streaming Phone GUI Engine inside Android Mweft.
+ * - Uses Mweft's own active phone model via SSE streaming (line-by-line immediate execution, ~300ms TTFT)
  * - Local PhoneActionCache for 0ms / 0-token repeat hits
  * - Reuses PhoneControlEngine (Accessibility [ref] tree + Set-of-Mark vision fallback + Floating Capsule +
  *   Kill Switch + Pause/Takeover + SensitiveActionGuard + WakeLock + 5-min event wait)
@@ -523,7 +523,7 @@ class StreamingPhonePilot(
 
     companion object {
         private val PHONE_PILOT_SYSTEM_PROMPT = """
-你是内嵌在手机 M-Weft（织忆）里的极速流式控机引擎（无步数上限、支持整夜监控）。根据当前屏幕精简控件树、历史步骤和用户目标，直接逐行输出下一步或同页连续操作指令。
+你是内嵌在手机 Mweft（织忆）里的极速流式控机引擎（无步数上限、支持整夜监控）。根据当前屏幕精简控件树、历史步骤和用户目标，直接逐行输出下一步或同页连续操作指令。
 
 规则：
 1. 每行只能输出一条合法指令，严禁输出思考过程、解释文字、序号或 Markdown 代码块。

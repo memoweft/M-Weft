@@ -24,7 +24,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
 /**
- * M-Weft Android Accessibility Service (Batch C baseline control tier).
+ * Mweft Android Accessibility Service (Batch C baseline control tier).
  * Provides structured UI tree inspection, gesture dispatch (tap/long-press/swipe),
  * full Unicode/Chinese text input, global navigation keys, and Android 11+ screenshots.
  */
@@ -34,7 +34,7 @@ class WeftAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         isConnected = true
-        RuntimeLog.i("Control", "M-Weft 无障碍控机服务已连接")
+        RuntimeLog.i("Control", "Mweft 无障碍控机服务已连接")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

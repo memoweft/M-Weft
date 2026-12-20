@@ -136,6 +136,60 @@ class PureNativeCoreUnitTest {
     }
 
     @Test
+    fun timelineProjectsRustHostToolsLiveCommandTailAndThinking() {
+        val buffer = HostTimelineBuffer()
+        val page = JSONObject()
+            .put(
+                "items",
+                JSONArray()
+                    .put(JSONObject().put("eventId", "u1").put("seq", 1).put("type", "user.message").put("data", JSONObject().put("text", "跑构建")))
+                    .put(
+                        JSONObject().put("eventId", "th1").put("seq", 2).put("type", "step.completed").put(
+                            "data",
+                            JSONObject().put("stepId", "thinking-1-1").put("toolName", "__thinking").put("modelThinking", "先检查 Rust 构建状态"),
+                        ),
+                    )
+                    .put(
+                        JSONObject().put("eventId", "s1").put("seq", 3).put("type", "step.started").put(
+                            "data",
+                            JSONObject()
+                                .put("stepId", "step-1-1")
+                                .put("toolName", "run_command")
+                                .put("summary", "执行工具 run_command")
+                                .put("state", "running")
+                                .put("arguments", JSONObject().put("command", "cargo test --workspace")),
+                        ),
+                    ),
+            )
+            .put("liveRevision", 1)
+            .put(
+                "liveEvents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("eventId", "live-1000000001")
+                        .put("seq", 1000000001L)
+                        .put("type", "assistant.message")
+                        .put(
+                            "data",
+                            JSONObject()
+                                .put("streaming", true)
+                                .put("text", "")
+                                .put("activeToolStepId", "step-1-1")
+                                .put("activeToolLiveLine", "running 38 tests..."),
+                        ),
+                ),
+            )
+        buffer.merge(page)
+        val rows = buffer.project(sessionRunning = true)
+        val group = rows.filterIsInstance<TimelineRow.ProgressGroup>().first()
+        assertEquals(true, group.running)
+        assertEquals(1, group.steps.size)
+        assertTrue(group.steps[0].title.startsWith("运行命令"))
+        assertEquals("↳ running 38 tests...", group.steps[0].detail)
+        assertEquals("running", group.steps[0].state)
+    }
+
+    @Test
     fun timelineHandlesTurnEndedAbortedWithoutHangingSpinner() {
         val buffer = HostTimelineBuffer()
         val page = JSONObject().put(

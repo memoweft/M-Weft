@@ -47,7 +47,7 @@ sealed interface EnqueueTurnResult {
 }
 
 /**
- * Unified turn scheduling coordinator for Android M-Weft:
+ * Unified turn scheduling coordinator for Android Mweft:
  * - Supports both immediate Steer (插话) and ordered FIFO Queue (排队, max 5)
  * - Shared across Chat Composer and Floating Capsule (Voice + Quick Text)
  * - Handles step-conflict resolution, 3s dedupe, Kill Switch / error queue pause, and 2.5s voice confirm window

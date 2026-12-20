@@ -26,7 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 
 /**
- * Pure-native Jetpack Compose entry point for M-Weft Android.
+ * Pure-native Jetpack Compose entry point for Mweft Android.
  * Zero WebView, zero JavaScript bridge.
  */
 class NativeActivity : ComponentActivity() {

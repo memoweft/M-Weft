@@ -243,8 +243,23 @@ fun projectHostTimeline(
                 val mergedReasoning = rawReasoning.ifBlank { pendingThinkingText }
                 val explicitPhase = data.optString("phase")
                 val isDelta = type == "assistant.delta" || data.optBoolean("streaming", false)
-                if (text.isNotBlank() || mergedReasoning.isNotBlank() || isDelta) {
-                    flushProgress(forcedEndState = "completed")
+                val activeStepId = data.optString("activeToolStepId").trim()
+                val activeLiveLine = data.optString("activeToolLiveLine").trim()
+                if (isDelta && activeLiveLine.isNotBlank()) {
+                    val idx = if (activeStepId.isNotBlank()) {
+                        pendingSteps.indexOfFirst { it.id == activeStepId }
+                    } else {
+                        pendingSteps.indexOfLast { it.state == "running" }
+                    }
+                    if (idx >= 0 && pendingSteps[idx].state == "running") {
+                        pendingSteps[idx] = pendingSteps[idx].copy(detail = "↳ ${activeLiveLine.take(160)}")
+                    }
+                }
+                val hasActiveRunningTool = isDelta && (activeStepId.isNotBlank() || pendingSteps.any { it.state == "running" })
+                if (text.isNotBlank() || mergedReasoning.isNotBlank() || (isDelta && !hasActiveRunningTool)) {
+                    if (!hasActiveRunningTool) {
+                        flushProgress(forcedEndState = "completed")
+                    }
                     val resolvedPhase = when {
                         explicitPhase.isNotBlank() -> explicitPhase
                         isDelta && text.isBlank() -> "reasoning"
@@ -282,7 +297,9 @@ fun projectHostTimeline(
                 val rawToolName = data.optString("toolName").ifBlank { data.optString("name") }
                 // Host emits thinking steps with toolName == "__thinking": project them as live/collapsible thinking!
                 if (rawToolName == "__thinking" || type == "reasoning") {
-                    val thought = data.optString("detail")
+                    val thought = data.optString("modelThinking")
+                        .ifBlank { data.optString("thinking") }
+                        .ifBlank { data.optString("detail") }
                         .ifBlank { data.optString("text") }
                         .ifBlank { data.optString("reasoning") }
                         .ifBlank { data.optString("output") }
@@ -296,11 +313,19 @@ fun projectHostTimeline(
                     continue
                 }
                 if (groupStartId.isBlank()) groupStartId = id
-                val stepTitle = data.optString("summary")
-                    .ifBlank { data.optString("title") }
-                    .ifBlank { data.optString("label") }
-                    .ifBlank { toolDisplayName(data.optString("toolName").ifBlank { data.optString("name") }, type) }
-                val stepDetail = data.optString("detail")
+                val rawSummary = data.optString("summary").trim()
+                val isGenericHostSummary = rawSummary.isBlank() ||
+                    rawSummary.startsWith("执行工具 ") ||
+                    rawSummary.startsWith("调用工具 ")
+                val stepTitle = if (!isGenericHostSummary) {
+                    rawSummary
+                } else {
+                    data.optString("title")
+                        .ifBlank { data.optString("label") }
+                        .ifBlank { formatToolStepTitle(rawToolName, data, type) }
+                }
+                val stepDetail = data.optString("liveOutputLine").trim().let { if (it.isNotBlank()) "↳ $it" else "" }
+                    .ifBlank { data.optString("detail") }
                     .ifBlank { data.optString("command") }
                     .ifBlank { data.optString("output").take(400) }
                 val rawState = data.optString("state").ifBlank { data.optString("status") }.lowercase()
@@ -410,17 +435,59 @@ fun projectHostTimeline(
     return result
 }
 
+private fun formatToolStepTitle(name: String, data: JSONObject, type: String): String {
+    val label = toolDisplayName(name, type)
+    val args = data.optJSONObject("arguments") ?: return label
+    val hint = when (name) {
+        "run_command", "pwsh", "powershell", "shell", "bash", "exec_command" -> args.optString("command").ifBlank { args.optString("cmd") }
+        "read_file", "write_file", "edit_file", "read_image", "list_files" -> args.optString("path").ifBlank { args.optString("file_path") }
+        "glob_files", "search_files" -> args.optString("query").ifBlank { args.optString("pattern") }.ifBlank { args.optString("glob") }
+        "web_search" -> args.optJSONArray("queries")?.optString(0).orEmpty().ifBlank { args.optString("query") }
+        "web_fetch", "browser" -> args.optString("url").ifBlank { args.optString("action") }
+        "load_skill" -> args.optString("name")
+        "open_app" -> args.optString("app")
+        "desktop_focus_window" -> args.optString("titleHint")
+        "desktop_observe" -> args.optString("app")
+        "memory_search" -> args.optString("query")
+        else -> ""
+    }.replace(Regex("\\s+"), " ").trim().take(48)
+    return if (hint.isNotBlank()) "$label · $hint" else label
+}
+
 private fun toolDisplayName(name: String, type: String): String = when {
-    name.contains("bash", true) || name.contains("shell", true) || name.contains("pwsh", true) || type.startsWith("command.") -> "运行命令"
+    name == "run_command" || name.contains("bash", true) || name.contains("shell", true) || name.contains("pwsh", true) || type.startsWith("command.") -> "运行命令"
+    name == "pty_terminal" -> "交互终端"
+    name == "read_image" -> "查看图片"
+    name == "list_files" -> "查看文件列表"
+    name == "glob_files" -> "查找文件"
+    name == "search_files" -> "搜索文件内容"
+    name == "todo_write" -> "更新任务清单"
+    name == "load_skill" -> "加载技能"
+    name == "mcp_list_servers" -> "查看扩展服务"
+    name == "mcp_call" || name.startsWith("mcp__") -> "调用扩展工具"
+    name == "browser" -> "控制浏览器"
+    name == "phone" || name == "phone_pilot_run" -> "协同操控手机"
+    name == "health_query" -> "查询健康数据"
+    name == "run_subagent" -> "执行子任务"
+    name == "read_conversation" -> "读取历史对话"
+    name == "desktop_capture" -> "截取桌面画面"
+    name == "desktop_observe" -> "识别桌面控件"
+    name == "desktop_click" -> "点击桌面控件"
+    name == "desktop_type" -> "输入桌面文本"
+    name == "desktop_hotkey" -> "发送快捷键"
+    name == "desktop_scroll" -> "滚动桌面页面"
+    name == "desktop_focus_window" -> "切换应用窗口"
+    name == "desktop_list_windows" -> "查看窗口列表"
+    name == "request_user_takeover" -> "移交用户接管"
+    name == "memory_search" || name == "memory_search_history" -> "检索记忆"
+    name == "memory_remember" -> "记录记忆"
+    name == "memory_forget" || name == "memory_batch_cleanup" -> "清理记忆"
     name.contains("read", true) || name.contains("view", true) -> "读取文件"
     name.contains("write", true) || name.contains("edit", true) -> "修改文件"
     name.contains("search", true) || name.contains("grep", true) || name.contains("find", true) -> "搜索内容"
     name.contains("web", true) || name.contains("fetch", true) -> "访问网页"
     name == "__thinking" || type == "reasoning" -> "深度思考"
     name == "__progress" -> "进展说明"
-    name == "phone_pilot_run" -> "操控手机"
-    name == "memory_search_history" -> "检索对话历史"
-    name == "memory_batch_cleanup" -> "批量清理记忆"
     name == "open_app" -> "打开应用"
     name == "open_settings" -> "打开系统设置"
     name == "list_launchable_apps" -> "读取应用列表"

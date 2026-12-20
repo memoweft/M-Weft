@@ -535,7 +535,7 @@ fun MemoryScreen(
                         text = if (state.connection.isComputerConnected) {
                             "随着日常对话的积累，每一条记忆都会化作一颗微光，逐渐汇聚成只属于你的圆球。"
                         } else {
-                            "连接你的 Windows M-Weft 后，长期记忆、画像和空闲整理会自动同步到手机。"
+                            "连接你的 Windows Mweft 后，长期记忆、画像和空闲整理会自动同步到手机。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = p.ink2,

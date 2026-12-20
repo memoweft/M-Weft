@@ -148,7 +148,7 @@ fun SettingsScreen(
                                         "$accountLabel · 已连接 ${state.connection.hostName}"
                                     }
                                     state.cloudSession != null -> "已登录 ${state.cloudSession!!.email} · 点击编辑资料"
-                                    else -> "点击编辑个人资料，或登录 M-Weft 云账号"
+                                    else -> "点击编辑个人资料，或登录 Mweft 云账号"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,

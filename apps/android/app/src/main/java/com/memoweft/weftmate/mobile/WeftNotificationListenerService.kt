@@ -29,7 +29,7 @@ class WeftNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
-        if (pkg == packageName) return // Ignore M-Weft's own notifications
+        if (pkg == packageName) return // Ignore Mweft's own notifications
         if (!AppPreferences(applicationContext).notificationListenerCaptureEnabled()) return
 
         val extras = sbn.notification?.extras ?: return

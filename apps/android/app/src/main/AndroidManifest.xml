@@ -34,7 +34,7 @@
         </intent>
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
-    <application android:name=".WeftMateApplication" android:label="M-Weft" android:icon="@mipmap/ic_launcher" android:usesCleartextTraffic="true" android:allowBackup="false" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/WeftTheme">
+    <application android:name=".WeftMateApplication" android:label="Mweft" android:icon="@mipmap/ic_launcher" android:usesCleartextTraffic="true" android:allowBackup="false" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/WeftTheme">
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.diagnostics"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/diagnostic_share_paths" />
@@ -56,22 +56,22 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="com.memoweft.weftmate" />
             </intent-filter>
-            <intent-filter android:label="发送给 M-Weft">
+            <intent-filter android:label="发送给 Mweft">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <intent-filter android:label="发送图片给 M-Weft">
+            <intent-filter android:label="发送图片给 Mweft">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
-            <intent-filter android:label="发送文件给 M-Weft">
+            <intent-filter android:label="发送文件给 Mweft">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            <intent-filter android:label="发送多图给 M-Weft">
+            <intent-filter android:label="发送多图给 Mweft">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
@@ -90,7 +90,7 @@
             android:foregroundServiceType="dataSync|microphone" />
         <service android:name=".WeftNotificationListenerService"
             android:exported="true"
-            android:label="M-Weft 通知监听"
+            android:label="Mweft 通知监听"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -98,7 +98,7 @@
         </service>
         <service android:name=".WeftAccessibilityService"
             android:exported="true"
-            android:label="M-Weft 控机无障碍服务"
+            android:label="Mweft 控机无障碍服务"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -109,7 +109,7 @@
         </service>
         <service android:name=".WeftInputMethodService"
             android:exported="true"
-            android:label="M-Weft 自动输入法"
+            android:label="Mweft 自动输入法"
             android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter>
                 <action android:name="android.view.InputMethod" />
@@ -125,13 +125,13 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/composer_camera_paths" />
         </provider>
 
-        <receiver android:name=".widget.WeftQuickWidgetProvider" android:exported="true" android:label="M-Weft 快捷助手">
+        <receiver android:name=".widget.WeftQuickWidgetProvider" android:exported="true" android:label="Mweft 快捷助手">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/weft_quick_widget_info" />
         </receiver>
-        <receiver android:name=".widget.WeftStatusWidgetProvider" android:exported="true" android:label="M-Weft 今日状态">
+        <receiver android:name=".widget.WeftStatusWidgetProvider" android:exported="true" android:label="Mweft 今日状态">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">用于 M-Weft（织忆）读取当前屏幕界面元素并按你的指令执行点击、滑动、输入等自动化操作，支持顶部胶囊一键急停、人工接管与敏感操作二次确认。</string>
+    <string name="accessibility_service_description">用于 Mweft（织忆）读取当前屏幕界面元素并按你的指令执行点击、滑动、输入等自动化操作，支持顶部胶囊一键急停、人工接管与敏感操作二次确认。</string>
 </resources>

@@ -20,7 +20,7 @@
         <ImageView
             android:layout_width="26dp"
             android:layout_height="26dp"
-            android:contentDescription="M-Weft"
+            android:contentDescription="Mweft"
             android:src="@drawable/widget_brand_mark" />
 
         <TextView
@@ -31,7 +31,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="M-Weft 织忆"
+            android:text="Mweft 织忆"
             android:textColor="@color/widget_ink"
             android:textSize="13.5sp"
             android:textStyle="bold" />
@@ -60,7 +60,7 @@
             android:layout_weight="1.35"
             android:background="@drawable/widget_bg_primary"
             android:gravity="center"
-            android:text="问 M-Weft"
+            android:text="问 Mweft"
             android:textColor="@color/widget_primary_ink"
             android:textSize="12sp"
             android:textStyle="bold" />

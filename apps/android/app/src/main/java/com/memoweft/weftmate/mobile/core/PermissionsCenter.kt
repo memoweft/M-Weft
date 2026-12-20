@@ -114,7 +114,7 @@ object PermissionsCenter {
                 cachedRootOkAt = System.currentTimeMillis()
                 true to "已授予 Root (uid=0)"
             } else if (binaryFound) {
-                false to "检测到 su，但未授权给 M-Weft"
+                false to "检测到 su，但未授权给 Mweft"
             } else {
                 false to "未检测到 Root"
             }

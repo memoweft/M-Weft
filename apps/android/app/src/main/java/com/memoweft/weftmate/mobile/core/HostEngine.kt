@@ -123,7 +123,7 @@ data class LibraryPreviewResult(
 )
 
 /**
- * Pure-Kotlin client for the M-Weft Computer Host (/personal/v1).
+ * Pure-Kotlin client for the Mweft Computer Host (/personal/v1).
  * Calls PersonalApi directly without any WebView or JavaScript bridge.
  */
 class HostEngine(

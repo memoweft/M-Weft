@@ -472,7 +472,7 @@ fun VoiceCallOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = state.selectedModel?.displayName ?: "M-Weft",
+                        text = state.selectedModel?.displayName ?: "Mweft",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                         color = titleColor.copy(alpha = 0.86f),

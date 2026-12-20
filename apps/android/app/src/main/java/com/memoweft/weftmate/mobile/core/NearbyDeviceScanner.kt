@@ -24,7 +24,7 @@ data class NearbyComputer(
 )
 
 /**
- * Discovers nearby M-Weft computers on the same Wi-Fi LAN using:
+ * Discovers nearby Mweft computers on the same Wi-Fi LAN using:
  *  1) UDP LAN broadcast beacon (port 41778, zero extra permissions)
  *  2) Android NsdManager (mDNS `_mweft._tcp.`)
  * Merges seamlessly with Cloud online computers.
@@ -53,7 +53,7 @@ object NearbyDeviceScanner {
                             val ip = r.host?.hostAddress ?: return
                             val port = r.port.takeIf { it > 0 } ?: 18186
                             val origin = "http://$ip:$port"
-                            val name = r.serviceName?.removePrefix("M-Weft-")?.ifBlank { ip } ?: ip
+                            val name = r.serviceName?.removePrefix("Mweft-")?.ifBlank { ip } ?: ip
                             found[origin] = NearbyComputer(
                                 id = "mdns:$origin",
                                 name = name,

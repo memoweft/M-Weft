@@ -122,7 +122,7 @@ internal fun ControlCenterSubPage(state: WeftAppState) {
         )
         HorizontalDivider(color = scheme.outlineVariant)
         ControlTierRow(
-            title = "M-Weft 无障碍控机服务",
+            title = "Mweft 无障碍控机服务",
             subtitle = if (a11yLive) "已连接 · 可读取界面元素树、精准点击、滑动与中文输入" else "未开启 · 建议开启以支持精准控件识别与中文输入",
             active = a11yLive,
             badgeText = if (a11yLive) "已连接" else "未开启",

@@ -6,9 +6,9 @@ plugins {
 
 val updateChannel = providers.gradleProperty("weftmateUpdateChannel").orElse("stable").get()
 require(updateChannel in listOf("stable", "preview"))
-val appVersionCode = providers.gradleProperty("weftmateVersionCode").orElse("99").get().toInt()
-val appVersionName = providers.gradleProperty("weftmateVersionName").orElse("1.7.0").get()
-val appBuildId = providers.gradleProperty("weftmateBuildId").orElse("20261220-99").get()
+val appVersionCode = providers.gradleProperty("weftmateVersionCode").orElse("100").get().toInt()
+val appVersionName = providers.gradleProperty("weftmateVersionName").orElse("2.0.0").get()
+val appBuildId = providers.gradleProperty("weftmateBuildId").orElse("20261221-100").get()
 val updateFeedUrl = providers.gradleProperty("weftmateUpdateFeedUrl")
     .orElse("https://weftmate.com/updates/android/preview/latest.json").get()
 val voiceCloneUrl = providers.gradleProperty("weftmateVoiceCloneUrl").orElse("").get()
@@ -18,6 +18,7 @@ require(!qaProfile || providers.gradleProperty("weftmateApplicationId").orNull i
     setOf("com.memoweft.weftmate.mobile.and4qa", "com.memoweft.weftmate.mobile.and12qa"))
 
 val voicePackDir = providers.gradleProperty("weftmateVoicePackDir").orNull?.let(::file)
+    ?: rootProject.projectDir.resolve("../../../Runtime/android-voice-pack").takeIf { it.isDirectory }
     ?: rootProject.projectDir.resolve("../../../../Runtime/android-voice-pack").takeIf { it.isDirectory }
 val sherpaOnnxAar = voicePackDir?.resolve("libs/sherpa-onnx-2.0.3.aar")?.takeIf { it.isFile }
 val bundleVoiceAssets = providers.gradleProperty("weftmateBundleVoiceAssets").orElse("false").get().toBooleanStrict()
