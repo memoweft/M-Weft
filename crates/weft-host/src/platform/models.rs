@@ -353,8 +353,8 @@ pub(super) async fn model_service_select(
             )?;
             if let Some(sid) = session_id {
                 conn.execute(
-                    "UPDATE sessions SET model_profile_id = ?3, updated_at = ?4 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
-                    params![owner, sid, pid, now],
+                    "UPDATE sessions SET model_profile_id = ?3 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
+                    params![owner, sid, pid],
                 )?;
             }
             Ok(())

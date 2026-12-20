@@ -295,7 +295,8 @@ body {
   background: rgba(96, 165, 250, 0.16);
 }
 
-.cap-voice-btn[aria-pressed="true"] {
+.cap-voice-btn[aria-pressed="true"],
+.cap-live-btn[aria-pressed="true"] {
   color: #fda4af !important;
   background: rgba(244, 63, 94, 0.22) !important;
 }

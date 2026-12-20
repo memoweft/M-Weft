@@ -377,15 +377,24 @@ html[data-reduced-motion] :is(#settings-dialog,#cloud-login-dialog,.model-editor
 .account-help-menu .wm-menu-item { min-height:var(--wm-space-32);white-space:nowrap;font-size:var(--wm-type-menu); }
 :is(.account-menu,.account-help-menu) [hidden] { display:none!important; }
 
-.settings-select { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--wm-space-12); min-width: 0; padding: var(--wm-space-8) var(--wm-space-12); border: var(--wm-space-1) solid var(--line); border-radius: var(--wm-radius-8); background: var(--surface); color: var(--ink); font: inherit; text-align: left; }
+.settings-select { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--wm-space-10, 10px); min-width: 0; padding: 7px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: border-color var(--dur-1, 120ms) ease, background-color var(--dur-1, 120ms) ease, box-shadow var(--dur-1, 120ms) ease; }
 .settings-select > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-select:hover { background: var(--surface-soft); }
+.settings-select > svg { flex: none; color: var(--ink-muted); transition: transform var(--dur-2, 180ms) var(--ease-out, ease); }
+.settings-select[aria-expanded="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.settings-select[aria-expanded="true"] > svg { transform: rotate(180deg); color: var(--ink); }
+.settings-select:hover:not(:disabled) { background: var(--surface-soft); border-color: color-mix(in srgb, var(--ink) 22%, transparent); }
 .settings-row > .settings-select { width: auto; min-width: 196px; max-width: 240px; }
-.settings-select-menu { width: var(--wm-size-settings-control); padding: var(--wm-space-6); border: 0; border-radius: var(--wm-radius-12); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-float); }
-.settings-select-menu [role=option] { display: block; width: 100%; padding: var(--wm-space-8) var(--wm-space-12); border: 0; border-radius: var(--wm-radius-6); background: transparent; color: var(--ink); font: inherit; text-align: left; overflow-wrap: anywhere; }
-.settings-select-menu [role=option]:hover, .settings-select-menu [role=option]:focus-visible, .settings-select-menu [aria-selected=true] { background: var(--accent-soft); color: var(--accent); }
+.settings-select-menu { min-width: 180px; width: auto; max-width: min(320px, calc(100vw - 24px)); padding: 5px; border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-float); }
+.settings-select-menu [role=listbox] { display: flex; flex-direction: column; gap: 2px; background: transparent; border: 0; box-shadow: none; padding: 0; }
+.settings-select-menu [role=option] { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; line-height: 1.35; text-align: left; cursor: pointer; overflow-wrap: anywhere; transition: background-color var(--dur-1, 120ms) ease, color var(--dur-1, 120ms) ease; }
+.settings-select-menu [role=option] > span { min-width: 0; flex: 1; }
+.settings-select-menu [role=option] > svg { flex: none; color: var(--accent); }
+.settings-select-menu [role=option]:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.settings-select-menu [role=option]:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -2px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.settings-select-menu [role=option][aria-selected=true] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 500; }
+.settings-select-menu [role=option][aria-selected=true]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 .settings-select-menu input { margin-bottom: var(--wm-space-6); }
-.settings-select-empty { padding: var(--wm-space-12); color: var(--ink-muted); }
+.settings-select-empty { padding: var(--wm-space-12); color: var(--ink-muted); font-size: 12.5px; text-align: center; }
 .system-service-title { display:flex; align-items:center; flex-wrap:wrap; gap:var(--wm-space-12); }
 .system-status-label { font-size:var(--wm-font-size-13); color:var(--ink-secondary); }
 .system-service[data-state=healthy] .system-status-label { color:var(--success); }

@@ -352,6 +352,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         const stillCurrent = () => startSeq === voiceInputStartSeq && !ui.voiceInput && core.state.currentView === 'assistant' &&
             scope.generation === core.state.identityGeneration && scope.session === core.state.selectedSessionId &&
             scope.source === core.state.activeChatSource && scope.conversation === core.state.selectedPhoneConversationId;
+        let input = null;
         try {
             if (core.state.activeChatSource !== 'phone') {
                 try {
@@ -383,38 +384,66 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
                 ui.toast('当前环境暂不支持语音输入');
                 return;
             }
-            const input = new Recognition();
+            input = new Recognition();
             ui.voiceInput = input;
             input.lang = 'zh-CN';
+            input.continuous = false;
+            input.interimResults = true;
+            input.maxAlternatives = 1;
         } finally {
             voiceInputStarting = false;
         }
-        input.interimResults = false;
+        if (!input) return;
+        const field = ui.byId('message-text');
+        const baseDraft = field.value;
+        const joinPrefix = baseDraft && !/\s$/.test(baseDraft) ? ' ' : '';
+        let latestTranscript = '';
         input.onresult = (event) => {
             if (ui.voiceInput !== input) return;
-            const text = [...event.results].map((result) => result[0]?.transcript || '').join('');
-            if (text) insertVoiceTranscript(text, scope);
+            let text = '';
+            for (let i = 0; i < event.results.length; i += 1) {
+                text += event.results[i]?.[0]?.transcript || '';
+            }
+            latestTranscript = text.trim();
+            if (latestTranscript && scope.generation === core.state.identityGeneration && scope.session === core.state.selectedSessionId &&
+                scope.source === core.state.activeChatSource && scope.conversation === core.state.selectedPhoneConversationId) {
+                field.value = `${baseDraft}${joinPrefix}${latestTranscript}`;
+                ui.updateAvailability();
+            }
         };
         input.onerror = (event) => {
-            if (ui.voiceInput === input && event.error !== 'aborted')
-                ui.toast(event.error === 'not-allowed' ? '请允许浏览器使用麦克风后重试' : '语音输入未完成，请重试');
+            if (ui.voiceInput !== input) return;
+            ui.voiceInput = null;
+            resetVoiceButton();
+            const code = event?.error || '';
+            if (code === 'aborted') return;
+            if (code === 'not-allowed' || code === 'service-not-allowed') ui.toast('请允许应用使用麦克风后重试');
+            else if (code === 'audio-capture') ui.toast('未检测到可用麦克风，请检查蓝牙耳机连接');
+            else if (code === 'no-speech') ui.toast('未检测到人声，请对着麦克风再试一次');
+            else if (code === 'network') ui.toast('语音识别网络不可达，请检查网络连接');
+            else ui.toast('语音输入未完成，请重试');
         };
         input.onend = () => {
             if (ui.voiceInput === input) {
                 ui.voiceInput = null;
-                ui.stopVoiceInput();
-                ui.byId('message-text').focus();
+                resetVoiceButton();
+                if (latestTranscript && field.value === baseDraft) {
+                    insertVoiceTranscript(latestTranscript, scope);
+                }
+                field.focus();
             }
         };
-        ui.byId('voice-input').classList.add('is-recording');
-        ui.byId('voice-input').setAttribute('aria-pressed', 'true');
-        ui.byId('voice-input').setAttribute('aria-label', '停止语音输入');
+        const btn = ui.byId('voice-input');
+        btn.classList.add('is-recording');
+        btn.setAttribute('aria-pressed', 'true');
+        btn.setAttribute('aria-label', '停止语音输入');
+        btn.title = '正在聆听，再次点击结束';
         try {
             input.start();
-        }
-        catch {
-            ui.stopVoiceInput();
-            ui.toast('无法开始语音输入，请重试');
+        } catch {
+            ui.voiceInput = null;
+            resetVoiceButton();
+            ui.toast('无法开始语音输入，请检查麦克风权限或蓝牙耳机');
         }
     }
     function takeSetupGrant() {

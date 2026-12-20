@@ -1099,8 +1099,8 @@ globalThis.WeftUiCore.contextUsageView = value => {
     const ratio = used !== null && limit !== null ? used / limit : null;
     const percent = ratio !== null ? Math.min(100, Math.max(0, Math.round(ratio * 100))) : null;
     return {ratio, percent, warning: ratio !== null && ratio >= .8,
-        label: percent !== null ? `背景信息窗口：${percent}% 已用` : '背景信息窗口：用量待确认',
-        detail: used !== null ? `已用 ${compact(used)} 标记${limit !== null ? `，共 ${compact(limit)}` : '，上限未知'}` : '当前占用尚未提供'};
+        label: percent !== null ? `上下文窗口：${percent}% 已用` : '上下文窗口：用量待确认',
+        detail: used !== null ? `已用 ${compact(used)} tok${limit !== null ? ` / ${compact(limit)} tok` : '，上限未知'}` : '当前占用尚未提供'};
 };
 
 globalThis.WeftUiCore.sessionTelemetryView = (telemetry, events = []) => {

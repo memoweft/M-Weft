@@ -4,11 +4,13 @@
 
   const STORAGE_KEY = 'weftmate.desktop.voice.v1';
   const VOICES = [
-    { id: 'hsiaochen-warm', label: '晓臻 · 治愈温柔', tag: '推荐女声', description: '语气柔和自然、亲切温暖，听感轻柔细腻', sample: '你好呀，我是晓臻。今天过得怎么样？有什么想和我聊聊，或者交给我去办的吗？' },
-    { id: 'xiaoxiao-warm', label: '晓晓 · 温暖陪伴', tag: '温暖细腻', description: '标准普通话温暖细腻女声，适合日常倾听与对话', sample: '我在这里安静听你说，不用着急，我们可以一步一步慢慢聊。' },
-    { id: 'xiaoyi-lively', label: '晓伊 · 灵动少女', tag: '轻快口语', description: '明亮轻快、口语呼吸感自然，适合日常实时语音对话', sample: '嗨！我是晓伊，随时都在，直接开口跟我说就好啦。' },
-    { id: 'hsiaoyu-calm', label: '晓雨 · 轻柔舒缓', tag: '温润舒缓', description: '清澈温润、语调舒缓，适合晚间与轻松闲聊', sample: '放轻松就好啦，不管什么事我都可以陪着你一起想办法。' },
-    { id: 'xiaoxiao-calm', label: '晓晓 · 深夜静谧', tag: '低柔沉稳', description: '放缓语速、安静从容，适合晚间阅读与长文收听', sample: '夜深了，重要的事情我已经帮你整理好了，早点休息吧。' },
+    {
+      id: 'xiaoxiao-natural',
+      label: '晓晓 · 自然女声',
+      tag: '内置神经语音',
+      description: '自然拟人普通话女声（Microsoft Xiaoxiao Neural），语气温和流畅，告别机械电音。',
+      sample: '你好呀，我是织忆。很高兴认识你，有什么想聊的或者需要我帮你处理的，随时告诉我。',
+    },
   ];
   const SPEEDS = [
     { value: 0.9, label: '舒缓 · 0.9x' },
@@ -20,8 +22,7 @@
   function loadPrefs() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      const mappedId = ['xiaoyi-soft', 'xiaochen-warm', 'xiaoshuang-sweet'].includes(raw.voiceId) ? 'hsiaochen-warm' : raw.voiceId;
-      const voiceId = VOICES.some(v => v.id === mappedId) ? mappedId : VOICES[0].id;
+      const voiceId = VOICES.some(v => v.id === raw.voiceId) ? raw.voiceId : VOICES[0].id;
       const speed = SPEEDS.some(s => s.value === Number(raw.speed)) ? Number(raw.speed) : 1.0;
       return { voiceId, speed, autoRead: raw.autoRead === true };
     } catch {
@@ -173,9 +174,11 @@
         utter.lang = 'zh-CN';
         utter.rate = prefs.speed || 1.0;
         const voices = globalThis.speechSynthesis.getVoices?.() || [];
-        const female = voices.find(v => /zh/i.test(v.lang) && /xiaoxiao|xiaoyi|huihui|yaoyao|tingting|female/i.test(v.name))
+        const natural = voices.find(v => /zh/i.test(v.lang) && /natural|online/i.test(v.name) && /xiaoxiao|xiaoyi|yunxi/i.test(v.name))
+          || voices.find(v => /zh/i.test(v.lang) && /natural|online/i.test(v.name))
+          || voices.find(v => /zh/i.test(v.lang) && /xiaoxiao|xiaoyi|tingting/i.test(v.name))
           || voices.find(v => /zh/i.test(v.lang));
-        if (female) utter.voice = female;
+        if (natural) utter.voice = natural;
         utter.onend = () => resolve(true);
         utter.onerror = () => resolve(false);
         globalThis.speechSynthesis.speak(utter);
@@ -274,7 +277,7 @@
 
   function mountVoiceSettings(target, ui) {
     target.replaceChildren();
-    const intro = ui.element('p', 'muted voice-settings-intro', '支持配置自定义语音识别 / 语音合成 API 模型，也内置多款高表现力拟人女声。');
+    const intro = ui.element('p', 'muted voice-settings-intro', '内置自然拟人女声（晓晓），也支持配置自定义 OpenAI 兼容语音识别 / 语音合成 API 模型。');
     target.append(intro);
 
     // Custom Voice API Model Configuration (OpenAI-compatible /v1)
@@ -505,7 +508,7 @@
     }
 
     const presetGroup = ui.element('section', 'settings-group');
-    presetGroup.append(ui.element('h3', 'settings-group-title', '内置高表现力女声（免费在线 / 兜底）'));
+    presetGroup.append(ui.element('h3', 'settings-group-title', '内置自然语音（免费在线神经语音）'));
     const grid = ui.element('div', 'voice-preset-grid');
     const renderCards = () => {
       grid.replaceChildren();

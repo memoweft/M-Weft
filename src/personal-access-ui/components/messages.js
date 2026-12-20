@@ -40,11 +40,29 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
         historyNotice('');
         ui.renderTurnStatus?.();
     }
+    let lastAnimatedConvKey = '';
     function finishHistoryLoading() {
         if (clearLoadingTimer !== null) { clearTimeout(clearLoadingTimer); clearLoadingTimer = null; }
         const list = ui.byId('transcript');
-        if (!list.hasAttribute('aria-busy')) return;
-        list.querySelector(':scope > .wm-skeleton')?.remove(); list.removeAttribute('aria-busy');
+        const wasBusy = list.hasAttribute('aria-busy');
+        if (wasBusy) {
+            list.querySelector(':scope > .wm-skeleton')?.remove();
+            list.removeAttribute('aria-busy');
+        }
+        const convKey = core.state.newConversation
+            ? `draft:${core.state.newConversationId}`
+            : core.state.activeChatSource === 'phone'
+                ? `phone:${core.state.selectedPhoneConversationId}`
+                : `${core.state.selectedChatId || core.state.selectedSessionId || ''}`;
+        if (convKey && convKey !== lastAnimatedConvKey && !matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            lastAnimatedConvKey = convKey;
+            if (list.animate && !document.hidden) {
+                list.animate(
+                    [{ opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'translateY(0)' }],
+                    { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                );
+            }
+        }
     }
     function historyNotice(message, kind = 'ordinary') {
         // Only read failures merge into connection state; preserve all other notices.

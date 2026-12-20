@@ -955,7 +955,8 @@ details[open] > summary > .progress-chevron { transform: rotate(0deg); }
 .context-fill { transform: rotate(-90deg); transform-origin: center; stroke-linecap: round; }
 .context-usage.is-indeterminate .context-fill { stroke-dasharray: 20 100 !important; }
 .context-usage.is-warning { color: var(--warning); }
-.context-tooltip { position: fixed; z-index: 50; width: max-content; max-width: calc(100vw - var(--wm-space-24)); padding: var(--wm-space-12) var(--wm-space-16); border-radius: var(--wm-radius-12); background: var(--ink); color: var(--surface); box-shadow: var(--shadow-float); font-size: var(--wm-font-size-12); text-align: center; pointer-events: none; }
+.context-tooltip { position: fixed; z-index: 50; width: max-content; max-width: calc(100vw - var(--wm-space-24)); padding: 8px 13px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; background: var(--ink); color: var(--surface); box-shadow: var(--shadow-float); font-size: var(--wm-font-size-12); text-align: center; pointer-events: none; }
+:root[data-theme="dark"] .context-tooltip { background: rgba(24, 29, 41, 0.96); color: #eef2fa; border-color: rgba(255, 255, 255, 0.14); backdrop-filter: blur(12px); }
 .context-tooltip span, .context-tooltip strong { display: block; line-height: var(--wm-line-height-1_6); }
 .message.is-sending { color: var(--ink-secondary); }
 .message.is-sending .message-text { background: var(--surface-soft); }

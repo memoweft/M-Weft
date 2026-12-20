@@ -20,6 +20,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.voice-preset-grid:has(> :only-child) {
+  grid-template-columns: 1fr;
+}
 @media (max-width: 640px) {
   .voice-preset-grid { grid-template-columns: 1fr; }
 }

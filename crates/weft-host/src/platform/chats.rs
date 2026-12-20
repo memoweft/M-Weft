@@ -91,61 +91,60 @@ pub(super) async fn chat_patch(
     Json(body): Json<Value>,
 ) -> Response {
     let owner = owner_id_of(&state, &headers);
-    let now = Utc::now().to_rfc3339();
     let _ = state.db.with_conn(|conn| {
         if let Some(mode) = body.get("approvalMode").and_then(|v| v.as_str()) {
             conn.execute(
-                "UPDATE sessions SET approval_mode = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, mode, now],
+                "UPDATE sessions SET approval_mode = ?3, revision = revision + 1 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, mode],
             )?;
         }
         if let Some(title) = body.get("title").and_then(|v| v.as_str()) {
             conn.execute(
-                "UPDATE sessions SET title = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, title.trim(), now],
+                "UPDATE sessions SET title = ?3, revision = revision + 1 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, title.trim()],
             )?;
         }
         if let Some(pinned) = body.get("pinned").and_then(|v| v.as_bool()) {
             conn.execute(
-                "UPDATE sessions SET pinned = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, i32::from(pinned), now],
+                "UPDATE sessions SET pinned = ?3, revision = revision + 1 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, i32::from(pinned)],
             )?;
         }
         if let Some(archived) = body.get("archived").and_then(|v| v.as_bool()) {
             conn.execute(
-                "UPDATE sessions SET archived = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, i32::from(archived), now],
+                "UPDATE sessions SET archived = ?3, revision = revision + 1 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, i32::from(archived)],
             )?;
         }
         if let Some(dt) = body.get("deepThinking").and_then(|v| v.as_bool()) {
             conn.execute(
-                "UPDATE sessions SET deep_thinking = ?3, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, i32::from(dt), now],
+                "UPDATE sessions SET deep_thinking = ?3 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, i32::from(dt)],
             )?;
         }
         if let Some(mp) = body.get("modelProfileId").and_then(|v| v.as_str()) {
             conn.execute(
-                "UPDATE sessions SET model_profile_id = ?3, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, mp, now],
+                "UPDATE sessions SET model_profile_id = ?3 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, mp],
             )?;
         }
         if let Some(proj) = body.get("projectId") {
             let proj_opt = proj.as_str().filter(|s| !s.is_empty());
             conn.execute(
-                "UPDATE sessions SET project_id = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, proj_opt, now],
+                "UPDATE sessions SET project_id = ?3, revision = revision + 1 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, proj_opt],
             )?;
         }
         if let Some(unread) = body.get("unread").and_then(|v| v.as_bool()) {
             conn.execute(
-                "UPDATE sessions SET unread = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, i32::from(unread), now],
+                "UPDATE sessions SET unread = ?3, revision = revision + 1 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, i32::from(unread)],
             )?;
         }
         if let Some(effort) = body.get("thinkingEffort").and_then(|v| v.as_str()) {
             conn.execute(
-                "UPDATE sessions SET thinking_effort = ?3, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
-                params![owner, id, effort, now],
+                "UPDATE sessions SET thinking_effort = ?3 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, effort],
             )?;
         }
         Ok(())
@@ -225,11 +224,10 @@ pub(super) async fn session_approval_mode_patch(
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("auto");
-    let now = Utc::now().to_rfc3339();
     let _ = state.db.with_conn(|conn| {
         conn.execute(
-            "UPDATE sessions SET approval_mode = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
-            params![owner, id, mode, now],
+            "UPDATE sessions SET approval_mode = ?3, revision = revision + 1 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
+            params![owner, id, mode],
         )?;
         Ok(())
     });
@@ -277,11 +275,10 @@ pub(super) async fn session_thinking_patch(
         .get("effort")
         .and_then(|v| v.as_str())
         .unwrap_or(if enabled { "medium" } else { "off" });
-    let now = Utc::now().to_rfc3339();
     let _ = state.db.with_conn(|conn| {
         conn.execute(
-            "UPDATE sessions SET deep_thinking = ?3, thinking_effort = ?4, updated_at = ?5 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
-            params![owner, id, i32::from(enabled), effort, now],
+            "UPDATE sessions SET deep_thinking = ?3, thinking_effort = ?4 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
+            params![owner, id, i32::from(enabled), effort],
         )?;
         Ok(())
     });

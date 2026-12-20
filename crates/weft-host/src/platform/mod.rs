@@ -8,6 +8,7 @@ mod chats;
 mod chats_helpers;
 mod commands;
 mod data_voice;
+mod edge_tts;
 mod helpers;
 mod models;
 mod phone_sync;
@@ -265,9 +266,9 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/data/clean", post(data_clean_post))
         .route("/personal/v1/data/cancel", post(data_cancel))
         .route("/personal/v1/data/export", post(data_export_post))
-        .route("/personal/v1/voice/config", get(voice_config_get).patch(voice_config_patch))
+        .route("/personal/v1/voice/config", get(voice_config_get).put(voice_config_patch).patch(voice_config_patch))
         .route("/personal/v1/voice/voices", get(voice_voices))
-        .route("/personal/v1/voice/discover", get(voice_voices).post(voice_voices))
+        .route("/personal/v1/voice/discover", get(voice_voices).post(voice_discover))
         .route("/personal/v1/voice/synthesize", post(voice_synthesize))
         .route("/personal/v1/speech/status", get(speech_status))
         .route("/personal/v1/speech/prepare", post(speech_status))

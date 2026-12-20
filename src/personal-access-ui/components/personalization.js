@@ -4,8 +4,8 @@ globalThis.WeftPersonalizationView = (core, target, category, {toast = () => {}}
     const identity = core.state.identityGeneration;
     const current = () => target.isConnected && target.contains(form) && identity === core.state.identityGeneration;
     const node = (tag, cls = '', text = '') => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; };
-    const form = node('form', 'personalization-form'), notice = node('div', 'muted'); notice.setAttribute('role', 'status');
-    target.replaceChildren(form); form.append(notice); notice.append(WeftControls.skeleton({rows:1,compact:true}));
+    const form = node('form', 'personalization-form'), notice = node('div', 'muted settings-save-notice'); notice.setAttribute('role', 'status'); notice.hidden = true;
+    target.replaceChildren(form); form.append(notice);
     let saved, ready = false;
     const busy = value => { for (const element of form.querySelectorAll('input,textarea,select,button')) element.disabled = value; };
     const report = (value, justSaved = false) => { if (!current()) return; saved = value.settings; notice.textContent = value.synced ? '' : '已保存在本机，连接电脑后自动同步。'; notice.hidden = value.synced; if (justSaved) toast(value.synced ? '已同步 · 从下一次回复开始生效' : '已保存在本机，等待同步到电脑'); };

@@ -49,6 +49,27 @@
 #conversation-pane.chat-workspace .execution-step > summary:hover { background:transparent; }
 .step-type-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; width:var(--wm-space-16); height:var(--wm-space-16); }
 .step-type-icon .wm-icon { width:100%; height:100%; margin:0; }
+.step-file-badge-slot { display:inline-flex; align-items:center; flex:none; }
+.step-file-badge-slot[hidden] { display:none; }
+.wm-file-badge {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:none;
+  min-width:17px;
+  height:16px;
+  padding:0 2px;
+  font-family:var(--wm-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:-0.04em;
+  line-height:1;
+  color:var(--wm-fb-color, var(--ink-secondary));
+  user-select:none;
+  vertical-align:-0.08em;
+}
+.render-language { display:inline-flex; align-items:center; gap:5px; }
+a.render-file-link { display:inline-flex; align-items:center; gap:3px; }
 .step-status { flex:none; white-space:nowrap; color:var(--ink-secondary,var(--secondary)); font-size:inherit; }
 [data-state=failed] > summary .step-status { color:var(--danger); }
 .execution-step .step-title,

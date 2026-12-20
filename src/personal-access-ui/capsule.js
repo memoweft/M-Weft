@@ -7,6 +7,8 @@
   const statusTextEl = byId('cap-status-text');
   const miniSubEl = byId('cap-mini-sub');
   const voicePillBtn = byId('cap-voice-pill');
+  const liveVoiceBtn = byId('cap-live-voice-btn');
+  const ttsBtn = byId('cap-tts-btn');
   const stopPillBtn = byId('cap-stop-pill');
   const focusPillBtn = byId('cap-focus-pill');
   const expandPillBtn = byId('cap-expand-pill');
@@ -58,6 +60,12 @@
   let toastTimer = null;
   let recognition = null;
   let listening = false;
+  let continuousVoice = false;
+  let ttsEnabled = false;
+  let speakingTts = false;
+  let lastSpokenReply = '';
+  let wasRunning = false;
+  let restartTimer = null;
   let voiceDraft = '';
 
   const showToast = (msg) => {
@@ -103,6 +111,7 @@
     bodyEl.hidden = !expanded;
     pinBtn.hidden = !expanded;
     hideBtn.hidden = !expanded;
+    if (ttsBtn) ttsBtn.hidden = !expanded;
     expandPillBtn.setAttribute('aria-expanded', String(expanded));
     expandPillBtn.title = expanded ? '收起' : '展开';
     lastResizeHeight = 0;
@@ -167,6 +176,12 @@
     replyPreviewEl.textContent = reply;
     replyPreviewEl.hidden = !reply;
 
+    if (wasRunning && !isRunning && ttsEnabled && reply && reply !== lastSpokenReply) {
+      lastSpokenReply = reply;
+      speakReply(reply);
+    }
+    wasRunning = isRunning;
+
     steerInput.placeholder = isRunning
       ? '实时插话引导当前任务…'
       : '直接发消息，或点击右侧语音…';
@@ -222,16 +237,115 @@
     }
   };
 
+  const isStopVoiceCommand = (text) => /^(停|停下|停止|别动|取消|暂停|算了|先停一下|停一下)[。！!？?]*$/.test(text.trim());
+
+  const cancelActiveRun = async () => {
+    const payload = { kind: 'session.cancel' };
+    if (state.sessionId) payload.sessionId = state.sessionId;
+    await fetch('/personal/v1/commands', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+    showToast('已通过语音停止当前任务');
+    void pollState();
+  };
+
+  let activeTtsAudio = null;
+  let activeTtsUrl = null;
+  const stopCapsuleTts = () => {
+    try {
+      if (activeTtsAudio) {
+        activeTtsAudio.onended = null;
+        activeTtsAudio.onerror = null;
+        activeTtsAudio.pause();
+        activeTtsAudio.removeAttribute('src');
+        activeTtsAudio.load();
+        activeTtsAudio = null;
+      }
+      if (activeTtsUrl) {
+        URL.revokeObjectURL(activeTtsUrl);
+        activeTtsUrl = null;
+      }
+      window.speechSynthesis?.cancel();
+    } catch {}
+    speakingTts = false;
+  };
+
+  const speakReply = async (text) => {
+    const short = String(text || '').trim().slice(0, 220);
+    if (!short) return;
+    stopCapsuleTts();
+    speakingTts = true;
+    if (recognition) { try { recognition.abort(); } catch {} }
+    const finishSpeak = () => {
+      speakingTts = false;
+      if (continuousVoice) scheduleContinuousRestart(320);
+    };
+    try {
+      const res = await fetch('/personal/v1/voice/synthesize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: short, voiceId: 'xiaoxiao-natural', speed: 1.04 }),
+      });
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      if (data?.audioBase64) {
+        const bin = atob(data.audioBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blob = new Blob([bytes], { type: data.contentType || 'audio/mpeg' });
+        const url = URL.createObjectURL(blob);
+        activeTtsUrl = url;
+        const audio = new Audio(url);
+        activeTtsAudio = audio;
+        audio.onended = audio.onerror = () => {
+          if (activeTtsUrl === url) { URL.revokeObjectURL(url); activeTtsUrl = null; }
+          if (activeTtsAudio === audio) activeTtsAudio = null;
+          finishSpeak();
+        };
+        await audio.play();
+        return;
+      }
+    } catch {}
+    if (!window.speechSynthesis) { finishSpeak(); return; }
+    try {
+      const utter = new SpeechSynthesisUtterance(short);
+      utter.lang = 'zh-CN';
+      utter.rate = 1.04;
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const natural = voices.find((v) => /zh/i.test(v.lang) && /natural|online/i.test(v.name) && /xiaoxiao|xiaoyi/i.test(v.name))
+        || voices.find((v) => /zh/i.test(v.lang) && /natural|online/i.test(v.name));
+      if (natural) utter.voice = natural;
+      utter.onend = utter.onerror = finishSpeak;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      finishSpeak();
+    }
+  };
+
   const setVoiceUi = (active) => {
     listening = Boolean(active);
-    root.dataset.listening = String(listening);
-    voicePillBtn.setAttribute('aria-pressed', String(listening));
+    root.dataset.listening = String(listening || continuousVoice);
+    voicePillBtn.setAttribute('aria-pressed', String(listening && !continuousVoice));
     voiceDockBtn.setAttribute('aria-pressed', String(listening));
-    voiceBannerEl.hidden = !listening;
+    if (liveVoiceBtn) liveVoiceBtn.setAttribute('aria-pressed', String(continuousVoice));
+    voiceBannerEl.hidden = !(listening || continuousVoice);
     if (expanded) scheduleResize();
   };
 
-  const stopVoice = (autoSend = false) => {
+  const scheduleContinuousRestart = (delayMs = 280) => {
+    clearTimeout(restartTimer);
+    if (!continuousVoice || speakingTts) return;
+    restartTimer = setTimeout(() => {
+      if (continuousVoice && !recognition && !speakingTts) {
+        void startRecognitionSession(true);
+      }
+    }, delayMs);
+  };
+
+  const stopVoice = (autoSend = false, stopContinuous = true) => {
+    clearTimeout(restartTimer);
+    if (stopContinuous) continuousVoice = false;
     const captured = voiceDraft.trim();
     if (recognition) {
       try { recognition.onend = null; recognition.stop(); } catch {}
@@ -239,25 +353,25 @@
     }
     setVoiceUi(false);
     if (autoSend && captured) {
-      void submitCommandText(captured);
+      if (state.running && isStopVoiceCommand(captured)) void cancelActiveRun();
+      else void submitCommandText(captured);
     }
   };
 
-  const toggleVoice = async () => {
-    if (listening) {
-      stopVoice(true);
-      return;
-    }
+  const startRecognitionSession = async (isContinuous) => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
+      continuousVoice = false;
+      setVoiceUi(false);
       if (!expanded) await setExpanded(true);
       steerInput.focus();
       showToast('当前环境不支持内置语音听写，可直接文字输入');
-      return;
+      return false;
     }
-    if (!expanded) await setExpanded(true);
     voiceDraft = '';
-    voiceTranscriptEl.textContent = '正在聆听你的语音指令…';
+    voiceTranscriptEl.textContent = isContinuous
+      ? '实时常开监听中 · 随时说话即可插话（说“停止”秒停）'
+      : '正在聆听你的语音指令…';
     try {
       const rec = new SpeechRec();
       rec.lang = 'zh-CN';
@@ -277,12 +391,26 @@
         if (voiceDraft) {
           voiceTranscriptEl.textContent = `「${voiceDraft}」`;
           steerInput.value = voiceDraft;
+          if (isContinuous && state.running && isStopVoiceCommand(voiceDraft)) {
+            voiceDraft = '';
+            steerInput.value = '';
+            void cancelActiveRun();
+            try { rec.stop(); } catch {}
+          }
         }
       };
       rec.onerror = (ev) => {
         const code = ev?.error || '';
-        stopVoice(false);
-        if (code === 'not-allowed') showToast('请允许麦克风权限后再使用语音');
+        recognition = null;
+        if (code === 'no-speech' && continuousVoice) {
+          scheduleContinuousRestart(240);
+          return;
+        }
+        if (code === 'aborted' && speakingTts) return;
+        continuousVoice = false;
+        setVoiceUi(false);
+        if (code === 'not-allowed' || code === 'service-not-allowed') showToast('请允许麦克风权限后再使用语音');
+        else if (code === 'audio-capture') showToast('未检测到可用麦克风，请检查蓝牙耳机');
         else if (code === 'no-speech') showToast('未检测到人声，可再点一次麦克风');
         else showToast('语音识别暂不可用，请直接输入文字');
         steerInput.focus();
@@ -290,19 +418,59 @@
       rec.onend = () => {
         const finalCaptured = voiceDraft.trim();
         recognition = null;
-        setVoiceUi(false);
         if (finalCaptured) {
-          void submitCommandText(finalCaptured);
+          voiceDraft = '';
+          if (state.running && isStopVoiceCommand(finalCaptured)) {
+            void cancelActiveRun();
+          } else {
+            void submitCommandText(finalCaptured);
+          }
+        }
+        if (continuousVoice) {
+          setVoiceUi(true);
+          scheduleContinuousRestart(320);
+        } else {
+          setVoiceUi(false);
         }
       };
       recognition = rec;
       setVoiceUi(true);
       rec.start();
+      return true;
     } catch {
+      continuousVoice = false;
       setVoiceUi(false);
-      showToast('无法启动麦克风，请直接输入文字');
+      showToast('无法启动麦克风，请检查蓝牙耳机连接');
       steerInput.focus();
+      return false;
     }
+  };
+
+  const toggleVoice = async () => {
+    if (listening || continuousVoice) {
+      stopVoice(true, true);
+      return;
+    }
+    if (!expanded) await setExpanded(true);
+    await startRecognitionSession(false);
+  };
+
+  const toggleContinuousVoice = async () => {
+    if (continuousVoice) {
+      stopVoice(false, true);
+      showToast('已关闭实时常开语音监听');
+      return;
+    }
+    if (listening) stopVoice(false, true);
+    continuousVoice = true;
+    if (!pinned) {
+      pinned = true;
+      pinBtn.setAttribute('aria-pressed', 'true');
+      void controlCapsule('pin', { pinned: true });
+    }
+    if (!expanded) await setExpanded(true);
+    const ok = await startRecognitionSession(true);
+    if (ok) showToast('已开启实时常开监听，直接对着耳机说话即可');
   };
 
   const decideApproval = async (allow) => {
@@ -363,8 +531,16 @@
   expandPillBtn.addEventListener('click', () => void setExpanded(!expanded));
   focusPillBtn.addEventListener('click', () => void controlCapsule('focus_main'));
   voicePillBtn.addEventListener('click', () => void toggleVoice());
+  liveVoiceBtn?.addEventListener('click', () => void toggleContinuousVoice());
+  ttsBtn?.addEventListener('click', () => {
+    ttsEnabled = !ttsEnabled;
+    ttsBtn.setAttribute('aria-pressed', String(ttsEnabled));
+    ttsBtn.title = ttsEnabled ? '已开启语音播报回复（点击关闭）' : '开启语音播报回复';
+    if (!ttsEnabled) stopCapsuleTts();
+    showToast(ttsEnabled ? '已开启语音播报回复' : '已关闭语音播报');
+  });
   voiceDockBtn.addEventListener('click', () => void toggleVoice());
-  voiceSendBtn.addEventListener('click', () => stopVoice(true));
+  voiceSendBtn.addEventListener('click', () => stopVoice(true, !continuousVoice));
 
   stopPillBtn.addEventListener('click', async () => {
     const payload = { kind: 'session.cancel' };
@@ -412,6 +588,7 @@
         root.dataset.expanded = 'true';
         bodyEl.hidden = false;
         pinBtn.hidden = false;
+        if (ttsBtn) ttsBtn.hidden = false;
         hideBtn.hidden = false;
         expandPillBtn.setAttribute('aria-expanded', 'true');
       }

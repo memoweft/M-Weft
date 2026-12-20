@@ -7,7 +7,10 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
+use super::edge_tts;
 use super::helpers::*;
+use base64::Engine;
+use std::time::Duration;
 
 pub(super) async fn daily_summaries() -> Json<Value> {
     Json(json!({ "summaries": [] }))
@@ -133,11 +136,36 @@ pub(super) async fn memory_command_by_request(Path(req_id): Path<String>) -> Jso
     }))
 }
 
+fn sanitize_voice_config(raw: &Value) -> Value {
+    let api_key = raw.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let has_key = !api_key.is_empty();
+    let hint = if api_key.len() >= 8 {
+        format!("{}…{}", &api_key[..3], &api_key[api_key.len() - 4..])
+    } else if has_key {
+        "••••".to_string()
+    } else {
+        String::new()
+    };
+    json!({
+        "enabled": raw.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        "voiceId": raw.get("voiceId").and_then(|v| v.as_str()).unwrap_or("xiaoxiao-natural"),
+        "speed": raw.get("speed").and_then(|v| v.as_f64()).unwrap_or(1.0),
+        "baseUrl": raw.get("baseUrl").and_then(|v| v.as_str()).unwrap_or(""),
+        "reuseServiceId": raw.get("reuseServiceId").and_then(|v| v.as_str()).unwrap_or(""),
+        "hasApiKey": has_key,
+        "apiKeyHint": hint,
+        "sttEnabled": raw.get("sttEnabled").and_then(|v| v.as_bool()).unwrap_or(false),
+        "sttModel": raw.get("sttModel").and_then(|v| v.as_str()).unwrap_or(""),
+        "ttsEnabled": raw.get("ttsEnabled").and_then(|v| v.as_bool()).unwrap_or(false),
+        "ttsModel": raw.get("ttsModel").and_then(|v| v.as_str()).unwrap_or(""),
+        "ttsVoice": raw.get("ttsVoice").and_then(|v| v.as_str()).unwrap_or(""),
+    })
+}
+
 pub(super) async fn voice_config_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let val = get_kv(&state, &owner, "voice_config")
-        .unwrap_or_else(|| json!({ "enabled": true, "voiceId": "zh-CN-XiaoxiaoNeural", "speed": 1.0 }));
-    Json(val)
+    let raw = get_kv(&state, &owner, "voice_config").unwrap_or_else(|| json!({}));
+    Json(sanitize_voice_config(&raw))
 }
 
 pub(super) async fn voice_config_patch(
@@ -146,16 +174,83 @@ pub(super) async fn voice_config_patch(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    set_kv(&state, &owner, "voice_config", &body);
-    Json(body)
+    let mut merged = get_kv(&state, &owner, "voice_config").unwrap_or_else(|| json!({}));
+    if let (Some(dst), Some(src)) = (merged.as_object_mut(), body.as_object()) {
+        for (k, v) in src {
+            if k == "apiKey" && v.as_str().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                continue;
+            }
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    set_kv(&state, &owner, "voice_config", &merged);
+    Json(sanitize_voice_config(&merged))
 }
 
 pub(super) async fn voice_voices() -> Json<Value> {
     Json(json!({
         "voices": [
-            { "id": "zh-CN-XiaoxiaoNeural", "name": "晓晓（温柔女声）", "locale": "zh-CN" },
-            { "id": "zh-CN-YunxiNeural", "name": "云希（清朗男声）", "locale": "zh-CN" }
+            {
+                "id": "xiaoxiao-natural",
+                "shortName": edge_tts::BUILTIN_NEURAL_VOICE,
+                "name": "晓晓 · 自然女声",
+                "locale": "zh-CN"
+            }
         ]
+    }))
+}
+
+pub(super) async fn voice_discover(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let saved = get_kv(&state, &owner, "voice_config").unwrap_or_else(|| json!({}));
+    let base_url = body.get("baseUrl").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty())
+        .or_else(|| saved.get("baseUrl").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_string();
+    let api_key = body.get("apiKey").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty())
+        .or_else(|| saved.get("apiKey").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if base_url.is_empty() {
+        return Json(json!({ "baseUrl": "", "allModels": [], "sttModels": [], "ttsModels": [], "voices": [] }));
+    }
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().ok();
+    let mut all_models = Vec::new();
+    if let Some(cli) = client {
+        let mut req = cli.get(format!("{base_url}/models"));
+        if !api_key.is_empty() { req = req.bearer_auth(&api_key); }
+        if let Ok(resp) = req.send().await {
+            if let Ok(val) = resp.json::<Value>().await {
+                if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                            all_models.push(id.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let stt_models: Vec<String> = all_models.iter().filter(|m| {
+        let l = m.to_lowercase();
+        l.contains("whisper") || l.contains("stt") || l.contains("asr") || l.contains("sensevoice") || l.contains("transcri")
+    }).cloned().collect();
+    let tts_models: Vec<String> = all_models.iter().filter(|m| {
+        let l = m.to_lowercase();
+        l.contains("tts") || l.contains("speech") || l.contains("cosyvoice") || l.contains("kokoro") || l.contains("fish")
+    }).cloned().collect();
+    Json(json!({
+        "baseUrl": base_url,
+        "allModels": all_models,
+        "sttModels": stt_models,
+        "ttsModels": tts_models,
+        "voices": []
     }))
 }
 
@@ -230,12 +325,78 @@ pub(super) async fn data_cancel(
     Json(json!({ "ok": true, "cancelled": count }))
 }
 
-pub(super) async fn voice_synthesize(Json(body): Json<Value>) -> Json<Value> {
-    let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
-    Json(json!({
-        "ok": true,
-        "mode": "client_tts_fallback",
-        "textLength": text.chars().count(),
-        "audioBase64": Value::Null
-    }))
+pub(super) async fn voice_synthesize(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if text.is_empty() {
+        return Json(json!({ "ok": false, "mode": "empty", "audioBase64": Value::Null }));
+    }
+    let speed = body.get("speed").and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(0.6, 1.6);
+    let use_builtin = body.get("useBuiltin").and_then(|v| v.as_bool()).unwrap_or(false);
+
+    // 1. Custom OpenAI-compatible TTS API if enabled by user
+    if !use_builtin {
+        let cfg = get_kv(&state, &owner, "voice_config").unwrap_or_else(|| json!({}));
+        let tts_enabled = cfg.get("ttsEnabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let base_url = cfg.get("baseUrl").and_then(|v| v.as_str()).unwrap_or("").trim().trim_end_matches('/');
+        if tts_enabled && !base_url.is_empty() {
+            let api_key = cfg.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let model = cfg.get("ttsModel").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).unwrap_or("tts-1");
+            let voice = body.get("voiceId").and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty() && *s != "xiaoxiao-natural")
+                .or_else(|| cfg.get("ttsVoice").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                .unwrap_or("alloy");
+            if let Ok(cli) = reqwest::Client::builder().timeout(Duration::from_secs(18)).build() {
+                let mut req = cli.post(format!("{base_url}/audio/speech")).json(&json!({
+                    "model": model,
+                    "input": edge_tts::clean_text_for_speech(text),
+                    "voice": voice,
+                    "speed": speed,
+                    "response_format": "mp3"
+                }));
+                if !api_key.is_empty() { req = req.bearer_auth(api_key); }
+                if let Ok(resp) = req.send().await {
+                    if resp.status().is_success() {
+                        if let Ok(bytes) = resp.bytes().await {
+                            if !bytes.is_empty() {
+                                return Json(json!({
+                                    "ok": true,
+                                    "mode": "custom_api",
+                                    "voice": voice,
+                                    "contentType": "audio/mpeg",
+                                    "textLength": text.chars().count(),
+                                    "audioBase64": base64::engine::general_purpose::STANDARD.encode(&bytes)
+                                }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Built-in natural neural voice (Microsoft Edge zh-CN-XiaoxiaoNeural)
+    match edge_tts::synthesize_xiaoxiao_mp3(text, speed).await {
+        Ok(mp3_bytes) => Json(json!({
+            "ok": true,
+            "mode": "edge_neural",
+            "voice": edge_tts::BUILTIN_NEURAL_VOICE,
+            "contentType": "audio/mpeg",
+            "textLength": text.chars().count(),
+            "audioBase64": base64::engine::general_purpose::STANDARD.encode(&mp3_bytes)
+        })),
+        Err(err) => {
+            tracing::warn!("Edge neural TTS unavailable, falling back to browser TTS: {err}");
+            Json(json!({
+                "ok": true,
+                "mode": "client_tts_fallback",
+                "textLength": text.chars().count(),
+                "audioBase64": Value::Null
+            }))
+        }
+    }
 }

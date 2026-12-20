@@ -2755,9 +2755,15 @@ body.preview-open .welcome-cards {
 }
 
 /* Dark Mode Chat Typography, Bubbles, Code & Composer Clarity */
-:root[data-theme="dark"] .message.user {
+:root[data-theme="dark"] #conversation-pane.chat-workspace .message.user {
+  background: transparent !important;
+  border: 0 !important;
+}
+:root[data-theme="dark"] .message-user-bubble,
+:root[data-theme="dark"] .message.user > .message-text {
   background: color-mix(in srgb, var(--accent) 15%, #1a2030) !important;
-  border-color: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.08)) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, rgba(255, 255, 255, 0.08)) !important;
+  border-radius: 14px !important;
   color: #f4f6fb !important;
 }
 :root[data-theme="dark"] .markdown-body {

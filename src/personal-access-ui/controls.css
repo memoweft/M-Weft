@@ -41,8 +41,11 @@
   ::-webkit-scrollbar-button:single-button, ::-webkit-scrollbar-button { display:none!important; width:0!important; height:0!important; }
 }
 @supports not (-webkit-appearance: none) { * { scrollbar-width:thin; scrollbar-color:var(--scroll-thumb) transparent; } }
-:root[data-theme=dark] :is([role=menu], [role=listbox], .settings-select-menu, .session-hover-card, .model-popover, .account-menu, .resource-picker, .message-action-menu, .composer-subtask-menu, .session-action-sheet) {
+:root[data-theme=dark] :is([role=menu], [role=listbox]:not(.settings-select-menu [role=listbox]), .settings-select-menu, .session-hover-card, .model-popover, .account-menu, .resource-picker, .message-action-menu, .composer-subtask-menu, .session-action-sheet) {
   background:var(--floating-surface)!important; border:var(--wm-space-1) solid var(--line)!important; box-shadow:var(--shadow-float,var(--wm-shadow-float,var(--shadow)))!important;
+}
+:root[data-theme=dark] .settings-select-menu [role=listbox] {
+  background:transparent!important; border:0!important; box-shadow:none!important;
 }
 
 /* Switch sizing is shared by assistant, backup and startup settings on every surface. */
