@@ -23,15 +23,29 @@ pub struct StepCompletion {
     pub elapsed_ms: u64,
 }
 
-fn build_http_client(base_url: &str, timeout_secs: u64) -> Result<reqwest::Client, AgentError> {
+fn build_http_client(base_url: &str, connect_secs: u64, total_secs: Option<u64>) -> Result<reqwest::Client, AgentError> {
     let is_loopback = base_url.starts_with("http://127.0.0.1")
         || base_url.starts_with("http://localhost")
         || base_url.starts_with("http://[::1]");
-    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(timeout_secs));
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(connect_secs));
+    if let Some(secs) = total_secs {
+        builder = builder.timeout(std::time::Duration::from_secs(secs));
+    }
     if is_loopback {
         builder = builder.no_proxy();
     }
     builder.build().map_err(|e| AgentError::Llm(e.to_string()))
+}
+
+fn format_transport_error(url: &str, err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        format!("模型接口超时（{url} 未响应，请检查模型服务是否正常运行）")
+    } else if err.is_connect() {
+        format!("无法连接模型服务（{url} 连接被拒绝或未启动）")
+    } else {
+        format!("模型请求传输失败（{url}）：{err}")
+    }
 }
 
 fn resolve_completions_url(endpoint: &ModelEndpoint) -> String {
@@ -53,7 +67,7 @@ pub async fn stream_completion(
     events_tx: &broadcast::Sender<AgentEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> Result<StepCompletion, AgentError> {
-    let client = build_http_client(&endpoint.base_url, 180)?;
+    let client = build_http_client(&endpoint.base_url, 10, None)?;
     let url = resolve_completions_url(endpoint);
 
     let msg_json: Vec<Value> = messages
@@ -139,9 +153,18 @@ pub async fn stream_completion(
         }
     }
 
+    const FIRST_BYTE_TIMEOUT_SECS: u64 = 60;
     let mut resp = tokio::select! {
         _ = cancel_rx.changed() => return Err(AgentError::Cancelled),
-        r = req.send() => r.map_err(|e| AgentError::Llm(e.to_string()))?,
+        r = tokio::time::timeout(std::time::Duration::from_secs(FIRST_BYTE_TIMEOUT_SECS), req.send()) => {
+            match r {
+                Ok(Ok(resp)) => resp,
+                Ok(Err(e)) => return Err(AgentError::Llm(format_transport_error(&url, &e))),
+                Err(_) => return Err(AgentError::Llm(format!(
+                    "模型首字节响应超时（已等待 {FIRST_BYTE_TIMEOUT_SECS}s，{url} 无响应，请检查本机或云端模型服务状态）"
+                ))),
+            }
+        }
     };
     // Graceful fallback: if a provider rejects stream_options / xhigh / multimodal images with 400, retry cleanly
     if resp.status().as_u16() == 400 {
@@ -192,13 +215,21 @@ pub async fn stream_completion(
     let mut in_inline_think = false;
     let mut content_tag_buf = String::new();
 
+    const STREAM_IDLE_TIMEOUT_SECS: u64 = 90;
     loop {
         let chunk_opt = tokio::select! {
             _ = cancel_rx.changed() => {
                 if *cancel_rx.borrow() { return Err(AgentError::Cancelled); }
                 continue;
             }
-            next = stream.next() => next,
+            next = tokio::time::timeout(std::time::Duration::from_secs(STREAM_IDLE_TIMEOUT_SECS), stream.next()) => {
+                match next {
+                    Ok(opt) => opt,
+                    Err(_) => return Err(AgentError::Llm(format!(
+                        "模型流式输出中断（连续 {STREAM_IDLE_TIMEOUT_SECS}s 未收到新数据）"
+                    ))),
+                }
+            }
         };
         let Some(chunk_res) = chunk_opt else { break };
         let chunk = chunk_res.map_err(|e| AgentError::Llm(e.to_string()))?;
@@ -451,7 +482,7 @@ pub async fn generate_short_title(
     if endpoint.protocol.eq_ignore_ascii_case("anthropic") {
         return None;
     }
-    let client = build_http_client(&endpoint.base_url, 10).ok()?;
+    let client = build_http_client(&endpoint.base_url, 5, Some(10)).ok()?;
     let url = resolve_completions_url(endpoint);
     let user_snip: String = user_text.chars().take(180).collect();
     let asst_snip: String = assistant_text.chars().take(180).collect();

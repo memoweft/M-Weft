@@ -1,4 +1,4 @@
-use crate::AppState;
+use crate::{AppState, QueuedSessionTurn};
 use chrono::Utc;
 use rusqlite::params;
 use serde_json::json;
@@ -78,20 +78,9 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         }
     }
 
-    let next_queued = {
-        let mut q_guard = match state.queued_turns.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        let list = q_guard.entry(session_id.clone()).or_default();
-        if !list.is_empty() {
-            Some(list.remove(0))
-        } else {
-            None
-        }
-    };
+    let (next_queued, same_session_next) = pop_next_queued_turn(&state, &session_id);
 
-    if next_queued.is_none() {
+    if !same_session_next {
         let _ = state.db.with_conn(|conn| {
             conn.execute(
                 "UPDATE sessions SET running = 0 WHERE owner_id = ?1 AND session_id = ?2",
@@ -193,5 +182,77 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
             q.model_profile,
             q.body,
         );
+    }
+}
+
+/// Drain the next queued turn: prefer the same session first, then FIFO across any other
+/// waiting session so cross-session queued turns are NEVER orphaned forever.
+pub(super) fn pop_next_queued_turn(
+    state: &AppState,
+    preferred_session_id: &str,
+) -> (Option<QueuedSessionTurn>, bool) {
+    let mut q_guard = match state.queued_turns.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    if let Some(list) = q_guard.get_mut(preferred_session_id) {
+        if !list.is_empty() {
+            let item = list.remove(0);
+            if list.is_empty() {
+                q_guard.remove(preferred_session_id);
+            }
+            return (Some(item), true);
+        }
+        q_guard.remove(preferred_session_id);
+    }
+    let other_key = q_guard
+        .iter()
+        .find(|(_, v)| !v.is_empty())
+        .map(|(k, _)| k.clone());
+    if let Some(k) = other_key {
+        if let Some(list) = q_guard.get_mut(&k) {
+            let item = list.remove(0);
+            if list.is_empty() {
+                q_guard.remove(&k);
+            }
+            return (Some(item), false);
+        }
+    }
+    (None, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{start_host, HostConfig};
+
+    #[tokio::test]
+    async fn cross_session_queued_turn_drains_when_active_session_finishes() {
+        let dir = std::env::temp_dir().join(format!("weft-qdrain-{}", uuid::Uuid::new_v4().simple()));
+        let host = start_host(HostConfig { data_dir: dir.clone(), ..HostConfig::default() }).await.unwrap();
+        let make_item = |sid: &str, txt: &str| QueuedSessionTurn {
+            owner: "owner-local-default".into(),
+            session_id: sid.into(),
+            chat_id: format!("chat-{sid}"),
+            text: txt.into(),
+            request_id: "req".into(),
+            receipt_id: "rcpt".into(),
+            command_id: "cmd".into(),
+            model_profile: None,
+            body: json!({}),
+        };
+        {
+            let mut g = host.state.queued_turns.lock().unwrap();
+            g.entry("sess-b".into()).or_default().push(make_item("sess-b", "from-b"));
+        }
+        // Session A finishes with no same-session items: must still drain sess-b!
+        let (next, same) = pop_next_queued_turn(&host.state, "sess-a");
+        assert!(!same);
+        let item = next.expect("must drain queued turn from sess-b");
+        assert_eq!(item.session_id, "sess-b");
+        assert_eq!(item.text, "from-b");
+        assert!(host.state.queued_turns.lock().unwrap().is_empty());
+        host.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

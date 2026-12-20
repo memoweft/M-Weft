@@ -225,6 +225,11 @@ pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
         legacy_db
     };
     let db = WeftDb::open(&db_path)?;
+    // Clear any stale `running = 1` markers left behind by a prior unclean exit/restart.
+    let _ = db.with_conn(|conn| {
+        conn.execute("UPDATE sessions SET running = 0 WHERE running != 0", [])?;
+        Ok(())
+    });
     let memory = MemoryService::new(db.clone());
     let agent = Arc::new(AgentRuntime::new(memory.clone()));
     let phone_bridge = PhoneBridge::new();

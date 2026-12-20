@@ -243,6 +243,13 @@ pub(super) async fn commands_submit(
                     Some(session_id.as_str())
                 },
             );
+            if !session_id.is_empty() {
+                let mut q_guard = match state.queued_turns.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                q_guard.remove(&session_id);
+            }
             let _ = state.agent.cancel_active_run();
             if !session_id.is_empty() {
                 let chat_id = resolve_chat_id_for_session(&state, &owner, &session_id);
