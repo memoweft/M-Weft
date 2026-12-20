@@ -486,10 +486,15 @@
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch {}
+      }
       const sourceNode = audioCtx.createMediaStreamSource(stream);
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       const sink = audioCtx.createGain();
       sink.gain.value = 0;
+      const meterGlyphs = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
+      let lastMeterAt = 0;
       const rec = {
         isContinuous,
         stream,
@@ -510,20 +515,26 @@
         const copy = new Float32Array(ch);
         rec.chunks.push(copy);
         let sumSq = 0;
-        for (let i = 0; i < copy.length; i++) sumSq += copy[i] * copy[i];
-        const rms = Math.sqrt(sumSq / copy.length);
+        for (let i = 0; i < copy.length; i += 2) sumSq += copy[i] * copy[i];
+        const rms = Math.sqrt(sumSq / (copy.length / 2));
         const now = Date.now();
-        if (rms >= 0.016) {
-          if (!rec.speechDetected) {
-            rec.speechDetected = true;
-            voiceTranscriptEl.textContent = isContinuous ? '正在聆听你的指令…' : '正在录音，说完停顿自动发送…';
-          }
+        if (rms >= 0.006) {
+          rec.speechDetected = true;
           rec.lastSpeechAt = now;
-        } else if (rec.speechDetected && now - rec.lastSpeechAt >= 1150) {
+        } else if (rec.speechDetected && now - rec.lastSpeechAt >= 1200) {
           stopVoice(true, !isContinuous);
+          return;
         } else if (!rec.speechDetected && rec.chunks.length > 80) {
           // Keep rolling pre-speech buffer small while idle in continuous listening
           rec.chunks.splice(0, rec.chunks.length - 16);
+        }
+        if (now - lastMeterAt >= 100) {
+          lastMeterAt = now;
+          const bars = Math.min(5, Math.max(0, Math.round(rms * 70)));
+          const wave = meterGlyphs.slice(0, bars + 1).join('');
+          voiceTranscriptEl.textContent = rec.speechDetected
+            ? `已收到声音 ${wave} · 说完停顿自动发送`
+            : (isContinuous ? `常开监听中 ${wave} · 随时说话` : `正在收音 ${wave} · 请对着麦克风说话`);
         }
       };
       sourceNode.connect(processor);

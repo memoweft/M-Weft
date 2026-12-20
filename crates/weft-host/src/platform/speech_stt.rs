@@ -99,7 +99,11 @@ try {
     $engine.SetInputToWaveFile($WavPath)
     $parts = New-Object System.Collections.Generic.List[string]
     for ($i = 0; $i -lt 32; $i++) {
-        $res = $engine.Recognize()
+        try {
+            $res = $engine.Recognize()
+        } catch [System.InvalidOperationException] {
+            break
+        }
         if ($null -eq $res) { break }
         if ($res.Text -and $res.Text.Trim().Length -gt 0) {
             $parts.Add($res.Text.Trim())
@@ -151,9 +155,42 @@ pub fn decode_audio_base64(raw: &str) -> Result<Vec<u8>> {
         .split_once(",")
         .map(|(_, b)| b)
         .unwrap_or(trimmed);
-    let bytes = base64::engine::general_purpose::STANDARD.decode(payload)?;
+    let mut bytes = base64::engine::general_purpose::STANDARD.decode(payload)?;
     if bytes.len() <= 44 {
         return Err(anyhow!("audio buffer too short"));
     }
+    normalize_pcm16_wav_in_place(&mut bytes);
     Ok(bytes)
+}
+
+/// Softly normalize quiet Bluetooth HFP/headset 16-bit PCM WAV recordings up to ~85% peak
+/// (capped at 8x gain so near-silence noise floor is never blown up).
+fn normalize_pcm16_wav_in_place(wav: &mut [u8]) {
+    if wav.len() <= 46 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return;
+    }
+    let audio_fmt = u16::from_le_bytes([wav[20], wav[21]]);
+    let bits_per_sample = u16::from_le_bytes([wav[34], wav[35]]);
+    if audio_fmt != 1 || bits_per_sample != 16 {
+        return;
+    }
+    let mut peak: i32 = 0;
+    for chunk in wav[44..].chunks_exact(2) {
+        let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as i32;
+        peak = peak.max(sample.abs());
+    }
+    if peak < 180 || peak >= 24_000 {
+        return;
+    }
+    let gain = (27_800.0_f64 / peak as f64).min(8.0);
+    if gain <= 1.15 {
+        return;
+    }
+    for chunk in wav[44..].chunks_exact_mut(2) {
+        let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as f64;
+        let scaled = (sample * gain).round().clamp(-32768.0, 32767.0) as i16;
+        let out = scaled.to_le_bytes();
+        chunk[0] = out[0];
+        chunk[1] = out[1];
+    }
 }

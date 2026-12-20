@@ -322,8 +322,106 @@
     const refreshDevRow = ui.element('div', 'voice-api-actions');
     const refreshDevBtn = ui.element('button', 'button secondary small', '刷新设备列表');
     refreshDevBtn.type = 'button';
+    const testMicBtn = ui.element('button', 'button secondary small', '测试麦克风');
+    testMicBtn.type = 'button';
+    const testSpkBtn = ui.element('button', 'button secondary small', '测试扬声器');
+    testSpkBtn.type = 'button';
     const devStatusEl = ui.element('span', 'muted voice-api-status', '');
-    refreshDevRow.append(refreshDevBtn, devStatusEl);
+    refreshDevRow.append(refreshDevBtn, testMicBtn, testSpkBtn, devStatusEl);
+
+    const micMeterWrap = ui.element('div', 'voice-mic-meter');
+    micMeterWrap.hidden = true;
+    const micMeterTrack = ui.element('div', 'voice-mic-meter-track');
+    const micMeterFill = ui.element('div', 'voice-mic-meter-fill');
+    micMeterTrack.append(micMeterFill);
+    const micMeterText = ui.element('span', 'muted voice-mic-meter-label', '请对着麦克风说话…');
+    micMeterWrap.append(micMeterTrack, micMeterText);
+
+    let micTestState = null;
+    const stopMicTest = () => {
+      if (!micTestState) return;
+      const st = micTestState;
+      micTestState = null;
+      if (st.raf) cancelAnimationFrame(st.raf);
+      try { st.stream?.getTracks().forEach(t => t.stop()); } catch {}
+      try { void st.audioCtx?.close(); } catch {}
+      micMeterFill.style.width = '0%';
+      micMeterWrap.hidden = true;
+      if (testMicBtn.isConnected) testMicBtn.textContent = '测试麦克风';
+    };
+
+    testMicBtn.addEventListener('click', async () => {
+      if (micTestState) { stopMicTest(); return; }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        ui.toast('当前环境不支持麦克风检测');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: getAudioInputConstraints() });
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+        const src = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const buf = new Float32Array(analyser.fftSize);
+        const st = { stream, audioCtx, raf: 0, heard: false };
+        micTestState = st;
+        micMeterWrap.hidden = false;
+        testMicBtn.textContent = '停止测试';
+        const tick = () => {
+          if (micTestState !== st || !deviceCard.isConnected) { stopMicTest(); return; }
+          analyser.getFloatTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+          const rms = Math.sqrt(sum / buf.length);
+          const pct = Math.min(100, Math.round(rms * 420));
+          micMeterFill.style.width = `${pct}%`;
+          if (rms >= 0.005) st.heard = true;
+          micMeterText.textContent = rms >= 0.005
+            ? `已检测到声音（音量 ${pct}%）`
+            : (st.heard ? '收音正常，继续说话可观察音量波动' : '未收到声音 · 请对着耳机说话或切换上方麦克风');
+          st.raf = requestAnimationFrame(tick);
+        };
+        st.raf = requestAnimationFrame(tick);
+      } catch {
+        ui.toast('无法打开所选麦克风，请检查系统麦克风权限');
+      }
+    });
+
+    testSpkBtn.addEventListener('click', async () => {
+      testSpkBtn.disabled = true;
+      try {
+        // Generate a pleasant dual-tone chime WAV and play it through the chosen output device
+        const sr = 24000;
+        const total = Math.floor(sr * 0.48);
+        const samples = new Float32Array(total);
+        for (let i = 0; i < total; i++) {
+          const t = i / sr;
+          const env = t < 0.015 ? t / 0.015 : Math.exp(-t * 6.5);
+          const freq = t < 0.16 ? 587.33 : 880.0;
+          samples[i] = Math.sin(2 * Math.PI * freq * t) * 0.35 * env;
+        }
+        const wavB64 = encodeWavBase64([samples], sr);
+        const bin = atob(wavB64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+        const audio = new Audio(url);
+        await applyOutputDevice(audio);
+        await new Promise((resolve) => {
+          audio.onended = audio.onerror = resolve;
+          audio.play().catch(resolve);
+        });
+        URL.revokeObjectURL(url);
+        ui.toast('已向所选扬声器发送提示音');
+      } catch {
+        ui.toast('扬声器测试播放失败，请切换输出设备后重试');
+      } finally {
+        if (testSpkBtn.isConnected) testSpkBtn.disabled = false;
+      }
+    });
 
     const populateAudioDevices = async ({ requestPermission = false } = {}) => {
       if (!navigator.mediaDevices?.enumerateDevices) {
@@ -365,7 +463,7 @@
     };
 
     refreshDevBtn.addEventListener('click', () => void populateAudioDevices({ requestPermission: true }));
-    deviceCard.append(micRow, spkRow, refreshDevRow);
+    deviceCard.append(micRow, spkRow, refreshDevRow, micMeterWrap);
     deviceGroup.append(deviceCard);
     target.append(deviceGroup);
     if (globalThis.WeftPopover?.bindSettingsSelect) {
@@ -997,6 +1095,9 @@
       }
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch { /* ignore */ }
+      }
       const sourceNode = audioCtx.createMediaStreamSource(stream);
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       const sink = audioCtx.createGain();
@@ -1021,15 +1122,15 @@
         let sum = 0;
         for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / (data.length / 4));
-        callState.liveLevel = Math.min(1, Math.max(0.09, rms * 10));
+        callState.liveLevel = Math.min(1, Math.max(0.09, rms * 14));
         const now = Date.now();
-        if (rms > 0.024) {
+        if (rms > 0.007) {
           callState.voicedFrames = (callState.voicedFrames || 0) + 1;
-          if (callState.voicedFrames >= 3) callState.speechDetected = true;
+          if (callState.voicedFrames >= 2) callState.speechDetected = true;
           lastVoiceAt = now;
-        } else if (rms > 0.020 && callState.speechDetected) {
+        } else if (rms > 0.005 && callState.speechDetected) {
           lastVoiceAt = now;
-        } else if (callState.speechDetected && now - lastVoiceAt > 1150 && now - startedAt > 1400) {
+        } else if (callState.speechDetected && now - lastVoiceAt > 1200 && now - startedAt > 1400) {
           void finishCallRecording(true);
         }
       };
