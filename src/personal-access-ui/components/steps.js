@@ -328,12 +328,16 @@
                         detail.dataset.loaded = 'inline';
                         return;
                     }
-                    const inlinePayload = step.arguments && typeof step.arguments === 'object' ? { arguments: step.arguments }
-                        : typeof step.arguments === 'string' && step.arguments.trim() ? { arguments: step.arguments }
-                        : { summary: step.summary };
+                    const inlineOut = step.output || step.preview || step.statusText || '';
+                    const inlinePayload = {
+                        ...(step.arguments && typeof step.arguments === 'object' && Object.keys(step.arguments).length ? { arguments: step.arguments }
+                            : typeof step.arguments === 'string' && step.arguments.trim() ? { arguments: step.arguments }
+                            : { summary: step.summary }),
+                        ...(inlineOut ? { output: inlineOut } : {}),
+                    };
                     const inlineRaw = JSON.stringify(inlinePayload, null, 2);
                     detail.rawText = inlineRaw;
-                    detail.paintDetail(inlineRaw, false, { output: step.statusText || '' });
+                    detail.paintDetail(inlineRaw, false, { ...(inlineOut ? { output: String(inlineOut) } : {}) });
                     copy.hidden = false;
                     detail.dataset.loaded = 'inline';
                     return;
