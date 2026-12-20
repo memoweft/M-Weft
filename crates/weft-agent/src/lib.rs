@@ -228,6 +228,7 @@ impl AgentRuntime {
         let mut fallback_text = String::new();
         let mut completed_cleanly = false;
         let mut steps = 0usize;
+        let mut tool_calls_count = 0usize;
         let mut max_steps = 36usize;
         let mut cancelled = false;
         let mut usage = TurnUsage::default();
@@ -346,6 +347,7 @@ impl AgentRuntime {
 
                 let mut captured_vision_images: Vec<String> = Vec::new();
                 for tc in step_out.tool_calls {
+                    tool_calls_count += 1;
                     if *cancel_rx.borrow() {
                         cancelled = true;
                         return Err(AgentError::Cancelled);
@@ -438,7 +440,7 @@ impl AgentRuntime {
             }
             Ok(TurnResult {
                 final_text: final_text.clone(),
-                steps,
+                steps: tool_calls_count.max(1),
                 usage: usage.clone(),
             })
         }

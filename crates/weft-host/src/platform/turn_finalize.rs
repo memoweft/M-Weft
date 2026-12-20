@@ -68,6 +68,7 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         "usageTokens": turn_usage.total_tokens,
         "promptTokens": turn_usage.prompt_tokens,
         "completionTokens": turn_usage.completion_tokens,
+        "cachedTokens": turn_usage.cached_tokens,
     });
     if !final_thinking.trim().is_empty() {
         if let Some(obj) = msg_data.as_object_mut() {

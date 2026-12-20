@@ -33,6 +33,10 @@ pub(super) async fn usage_get(
         .get("timeZone")
         .cloned()
         .unwrap_or_else(|| "Asia/Shanghai".to_string());
+    let filter_sid = q
+        .get("sessionId")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
 
     let parts: Vec<u32> = month
         .split('-')
@@ -62,22 +66,45 @@ pub(super) async fn usage_get(
     let services = super::models::load_model_services_raw(&state, &owner);
     let visible_models = super::models::load_visible_models(&state, &owner);
 
-    let (reqs, day_counts, session_rows, model_counts): (
+    #[derive(Default, Clone, Copy)]
+    struct TokAgg {
+        in_tok: i64,
+        out_tok: i64,
+        cached_tok: i64,
+        known: i64,
+    }
+    impl TokAgg {
+        fn add(&mut self, i: i64, o: i64, c: i64, has: bool) {
+            self.in_tok += i;
+            self.out_tok += o;
+            self.cached_tok += c;
+            if has {
+                self.known += 1;
+            }
+        }
+    }
+
+    let (reqs, day_counts, sess_meta, model_counts, total_tok, day_tok, sess_tok, model_tok): (
         i64,
         HashMap<String, i64>,
-        Vec<Value>,
+        Vec<(String, String, String, i64)>,
         HashMap<String, i64>,
+        TokAgg,
+        HashMap<String, TokAgg>,
+        HashMap<String, TokAgg>,
+        HashMap<String, TokAgg>,
     ) = state
         .db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT substr(created_at, 1, 10), COUNT(*) FROM session_events
                  WHERE owner_id = ?1 AND event_type = 'turn.ended' AND created_at LIKE ?2
+                   AND (?3 = '' OR session_id = ?3)
                  GROUP BY substr(created_at, 1, 10)",
             )?;
             let mut total_reqs = 0i64;
             let mut map = HashMap::new();
-            let rows = stmt.query_map(params![owner, format!("{month}%")], |r| {
+            let rows = stmt.query_map(params![owner, format!("{month}%"), filter_sid], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
             })?;
             for row in rows.flatten() {
@@ -91,13 +118,14 @@ pub(super) async fn usage_get(
                  FROM session_events e
                  LEFT JOIN sessions s ON s.owner_id = e.owner_id AND s.session_id = e.session_id
                  WHERE e.owner_id = ?1 AND e.event_type = 'turn.ended' AND e.created_at LIKE ?2
+                   AND (?4 = '' OR e.session_id = ?4)
                  GROUP BY e.session_id
                  ORDER BY COUNT(*) DESC LIMIT 20",
             )?;
-            let mut sess_out = Vec::new();
+            let mut sess_list = Vec::new();
             let mut mod_map: HashMap<String, i64> = HashMap::new();
             let s_rows = s_stmt.query_map(
-                params![owner, format!("{month}%"), default_model_id],
+                params![owner, format!("{month}%"), default_model_id, filter_sid],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -108,22 +136,93 @@ pub(super) async fn usage_get(
                 },
             )?;
             for (sid, title, m_id, cnt) in s_rows.flatten() {
-                *mod_map.entry(m_id).or_insert(0) += cnt;
-                sess_out.push(json!({
-                    "sessionId": sid,
-                    "name": title,
-                    "local": false,
-                    "cost": 0.0,
-                    "requests": cnt,
-                    "unknownRequests": cnt,
-                    "inputTokens": 0,
-                    "cachedInputTokens": 0,
-                    "outputTokens": 0,
-                }));
+                *mod_map.entry(m_id.clone()).or_insert(0) += cnt;
+                sess_list.push((sid, title, m_id, cnt));
             }
-            Ok((total_reqs, map, sess_out, mod_map))
+
+            let mut t_stmt = conn.prepare(
+                "SELECT e.session_id, substr(e.created_at, 1, 10),
+                        COALESCE(NULLIF(s.model_profile_id, ''), ?3), e.data_json
+                 FROM session_events e
+                 LEFT JOIN sessions s ON s.owner_id = e.owner_id AND s.session_id = e.session_id
+                 WHERE e.owner_id = ?1 AND e.event_type = 'assistant.message' AND e.created_at LIKE ?2
+                   AND (?4 = '' OR e.session_id = ?4)",
+            )?;
+            let mut tot = TokAgg::default();
+            let mut d_tok: HashMap<String, TokAgg> = HashMap::new();
+            let mut s_tok: HashMap<String, TokAgg> = HashMap::new();
+            let mut m_tok: HashMap<String, TokAgg> = HashMap::new();
+            let t_rows = t_stmt.query_map(
+                params![owner, format!("{month}%"), default_model_id, filter_sid],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            )?;
+            for (sid, day, mid, raw) in t_rows.flatten() {
+                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                    let pt = v.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
+                    let ct = v.get("completionTokens").and_then(Value::as_i64).unwrap_or(0);
+                    let cached = v.get("cachedTokens").and_then(Value::as_i64).unwrap_or(0);
+                    let ut = v.get("usageTokens").and_then(Value::as_i64).unwrap_or(0);
+                    let has = pt > 0 || ct > 0 || ut > 0;
+                    let eff_in = if pt > 0 { pt } else { ut.saturating_sub(ct) };
+                    tot.add(eff_in, ct, cached, has);
+                    d_tok.entry(day).or_default().add(eff_in, ct, cached, has);
+                    s_tok.entry(sid).or_default().add(eff_in, ct, cached, has);
+                    m_tok.entry(mid).or_default().add(eff_in, ct, cached, has);
+                }
+            }
+            Ok((total_reqs, map, sess_list, mod_map, tot, d_tok, s_tok, m_tok))
         })
-        .unwrap_or_else(|_| (0, HashMap::new(), Vec::new(), HashMap::new()));
+        .unwrap_or_else(|_| {
+            (
+                0,
+                HashMap::new(),
+                Vec::new(),
+                HashMap::new(),
+                TokAgg::default(),
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+            )
+        });
+
+    let mut total_cached = total_tok.cached_tok;
+    let mut model_extra_cached: HashMap<String, i64> = HashMap::new();
+    let session_rows: Vec<Value> = sess_meta
+        .into_iter()
+        .map(|(sid, title, m_id, cnt)| {
+            let mut st = sess_tok.get(&sid).copied().unwrap_or_default();
+            if st.cached_tok == 0 && st.in_tok > 0 {
+                if let Some(tel) = get_kv(&state, &owner, &format!("session_telemetry:{sid}")) {
+                    let kv_c = tel.get("cacheReadTokens").and_then(Value::as_i64).unwrap_or(0);
+                    if kv_c > 0 {
+                        let clamped = kv_c.min(st.in_tok);
+                        st.cached_tok = clamped;
+                        total_cached += clamped;
+                        *model_extra_cached.entry(m_id.clone()).or_insert(0) += clamped;
+                    }
+                }
+            }
+            let unk = (cnt - st.known).max(0);
+            json!({
+                "sessionId": sid,
+                "name": title,
+                "local": false,
+                "cost": 0.0,
+                "requests": cnt,
+                "unknownRequests": unk,
+                "inputTokens": st.in_tok,
+                "cachedInputTokens": st.cached_tok,
+                "outputTokens": st.out_tok,
+            })
+        })
+        .collect();
 
     let mut model_rows: Vec<Value> = model_counts
         .into_iter()
@@ -140,6 +239,9 @@ pub(super) async fn usage_get(
                 .and_then(|m| m["name"].as_str())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(if m_id.is_empty() { "当前默认模型" } else { m_id.as_str() });
+            let mt = model_tok.get(&m_id).copied().unwrap_or_default();
+            let extra_c = model_extra_cached.get(&m_id).copied().unwrap_or(0);
+            let unk = (cnt - mt.known).max(0);
             json!({
                 "id": m_id,
                 "profileId": m_id,
@@ -147,10 +249,10 @@ pub(super) async fn usage_get(
                 "local": is_local,
                 "cost": 0.0,
                 "requests": cnt,
-                "unknownRequests": cnt,
-                "inputTokens": 0,
-                "cachedInputTokens": 0,
-                "outputTokens": 0,
+                "unknownRequests": unk,
+                "inputTokens": mt.in_tok,
+                "cachedInputTokens": (mt.cached_tok + extra_c).min(mt.in_tok),
+                "outputTokens": mt.out_tok,
             })
         })
         .collect();
@@ -169,47 +271,30 @@ pub(super) async fn usage_get(
         .map(|d| {
             let day_key = format!("{month}-{d:02}");
             let day_reqs = day_counts.get(&day_key).copied().unwrap_or(0);
+            let dt = day_tok.get(&day_key).copied().unwrap_or_default();
             json!({
                 "day": day_key,
                 "cost": 0.0,
                 "requests": day_reqs,
-                "unknownRequests": day_reqs,
-                "inputTokens": 0,
-                "outputTokens": 0
+                "unknownRequests": (day_reqs - dt.known).max(0),
+                "inputTokens": dt.in_tok,
+                "cachedInputTokens": dt.cached_tok,
+                "outputTokens": dt.out_tok
             })
         })
         .collect();
 
-    let (total_in_tok, total_out_tok): (i64, i64) = state
-        .db
-        .with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT data_json FROM session_events
-                 WHERE owner_id = ?1 AND event_type = 'assistant.message' AND created_at LIKE ?2",
-            )?;
-            let mut tin = 0i64;
-            let mut tout = 0i64;
-            let rows = stmt.query_map(params![owner, format!("{month}%")], |r| r.get::<_, String>(0))?;
-            for raw in rows.flatten() {
-                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                    tin += v.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
-                    tout += v.get("completionTokens").and_then(Value::as_i64).unwrap_or(0);
-                }
-            }
-            Ok((tin, tout))
-        })
-        .unwrap_or((0, 0));
-
+    let total_unknown = (reqs - total_tok.known).max(0);
     Json(json!({
         "month": month,
         "timeZone": tz,
         "total": {
             "cost": 0.0,
             "requests": reqs,
-            "inputTokens": total_in_tok,
-            "outputTokens": total_out_tok,
-            "cachedInputTokens": 0,
-            "unknownRequests": reqs,
+            "inputTokens": total_tok.in_tok,
+            "outputTokens": total_tok.out_tok,
+            "cachedInputTokens": total_cached.min(total_tok.in_tok),
+            "unknownRequests": total_unknown,
             "unpricedRequests": reqs
         },
         "budget": {
@@ -220,204 +305,8 @@ pub(super) async fn usage_get(
         "days": days,
         "sessions": session_rows,
         "models": model_rows,
-        "tokens": total_in_tok + total_out_tok,
+        "tokens": total_tok.in_tok + total_tok.out_tok,
         "costCny": 0.0,
         "limitCny": limit
     }))
-}
-
-pub(super) async fn execution_records(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Json<Value> {
-    let owner = owner_id_of(&state, &headers);
-    let items: Vec<Value> = state
-        .db
-        .with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT e.seq, e.session_id, e.event_type, e.data_json, e.created_at, COALESCE(s.title, '对话')
-                 FROM session_events e
-                 LEFT JOIN sessions s ON s.owner_id = e.owner_id AND s.session_id = e.session_id
-                 WHERE e.owner_id = ?1 AND e.event_type IN ('step.completed', 'approval.resolved')
-                 ORDER BY e.seq DESC LIMIT 40",
-            )?;
-            let rows = stmt.query_map(params![owner], |r| {
-                let seq: i64 = r.get(0)?;
-                let sid: String = r.get(1)?;
-                let ev_type: String = r.get(2)?;
-                let data_s: String = r.get(3)?;
-                let created_at: String = r.get(4)?;
-                let conv_name: String = r.get(5)?;
-                let data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
-                let tool = data["toolName"]
-                    .as_str()
-                    .or_else(|| data["tool"].as_str())
-                    .or_else(|| data["name"].as_str())
-                    .unwrap_or(if ev_type == "approval.resolved" {
-                        "approval"
-                    } else {
-                        "tool"
-                    });
-                if tool == "__thinking" {
-                    return Ok(Value::Null);
-                }
-                let outcome = data["outcome"]
-                    .as_str()
-                    .or_else(|| data["decision"].as_str())
-                    .unwrap_or("");
-                let detail_raw = data["preview"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .or_else(|| data["summary"].as_str())
-                    .unwrap_or(if outcome.is_empty() { tool } else { outcome });
-                let detail = humanize_tool_preview(tool, detail_raw);
-                let result = if ev_type == "approval.resolved" {
-                    match outcome {
-                        "deny" | "denied" | "rejected" | "cancelled" => "rejected",
-                        _ => "allowed",
-                    }
-                } else if data["ok"].as_bool() == Some(false) {
-                    "blocked"
-                } else {
-                    "automatic"
-                };
-                let summary_text = if detail == tool {
-                    tool.to_string()
-                } else {
-                    format!("{tool} · {detail}")
-                };
-                let kind_tag = if ev_type == "approval.resolved" {
-                    "approval"
-                } else if tool.starts_with("desktop") || matches!(tool, "open_app" | "request_user_takeover") {
-                    "desktop"
-                } else if tool.starts_with("browser") {
-                    "browser"
-                } else if matches!(
-                    tool,
-                    "read_file" | "read_image" | "list_files" | "glob_files" | "search_files"
-                        | "read_conversation" | "memory_search" | "health_query" | "load_skill"
-                        | "mcp_list_servers" | "todo_write"
-                ) {
-                    "read"
-                } else if matches!(tool, "write_file" | "edit_file" | "memory_remember" | "memory_forget") {
-                    "write"
-                } else if matches!(tool, "web_search" | "web_fetch" | "phone" | "mcp_call") || tool.starts_with("mcp__") {
-                    "network"
-                } else {
-                    "exec"
-                };
-                let exec_state = if data["ok"].as_bool() == Some(false)
-                    || matches!(outcome, "deny" | "denied" | "rejected" | "cancelled")
-                {
-                    "failed"
-                } else {
-                    "completed"
-                };
-                Ok(json!({
-                    "id": format!("rec-{seq}"),
-                    "sessionId": sid,
-                    "conversationName": conv_name,
-                    "projectName": null,
-                    "types": [kind_tag],
-                    "summary": summary_text,
-                    "result": result,
-                    "executionState": exec_state,
-                    "at": created_at,
-                }))
-            })?;
-            Ok(rows.filter_map(Result::ok).filter(|v| !v.is_null()).collect())
-        })
-        .unwrap_or_default();
-    Json(json!({
-        "items": items.clone(),
-        "records": items,
-        "projects": [],
-        "hasMore": false,
-        "nextBefore": null
-    }))
-}
-
-fn extract_json_string_field(raw: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\":\"");
-    let start = raw.find(&needle)? + needle.len();
-    let rest = &raw[start..];
-    let mut out = String::new();
-    let mut escaped = false;
-    for ch in rest.chars() {
-        if escaped {
-            out.push(ch);
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' {
-            break;
-        }
-        out.push(ch);
-    }
-    let clean = out.trim().to_string();
-    if clean.is_empty() { None } else { Some(clean) }
-}
-
-fn humanize_tool_preview(tool: &str, raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("WINDOW: \"") {
-        if let Some(end_q) = rest.find('"') {
-            let title: String = rest[..end_q].chars().take(48).collect();
-            return if title.is_empty() {
-                "识别当前窗口控件与文字".to_string()
-            } else {
-                format!("窗口「{title}」")
-            };
-        }
-    }
-    if trimmed.starts_with('{') {
-        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-            if tool == "desktop_capture" || v.get("captured").is_some() {
-                let w = v.get("width").and_then(Value::as_i64);
-                let h = v.get("height").and_then(Value::as_i64);
-                return match (w, h) {
-                    (Some(w), Some(h)) => format!("截取桌面区域 ({w}×{h})"),
-                    _ => "截取桌面区域".to_string(),
-                };
-            }
-            if let Some(title) = v.pointer("/window/title").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-                let nodes = v.get("nodes").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
-                let short: String = title.chars().take(48).collect();
-                return if nodes > 0 {
-                    format!("窗口「{short}」({nodes} 个元素)")
-                } else {
-                    format!("窗口「{short}」")
-                };
-            }
-            if let Some(url) = v.get("url").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                return url.chars().take(68).collect();
-            }
-            for key in ["message", "summary", "title", "path", "error", "status"] {
-                if let Some(s) = v.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-                    return s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(68).collect();
-                }
-            }
-        }
-        // Fallback for truncated JSON previews (e.g. desktop_observe > 220 chars)
-        for key in ["title", "url", "path", "summary", "message", "error", "app"] {
-            if let Some(val) = extract_json_string_field(trimmed, key) {
-                let short: String = val.chars().take(52).collect();
-                return if key == "title" { format!("窗口「{short}」") } else { short };
-            }
-        }
-        if tool == "desktop_observe" {
-            return "识别当前窗口控件与文字".to_string();
-        }
-    }
-    trimmed
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(68)
-        .collect()
 }

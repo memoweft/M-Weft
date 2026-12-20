@@ -99,6 +99,12 @@
         if (name === 'memory_forget') return '遗忘指定记忆';
         if (name === 'read_conversation') return '读取关联对话';
         if (name === 'phone') return `手机协同 · ${short(args.action || '操作')}`;
+        if (name === 'list_files') return `列出文件${args.path && args.path !== '.' ? `：${short(args.path)}` : '列表'}`;
+        if (name === 'read_image') return `查看图片${args.path ? `：${short(args.path)}` : ''}`;
+        if (name === 'pty_terminal') return `交互终端 · ${short(args.action || '操作')}`;
+        if (name === 'todo_write') return '更新任务清单';
+        if (name === 'health_query') return `查询健康数据${args.metric ? `（${short(args.metric)}）` : ''}`;
+        if (name === 'web_search') return `联网搜索${Array.isArray(args.queries) && args.queries.length ? `：${args.queries.map(short).join('、')}` : ''}`;
         const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, args.target]
             .flat().filter(value => typeof value === 'string' && value))];
         const files = paths.slice(0, 3).map(value => value.split(/[\\/]/).at(-1)).join('、');
