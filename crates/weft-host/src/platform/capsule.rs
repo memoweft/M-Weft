@@ -238,6 +238,13 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
         .and_then(|v| v["data"]["thinking"].as_str())
         .map(|s| take_tail_chars(s.trim(), 120))
         .unwrap_or_default();
+    let live_tool_line = live_ev
+        .as_ref()
+        .and_then(|v| v["data"]["activeToolLiveLine"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| take_tail_chars(s, 110))
+        .unwrap_or_default();
 
     let active_tool_name = running_tool.as_ref().map(|(t, _)| t.as_str());
     let is_desktop_tool = active_tool_name
@@ -258,7 +265,9 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
             } else {
                 "tool"
             };
-            let detail = if hint.is_empty() {
+            let detail = if !live_tool_line.is_empty() {
+                format!("↳ {live_tool_line}")
+            } else if hint.is_empty() {
                 format!("正在执行 {tool}")
             } else {
                 hint.clone()

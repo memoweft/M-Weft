@@ -1042,7 +1042,7 @@ body.preview-open .welcome-cards {
 .composer-actions .model-picker {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 280px;
+  max-width: 320px;
   margin-right: 0;
   overflow: visible;
 }

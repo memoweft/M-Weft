@@ -178,6 +178,37 @@ pub fn sanitize_args_for_event(tool: &str, raw_args: &str) -> String {
     raw_args.chars().take(2000).collect()
 }
 
+/// Injects periodic structured progress check-ins during long autonomous tasks (every 12 tool steps)
+/// so the user gets concise mid-run updates and the agent converges instead of over-exploring.
+pub fn maybe_inject_milestone_nudge(
+    history: &mut Vec<ChatMessage>,
+    tool_calls_count: usize,
+    next_milestone: &mut usize,
+    max_steps: usize,
+) {
+    if tool_calls_count < *next_milestone {
+        return;
+    }
+    let hit = *next_milestone;
+    while *next_milestone <= tool_calls_count {
+        *next_milestone += 12;
+    }
+    let prompt = if hit >= 36 || tool_calls_count + 12 >= max_steps {
+        format!(
+            "[System milestone — {tool_calls_count} tool steps completed]: Before calling any more tools, write a crisp 2–3 bullet progress checkpoint for the user in their language (what you have confirmed so far + any remaining blocker). Strongly prefer wrapping up and delivering your actionable conclusion right now unless one final targeted step is strictly necessary."
+        )
+    } else {
+        format!(
+            "[System milestone — {tool_calls_count} tool steps completed]: Before running more tools, give the user a short 2–3 bullet milestone update in their language (what you already found/completed + what you are checking next). If you already have enough solid evidence to answer the user's request well, stop exploring and present your final answer now."
+        )
+    };
+    history.push(ChatMessage {
+        role: "user".to_string(),
+        content: prompt,
+        ..Default::default()
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

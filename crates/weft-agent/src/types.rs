@@ -89,6 +89,11 @@ pub enum AgentEvent {
         tool: String,
         args_summary: String,
     },
+    ToolProgress {
+        run_id: String,
+        tool: String,
+        live_line: String,
+    },
     ToolFinished {
         run_id: String,
         tool: String,

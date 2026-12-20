@@ -95,7 +95,7 @@ body:has(#settings-dialog[open]) dialog.cloud-login-dialog::backdrop { backdrop-
 #settings-dialog details > summary::after { content:''; width:6px; height:6px; flex:none; margin-right:4px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg); transition:transform var(--dur-3) var(--ease-out); }
 #settings-dialog details[open] > summary::after { transform:rotate(225deg); }
 #settings-dialog details > summary:hover { color:var(--ink); }
-.settings-dialog ::selection { background:color-mix(in srgb,var(--accent) 20%,transparent); }
+.settings-dialog ::selection { background:var(--wm-selection-bg, color-mix(in srgb,var(--accent) 36%,transparent)); color:var(--wm-selection-ink, var(--ink)); }
 .settings-dialog :is(.settings-category,.settings-navigation) { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--ink) 20%,transparent) transparent; }
 .settings-category-picker { display:none; }
 .settings-empty { padding:12px; font-size:var(--settings-small); color:var(--ink-muted); }

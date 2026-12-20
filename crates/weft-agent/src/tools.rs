@@ -28,6 +28,8 @@ pub struct ToolContext {
     pub endpoint: Option<ModelEndpoint>,
     pub is_subagent: bool,
     pub cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    pub events_tx: Option<tokio::sync::broadcast::Sender<crate::AgentEvent>>,
+    pub run_id: Option<String>,
 }
 
 #[derive(Debug)]

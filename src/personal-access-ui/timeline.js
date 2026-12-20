@@ -125,6 +125,18 @@
         summary: language==='en' ? 'Thinking' : '思考过程',
       } };
       if(data.modelThinking && display!=='hidden') result.push(thought);
+      if (data.live && data.activeToolStepId && data.activeToolLiveLine) {
+        result.push({
+          ...event,
+          seq: anchor - 0.005,
+          type: 'step.progress',
+          data: {
+            taskId: data.turnTaskId || resolvedTaskId,
+            stepId: data.activeToolStepId,
+            liveOutputLine: data.activeToolLiveLine,
+          },
+        });
+      }
       if (data.text || data.images?.length) {
         // Keep mid-turn assistant replies on the main conversation canvas rather than inside the execution drawer.
         const nextData = interim
@@ -625,7 +637,33 @@
       const queueKey = block.queuedBehind && !visibleSteps.length ? (block.queueTaskId || block.receiptId || block.requestId || null) : null;
       const queueBusy = !!(queueKey && options.isQueuedTaskBusy?.(queueKey));
       const procSig = block.nativeStarted === false || !options.processing ? null : [options.processing.phase || '', options.processing.ahead ?? null, options.processing.modelName || ''];
-      const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy, procSig, options.thinkingOff === true])
+      const liveTailText = running && current?.liveOutputLine ? String(current.liveOutputLine).trim() : '';
+      const syncLiveTail = (hostRow, anchorDetails, tailText) => {
+        const existingTail = hostRow.querySelector(':scope > .execution-live-tail');
+        if (!tailText) {
+          existingTail?.remove();
+          return;
+        }
+        let tail = existingTail;
+        let code;
+        if (!tail) {
+          tail = node('div', 'execution-live-tail');
+          tail.setAttribute('aria-live', 'off');
+          const prefix = node('span', 'execution-live-tail-prefix', '↳');
+          prefix.setAttribute('aria-hidden', 'true');
+          code = node('code', 'execution-live-tail-text');
+          tail.append(prefix, code);
+        } else {
+          code = tail.querySelector('.execution-live-tail-text');
+        }
+        if (code && code.textContent !== tailText) code.textContent = tailText;
+        if (tail.title !== tailText) tail.title = tailText;
+        if (anchorDetails && tail.previousElementSibling !== anchorDetails) anchorDetails.after(tail);
+      };
+      const signature = JSON.stringify(
+        [block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy, procSig, options.thinkingOff === true],
+        (k, v) => (k === 'liveOutputLine' ? undefined : v),
+      )
       row.dataset.running = String(running)
       if (running && Number.isFinite(startedAt)) {
         row.dataset.startedAt = String(startedAt);
@@ -649,6 +687,7 @@
         const timer = previous?.querySelector('.progress-elapsed'); if(timer)timer.textContent=elapsed
         const liveStatusNode = previous?.querySelector('.execution-live-status');
         if (liveStatusNode && liveWaitingText && liveStatusNode.textContent !== liveWaitingText) liveStatusNode.textContent = liveWaitingText;
+        syncLiveTail(row, previous, liveTailText);
         if(previous?.querySelector('summary'))previous.querySelector('summary').title=[view.text,countBadgeText,elapsed].filter(Boolean).join(' · ');
         const indicator = previous?.querySelector('.progress-indicator'); if(indicator)indicator.hidden=!running
         previous?.querySelector('summary')?.setAttribute('aria-label', `${view.text}${english ? previous.open ? ', expanded' : ', collapsed' : previous.open ? '，已展开' : '，已收起'}`)
@@ -1010,6 +1049,7 @@
         if (!previous) row.replaceChildren(...children);
         else if (todoCard && !todoCard.parentNode) row.append(todoCard);
       }
+      syncLiveTail(row, details, liveTailText);
       if(globalThis.WeftMotion?.visibility)WeftMotion.details(details,()=>{delete row.dataset.signature;renderCurrent()});
       if (!previous) requestAnimationFrame(()=>globalThis.WeftReplyMotion?.reveal(summary,'status'))
       if (hadFocus && (!row.contains(focused) || closing)) summary.focus({ preventScroll: true })

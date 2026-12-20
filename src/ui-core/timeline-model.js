@@ -517,6 +517,14 @@
                 group = {seq:event.seq, taskId, sessionId, turnStart:true, pendingRequestId:event.data?.pendingRequestId, steps:[]};
                 groups.push(group);
             }
+            if (event.type === 'step.progress') {
+                const data = event.data || {}, key = `${data.taskId}/${data.stepId}`;
+                const step = steps.get(key);
+                if (step && step.state === 'running' && data.liveOutputLine) {
+                    step.liveOutputLine = data.liveOutputLine;
+                }
+                continue;
+            }
             if (event.type.startsWith('step.')) {
                 const data = event.data || {}, key = `${data.taskId}/${data.stepId}`;
                 let step = steps.get(key);

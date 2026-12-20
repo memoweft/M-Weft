@@ -7,9 +7,6 @@ use crate::tools::{check_approval, ToolContext, ToolOutput};
 use crate::AgentError;
 use rusqlite::params;
 use serde_json::{json, Value};
-use std::process::Stdio;
-use std::time::Duration;
-use uuid::Uuid;
 
 pub fn ext_tool_defs() -> Vec<Value> {
     vec![
@@ -96,7 +93,7 @@ pub async fn execute_ext_tool(
     args: &Value,
 ) -> Option<Result<ToolOutput, AgentError>> {
     match name {
-        "run_command" => Some(exec_run_command(ctx, raw_args, args).await),
+        "run_command" => Some(crate::tools_cmd::exec_run_command(ctx, raw_args, args).await),
         "pty_terminal" => Some(exec_pty_terminal(ctx, raw_args, args).await),
         "load_skill" => Some(exec_load_skill(ctx, args).await),
         "mcp_list_servers" => Some(exec_mcp_list(ctx).await),
@@ -105,120 +102,6 @@ pub async fn execute_ext_tool(
         _ if name.starts_with("mcp__") => Some(exec_direct_mcp(ctx, name, raw_args, args).await),
         _ => None,
     }
-}
-
-async fn exec_run_command(
-    ctx: &ToolContext,
-    raw_args: &str,
-    args: &Value,
-) -> Result<ToolOutput, AgentError> {
-    check_approval(ctx, "run_command", raw_args, true).await?;
-    let cmd_str = args
-        .get("command")
-        .and_then(Value::as_str)
-        .ok_or_else(|| AgentError::Tool("missing command".into()))?;
-    let background = args.get("background").and_then(Value::as_bool).unwrap_or(false);
-    let timeout_secs = args
-        .get("timeoutSecs")
-        .and_then(Value::as_u64)
-        .unwrap_or(60)
-        .clamp(5, 180);
-
-    if background {
-        let log_dir = ctx
-            .data_dir
-            .as_ref()
-            .map(|d| d.join("job_logs"))
-            .unwrap_or_else(|| std::env::temp_dir().join("mweft-jobs"));
-        let _ = std::fs::create_dir_all(&log_dir);
-        let job_id = format!("job-{}", &Uuid::new_v4().simple().to_string()[..10]);
-        let log_path = log_dir.join(format!("{job_id}.log"));
-        let out_file = std::fs::File::create(&log_path).map_err(|e| AgentError::Tool(e.to_string()))?;
-        let err_file = out_file.try_clone().map_err(|e| AgentError::Tool(e.to_string()))?;
-
-        #[cfg(windows)]
-        let mut cmd = {
-            let mut c = tokio::process::Command::new("powershell.exe");
-            c.args(["-NoProfile", "-NonInteractive", "-Command", cmd_str]);
-            c.creation_flags(0x0800_0000);
-            c
-        };
-        #[cfg(not(windows))]
-        let mut cmd = {
-            let mut c = tokio::process::Command::new("sh");
-            c.args(["-c", cmd_str]);
-            c
-        };
-        cmd.current_dir(&ctx.workspace_root)
-            .stdout(Stdio::from(out_file))
-            .stderr(Stdio::from(err_file));
-        let child = cmd.spawn().map_err(|e| AgentError::Tool(e.to_string()))?;
-        let pid = child.id().unwrap_or(0);
-        return Ok(ToolOutput::plain(
-            json!({
-                "background": true,
-                "jobId": job_id,
-                "pid": pid,
-                "logPath": log_path.to_string_lossy(),
-            })
-            .to_string(),
-        ));
-    }
-
-    #[cfg(windows)]
-    let mut cmd = {
-        let mut c = tokio::process::Command::new("powershell.exe");
-        c.args(["-NoProfile", "-NonInteractive", "-Command", cmd_str])
-            .current_dir(&ctx.workspace_root)
-            .creation_flags(0x0800_0000);
-        c
-    };
-    #[cfg(not(windows))]
-    let mut cmd = {
-        let mut c = tokio::process::Command::new("sh");
-        c.args(["-c", cmd_str]).current_dir(&ctx.workspace_root);
-        c
-    };
-    cmd.kill_on_drop(true)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd.spawn().map_err(|e| AgentError::Tool(e.to_string()))?;
-    let mut cancel_watch = ctx.cancel_rx.clone();
-    if cancel_watch.as_ref().map(|rx| *rx.borrow()).unwrap_or(false) {
-        return Err(AgentError::Cancelled);
-    }
-    let wait_fut = child.wait_with_output();
-    let output = tokio::select! {
-        _ = async {
-            if let Some(ref mut rx) = cancel_watch {
-                while rx.changed().await.is_ok() {
-                    if *rx.borrow() {
-                        return;
-                    }
-                }
-            }
-            std::future::pending::<()>().await;
-        } => {
-            return Err(AgentError::Cancelled);
-        }
-        res = tokio::time::timeout(Duration::from_secs(timeout_secs), wait_fut) => {
-            res.map_err(|_| AgentError::Tool(format!("command timed out after {timeout_secs}s")))?
-                .map_err(|e| AgentError::Tool(e.to_string()))?
-        }
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = format!(
-        "exit={}\n{}{}",
-        output.status.code().unwrap_or(-1),
-        stdout.chars().take(10000).collect::<String>(),
-        if stderr.is_empty() {
-            String::new()
-        } else {
-            format!("\nSTDERR:\n{}", stderr.chars().take(2500).collect::<String>())
-        }
-    );
-    Ok(ToolOutput::plain(combined))
 }
 
 async fn exec_pty_terminal(
@@ -437,45 +320,4 @@ fn exec_read_conversation(ctx: &ToolContext, args: &Value) -> Result<ToolOutput,
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ApprovalMode;
 
-    #[tokio::test]
-    async fn run_command_aborts_immediately_on_cancel() {
-        let dir = std::env::temp_dir().join(format!("weft-cancel-test-{}", Uuid::new_v4().simple()));
-        let _ = std::fs::create_dir_all(&dir);
-        let db = weft_storage::WeftDb::open(dir.join("test.db")).unwrap();
-        let mem = weft_memory::MemoryService::new(db);
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        let ctx = ToolContext {
-            owner_id: "o".into(),
-            conversation_id: "c".into(),
-            workspace_root: dir.clone(),
-            memory: mem,
-            db: None,
-            data_dir: Some(dir.clone()),
-            approval_mode: ApprovalMode::AllowAll,
-            approval_decider: None,
-            phone_handler: None,
-            browser_panel_handler: None,
-            mcp_tools: vec![],
-            endpoint: None,
-            is_subagent: false,
-            cancel_rx: Some(rx),
-        };
-        let sleep_cmd = if cfg!(windows) { "Start-Sleep -Seconds 10; Write-Output done" } else { "sleep 10" };
-        let args = json!({ "command": sleep_cmd, "timeoutSecs": 20 });
-        let raw = args.to_string();
-        let t0 = std::time::Instant::now();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let _ = tx.send(true);
-        });
-        let res = exec_run_command(&ctx, &raw, &args).await;
-        assert!(matches!(res, Err(AgentError::Cancelled)), "expected Cancelled, got {res:?}");
-        assert!(t0.elapsed() < Duration::from_millis(2000), "abort took too long: {:?}", t0.elapsed());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}

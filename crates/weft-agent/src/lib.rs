@@ -12,6 +12,7 @@ pub mod skills;
 pub mod subagent;
 pub mod tools;
 mod tools_browser_phone;
+mod tools_cmd;
 mod tools_ext;
 mod tools_pilot;
 mod tools_web;
@@ -196,6 +197,8 @@ impl AgentRuntime {
             endpoint: Some(endpoint.clone()),
             is_subagent: false,
             cancel_rx: Some(cancel_rx.clone()),
+            events_tx: Some(self.events_tx.clone()),
+            run_id: Some(run_id.clone()),
         };
         let mut final_text = String::new();
         let mut fallback_text = String::new();
@@ -204,6 +207,7 @@ impl AgentRuntime {
         let mut completed_cleanly = false;
         let mut steps = 0usize;
         let mut tool_calls_count = 0usize;
+        let mut next_milestone = 12usize;
         let mut max_steps = 48usize;
         let mut last_batch_sig = String::new();
         let mut repeated_batches = 0usize;
@@ -400,6 +404,12 @@ impl AgentRuntime {
                     });
                     repeated_batches = 0;
                 }
+                compaction::maybe_inject_milestone_nudge(
+                    &mut history,
+                    tool_calls_count,
+                    &mut next_milestone,
+                    max_steps,
+                );
             }
             if !completed_cleanly {
                 history.push(ChatMessage {
@@ -408,16 +418,7 @@ impl AgentRuntime {
                     ..Default::default()
                 });
                 compaction::prune_old_images(&mut history, 1);
-                if let Ok(wrap) = llm::stream_completion(
-                    &endpoint,
-                    &history,
-                    &serde_json::json!([]),
-                    &run_id,
-                    &self.events_tx,
-                    &mut cancel_rx,
-                )
-                .await
-                {
+                if let Ok(wrap) = llm::stream_completion(&endpoint, &history, &serde_json::json!([]), &run_id, &self.events_tx, &mut cancel_rx).await {
                     accumulate_step_usage(&mut usage, &wrap);
                     if !wrap.text.trim().is_empty() {
                         final_text = wrap.text;
