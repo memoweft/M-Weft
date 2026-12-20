@@ -48,6 +48,11 @@ fn window_minimize(window: tauri::Window) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn window_is_maximized(window: tauri::Window) -> Result<bool, String> {
+    window.is_maximized().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn window_toggle_maximize(window: tauri::Window) -> Result<bool, String> {
     let is_max = window.is_maximized().map_err(|e| e.to_string())?;
     if is_max {
@@ -223,11 +228,25 @@ fn desktop_preload_bridge_script(version: &str) -> String {
         r#"
 (function () {{
   if (window.weftmateDesktop) return;
-  const invoke = (cmd, args) => {{
-    if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {{
-      return window.__TAURI_INTERNALS__.invoke(cmd, args || {{}});
+  const invoke = async (cmd, args) => {{
+    const payloadArgs = args || {{}};
+    try {{
+      if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {{
+        return await window.__TAURI_INTERNALS__.invoke(cmd, payloadArgs);
+      }}
+    }} catch (_err) {{
+      // Fall back to same-origin Rust desktop action endpoint below.
     }}
-    return Promise.resolve(null);
+    try {{
+      const res = await fetch('/personal/v1/desktop/action', {{
+        method: 'POST',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{ cmd, args: payloadArgs }}),
+      }});
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok) return data.result;
+    }} catch (_err2) {{}}
+    return null;
   }};
   const noopUnsub = () => () => {{}};
   const memCreds = new Map();
@@ -256,6 +275,8 @@ fn desktop_preload_bridge_script(version: &str) -> String {
         align-items: stretch;
         pointer-events: auto;
         user-select: none;
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
         --weft-cap-fg: #1f2328;
         --weft-cap-hover: rgba(15, 23, 42, 0.07);
       }}
@@ -271,6 +292,8 @@ fn desktop_preload_bridge_script(version: &str) -> String {
         display: grid;
         place-items: center;
         cursor: default;
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
         transition: background-color 120ms ease, color 120ms ease;
         outline: none;
       }}
@@ -294,6 +317,9 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     `;
     (document.head || document.documentElement).appendChild(style);
 
+    const MAX_ICON = '<svg viewBox="0 0 12 12"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="1"/></svg>';
+    const RESTORE_ICON = '<svg viewBox="0 0 12 12"><rect x="1.75" y="3.25" width="7" height="7" rx="0.8"/><path d="M3.5 3.25V2.25a.75.75 0 0 1 .75-.75h5.25a.75.75 0 0 1 .75.75v5.25a.75.75 0 0 1-.75.75H8.75"/></svg>';
+
     captionHost = document.createElement('div');
     captionHost.id = 'weft-rust-caption-controls';
     captionHost.innerHTML = `
@@ -301,19 +327,50 @@ fn desktop_preload_bridge_script(version: &str) -> String {
         <svg viewBox="0 0 12 12"><line x1="1.5" y1="6" x2="10.5" y2="6"/></svg>
       </button>
       <button type="button" data-win-act="max" title="最大化" aria-label="最大化">
-        <svg viewBox="0 0 12 12"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="1"/></svg>
+        ${{MAX_ICON}}
       </button>
       <button type="button" data-win-act="close" class="is-close" title="关闭" aria-label="关闭">
         <svg viewBox="0 0 12 12"><line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/></svg>
       </button>
     `;
+
+    const maxBtn = captionHost.querySelector('button[data-win-act="max"]');
+    const syncMaximizeUi = (isMax) => {{
+      if (!maxBtn) return;
+      const maximized = Boolean(isMax);
+      const label = maximized ? '向下还原' : '最大化';
+      maxBtn.title = label;
+      maxBtn.setAttribute('aria-label', label);
+      maxBtn.innerHTML = maximized ? RESTORE_ICON : MAX_ICON;
+    }};
+    void invoke('window_is_maximized').then((val) => {{
+      if (typeof val === 'boolean') syncMaximizeUi(val);
+    }});
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {{
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {{
+        void invoke('window_is_maximized').then((val) => {{
+          if (typeof val === 'boolean') syncMaximizeUi(val);
+        }});
+      }}, 120);
+    }});
+
+    captionHost.addEventListener('mousedown', (e) => {{
+      e.stopPropagation();
+    }});
     captionHost.addEventListener('click', (e) => {{
       const btn = e.target.closest('button[data-win-act]');
       if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
       const act = btn.dataset.winAct;
       if (act === 'min') void invoke('window_minimize');
-      else if (act === 'max') void invoke('window_toggle_maximize');
-      else if (act === 'close') void invoke('window_close');
+      else if (act === 'max') {{
+        void invoke('window_toggle_maximize').then((val) => {{
+          if (typeof val === 'boolean') syncMaximizeUi(val);
+        }});
+      }} else if (act === 'close') void invoke('window_close');
     }});
     document.documentElement.appendChild(captionHost);
 
@@ -334,7 +391,9 @@ fn desktop_preload_bridge_script(version: &str) -> String {
       if (!(target instanceof Element)) return;
       if (target.closest(noDragSelectors)) return;
       if (target.closest(dragSelectors)) {{
-        void invoke('window_toggle_maximize');
+        void invoke('window_toggle_maximize').then((val) => {{
+          if (typeof val === 'boolean') syncMaximizeUi(val);
+        }});
       }}
     }});
   }}
@@ -688,6 +747,7 @@ fn main() {
             inspect_project_folder,
             open_session_file_action,
             window_minimize,
+            window_is_maximized,
             window_toggle_maximize,
             window_close,
             window_start_drag,
@@ -700,6 +760,7 @@ fn main() {
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
 
             let base_url = host.base_url();
+            let host_state = host.state.clone();
             let entry_url = if has_full_ui {
                 format!("{base_url}/personal/v1/ui/")
             } else {
@@ -716,7 +777,7 @@ fn main() {
             });
 
             let preload = desktop_preload_bridge_script(env!("CARGO_PKG_VERSION"));
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("M-Weft · 织忆 (Rust)")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(920.0, 620.0)
@@ -725,6 +786,123 @@ fn main() {
                 .center()
                 .initialization_script(&preload)
                 .build()?;
+
+            let win_handle = win.clone();
+            let data_dir_cb = data_dir.clone();
+            let base_url_cb = base_url.clone();
+            let handler: weft_host::DesktopActionHandler =
+                std::sync::Arc::new(move |cmd: &str, args: &serde_json::Value| {
+                    use serde_json::json;
+                    match cmd {
+                        "window_minimize" => {
+                            win_handle.minimize().map_err(|e| e.to_string())?;
+                            Ok(json!(true))
+                        }
+                        "window_unminimize" => {
+                            win_handle.unminimize().map_err(|e| e.to_string())?;
+                            let _ = win_handle.set_focus();
+                            Ok(json!(true))
+                        }
+                        "window_is_maximized" => {
+                            let is_max = win_handle.is_maximized().map_err(|e| e.to_string())?;
+                            Ok(json!(is_max))
+                        }
+                        "window_toggle_maximize" => {
+                            let is_max = win_handle.is_maximized().map_err(|e| e.to_string())?;
+                            if is_max {
+                                win_handle.unmaximize().map_err(|e| e.to_string())?;
+                                Ok(json!(false))
+                            } else {
+                                win_handle.maximize().map_err(|e| e.to_string())?;
+                                Ok(json!(true))
+                            }
+                        }
+                        "window_close" => {
+                            win_handle.close().map_err(|e| e.to_string())?;
+                            Ok(json!(true))
+                        }
+                        "window_start_drag" => {
+                            win_handle.start_dragging().map_err(|e| e.to_string())?;
+                            Ok(json!(true))
+                        }
+                        "open_data_folder" => {
+                            #[cfg(windows)]
+                            {
+                                std::process::Command::new("explorer.exe")
+                                    .arg(&data_dir_cb)
+                                    .spawn()
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            Ok(json!(true))
+                        }
+                        "open_external_url" => {
+                            let raw = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                            if !(raw.starts_with("https://")
+                                || raw.starts_with("http://")
+                                || raw.starts_with("mailto:"))
+                            {
+                                return Err("unsupported external URL scheme".to_string());
+                            }
+                            #[cfg(windows)]
+                            {
+                                std::process::Command::new("rundll32.exe")
+                                    .args(["url.dll,FileProtocolHandler", raw])
+                                    .spawn()
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            Ok(json!(true))
+                        }
+                        "pick_project_folder" => {
+                            #[cfg(windows)]
+                            {
+                                let out = std::process::Command::new("powershell.exe")
+                                    .args([
+                                        "-NoProfile",
+                                        "-Sta",
+                                        "-Command",
+                                        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 M-Weft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
+                                    ])
+                                    .output()
+                                    .map_err(|e| e.to_string())?;
+                                let selected =
+                                    String::from_utf8_lossy(&out.stdout).trim().to_string();
+                                if selected.is_empty() {
+                                    Ok(serde_json::Value::Null)
+                                } else {
+                                    Ok(json!(selected))
+                                }
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                Ok(serde_json::Value::Null)
+                            }
+                        }
+                        "inspect_project_folder" => {
+                            let p_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                            inspect_project_folder(p_str.to_string())
+                        }
+                        "open_session_file_action" => {
+                            let p_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                            let action = args
+                                .get("action")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string);
+                            open_session_file_action(p_str.to_string(), action).map(|b| json!(b))
+                        }
+                        "get_runtime_info" => Ok(json!({
+                            "engine": "weft-rust-tauri2",
+                            "version": env!("CARGO_PKG_VERSION"),
+                            "baseUrl": base_url_cb,
+                            "dataDir": data_dir_cb.to_string_lossy(),
+                            "bootMs": boot_ms,
+                            "pid": std::process::id(),
+                        })),
+                        other => Err(format!("unsupported desktop action: {other}")),
+                    }
+                });
+            if let Ok(mut guard) = host_state.desktop_action_handler.lock() {
+                *guard = Some(handler);
+            }
 
             Ok(())
         })

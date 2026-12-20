@@ -97,6 +97,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/personal/v1/agent/queue", post(agent_queue))
         .route("/personal/v1/agent/cancel", post(agent_cancel))
         .route("/personal/v1/agent/events", get(agent_events_ws))
+        // In-process desktop window action bridge (fallback when Tauri remote IPC is unavailable)
+        .route("/personal/v1/desktop/action", post(desktop_action_post))
         // Static UI Asset Server (serves existing personal-access-ui + ui-core with 0 Node.js)
         .route("/personal/v1/ui", get(serve_ui_index))
         .route("/personal/v1/ui/", get(serve_ui_index))
@@ -1071,5 +1073,42 @@ async fn serve_ui_path(state: &AppState, rel: &str) -> Response {
                 .into_response()
         }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn desktop_action_post(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let cmd = body
+        .get("cmd")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let args = body.get("args").cloned().unwrap_or_else(|| json!({}));
+    let handler_opt = state
+        .desktop_action_handler
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let Some(handler) = handler_opt else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "NO_DESKTOP_WINDOW" })),
+        )
+            .into_response();
+    };
+    match tokio::task::spawn_blocking(move || handler(&cmd, &args)).await {
+        Ok(Ok(val)) => Json(json!({ "ok": true, "result": val })).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(join_err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": join_err.to_string() })),
+        )
+            .into_response(),
     }
 }

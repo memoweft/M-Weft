@@ -122,6 +122,9 @@ pub struct QueuedSessionTurn {
     pub body: serde_json::Value,
 }
 
+pub type DesktopActionHandler =
+    Arc<dyn Fn(&str, &serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+
 pub struct AppState {
     pub db: WeftDb,
     pub memory: MemoryService,
@@ -139,6 +142,7 @@ pub struct AppState {
     pub live_streams: Arc<Mutex<HashMap<String, serde_json::Value>>>,
     pub pending_approvals: Arc<Mutex<HashMap<String, PendingApprovalEntry>>>,
     pub queued_turns: Arc<Mutex<HashMap<String, Vec<QueuedSessionTurn>>>>,
+    pub desktop_action_handler: Arc<Mutex<Option<DesktopActionHandler>>>,
     pub started_at: Instant,
 }
 
@@ -213,6 +217,7 @@ pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
         live_streams: Arc::new(Mutex::new(HashMap::new())),
         pending_approvals: Arc::new(Mutex::new(HashMap::new())),
         queued_turns: Arc::new(Mutex::new(HashMap::new())),
+        desktop_action_handler: Arc::new(Mutex::new(None)),
         started_at: Instant::now(),
     });
 
