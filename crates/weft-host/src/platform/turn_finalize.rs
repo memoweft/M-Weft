@@ -57,13 +57,14 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         guard.remove(&chat_id);
     }
 
+    let _ = stream_seq;
+    let full_task_id = format!("{session_id}:{turn_task_id}");
     let mut msg_data = json!({
         "turn": turn_num,
         "taskId": turn_task_id,
-        "turnTaskId": turn_task_id,
+        "turnTaskId": full_task_id,
         "text": reply_text,
         "streaming": false,
-        "streamSeq": stream_seq,
     });
     if !final_thinking.trim().is_empty() {
         if let Some(obj) = msg_data.as_object_mut() {

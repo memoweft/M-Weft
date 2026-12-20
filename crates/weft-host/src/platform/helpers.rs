@@ -45,9 +45,19 @@ pub(super) fn set_kv(state: &AppState, owner: &str, key: &str, value: &Value) {
     });
 }
 
+pub(super) fn default_thinking_for_owner(state: &AppState, owner: &str) -> (bool, String) {
+    let default_deep = get_kv(state, owner, "settings_personalization")
+        .and_then(|v| v.get("defaultDeepThinking").and_then(Value::as_bool))
+        .unwrap_or(true);
+    let effort = if default_deep { "high" } else { "off" };
+    (default_deep, effort.to_string())
+}
+
 pub(super) fn ensure_owner_bootstrap(state: &AppState, owner: &str) {
     let now = Utc::now().to_rfc3339();
     let host_name = hostname_label();
+    let (default_deep, default_effort) = default_thinking_for_owner(state, owner);
+    let deep_i = i32::from(default_deep);
     let _ = state.db.with_conn(|conn| {
         conn.execute(
             "INSERT OR IGNORE INTO profiles (owner_id, username, display_name, preferred_call_name, bio, profile_revision, updated_at)
@@ -64,9 +74,25 @@ pub(super) fn ensure_owner_bootstrap(state: &AppState, owner: &str) {
         let main_chat = format!("chat-main-{owner}");
         conn.execute(
             "INSERT OR IGNORE INTO sessions (owner_id, session_id, chat_id, kind, title, approval_mode, deep_thinking, thinking_effort, pinned, archived, unread, running, revision, content_revision, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'main', 'Mweft', 'auto', 0, 'off', 1, 0, 0, 0, 1, 1, ?4, ?4)",
-            params![owner, main_session, main_chat, now],
+             VALUES (?1, ?2, ?3, 'main', 'Mweft', 'auto', ?4, ?5, 1, 0, 0, 0, 1, 1, ?6, ?6)",
+            params![owner, main_session, main_chat, deep_i, default_effort, now],
         )?;
+        if default_deep {
+            let has_events: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM session_events WHERE owner_id = ?1 AND session_id = ?2",
+                    params![owner, main_session],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            if has_events == 0 {
+                let _ = conn.execute(
+                    "UPDATE sessions SET deep_thinking = 1, thinking_effort = 'high'
+                     WHERE owner_id = ?1 AND session_id = ?2 AND deep_thinking = 0 AND thinking_effort = 'off'",
+                    params![owner, main_session],
+                );
+            }
+        }
         Ok(())
     });
 }

@@ -9,6 +9,9 @@
         run_code:'运行脚本', run_workflow:'运行工作流', workflow:'运行工作流', present:'交付文件',
         office_render:'处理文档', office_convert:'转换文档', office_recalculate:'重算表格', get_current_time:'查看当前时间', read_local_time:'查看当前时间',
         working_directory:'查看工作目录', agent_instructions:'读取项目说明',
+        load_skill:'加载技能', mcp_list_servers:'查看扩展服务', mcp_call:'调用扩展工具',
+        desktop_capture:'截取桌面画面', desktop_observe:'识别界面与文字', desktop_click:'点击屏幕位置', desktop_type:'输入文本', desktop_hotkey:'发送快捷键', desktop_scroll:'滚动页面', desktop_focus_window:'切换应用窗口', desktop_list_windows:'查看窗口列表', browser:'控制浏览器', phone:'协同手机',
+        memory_search:'查询记忆', memory_remember:'记录记忆', memory_forget:'清理记忆', read_conversation:'读取历史对话',
         weftmod:'操作电脑应用', weftmod_script:'运行脚本', job_output:'读取后台输出', job_list:'查看后台任务', job_kill:'停止后台任务',
         spawn_agent:'启动子任务', subagent:'处理子任务', subagent_fork:'分支子任务', wait_agent:'协同子任务', list_agents:'查看子任务', close_agent:'结束子任务', send_message:'发送协同消息', enter_plan_mode:'开始制定计划', exit_plan_mode:'提交执行计划',
         memory:'查询记忆', recall:'查询记忆', remember:'记录记忆', delete:'删除文件', remove:'删除文件', compaction:'压缩对话上下文',
@@ -71,6 +74,27 @@
             return label + (typeof object === 'string' && object ? `: ${object.replace(/\s+/g, ' ').trim().slice(0, 180)}` : '');
         }
         const short = value => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
+        if (name === 'desktop_capture') return '截取桌面画面';
+        if (name === 'desktop_observe') return '识别界面控件与文字';
+        if (name === 'desktop_list_windows') return '查看可见窗口列表';
+        if (name === 'desktop_focus_window') return `切换窗口${args.titleHint ? `：${short(args.titleHint)}` : ''}`;
+        if (name === 'desktop_click') return `点击 (${args.x ?? '?'}, ${args.y ?? '?'})${args.doubleClick ? ' 双击' : args.right ? ' 右键' : ''}`;
+        if (name === 'desktop_type') return `输入文本：${short(args.text || '')}`;
+        if (name === 'desktop_hotkey') return `快捷键：${[].concat(args.keys || []).map(short).join(' + ')}`;
+        if (name === 'desktop_scroll') return `滚动页面（${Number(args.delta) > 0 ? '向上' : '向下'}）`;
+        if (name === 'browser') {
+            const actMap = { status:'查看状态', open:'打开网页', snapshot:'读取页面结构', click:'点击元素', type:'输入文本', press:'按键', scroll:'滚动', read:'读取正文', screenshot:'网页截图' };
+            const actLabel = actMap[args.action] || short(args.action || '操作');
+            return `浏览器 · ${actLabel}${args.url ? ` ${short(args.url)}` : args.text ? ` ${short(args.text)}` : ''}`;
+        }
+        if (name === 'load_skill') return `加载技能：${short(args.name || '')}`;
+        if (name === 'mcp_list_servers') return '查看已配置扩展服务';
+        if (name === 'mcp_call') return `扩展调用：${[args.server, args.tool].filter(Boolean).map(short).join(' / ')}`;
+        if (name === 'memory_search') return `检索记忆${args.query ? `：${short(args.query)}` : ''}`;
+        if (name === 'memory_remember') return `写入记忆${args.content || args.text ? `：${short(args.content || args.text)}` : ''}`;
+        if (name === 'memory_forget') return '遗忘指定记忆';
+        if (name === 'read_conversation') return '读取关联对话';
+        if (name === 'phone') return `手机协同 · ${short(args.action || '操作')}`;
         const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, args.target]
             .flat().filter(value => typeof value === 'string' && value))];
         const files = paths.slice(0, 3).map(value => value.split(/[\\/]/).at(-1)).join('、');

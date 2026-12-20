@@ -2,15 +2,13 @@ use crate::{AppState, ApprovalRecord, PendingApprovalEntry};
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use uuid::Uuid;
-use weft_agent::{
-    AgentEvent, ApprovalDecider, ChatMessage,
-    PhoneActionHandler, TurnRunExtras,
-};
+use weft_agent::{ApprovalDecider, ChatMessage, PhoneActionHandler, TurnRunExtras};
 use super::chats_helpers::*;
-use super::turn_start::*;
 use super::turn_finalize::finalize_and_drain_turn;
+use super::turn_start::*;
+use super::turn_stream::{spawn_agent_stream_bridge, StreamBridgeArgs};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_background_agent_turn(
@@ -178,230 +176,17 @@ pub(super) fn run_background_agent_turn(
         });
 
         // Bridge real-time streaming deltas & tool steps into state.live_streams + session_events
-        let mut agent_rx = state.agent.subscribe();
-        let state_stream = state.clone();
-        let owner_stream = owner.clone();
-        let sid_stream = session_id.clone();
-        let cid_stream = chat_id.clone();
-        let order_stream = live_order_key.clone();
-        let turn_task_stream = turn_task_id.clone();
-        let full_task_stream = full_task_id.clone();
-        let captured_thinking = Arc::new(std::sync::Mutex::new((String::new(), 0u64)));
-        let thinking_out = captured_thinking.clone();
-
-        let stream_task = tokio::spawn(async move {
-            let mut active_run_id: Option<String> = None;
-            let mut acc_text = String::new();
-            let mut acc_thinking = String::new();
-            let mut thinking_started_at: Option<Instant> = None;
-            let mut acc_thinking_ms: u64 = 0;
-            let mut last_notify = Instant::now() - Duration::from_secs(1);
-            let mut rev = Utc::now().timestamp_millis();
-            let mut step_counter = 0usize;
-            let mut active_step_id: Option<String> = None;
-
-            while let Ok(ev) = agent_rx.recv().await {
-                let thinking_active;
-                match ev {
-                    AgentEvent::RunStarted { run_id, conversation_id } => {
-                        if conversation_id == sid_stream {
-                            active_run_id = Some(run_id);
-                        }
-                        continue;
-                    }
-                    AgentEvent::ToolStarted { run_id, tool, args_summary } => {
-                        if active_run_id.as_deref() == Some(run_id.as_str()) {
-                            if let Some(t0) = thinking_started_at.take() {
-                                acc_thinking_ms += t0.elapsed().as_millis() as u64;
-                            }
-                            step_counter += 1;
-                            let step_id = format!("step-{turn_num}-{step_counter}");
-                            active_step_id = Some(step_id.clone());
-                            let parsed_args = serde_json::from_str::<Value>(&args_summary)
-                                .unwrap_or_else(|_| json!(args_summary));
-                            append_session_event(
-                                &state_stream,
-                                &owner_stream,
-                                &sid_stream,
-                                &cid_stream,
-                                "step.started",
-                                json!({
-                                    "turn": turn_num,
-                                    "taskId": full_task_stream,
-                                    "turnTaskId": turn_task_stream,
-                                    "stepId": step_id,
-                                    "callId": step_id,
-                                    "toolName": tool,
-                                    "summary": format!("执行工具 {tool}"),
-                                    "status": "running",
-                                    "arguments": parsed_args,
-                                    "argsSummary": args_summary,
-                                }),
-                            );
-                        }
-                        continue;
-                    }
-                    AgentEvent::ToolFinished {
-                        run_id,
-                        tool,
-                        ok,
-                        preview,
-                        file_path,
-                        image_path,
-                        is_output_artifact,
-                    } => {
-                        if active_run_id.as_deref() == Some(run_id.as_str()) {
-                            let step_id = active_step_id
-                                .take()
-                                .unwrap_or_else(|| format!("step-{turn_num}-{step_counter}"));
-                            let has_image = image_path.is_some();
-                            let completed_seq = append_session_event(
-                                &state_stream,
-                                &owner_stream,
-                                &sid_stream,
-                                &cid_stream,
-                                "step.completed",
-                                json!({
-                                    "turn": turn_num,
-                                    "taskId": full_task_stream,
-                                    "turnTaskId": turn_task_stream,
-                                    "stepId": step_id,
-                                    "callId": step_id,
-                                    "toolName": tool,
-                                    "summary": format!("执行工具 {tool}"),
-                                    "status": if ok { "completed" } else { "failed" },
-                                    "ok": ok,
-                                    "output": preview,
-                                    "preview": preview,
-                                    "filePath": file_path,
-                                    "imagePath": image_path,
-                                    "hasImage": has_image,
-                                }),
-                            );
-                            if ok && is_output_artifact {
-                                if let Some(ref fp) = file_path {
-                                    let fname = std::path::Path::new(fp)
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().to_string())
-                                        .unwrap_or_else(|| fp.clone());
-                                    let size_bytes = std::fs::metadata(fp).map(|m| m.len()).unwrap_or(0);
-                                    let created_now = Utc::now().to_rfc3339();
-                                    append_session_event(
-                                        &state_stream,
-                                        &owner_stream,
-                                        &sid_stream,
-                                        &cid_stream,
-                                        "artifact.created",
-                                        json!({
-                                            "turn": turn_num,
-                                            "taskId": full_task_stream,
-                                            "artifactId": format!("art-{completed_seq}"),
-                                            "name": fname,
-                                            "fileName": fname,
-                                            "kind": if has_image { "image" } else { "file" },
-                                            "location": fp,
-                                            "filePath": fp,
-                                            "path": fp,
-                                            "size": size_bytes,
-                                            "createdAt": created_now,
-                                            "sessionId": sid_stream,
-                                            "seq": completed_seq,
-                                        }),
-                                    );
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    AgentEvent::ThinkingDelta { run_id, delta } => {
-                        if active_run_id.as_deref() == Some(run_id.as_str()) {
-                            let t0 = *thinking_started_at.get_or_insert_with(Instant::now);
-                            acc_thinking.push_str(&delta);
-                            thinking_active = true;
-                            let cur_ms = acc_thinking_ms + t0.elapsed().as_millis() as u64;
-                            if let Ok(mut g) = thinking_out.lock() {
-                                *g = (acc_thinking.clone(), cur_ms.max(100));
-                            }
-                        } else {
-                            continue;
-                        }
-                    }
-                    AgentEvent::TextDelta { run_id, delta } => {
-                        if active_run_id.as_deref() == Some(run_id.as_str()) {
-                            if let Some(t0) = thinking_started_at.take() {
-                                acc_thinking_ms += t0.elapsed().as_millis() as u64;
-                                if let Ok(mut g) = thinking_out.lock() {
-                                    g.1 = acc_thinking_ms.max(100);
-                                }
-                            }
-                            acc_text.push_str(&delta);
-                            thinking_active = false;
-                        } else {
-                            continue;
-                        }
-                    }
-                    AgentEvent::RunFinished { run_id, .. }
-                    | AgentEvent::RunCancelled { run_id }
-                    | AgentEvent::RunError { run_id, .. } => {
-                        if active_run_id.as_deref() == Some(run_id.as_str()) {
-                            if let Some(t0) = thinking_started_at.take() {
-                                acc_thinking_ms += t0.elapsed().as_millis() as u64;
-                                if let Ok(mut g) = thinking_out.lock() {
-                                    g.1 = acc_thinking_ms.max(100);
-                                }
-                            }
-                            break;
-                        }
-                        continue;
-                    }
-                    _ => continue,
-                }
-
-                let live_thinking_ms = acc_thinking_ms
-                    + thinking_started_at
-                        .map(|t0| t0.elapsed().as_millis() as u64)
-                        .unwrap_or(0);
-                rev += 1;
-                let now_str = Utc::now().to_rfc3339();
-                let live_ev = json!({
-                    "seq": stream_seq,
-                    "orderKey": order_stream,
-                    "revision": 1,
-                    "_liveRevision": rev,
-                    "sessionId": sid_stream,
-                    "chatId": cid_stream,
-                    "sourceRef": { "sessionId": sid_stream },
-                    "eventId": format!("live-{stream_seq}"),
-                    "type": "assistant.message",
-                    "at": now_str,
-                    "data": {
-                        "turn": turn_num,
-                        "taskId": turn_task_stream,
-                        "turnTaskId": turn_task_stream,
-                        "text": acc_text,
-                        "modelThinking": acc_thinking,
-                        "thinking": acc_thinking,
-                        "thinkingMs": live_thinking_ms,
-                        "thinkingActive": thinking_active,
-                        "streaming": true,
-                        "live": true,
-                        "streamSeq": stream_seq,
-                    }
-                });
-                {
-                    let mut guard = match state_stream.live_streams.lock() {
-                        Ok(g) => g,
-                        Err(p) => p.into_inner(),
-                    };
-                    guard.insert(sid_stream.clone(), live_ev.clone());
-                    guard.insert(cid_stream.clone(), live_ev);
-                }
-                if last_notify.elapsed() >= Duration::from_millis(55) {
-                    last_notify = Instant::now();
-                    let _ = state_stream.change_tx.send(sid_stream.clone());
-                    let _ = state_stream.change_tx.send(cid_stream.clone());
-                }
-            }
+        let (stream_task, captured_thinking) = spawn_agent_stream_bridge(StreamBridgeArgs {
+            state: state.clone(),
+            owner: owner.clone(),
+            session_id: session_id.clone(),
+            chat_id: chat_id.clone(),
+            turn_num,
+            stream_seq,
+            live_order_key: live_order_key.clone(),
+            turn_task_id: turn_task_id.clone(),
+            full_task_id: full_task_id.clone(),
+            agent_rx: state.agent.subscribe(),
         });
 
         let state_phone = state.clone();

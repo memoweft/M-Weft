@@ -315,19 +315,20 @@ pub(super) async fn session_fork(
     let new_cid = format!("chat-{}", Uuid::new_v4().simple());
     let now = Utc::now().to_rfc3339();
     let events = read_events_for_key(&state, &owner, false, &id, -1, 200);
+    let (def_deep, def_effort) = default_thinking_for_owner(&state, &owner);
     let _ = state.db.with_conn(|conn| {
-        let orig_title: String = conn
+        let (orig_title, p_deep, p_effort): (String, i64, String) = conn
             .query_row(
-                "SELECT title FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
+                "SELECT title, deep_thinking, thinking_effort FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
                 params![owner, id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .unwrap_or_else(|_| "新对话".to_string());
+            .unwrap_or_else(|_| ("新对话".to_string(), i64::from(def_deep), def_effort.clone()));
         let fork_title = format!("{orig_title}（分叉）");
         conn.execute(
             "INSERT INTO sessions (owner_id, session_id, chat_id, kind, title, approval_mode, deep_thinking, thinking_effort, pinned, archived, unread, running, revision, content_revision, created_at, updated_at)
-             VALUES (?1,?2,?3,'side',?4,'auto',0,'off',0,0,0,0,1,1,?5,?5)",
-            params![owner, new_sid, new_cid, fork_title, now],
+             VALUES (?1,?2,?3,'side',?4,'auto',?5,?6,0,0,0,0,1,1,?7,?7)",
+            params![owner, new_sid, new_cid, fork_title, p_deep, p_effort, now],
         )?;
         for ev in &events {
             let et = ev["type"].as_str().unwrap_or("user.message");
