@@ -70,6 +70,11 @@ pub(crate) fn desktop_preload_bridge_script(version: &str) -> String {
         --weft-cap-fg: #1f2328;
         --weft-cap-hover: rgba(15, 23, 42, 0.07);
       }}
+      :root[data-theme="dark"] #weft-rust-caption-controls,
+      body.memory-fullscreen-active[data-memory-look="cosmos"] #weft-rust-caption-controls {{
+        --weft-cap-fg: #e6ebf5;
+        --weft-cap-hover: rgba(255, 255, 255, 0.11);
+      }}
       #weft-rust-caption-controls button {{
         width: 46px;
         height: 44px;

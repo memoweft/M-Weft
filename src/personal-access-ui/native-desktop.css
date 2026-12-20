@@ -98,4 +98,18 @@
 .weftmate-desktop[data-native-platform="win32"] :is(.activity-page,.library-page,.goals-page,.health-page,.devices-page,.help-page) {
   padding-top:calc(var(--desktop-caption-height) + var(--wm-space-16));
 }
+
+/* Native Rust Tauri window caption buttons follow light/dark & memory sphere theme cleanly. */
+:root[data-theme="dark"] #weft-rust-caption-controls,
+html[data-theme="dark"] #weft-rust-caption-controls,
+body.memory-fullscreen-active[data-memory-look="cosmos"] #weft-rust-caption-controls {
+  --weft-cap-fg: #e6ebf5 !important;
+  --weft-cap-hover: rgba(255, 255, 255, 0.11) !important;
+}
+:root[data-theme="light"] #weft-rust-caption-controls,
+html[data-theme="light"] #weft-rust-caption-controls,
+body.memory-fullscreen-active[data-memory-look="porcelain"] #weft-rust-caption-controls {
+  --weft-cap-fg: #1f2328 !important;
+  --weft-cap-hover: rgba(15, 23, 42, 0.07) !important;
+}
 .weftmate-desktop :is(.activity-page,.library-page,.goals-page,.health-page,.devices-page,.help-page) :is(button,input,select,a) { -webkit-app-region:no-drag; }
