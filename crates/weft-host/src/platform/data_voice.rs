@@ -58,17 +58,26 @@ pub(super) async fn usage_get(
         _ => 30,
     };
 
-    let reqs: i64 = state
+    let (reqs, day_counts): (i64, HashMap<String, i64>) = state
         .db
         .with_conn(|conn| {
-            conn.query_row(
-                "SELECT COUNT(*) FROM session_events WHERE owner_id = ?1 AND type = 'turn.ended' AND created_at LIKE ?2",
-                params![owner, format!("{month}%")],
-                |r| r.get(0),
-            )
-            .map_err(Into::into)
+            let mut stmt = conn.prepare(
+                "SELECT substr(created_at, 1, 10), COUNT(*) FROM session_events
+                 WHERE owner_id = ?1 AND event_type = 'turn.ended' AND created_at LIKE ?2
+                 GROUP BY substr(created_at, 1, 10)",
+            )?;
+            let mut total_reqs = 0i64;
+            let mut map = HashMap::new();
+            let rows = stmt.query_map(params![owner, format!("{month}%")], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?;
+            for row in rows.flatten() {
+                total_reqs += row.1;
+                map.insert(row.0, row.1);
+            }
+            Ok((total_reqs, map))
         })
-        .unwrap_or(0);
+        .unwrap_or((0, HashMap::new()));
 
     let limit = get_kv(&state, &owner, "settings_usage")
         .and_then(|v| v.get("monthlyLimit").cloned())
@@ -76,11 +85,13 @@ pub(super) async fn usage_get(
 
     let days: Vec<Value> = (1..=num_days)
         .map(|d| {
+            let day_key = format!("{month}-{d:02}");
+            let day_reqs = day_counts.get(&day_key).copied().unwrap_or(0);
             json!({
-                "day": format!("{month}-{d:02}"),
+                "day": day_key,
                 "cost": 0.0,
-                "requests": 0,
-                "unknownRequests": 0,
+                "requests": day_reqs,
+                "unknownRequests": day_reqs,
                 "inputTokens": 0,
                 "outputTokens": 0
             })
@@ -121,10 +132,10 @@ pub(super) async fn execution_records(
         .db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT e.seq, e.session_id, e.type, e.data_json, e.created_at, COALESCE(s.title, '对话')
+                "SELECT e.seq, e.session_id, e.event_type, e.data_json, e.created_at, COALESCE(s.title, '对话')
                  FROM session_events e
                  LEFT JOIN sessions s ON s.owner_id = e.owner_id AND s.session_id = e.session_id
-                 WHERE e.owner_id = ?1 AND (e.type = 'tool.finished' OR e.type = 'approval.resolved')
+                 WHERE e.owner_id = ?1 AND e.event_type IN ('step.completed', 'approval.resolved')
                  ORDER BY e.seq DESC LIMIT 40",
             )?;
             let rows = stmt.query_map(params![owner], |r| {
@@ -135,11 +146,28 @@ pub(super) async fn execution_records(
                 let created_at: String = r.get(4)?;
                 let conv_name: String = r.get(5)?;
                 let data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
-                let tool = data["tool"].as_str().or_else(|| data["name"].as_str()).unwrap_or("tool");
-                let summary = data["summary"].as_str().unwrap_or(tool);
+                let tool = data["toolName"]
+                    .as_str()
+                    .or_else(|| data["tool"].as_str())
+                    .or_else(|| data["name"].as_str())
+                    .unwrap_or(if ev_type == "approval.resolved" {
+                        "approval"
+                    } else {
+                        "tool"
+                    });
+                let outcome = data["outcome"]
+                    .as_str()
+                    .or_else(|| data["decision"].as_str())
+                    .unwrap_or("");
+                let detail_raw = data["preview"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| data["summary"].as_str())
+                    .unwrap_or(if outcome.is_empty() { tool } else { outcome });
+                let detail: String = detail_raw.chars().take(80).collect();
                 let result = if ev_type == "approval.resolved" {
-                    match data["decision"].as_str().unwrap_or("") {
-                        "deny" | "rejected" => "rejected",
+                    match outcome {
+                        "deny" | "denied" | "rejected" | "cancelled" => "rejected",
                         _ => "allowed",
                     }
                 } else if data["ok"].as_bool() == Some(false) {
@@ -147,15 +175,36 @@ pub(super) async fn execution_records(
                 } else {
                     "automatic"
                 };
+                let summary_text = if detail == tool {
+                    tool.to_string()
+                } else {
+                    format!("{tool} · {detail}")
+                };
+                let kind_tag = if ev_type == "approval.resolved" {
+                    "approval"
+                } else if tool.starts_with("desktop") {
+                    "desktop"
+                } else if tool.starts_with("browser") {
+                    "browser"
+                } else {
+                    "exec"
+                };
+                let exec_state = if data["ok"].as_bool() == Some(false)
+                    || matches!(outcome, "deny" | "denied" | "rejected" | "cancelled")
+                {
+                    "failed"
+                } else {
+                    "completed"
+                };
                 Ok(json!({
                     "id": format!("rec-{seq}"),
                     "sessionId": sid,
                     "conversationName": conv_name,
                     "projectName": null,
-                    "types": [if tool.starts_with("desktop") { "desktop" } else if tool.starts_with("browser") { "browser" } else { "exec" }],
-                    "summary": format!("{tool} · {summary}"),
+                    "types": [kind_tag],
+                    "summary": summary_text,
                     "result": result,
-                    "executionState": if data["ok"].as_bool() == Some(false) { "failed" } else { "completed" },
+                    "executionState": exec_state,
                     "at": created_at,
                 }))
             })?;
