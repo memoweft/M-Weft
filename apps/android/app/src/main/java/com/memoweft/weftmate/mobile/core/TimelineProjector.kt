@@ -239,6 +239,7 @@ fun projectHostTimeline(
                 val rawReasoning = data.optString("reasoning")
                     .ifBlank { data.optString("reasoningContent") }
                     .ifBlank { data.optString("thinking") }
+                    .ifBlank { data.optString("modelThinking") }
                 val mergedReasoning = rawReasoning.ifBlank { pendingThinkingText }
                 val explicitPhase = data.optString("phase")
                 val isDelta = type == "assistant.delta" || data.optBoolean("streaming", false)

@@ -1131,7 +1131,7 @@ export function augmentWindowsToolPath(
     additions.push(dir)
   }
 
-  // 1. User-installed uv (~/.local/bin)
+  // 1. User-installed uv (<home>/.local/bin)
   if (home) addIfExists(join(home, '.local', 'bin'), 'uv.exe')
 
   // 2. Standard Windows Python installations (newest version first, e.g. Python313 -> Python312 -> Python311)

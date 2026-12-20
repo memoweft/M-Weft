@@ -2,13 +2,14 @@
 //! and Android 1.6.1+ clients on 100% pure Rust (zero Node.js, zero Python).
 
 use crate::phone_bridge::PhoneCommandResult;
-use crate::AppState;
+use crate::{AppState, ApprovalRecord, PendingApprovalEntry, QueuedSessionTurn};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
+use base64::Engine;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
@@ -18,7 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-use weft_agent::{AgentEvent, ApprovalMode, ChatMessage, ModelEndpoint};
+use weft_agent::{AgentEvent, ApprovalDecider, ApprovalMode, ChatMessage, ModelEndpoint, TurnRunExtras};
 use weft_core::TurnPhase;
 use weft_memory::RecordEpisodeInput;
 
@@ -161,9 +162,11 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/sessions/{id}/chat", get(session_chat_resolve))
         .route("/personal/v1/sessions/{id}/events", get(session_events))
         .route("/personal/v1/sessions/{id}/events/{seq}/detail", get(session_event_detail))
+        .route("/personal/v1/sessions/{id}/events/{seq}/file", get(session_event_file))
+        .route("/personal/v1/sessions/{id}/events/{seq}/image", get(session_event_image))
         .route("/personal/v1/sessions/{id}/changes", get(session_changes))
-        .route("/personal/v1/sessions/{id}/approvals", get(empty_approvals))
-        .route("/personal/v1/sessions/{id}/approvals/{approval_id}", post(noop_ok))
+        .route("/personal/v1/sessions/{id}/approvals", get(session_approvals_list))
+        .route("/personal/v1/sessions/{id}/approvals/{approval_id}", post(session_approval_decide))
         .route("/personal/v1/sessions/{id}/questions", get(empty_questions))
         .route("/personal/v1/sessions/{id}/questions/{question_id}", post(noop_ok))
         .route("/personal/v1/sessions/{id}/tasks", get(empty_tasks))
@@ -183,7 +186,7 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/commands/by-request/{req_id}", get(command_by_request))
         .route("/personal/v1/tasks/{id}", get(task_get))
         .route("/personal/v1/tasks/{id}/stop", post(task_stop))
-        .route("/personal/v1/tasks/{id}/cancel", post(task_stop))
+        .route("/personal/v1/tasks/{id}/cancel", post(task_cancel))
         // Phone Bridge (Android <-> Windows)
         .route("/personal/v1/phone-bridge/status", get(phone_bridge_status))
         .route("/personal/v1/phone-bridge/poll", post(phone_bridge_poll))
@@ -218,6 +221,8 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/library", get(library_list))
         .route("/personal/v1/library/{id}", get(library_item_get))
         .route("/personal/v1/library/{id}/preview", get(library_item_get))
+        .route("/personal/v1/artifacts/{id}/preview", get(artifact_preview_get))
+        .route("/personal/v1/artifacts/{id}/download", get(artifact_download_get))
         .route("/personal/v1/goals", get(goals_list))
         .route("/personal/v1/schedules", get(schedules_list))
         .route("/personal/v1/usage", get(usage_get))
@@ -600,7 +605,10 @@ async fn host_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
             },
             "capabilities": {
                 "chat": { "available": true, "configured": has_model },
-                "desktopOpenApp": { "available": true, "appIds": [] },
+                "desktopOpenApp": {
+                    "available": true,
+                    "appIds": ["notepad", "calc", "explorer", "mspaint", "msedge"]
+                },
                 "naturalLanguageDesktop": { "available": true }
             }
         },
@@ -700,6 +708,8 @@ fn load_model_services_raw(state: &AppState, owner: &str) -> Vec<Value> {
                                     .unwrap_or("default");
                                 let label = m["name"].as_str().unwrap_or(mid);
                                 let profile_id = format!("{sid}:{mid}");
+                                let supports_thinking = m["supportsThinking"].as_bool().unwrap_or(true);
+                                let supports_vision = m["supportsVision"].as_bool().unwrap_or(true);
                                 json!({
                                     "id": mid,
                                     "modelId": mid,
@@ -708,8 +718,17 @@ fn load_model_services_raw(state: &AppState, owner: &str) -> Vec<Value> {
                                     "name": label,
                                     "enabled": m["enabled"].as_bool().unwrap_or(true),
                                     "available": m["available"].as_bool().unwrap_or(true),
-                                    "supportsThinking": m["supportsThinking"].as_bool().unwrap_or(true),
-                                    "supportsVision": m["supportsVision"].as_bool().unwrap_or(true),
+                                    "supportsThinking": supports_thinking,
+                                    "supportsVision": supports_vision,
+                                    "deepThinking": {
+                                        "supported": supports_thinking,
+                                        "efforts": ["off", "low", "medium", "high", "xhigh"]
+                                    },
+                                    "capabilities": {
+                                        "thinking": supports_thinking,
+                                        "vision": supports_vision,
+                                        "tools": true
+                                    }
                                 })
                             })
                             .collect()
@@ -752,6 +771,8 @@ fn load_visible_models(state: &AppState, owner: &str) -> Vec<Value> {
                     .or_else(|| m.as_str())
                     .unwrap_or("default");
                 let label = m["name"].as_str().unwrap_or(mid);
+                let supports_thinking = m["supportsThinking"].as_bool().unwrap_or(true);
+                let supports_vision = m["supportsVision"].as_bool().unwrap_or(true);
                 out.push(json!({
                     "id": format!("{sid}:{mid}"),
                     "modelId": mid,
@@ -759,7 +780,17 @@ fn load_visible_models(state: &AppState, owner: &str) -> Vec<Value> {
                     "serviceName": sname,
                     "name": label,
                     "configured": configured,
-                    "supportsThinking": true,
+                    "supportsThinking": supports_thinking,
+                    "supportsVision": supports_vision,
+                    "deepThinking": {
+                        "supported": supports_thinking,
+                        "efforts": ["off", "low", "medium", "high", "xhigh"]
+                    },
+                    "capabilities": {
+                        "thinking": supports_thinking,
+                        "vision": supports_vision,
+                        "tools": true
+                    }
                 }));
             }
         }
@@ -1106,15 +1137,31 @@ async fn settings_notifications_patch(
 
 async fn settings_personalization_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let val = get_kv(&state, &owner, "settings_personalization").unwrap_or_else(|| {
-        json!({
-            "preferredCallName": "",
-            "replyStyle": "concise",
-            "tone": "warm",
-            "customInstructions": ""
-        })
+    let mut base = json!({
+        "preferredCallName": "",
+        "replyStyle": "concise",
+        "tone": "warm",
+        "customInstructions": "",
+        "useWritingStyle": false,
+        "writingStyle": "",
+        "webSearch": true,
+        "researchSelfCheck": true,
+        "verbosity": "medium",
+        "thinkingDisplay": "collapsed",
+        "defaultDeepThinking": true,
+        "messageMode": "queue",
+        "nextSuggestionsEnabled": true,
+        "inlineCompletionEnabled": false
     });
-    Json(json!({ "personalization": val, "settings": val }))
+    if let (Some(dst), Some(saved)) = (
+        base.as_object_mut(),
+        get_kv(&state, &owner, "settings_personalization").and_then(|v| v.as_object().cloned()),
+    ) {
+        for (k, v) in saved {
+            dst.insert(k, v);
+        }
+    }
+    Json(json!({ "personalization": base, "settings": base }))
 }
 
 async fn settings_personalization_patch(
@@ -1639,6 +1686,8 @@ fn find_active_model_endpoint(
             base_url,
             api_key,
             model,
+            deep_thinking: false,
+            thinking_effort: "off".to_string(),
         })
     })
 }
@@ -1883,6 +1932,7 @@ async fn session_thinking_get(
         .flatten()
         .unwrap_or((false, "off".to_string()));
     Json(json!({
+        "supported": true,
         "enabled": enabled,
         "effort": effort,
         "deepThinking": enabled,
@@ -1912,6 +1962,7 @@ async fn session_thinking_patch(
     });
     Json(json!({
         "ok": true,
+        "supported": true,
         "enabled": enabled,
         "effort": effort,
         "deepThinking": enabled,
@@ -2011,12 +2062,115 @@ async fn session_forget_preview(Path(id): Path<String>) -> Json<Value> {
     }))
 }
 
-async fn session_resources_list() -> Json<Value> {
-    Json(json!({ "items": [], "resources": [], "nextSeq": 0, "hasMore": false }))
+fn build_resources_from_events(events: &[Value]) -> (Vec<Value>, Vec<Value>) {
+    let mut outputs = Vec::new();
+    let mut sources_map: HashMap<String, Value> = HashMap::new();
+    for ev in events {
+        let et = ev["type"].as_str().unwrap_or("");
+        let seq = ev["seq"].as_i64().unwrap_or(0);
+        let sid = ev["sessionId"].as_str().unwrap_or("");
+        let at = ev["at"].as_str().unwrap_or("");
+        if et == "artifact.created" {
+            if let Some(arr) = ev["data"]["artifacts"].as_array() {
+                for art in arr {
+                    outputs.push(art.clone());
+                }
+            } else if ev["data"].get("artifactId").is_some() {
+                outputs.push(ev["data"].clone());
+            }
+        } else if et == "step.completed" {
+            let tool = ev["data"]["toolName"].as_str().unwrap_or("");
+            let task_id = ev["data"]["taskId"].as_str().unwrap_or("");
+            let step_id = ev["data"]["stepId"].as_str().unwrap_or("");
+            let use_id = format!("{task_id}/{step_id}");
+            if let Some(fp) = ev["data"]["filePath"].as_str().filter(|s| !s.is_empty()) {
+                let fname = std::path::Path::new(fp)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| fp.to_string());
+                let is_img = ev["data"]["hasImage"].as_bool().unwrap_or(false)
+                    || fp.to_ascii_lowercase().ends_with(".png")
+                    || fp.to_ascii_lowercase().ends_with(".jpg")
+                    || fp.to_ascii_lowercase().ends_with(".jpeg")
+                    || fp.to_ascii_lowercase().ends_with(".webp");
+                let key = format!("file:{fp}");
+                let verb = if matches!(tool, "write_file" | "edit_file") {
+                    "写入"
+                } else {
+                    "读取"
+                };
+                let summary = if is_img {
+                    format!("查看图片 {fname}")
+                } else {
+                    format!("{verb} {fname}")
+                };
+                let use_entry = json!({
+                    "id": use_id,
+                    "callId": step_id,
+                    "sessionId": sid,
+                    "seq": seq,
+                    "toolName": tool,
+                    "verb": verb,
+                    "summary": summary,
+                    "path": format!("/sessions/{sid}/events/{seq}/detail"),
+                    "at": at,
+                });
+                let entry = sources_map.entry(key.clone()).or_insert_with(|| {
+                    json!({
+                        "key": key,
+                        "kind": "file",
+                        "name": fname,
+                        "location": fp,
+                        "sessionId": sid,
+                        "seq": seq,
+                        "uses": [],
+                    })
+                });
+                if let Some(uses) = entry.get_mut("uses").and_then(Value::as_array_mut) {
+                    uses.push(use_entry);
+                }
+            }
+        }
+    }
+    (outputs, sources_map.into_values().collect())
 }
 
-async fn chat_resources_list() -> Json<Value> {
-    Json(json!({ "items": [], "resources": [], "nextCursor": null, "hasMore": false, "contentRevision": 1 }))
+async fn session_resources_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let events = read_events_for_key(&state, &owner, false, &id, -1, 500);
+    let next_seq = events.last().and_then(|e| e["seq"].as_i64()).unwrap_or(0);
+    let (outputs, sources) = build_resources_from_events(&events);
+    Json(json!({
+        "outputs": outputs,
+        "sources": sources,
+        "items": [],
+        "resources": [],
+        "nextSeq": next_seq,
+        "hasMore": false,
+    }))
+}
+
+async fn chat_resources_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let events = read_events_for_key(&state, &owner, true, &id, -1, 500);
+    let (outputs, sources) = build_resources_from_events(&events);
+    Json(json!({
+        "outputs": outputs,
+        "sources": sources,
+        "items": [],
+        "resources": [],
+        "nextCursor": null,
+        "hasMore": false,
+        "contentRevision": 1,
+    }))
 }
 
 async fn session_groups_list() -> Json<Value> {
@@ -2057,11 +2211,111 @@ async fn session_event_detail(
         .find(|e| e["seq"].as_i64() == Some(seq));
     match found {
         Some(ev) => {
-            let text = ev["data"]["text"].as_str().unwrap_or("").to_string();
-            Json(json!({ "event": ev, "text": text, "output": "", "hasMoreOutput": false })).into_response()
+            let text = ev["data"]["text"]
+                .as_str()
+                .or_else(|| ev["data"]["output"].as_str())
+                .or_else(|| ev["data"]["argsSummary"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let out = ev["data"]["output"].as_str().unwrap_or("").to_string();
+            Json(json!({ "event": ev, "text": text, "output": out, "hasMoreOutput": false })).into_response()
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND" } }))).into_response(),
     }
+}
+
+async fn session_event_file(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, seq)): Path<(String, i64)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let ev_opt = read_events_for_key(&state, &owner, false, &id, seq - 1, 5)
+        .into_iter()
+        .find(|e| e["seq"].as_i64() == Some(seq));
+    let path_str = q
+        .get("path")
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .or_else(|| {
+            ev_opt
+                .as_ref()
+                .and_then(|e| e["data"]["filePath"].as_str().map(str::to_string))
+        });
+    let Some(p) = path_str else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "FILE_NOT_FOUND" } }))).into_response();
+    };
+    let fname = std::path::Path::new(&p)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.clone());
+    let Ok(raw_bytes) = std::fs::read(&p) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "FILE_UNREADABLE" } }))).into_response();
+    };
+    let has_nul = raw_bytes.iter().take(8192).any(|&b| b == 0);
+    let Ok(content) = (if has_nul {
+        Err(())
+    } else {
+        String::from_utf8(raw_bytes.clone()).map_err(|_| ())
+    }) else {
+        return Json(json!({
+            "kind": "binary",
+            "name": fname,
+            "path": p,
+            "size": raw_bytes.len(),
+        }))
+        .into_response();
+    };
+    let total_lines = content.lines().count();
+    let truncated = content.len() > 200_000;
+    let body_text: String = if truncated {
+        content.chars().take(200_000).collect()
+    } else {
+        content
+    };
+    Json(json!({
+        "kind": "text",
+        "name": fname,
+        "path": p,
+        "content": body_text,
+        "text": body_text,
+        "totalLines": total_lines,
+        "truncated": truncated,
+    }))
+    .into_response()
+}
+
+async fn session_event_image(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, seq)): Path<(String, i64)>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let ev_opt = read_events_for_key(&state, &owner, false, &id, seq - 1, 5)
+        .into_iter()
+        .find(|e| e["seq"].as_i64() == Some(seq));
+    let img_path = ev_opt.and_then(|e| {
+        e["data"]["imagePath"]
+            .as_str()
+            .or_else(|| e["data"]["filePath"].as_str())
+            .map(str::to_string)
+    });
+    let Some(p) = img_path else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "IMAGE_NOT_FOUND" } }))).into_response();
+    };
+    let Ok(bytes) = std::fs::read(&p) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "IMAGE_UNREADABLE" } }))).into_response();
+    };
+    let lower = p.to_ascii_lowercase();
+    let mime = if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    };
+    ([(header::CONTENT_TYPE, mime.to_string())], bytes).into_response()
 }
 
 async fn chat_events(
@@ -2606,26 +2860,49 @@ async fn session_changes(
     }))
 }
 
+fn command_row_to_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let payload_s: String = r.get(5)?;
+    let result_s: String = r.get(6)?;
+    let payload: Value = serde_json::from_str(&payload_s).unwrap_or_else(|_| json!({}));
+    let result: Value = serde_json::from_str(&result_s).unwrap_or_else(|_| json!({}));
+    let mut obj = json!({
+        "commandId": r.get::<_, String>(0)?,
+        "requestId": r.get::<_, String>(1)?,
+        "kind": r.get::<_, String>(2)?,
+        "sessionId": r.get::<_, Option<String>>(3)?,
+        "state": r.get::<_, String>(4)?,
+        "createdAt": r.get::<_, String>(7)?,
+        "updatedAt": r.get::<_, String>(8)?,
+    });
+    if let Some(map) = obj.as_object_mut() {
+        if let Some(rcpt) = result.get("receiptId").and_then(Value::as_str) {
+            map.insert("receiptId".to_string(), json!(rcpt));
+        }
+        if let Some(txt) = payload.get("text").and_then(Value::as_str) {
+            map.insert("text".to_string(), json!(txt));
+        }
+        if let Some(intent) = payload
+            .get("intent")
+            .or_else(|| payload.get("mode"))
+            .and_then(Value::as_str)
+        {
+            map.insert("intent".to_string(), json!(intent));
+            map.insert("mode".to_string(), json!(intent));
+        }
+    }
+    Ok(obj)
+}
+
 async fn commands_list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
     let cmds = state
         .db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT command_id, request_id, kind, session_id, state, created_at, updated_at
+                "SELECT command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at
                  FROM commands WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT 50",
             )?;
-            let rows = stmt.query_map(params![owner], |r| {
-                Ok(json!({
-                    "commandId": r.get::<_, String>(0)?,
-                    "requestId": r.get::<_, String>(1)?,
-                    "kind": r.get::<_, String>(2)?,
-                    "sessionId": r.get::<_, Option<String>>(3)?,
-                    "state": r.get::<_, String>(4)?,
-                    "createdAt": r.get::<_, String>(5)?,
-                    "updatedAt": r.get::<_, String>(6)?,
-                }))
-            })?;
+            let rows = stmt.query_map(params![owner], command_row_to_json)?;
             let mut out = Vec::new();
             for row in rows {
                 out.push(row?);
@@ -2646,20 +2923,10 @@ async fn command_get(
         .db
         .with_conn(|conn| {
             conn.query_row(
-                "SELECT command_id, request_id, kind, session_id, state, created_at, updated_at
+                "SELECT command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at
                  FROM commands WHERE owner_id = ?1 AND command_id = ?2",
                 params![owner, id],
-                |r| {
-                    Ok(json!({
-                        "commandId": r.get::<_, String>(0)?,
-                        "requestId": r.get::<_, String>(1)?,
-                        "kind": r.get::<_, String>(2)?,
-                        "sessionId": r.get::<_, Option<String>>(3)?,
-                        "state": r.get::<_, String>(4)?,
-                        "createdAt": r.get::<_, String>(5)?,
-                        "updatedAt": r.get::<_, String>(6)?,
-                    }))
-                },
+                command_row_to_json,
             )
             .optional()
             .map_err(Into::into)
@@ -2682,20 +2949,10 @@ async fn command_by_request(
         .db
         .with_conn(|conn| {
             conn.query_row(
-                "SELECT command_id, request_id, kind, session_id, state, created_at, updated_at
+                "SELECT command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at
                  FROM commands WHERE owner_id = ?1 AND request_id = ?2 ORDER BY created_at DESC LIMIT 1",
                 params![owner, req_id],
-                |r| {
-                    Ok(json!({
-                        "commandId": r.get::<_, String>(0)?,
-                        "requestId": r.get::<_, String>(1)?,
-                        "kind": r.get::<_, String>(2)?,
-                        "sessionId": r.get::<_, Option<String>>(3)?,
-                        "state": r.get::<_, String>(4)?,
-                        "createdAt": r.get::<_, String>(5)?,
-                        "updatedAt": r.get::<_, String>(6)?,
-                    }))
-                },
+                command_row_to_json,
             )
             .optional()
             .map_err(Into::into)
@@ -2729,6 +2986,40 @@ async fn commands_submit(
     let now = Utc::now().to_rfc3339();
 
     match kind.as_str() {
+        "desktop.open_app" => {
+            let app_id = body
+                .get("appId")
+                .or_else(|| body.get("app"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("notepad")
+                .to_string();
+            let app_clone = app_id.clone();
+            let launch_ok = tokio::task::spawn_blocking(move || weft_pilot::launch_app(&app_clone))
+                .await
+                .map(|r| r.is_ok())
+                .unwrap_or(false);
+            let st = if launch_ok { "accepted_by_host" } else { "failed" };
+            let _ = state.db.with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO commands (owner_id, command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at)
+                     VALUES (?1,?2,?3,?4,NULL,?5,?6,'{}',?7,?7)",
+                    params![owner, command_id, request_id, kind, st, body.to_string(), now],
+                )?;
+                Ok(())
+            });
+            Json(json!({
+                "command": {
+                    "commandId": command_id,
+                    "requestId": request_id,
+                    "kind": kind,
+                    "appId": app_id,
+                    "state": st,
+                    "createdAt": now,
+                    "updatedAt": now,
+                }
+            }))
+            .into_response()
+        }
         "session.create" | "session.side.create" => {
             let session_id = format!("sess-{}", Uuid::new_v4().simple());
             let chat_id = format!("chat-{}", Uuid::new_v4().simple());
@@ -2739,12 +3030,24 @@ async fn commands_submit(
                 .to_string();
             let project_id = body.get("projectId").and_then(|v| v.as_str()).map(str::to_string);
             let model_id = body.get("modelProfileId").and_then(|v| v.as_str()).map(str::to_string);
+            let default_deep = get_kv(&state, &owner, "settings_personalization")
+                .and_then(|v| v.get("defaultDeepThinking").and_then(Value::as_bool))
+                .unwrap_or(true);
+            let deep_on = body
+                .get("deepThinking")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(default_deep);
+            let effort = body
+                .get("thinkingEffort")
+                .and_then(|v| v.as_str())
+                .unwrap_or(if deep_on { "high" } else { "off" })
+                .to_string();
 
             let _ = state.db.with_conn(|conn| {
                 conn.execute(
                     "INSERT INTO sessions (owner_id, session_id, chat_id, kind, title, project_id, model_profile_id, approval_mode, deep_thinking, thinking_effort, pinned, archived, unread, running, revision, content_revision, created_at, updated_at)
-                     VALUES (?1,?2,?3,'side',?4,?5,?6,'auto',0,'off',0,0,0,0,1,1,?7,?7)",
-                    params![owner, session_id, chat_id, title, project_id, model_id, now],
+                     VALUES (?1,?2,?3,'side',?4,?5,?6,'auto',?7,?8,0,0,0,0,1,1,?9,?9)",
+                    params![owner, session_id, chat_id, title, project_id, model_id, i32::from(deep_on), effort, now],
                 )?;
                 conn.execute(
                     "INSERT INTO commands (owner_id, command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at)
@@ -2777,6 +3080,15 @@ async fn commands_submit(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            cancel_pending_approvals(
+                &state,
+                &owner,
+                if session_id.is_empty() {
+                    None
+                } else {
+                    Some(session_id.as_str())
+                },
+            );
             let _ = state.agent.cancel_active_run();
             if !session_id.is_empty() {
                 let chat_id = resolve_chat_id_for_session(&state, &owner, &session_id);
@@ -2885,11 +3197,12 @@ async fn commands_submit(
                 .ok()
                 .flatten();
 
+            let cmd_result_json = json!({ "receiptId": receipt_id }).to_string();
             let _ = state.db.with_conn(|conn| {
                 conn.execute(
                     "INSERT INTO commands (owner_id, command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at)
-                     VALUES (?1,?2,?3,?4,?5,'accepted_by_dsh',?6,'{}',?7,?7)",
-                    params![owner, command_id, request_id, kind, session_id, body.to_string(), now],
+                     VALUES (?1,?2,?3,?4,?5,'accepted_by_dsh',?6,?7,?8,?8)",
+                    params![owner, command_id, request_id, kind, session_id, body.to_string(), cmd_result_json, now],
                 )?;
                 conn.execute(
                     "UPDATE sessions SET running = 1, updated_at = ?3 WHERE owner_id = ?1 AND session_id = ?2",
@@ -2906,7 +3219,7 @@ async fn commands_submit(
                 Ok(())
             });
 
-            // If caller requested mid-run steer while an agent turn is active, inject directly
+            // If caller requested mid-run steer or queue while an agent turn is active:
             let is_busy = state.agent.turn_snapshot().phase != TurnPhase::Idle;
             if is_busy && mode == "steer" {
                 let cur_turn = latest_turn_number(&state, &owner, &session_id).max(1);
@@ -2928,90 +3241,54 @@ async fn commands_submit(
                     }),
                 );
                 let _ = state.agent.steer_active_run(text.clone());
-            } else {
-                let turn_num = latest_turn_number(&state, &owner, &session_id) + 1;
-                let turn_task_id = format!("turn-{turn_num}");
-                append_session_event(
-                    &state,
-                    &owner,
-                    &session_id,
-                    &chat_id,
-                    "task.started",
-                    json!({
-                        "turn": turn_num,
-                        "taskId": turn_task_id,
-                        "turnTaskId": turn_task_id,
-                        "requestId": request_id,
-                        "receiptId": receipt_id,
-                        "commandId": command_id,
-                        "text": text,
-                    }),
-                );
-                let turn_started_seq = append_session_event(
-                    &state,
-                    &owner,
-                    &session_id,
-                    &chat_id,
-                    "turn.started",
-                    json!({
-                        "turn": turn_num,
-                        "taskId": turn_task_id,
-                        "turnTaskId": turn_task_id,
-                        "requestId": request_id,
-                        "receiptId": receipt_id,
-                        "commandId": command_id,
-                    }),
-                );
-                let mut user_msg_data = json!({
-                    "turn": turn_num,
-                    "taskId": turn_task_id,
-                    "text": text,
-                    "requestId": request_id,
-                    "receiptId": receipt_id,
-                    "commandId": command_id,
-                });
-                if let Some(obj) = user_msg_data.as_object_mut() {
-                    for k in ["attachments", "originalAttachments", "attachmentMessageId", "images"] {
-                        if let Some(v) = body.get(k) {
-                            obj.insert(k.to_string(), v.clone());
-                        }
-                    }
+            } else if is_busy {
+                // Queue behind the active turn
+                let q_item = QueuedSessionTurn {
+                    owner: owner.clone(),
+                    session_id: session_id.clone(),
+                    chat_id: chat_id.clone(),
+                    text: text.clone(),
+                    request_id: request_id.clone(),
+                    receipt_id: receipt_id.clone(),
+                    command_id: command_id.clone(),
+                    model_profile: session_model_profile.clone(),
+                    body: body.clone(),
+                };
+                {
+                    let mut q_guard = match state.queued_turns.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    q_guard.entry(session_id.clone()).or_default().push(q_item);
                 }
                 append_session_event(
                     &state,
                     &owner,
                     &session_id,
                     &chat_id,
-                    "user.message",
-                    user_msg_data,
+                    "task.queued",
+                    json!({
+                        "taskId": command_id,
+                        "commandId": command_id,
+                        "receiptId": receipt_id,
+                        "requestId": request_id,
+                        "text": text,
+                        "mode": "queue",
+                    }),
                 );
-
-                // Execute real Rust Agent turn asynchronously (streams live chunks + writes durable reply)
-                let state_bg = state.clone();
-                let owner_bg = owner.clone();
-                let sid_bg = session_id.clone();
-                let cid_bg = chat_id.clone();
-                let text_bg = text.clone();
-                let model_bg = session_model_profile.clone();
-                let req_bg = request_id.clone();
-                let rcpt_bg = receipt_id.clone();
-                let cmd_bg = command_id.clone();
-                tokio::spawn(async move {
-                    run_background_agent_turn(
-                        state_bg,
-                        owner_bg,
-                        sid_bg,
-                        cid_bg,
-                        text_bg,
-                        turn_num,
-                        turn_started_seq,
-                        req_bg,
-                        rcpt_bg,
-                        cmd_bg,
-                        model_bg,
-                    )
-                    .await;
-                });
+            } else {
+                start_durable_turn_now(
+                    state.clone(),
+                    owner.clone(),
+                    session_id.clone(),
+                    chat_id.clone(),
+                    text.clone(),
+                    request_id.clone(),
+                    receipt_id.clone(),
+                    command_id.clone(),
+                    session_model_profile.clone(),
+                    body.clone(),
+                );
             }
 
             (
@@ -3066,7 +3343,183 @@ fn latest_turn_number(state: &AppState, owner: &str, session_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-async fn run_background_agent_turn(
+fn start_durable_turn_now(
+    state: Arc<AppState>,
+    owner: String,
+    session_id: String,
+    chat_id: String,
+    text: String,
+    request_id: String,
+    receipt_id: String,
+    command_id: String,
+    session_model_profile: Option<String>,
+    body: Value,
+) {
+    let now = Utc::now().to_rfc3339();
+    let _ = state.db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE sessions SET running = 1, updated_at = ?3 WHERE owner_id = ?1 AND session_id = ?2",
+            params![owner, session_id, now],
+        )?;
+        Ok(())
+    });
+    let turn_num = latest_turn_number(&state, &owner, &session_id) + 1;
+    let turn_task_id = format!("turn-{turn_num}");
+    append_session_event(
+        &state,
+        &owner,
+        &session_id,
+        &chat_id,
+        "task.started",
+        json!({
+            "turn": turn_num,
+            "taskId": turn_task_id,
+            "turnTaskId": turn_task_id,
+            "requestId": request_id,
+            "receiptId": receipt_id,
+            "commandId": command_id,
+            "text": text,
+        }),
+    );
+    let turn_started_seq = append_session_event(
+        &state,
+        &owner,
+        &session_id,
+        &chat_id,
+        "turn.started",
+        json!({
+            "turn": turn_num,
+            "taskId": turn_task_id,
+            "turnTaskId": turn_task_id,
+            "requestId": request_id,
+            "receiptId": receipt_id,
+            "commandId": command_id,
+        }),
+    );
+    let mut user_msg_data = json!({
+        "turn": turn_num,
+        "taskId": turn_task_id,
+        "text": text,
+        "requestId": request_id,
+        "receiptId": receipt_id,
+        "commandId": command_id,
+    });
+    if let Some(obj) = user_msg_data.as_object_mut() {
+        for k in ["attachments", "originalAttachments", "attachmentMessageId", "images"] {
+            if let Some(v) = body.get(k) {
+                obj.insert(k.to_string(), v.clone());
+            }
+        }
+    }
+    append_session_event(
+        &state,
+        &owner,
+        &session_id,
+        &chat_id,
+        "user.message",
+        user_msg_data,
+    );
+
+    tokio::spawn(async move {
+        run_background_agent_turn(
+            state,
+            owner,
+            session_id,
+            chat_id,
+            text,
+            turn_num,
+            turn_started_seq,
+            request_id,
+            receipt_id,
+            command_id,
+            session_model_profile,
+            body,
+        )
+        .await;
+    });
+}
+
+fn load_attachment_image_data_urls(state: &AppState, body: &Value) -> Option<Vec<String>> {
+    let mut urls = Vec::new();
+    let dir = attachments_dir(state);
+    for key in ["originalAttachments", "attachments"] {
+        if let Some(arr) = body.get(key).and_then(Value::as_array) {
+            for item in arr {
+                let att_id = item
+                    .get("attachmentId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let ctype = item
+                    .get("contentType")
+                    .or_else(|| item.get("mimeType"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !att_id.is_empty() && ctype.starts_with("image/") {
+                    let safe_id = sanitize_attachment_id(att_id);
+                    if let Ok(bytes) = std::fs::read(dir.join(format!("{safe_id}.bin"))) {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                        let data_url = format!("data:{ctype};base64,{b64}");
+                        if !urls.contains(&data_url) {
+                            urls.push(data_url);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if urls.is_empty() {
+        None
+    } else {
+        Some(urls)
+    }
+}
+
+fn resolve_session_runtime_prefs(
+    state: &AppState,
+    owner: &str,
+    session_id: &str,
+) -> (ApprovalMode, bool, String, PathBuf) {
+    let row = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT s.approval_mode, s.deep_thinking, s.thinking_effort, p.path
+                 FROM sessions s
+                 LEFT JOIN projects p ON p.owner_id = s.owner_id AND p.project_id = s.project_id
+                 WHERE s.owner_id = ?1 AND s.session_id = ?2 LIMIT 1",
+                params![owner, session_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)? != 0,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+        .ok()
+        .flatten();
+
+    let (mode_str, deep, effort, proj_root) =
+        row.unwrap_or_else(|| ("auto".to_string(), false, "off".to_string(), None));
+    let approval_mode = match mode_str.as_str() {
+        "allow-all" => ApprovalMode::AllowAll,
+        "ask" => ApprovalMode::AskAlways,
+        "plan" => ApprovalMode::PlanOnly,
+        _ => ApprovalMode::AskDestructive,
+    };
+    let workspace = proj_root
+        .filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| pick_default_workspace_dir(&state.data_dir));
+    (approval_mode, deep, effort, workspace)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_background_agent_turn(
     state: Arc<AppState>,
     owner: String,
     session_id: String,
@@ -3078,23 +3531,35 @@ async fn run_background_agent_turn(
     receipt_id: String,
     command_id: String,
     preferred_model_profile: Option<String>,
-) {
+    raw_body: Value,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async move {
     let turn_task_id = format!("turn-{turn_num}");
     let full_task_id = format!("{session_id}:turn-{turn_num}");
     let stream_seq = 1_000_000_000i64.saturating_add(turn_started_seq.max(1));
     let live_order_key = format!("{turn_started_seq:020}.live");
-    let maybe_model = find_active_model_endpoint(&state, &owner, preferred_model_profile.as_deref());
+    let (approval_mode, deep_thinking, thinking_effort, workspace) =
+        resolve_session_runtime_prefs(&state, &owner, &session_id);
+    let mut maybe_model = find_active_model_endpoint(&state, &owner, preferred_model_profile.as_deref());
+    if let Some(ref mut ep) = maybe_model {
+        ep.deep_thinking = deep_thinking && thinking_effort != "off";
+        ep.thinking_effort = if deep_thinking {
+            thinking_effort.clone()
+        } else {
+            "off".to_string()
+        };
+    }
 
-    let (reply_text, final_thinking, end_reason) = if let Some(endpoint) = maybe_model {
-        let workspace = pick_default_workspace_dir(&state.data_dir);
+    let endpoint_for_title = maybe_model.clone();
 
+    let (reply_text, final_thinking, final_thinking_ms, end_reason) = if let Some(endpoint) = maybe_model {
         // Sub-millisecond FTS5 recall from local SQLite memory store
         let recalled = state
             .memory
             .search_memories(&owner, &user_text, 6)
             .unwrap_or_default();
         let mut system_prompt =
-            "你是 M-Weft（织忆）纯 Rust 本地个人助理，回复简洁自然、如实说明执行结果。你可以使用 memory_search / memory_remember 检索或记录用户记忆。".to_string();
+            "你是 M-Weft（织忆）纯 Rust 本地个人助理，回复简洁自然、如实说明执行结果。你拥有完整的本地文件读写（list_files/read_file/write_file/edit_file/search_files/run_command）、长期记忆（memory_search/memory_remember/memory_forget）、跨对话读取（read_conversation）以及原生 Windows 桌面控机能力（open_app/desktop_list_windows/desktop_focus_window/desktop_capture/desktop_observe/desktop_click/desktop_type/desktop_hotkey/desktop_scroll）。".to_string();
         if !recalled.is_empty() {
             system_prompt.push_str("\n\n【相关本地记忆参考】\n");
             for item in recalled.iter().take(6) {
@@ -3109,9 +3574,7 @@ async fn run_background_agent_turn(
         let mut history = vec![ChatMessage {
             role: "system".to_string(),
             content: system_prompt,
-            tool_call_id: None,
-            name: None,
-            tool_calls: None,
+            ..Default::default()
         }];
         let mut dialog: Vec<ChatMessage> = prior_events
             .into_iter()
@@ -3126,16 +3589,12 @@ async fn run_background_agent_turn(
                     "user.message" => Some(ChatMessage {
                         role: "user".to_string(),
                         content: text.to_string(),
-                        tool_call_id: None,
-                        name: None,
-                        tool_calls: None,
+                        ..Default::default()
                     }),
                     "assistant.message" => Some(ChatMessage {
                         role: "assistant".to_string(),
                         content: text.to_string(),
-                        tool_call_id: None,
-                        name: None,
-                        tool_calls: None,
+                        ..Default::default()
                     }),
                     _ => None,
                 }
@@ -3144,21 +3603,85 @@ async fn run_background_agent_turn(
         if dialog.len() > 20 {
             dialog = dialog.split_off(dialog.len() - 20);
         }
-        // Ensure the current user message is at the end (avoid duplicate if already captured)
-        let ends_with_same = dialog
-            .last()
-            .map(|m| m.role == "user" && m.content == user_text)
-            .unwrap_or(false);
         history.extend(dialog);
-        if !ends_with_same {
-            history.push(ChatMessage {
-                role: "user".to_string(),
-                content: user_text.clone(),
-                tool_call_id: None,
-                name: None,
-                tool_calls: None,
-            });
-        }
+
+        let attached_images = load_attachment_image_data_urls(&state, &raw_body);
+        history.push(ChatMessage {
+            role: "user".to_string(),
+            content: if user_text.is_empty() && attached_images.is_some() {
+                "请查看并分析这张图片。".to_string()
+            } else {
+                user_text.clone()
+            },
+            images: attached_images,
+            ..Default::default()
+        });
+
+        // Interactive approval decider for UI "ask" mode
+        let state_appr = state.clone();
+        let owner_appr = owner.clone();
+        let sid_appr = session_id.clone();
+        let cid_appr = chat_id.clone();
+        let cmd_id_appr = command_id.clone();
+        let rcpt_id_appr = receipt_id.clone();
+        let decider: ApprovalDecider = Arc::new(move |tool_name: String, raw_args: String| {
+            let st = state_appr.clone();
+            let ow = owner_appr.clone();
+            let sid = sid_appr.clone();
+            let cid = cid_appr.clone();
+            let cmd_id = cmd_id_appr.clone();
+            let rcpt_id = rcpt_id_appr.clone();
+            Box::pin(async move {
+                let approval_id = Uuid::new_v4().to_string();
+                let call_id = format!("call-{}", &approval_id[..12]);
+                let parsed_args =
+                    serde_json::from_str::<Value>(&raw_args).unwrap_or_else(|_| json!(raw_args));
+                let now_s = Utc::now().to_rfc3339();
+                let record = ApprovalRecord {
+                    approval_id: approval_id.clone(),
+                    session_id: sid.clone(),
+                    chat_id: cid.clone(),
+                    task_id: cmd_id.clone(),
+                    source_command_id: cmd_id.clone(),
+                    source_receipt_id: rcpt_id.clone(),
+                    turn: turn_num,
+                    call_id: call_id.clone(),
+                    root_call_id: call_id.clone(),
+                    tool_name: tool_name.clone(),
+                    reason: format!("请求执行操作：{tool_name}"),
+                    arguments: parsed_args.clone(),
+                    created_at: now_s.clone(),
+                    status: "pending".to_string(),
+                    decision_outcome: None,
+                    decision_request_id: None,
+                    answered_at: None,
+                    outcome: None,
+                    resolved_at: None,
+                };
+                let ev_json = record.to_json();
+                let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+                {
+                    let mut g = match st.pending_approvals.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    g.insert(
+                        approval_id.clone(),
+                        PendingApprovalEntry {
+                            record,
+                            responder: Some(tx),
+                        },
+                    );
+                }
+                append_session_event(&st, &ow, &sid, &cid, "approval.requested", ev_json);
+                let approved = tokio::time::timeout(Duration::from_secs(120), rx)
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or(false);
+                approved
+            })
+        });
 
         // Bridge real-time streaming deltas & tool steps into state.live_streams + session_events
         let mut agent_rx = state.agent.subscribe();
@@ -3169,13 +3692,15 @@ async fn run_background_agent_turn(
         let order_stream = live_order_key.clone();
         let turn_task_stream = turn_task_id.clone();
         let full_task_stream = full_task_id.clone();
-        let captured_thinking = Arc::new(std::sync::Mutex::new(String::new()));
+        let captured_thinking = Arc::new(std::sync::Mutex::new((String::new(), 0u64)));
         let thinking_out = captured_thinking.clone();
 
         let stream_task = tokio::spawn(async move {
             let mut active_run_id: Option<String> = None;
             let mut acc_text = String::new();
             let mut acc_thinking = String::new();
+            let mut thinking_started_at: Option<Instant> = None;
+            let mut acc_thinking_ms: u64 = 0;
             let mut last_notify = Instant::now() - Duration::from_secs(1);
             let mut rev = Utc::now().timestamp_millis();
             let mut step_counter = 0usize;
@@ -3192,6 +3717,9 @@ async fn run_background_agent_turn(
                     }
                     AgentEvent::ToolStarted { run_id, tool, args_summary } => {
                         if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            if let Some(t0) = thinking_started_at.take() {
+                                acc_thinking_ms += t0.elapsed().as_millis() as u64;
+                            }
                             step_counter += 1;
                             let step_id = format!("step-{turn_num}-{step_counter}");
                             active_step_id = Some(step_id.clone());
@@ -3219,12 +3747,21 @@ async fn run_background_agent_turn(
                         }
                         continue;
                     }
-                    AgentEvent::ToolFinished { run_id, tool, ok, preview } => {
+                    AgentEvent::ToolFinished {
+                        run_id,
+                        tool,
+                        ok,
+                        preview,
+                        file_path,
+                        image_path,
+                        is_output_artifact,
+                    } => {
                         if active_run_id.as_deref() == Some(run_id.as_str()) {
                             let step_id = active_step_id
                                 .take()
                                 .unwrap_or_else(|| format!("step-{turn_num}-{step_counter}"));
-                            append_session_event(
+                            let has_image = image_path.is_some();
+                            let completed_seq = append_session_event(
                                 &state_stream,
                                 &owner_stream,
                                 &sid_stream,
@@ -3242,17 +3779,54 @@ async fn run_background_agent_turn(
                                     "ok": ok,
                                     "output": preview,
                                     "preview": preview,
+                                    "filePath": file_path,
+                                    "imagePath": image_path,
+                                    "hasImage": has_image,
                                 }),
                             );
+                            if ok && is_output_artifact {
+                                if let Some(ref fp) = file_path {
+                                    let fname = std::path::Path::new(fp)
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| fp.clone());
+                                    let size_bytes = std::fs::metadata(fp).map(|m| m.len()).unwrap_or(0);
+                                    let created_now = Utc::now().to_rfc3339();
+                                    append_session_event(
+                                        &state_stream,
+                                        &owner_stream,
+                                        &sid_stream,
+                                        &cid_stream,
+                                        "artifact.created",
+                                        json!({
+                                            "turn": turn_num,
+                                            "taskId": full_task_stream,
+                                            "artifactId": format!("art-{completed_seq}"),
+                                            "name": fname,
+                                            "fileName": fname,
+                                            "kind": if has_image { "image" } else { "file" },
+                                            "location": fp,
+                                            "filePath": fp,
+                                            "path": fp,
+                                            "size": size_bytes,
+                                            "createdAt": created_now,
+                                            "sessionId": sid_stream,
+                                            "seq": completed_seq,
+                                        }),
+                                    );
+                                }
+                            }
                         }
                         continue;
                     }
                     AgentEvent::ThinkingDelta { run_id, delta } => {
                         if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            let t0 = *thinking_started_at.get_or_insert_with(Instant::now);
                             acc_thinking.push_str(&delta);
                             thinking_active = true;
+                            let cur_ms = acc_thinking_ms + t0.elapsed().as_millis() as u64;
                             if let Ok(mut g) = thinking_out.lock() {
-                                *g = acc_thinking.clone();
+                                *g = (acc_thinking.clone(), cur_ms.max(100));
                             }
                         } else {
                             continue;
@@ -3260,6 +3834,12 @@ async fn run_background_agent_turn(
                     }
                     AgentEvent::TextDelta { run_id, delta } => {
                         if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            if let Some(t0) = thinking_started_at.take() {
+                                acc_thinking_ms += t0.elapsed().as_millis() as u64;
+                                if let Ok(mut g) = thinking_out.lock() {
+                                    g.1 = acc_thinking_ms.max(100);
+                                }
+                            }
                             acc_text.push_str(&delta);
                             thinking_active = false;
                         } else {
@@ -3270,6 +3850,12 @@ async fn run_background_agent_turn(
                     | AgentEvent::RunCancelled { run_id }
                     | AgentEvent::RunError { run_id, .. } => {
                         if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            if let Some(t0) = thinking_started_at.take() {
+                                acc_thinking_ms += t0.elapsed().as_millis() as u64;
+                                if let Ok(mut g) = thinking_out.lock() {
+                                    g.1 = acc_thinking_ms.max(100);
+                                }
+                            }
                             break;
                         }
                         continue;
@@ -3277,6 +3863,10 @@ async fn run_background_agent_turn(
                     _ => continue,
                 }
 
+                let live_thinking_ms = acc_thinking_ms
+                    + thinking_started_at
+                        .map(|t0| t0.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
                 rev += 1;
                 let now_str = Utc::now().to_rfc3339();
                 let live_ev = json!({
@@ -3295,7 +3885,9 @@ async fn run_background_agent_turn(
                         "taskId": turn_task_stream,
                         "turnTaskId": turn_task_stream,
                         "text": acc_text,
+                        "modelThinking": acc_thinking,
                         "thinking": acc_thinking,
+                        "thinkingMs": live_thinking_ms,
                         "thinkingActive": thinking_active,
                         "streaming": true,
                         "live": true,
@@ -3320,27 +3912,37 @@ async fn run_background_agent_turn(
 
         let turn_res = state
             .agent
-            .run_turn(
+            .run_turn_with_extras(
                 owner.clone(),
                 session_id.clone(),
                 workspace,
                 endpoint,
                 history,
-                ApprovalMode::AskDestructive,
+                approval_mode,
+                TurnRunExtras {
+                    db: Some(state.db.clone()),
+                    data_dir: Some(state.data_dir.clone()),
+                    approval_decider: Some(decider),
+                },
             )
             .await;
-        stream_task.abort();
+        let _ = tokio::time::timeout(Duration::from_millis(80), stream_task).await;
 
-        let thinking_text = captured_thinking
+        let (thinking_text, thinking_ms) = captured_thinking
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default();
         match turn_res {
-            Ok(out) => (out, thinking_text, "completed"),
+            Ok(out) => (out, thinking_text, thinking_ms, "completed"),
             Err(weft_agent::AgentError::Cancelled) => {
-                ("已停止本次回复。".to_string(), thinking_text, "aborted")
+                ("已停止本次回复。".to_string(), thinking_text, thinking_ms, "aborted")
             }
-            Err(err) => (format!("模型调用未完成：{err}"), thinking_text, "error"),
+            Err(err) => (
+                format!("模型调用未完成：{err}"),
+                thinking_text,
+                thinking_ms,
+                "error",
+            ),
         }
     } else {
         (
@@ -3350,6 +3952,7 @@ async fn run_background_agent_turn(
                 env!("CARGO_PKG_VERSION")
             ),
             String::new(),
+            0,
             "completed",
         )
     };
@@ -3373,18 +3976,36 @@ async fn run_background_agent_turn(
     });
     if !final_thinking.trim().is_empty() {
         if let Some(obj) = msg_data.as_object_mut() {
+            obj.insert("modelThinking".to_string(), json!(final_thinking));
             obj.insert("thinking".to_string(), json!(final_thinking));
+            obj.insert("thinkingMs".to_string(), json!(final_thinking_ms.max(100)));
             obj.insert("thinkingActive".to_string(), json!(false));
         }
     }
 
-    let _ = state.db.with_conn(|conn| {
-        conn.execute(
-            "UPDATE sessions SET running = 0 WHERE owner_id = ?1 AND session_id = ?2",
-            params![owner, session_id],
-        )?;
-        Ok(())
-    });
+    // Check if there is a queued next turn waiting on this session
+    let next_queued = {
+        let mut q_guard = match state.queued_turns.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        let list = q_guard.entry(session_id.clone()).or_default();
+        if !list.is_empty() {
+            Some(list.remove(0))
+        } else {
+            None
+        }
+    };
+
+    if next_queued.is_none() {
+        let _ = state.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE sessions SET running = 0 WHERE owner_id = ?1 AND session_id = ?2",
+                params![owner, session_id],
+            )?;
+            Ok(())
+        });
+    }
 
     append_session_event(
         &state,
@@ -3430,30 +4051,302 @@ async fn run_background_agent_turn(
         RecordEpisodeInput {
             session_id: session_id.clone(),
             session_title: None,
-            user_text,
-            assistant_text: Some(reply_text),
+            user_text: user_text.clone(),
+            assistant_text: Some(reply_text.clone()),
             channel: Some("desktop".to_string()),
             occurred_at: None,
             event_id: None,
         },
     );
+
+    // Spawn non-blocking AI conversation title summarization after Turn 1 completes
+    if turn_num == 1 && end_reason == "completed" {
+        if let Some(ep) = endpoint_for_title {
+            let state_title = state.clone();
+            let owner_title = owner.clone();
+            let sid_title = session_id.clone();
+            let cid_title = chat_id.clone();
+            let u_title = user_text.clone();
+            let a_title = reply_text.clone();
+            tokio::spawn(async move {
+                if let Some(ai_title) =
+                    weft_agent::llm::generate_short_title(&ep, &u_title, &a_title).await
+                {
+                    let now_t = Utc::now().to_rfc3339();
+                    let _ = state_title.db.with_conn(|conn| {
+                        conn.execute(
+                            "UPDATE sessions SET title = ?3, revision = revision + 1, updated_at = ?4
+                             WHERE owner_id = ?1 AND session_id = ?2 AND kind != 'main'",
+                            params![owner_title, sid_title, ai_title, now_t],
+                        )?;
+                        Ok(())
+                    });
+                    let _ = state_title.change_tx.send(sid_title);
+                    let _ = state_title.change_tx.send(cid_title);
+                }
+            });
+        }
+    }
+
+    // Drain and start next queued message if one was queued during this turn
+    if let Some(q) = next_queued {
+        start_durable_turn_now(
+            state,
+            q.owner,
+            q.session_id,
+            q.chat_id,
+            q.text,
+            q.request_id,
+            q.receipt_id,
+            q.command_id,
+            q.model_profile,
+            q.body,
+        );
+    }
+    })
 }
 
-async fn task_get(Path(id): Path<String>) -> Json<Value> {
-    Json(json!({ "task": { "taskId": id, "state": "completed" } }))
+async fn task_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let found = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at
+                 FROM commands WHERE owner_id = ?1 AND command_id = ?2",
+                params![owner, id],
+                command_row_to_json,
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+        .ok()
+        .flatten();
+    if let Some(cmd) = found {
+        let sid = cmd["sessionId"].as_str().unwrap_or("");
+        let txt = cmd["text"].as_str().unwrap_or("");
+        return Json(json!({
+            "taskId": id,
+            "sessionId": sid,
+            "state": "running",
+            "sourceText": txt,
+            "source": cmd,
+            "supplements": [],
+            "resumes": [],
+            "artifacts": [],
+            "sources": [],
+            "task": { "taskId": id, "sessionId": sid, "state": "completed" }
+        }));
+    }
+    Json(json!({
+        "taskId": id,
+        "state": "completed",
+        "artifacts": [],
+        "sources": [],
+        "task": { "taskId": id, "state": "completed" }
+    }))
 }
 
-async fn task_stop(State(state): State<Arc<AppState>>) -> Json<Value> {
+fn cancel_pending_approvals(state: &AppState, owner: &str, session_filter: Option<&str>) {
+    let now = Utc::now().to_rfc3339();
+    let mut cancelled_events = Vec::new();
+    {
+        let mut g = match state.pending_approvals.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        for entry in g.values_mut() {
+            let matches_session = session_filter
+                .map(|sf| entry.record.session_id == sf || entry.record.chat_id == sf)
+                .unwrap_or(true);
+            if matches_session && entry.record.status == "pending" {
+                if let Some(tx) = entry.responder.take() {
+                    let _ = tx.send(false);
+                }
+                entry.record.status = "unavailable".to_string();
+                entry.record.outcome = Some("cancelled".to_string());
+                entry.record.resolved_at = Some(now.clone());
+                cancelled_events.push((
+                    entry.record.approval_id.clone(),
+                    entry.record.session_id.clone(),
+                    entry.record.chat_id.clone(),
+                    entry.record.turn,
+                    entry.record.call_id.clone(),
+                ));
+            }
+        }
+    }
+    for (aid, sid, cid, turn, call_id) in cancelled_events {
+        append_session_event(
+            state,
+            owner,
+            &sid,
+            &cid,
+            "approval.resolved",
+            json!({
+                "approvalId": aid,
+                "sessionId": sid,
+                "turn": turn,
+                "callId": call_id,
+                "outcome": "cancelled",
+                "resolvedAt": now,
+            }),
+        );
+    }
+}
+
+async fn task_stop(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    cancel_pending_approvals(&state, &owner, None);
     let cancelled = state.agent.cancel_active_run();
     Json(json!({ "ok": true, "cancelled": cancelled }))
 }
 
-async fn empty_suggestions() -> Json<Value> {
-    Json(json!({ "suggestions": [] }))
+async fn task_cancel(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let mut removed_item: Option<QueuedSessionTurn> = None;
+    {
+        let mut q_guard = match state.queued_turns.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        for list in q_guard.values_mut() {
+            if let Some(pos) = list.iter().position(|q| {
+                q.command_id == id || q.receipt_id == id || q.request_id == id
+            }) {
+                removed_item = Some(list.remove(pos));
+                break;
+            }
+        }
+    }
+    if let Some(q) = removed_item {
+        append_session_event(
+            &state,
+            &owner,
+            &q.session_id,
+            &q.chat_id,
+            "task.ended",
+            json!({
+                "taskId": q.command_id,
+                "commandId": q.command_id,
+                "receiptId": q.receipt_id,
+                "requestId": q.request_id,
+                "reason": "cancelled",
+            }),
+        );
+        return Json(json!({ "ok": true, "cancelled": true, "text": q.text }));
+    }
+    cancel_pending_approvals(&state, &owner, None);
+    let cancelled = state.agent.cancel_active_run();
+    Json(json!({ "ok": true, "cancelled": cancelled }))
 }
 
-async fn empty_approvals() -> Json<Value> {
-    Json(json!({ "approvals": [], "nextBefore": null, "hasMore": false }))
+async fn session_approvals_list(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let approvals: Vec<Value> = {
+        let g = match state.pending_approvals.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        g.values()
+            .filter(|a| a.record.session_id == id || a.record.chat_id == id)
+            .map(|a| a.record.to_json())
+            .collect()
+    };
+    Json(json!({ "approvals": approvals, "nextBefore": null, "hasMore": false }))
+}
+
+async fn session_approval_decide(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((_id, approval_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let request_id = body
+        .get("requestId")
+        .and_then(Value::as_str)
+        .unwrap_or("req-approval")
+        .to_string();
+    let outcome_raw = body
+        .get("outcome")
+        .or_else(|| body.get("decision"))
+        .and_then(Value::as_str)
+        .unwrap_or("rejected");
+    let allow = matches!(outcome_raw, "allowed-once" | "allow" | "approved" | "always");
+    let canonical_outcome = if allow { "allowed-once" } else { "rejected" };
+    let now = Utc::now().to_rfc3339();
+
+    let (answered_json, resolved_info) = {
+        let mut g = match state.pending_approvals.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        let Some(entry) = g.get_mut(&approval_id) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": { "code": "NOT_FOUND" } })),
+            )
+                .into_response();
+        };
+        if let Some(tx) = entry.responder.take() {
+            let _ = tx.send(allow);
+        }
+        entry.record.decision_outcome = Some(canonical_outcome.to_string());
+        entry.record.decision_request_id = Some(request_id.clone());
+        entry.record.answered_at = Some(now.clone());
+        entry.record.status = "answered".to_string();
+        let answered_snapshot = entry.record.to_json();
+
+        // Advance authoritative stored state to resolved for subsequent refreshes
+        entry.record.status = "resolved".to_string();
+        entry.record.outcome = Some(canonical_outcome.to_string());
+        entry.record.resolved_at = Some(now.clone());
+        let info = (
+            entry.record.session_id.clone(),
+            entry.record.chat_id.clone(),
+            entry.record.turn,
+            entry.record.call_id.clone(),
+        );
+        (answered_snapshot, info)
+    };
+
+    append_session_event(
+        &state,
+        &owner,
+        &resolved_info.0,
+        &resolved_info.1,
+        "approval.resolved",
+        json!({
+            "approvalId": approval_id,
+            "sessionId": resolved_info.0,
+            "turn": resolved_info.2,
+            "callId": resolved_info.3,
+            "outcome": canonical_outcome,
+            "resolvedAt": now,
+        }),
+    );
+
+    Json(json!({
+        "ok": true,
+        "requestId": request_id,
+        "approval": answered_json,
+    }))
+    .into_response()
+}
+
+async fn empty_suggestions() -> Json<Value> {
+    Json(json!({ "suggestions": [] }))
 }
 
 async fn empty_questions() -> Json<Value> {
@@ -3813,8 +4706,209 @@ async fn library_list() -> Json<Value> {
     Json(json!({ "items": [], "total": 0, "hasMore": false }))
 }
 
-async fn library_item_get(Path(id): Path<String>) -> Response {
-    (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND", "id": id } }))).into_response()
+async fn library_item_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    artifact_preview_get(State(state), headers, Path(id)).await
+}
+
+fn resolve_artifact_path_from_id(state: &AppState, owner: &str, artifact_id: &str) -> Option<(String, String)> {
+    let seq_str = artifact_id.strip_prefix("art-")?;
+    let seq: i64 = seq_str.parse().ok()?;
+    state
+        .db
+        .with_conn(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT data_json FROM session_events WHERE owner_id = ?1 AND seq = ?2 LIMIT 1",
+                    params![owner, seq],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(json_s) = raw else {
+                return Ok(None);
+            };
+            let val: Value = serde_json::from_str(&json_s).unwrap_or_else(|_| json!({}));
+            let fp = val["imagePath"]
+                .as_str()
+                .or_else(|| val["filePath"].as_str())
+                .or_else(|| val["location"].as_str())
+                .map(str::to_string);
+            let Some(path) = fp else {
+                return Ok(None);
+            };
+            let fname = std::path::Path::new(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.clone());
+            Ok(Some((path, fname)))
+        })
+        .ok()
+        .flatten()
+}
+
+async fn artifact_preview_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let Some((path, fname)) = resolve_artifact_path_from_id(&state, &owner, &id) else {
+        return Json(json!({
+            "kind": "missing",
+            "item": { "id": id, "artifactId": id, "exists": false },
+            "artifact": { "artifactId": id, "exists": false },
+        }))
+        .into_response();
+    };
+    if !std::path::Path::new(&path).is_file() {
+        return Json(json!({
+            "kind": "missing",
+            "item": {
+                "id": id,
+                "artifactId": id,
+                "fileName": fname,
+                "filePath": path,
+                "location": path,
+                "path": path,
+                "exists": false
+            },
+            "artifact": {
+                "artifactId": id,
+                "fileName": fname,
+                "filePath": path,
+                "location": path,
+                "path": path,
+                "exists": false
+            },
+        }))
+        .into_response();
+    }
+    let lower = path.to_ascii_lowercase();
+    let is_img = lower.ends_with(".png")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".gif");
+    if is_img {
+        let Ok(bytes) = std::fs::read(&path) else {
+            return Json(json!({
+                "kind": "missing",
+                "item": { "id": id, "artifactId": id, "fileName": fname, "exists": false },
+            }))
+            .into_response();
+        };
+        let mime = if lower.ends_with(".png") {
+            "image/png"
+        } else if lower.ends_with(".webp") {
+            "image/webp"
+        } else {
+            "image/jpeg"
+        };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        return Json(json!({
+            "kind": "image",
+            "contentType": mime,
+            "data": b64,
+            "base64": b64,
+            "item": {
+                "id": id,
+                "artifactId": id,
+                "fileName": fname,
+                "filePath": path,
+                "location": path,
+                "path": path,
+                "exists": true
+            },
+            "artifact": {
+                "artifactId": id,
+                "fileName": fname,
+                "filePath": path,
+                "location": path,
+                "path": path,
+                "size": bytes.len(),
+                "exists": true
+            },
+        }))
+        .into_response();
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Json(json!({
+            "kind": "missing",
+            "item": { "id": id, "artifactId": id, "fileName": fname, "exists": false },
+        }))
+        .into_response();
+    };
+    let is_md = lower.ends_with(".md") || lower.ends_with(".markdown");
+    Json(json!({
+        "kind": if is_md { "markdown" } else { "text" },
+        "text": text,
+        "content": text,
+        "item": {
+            "id": id,
+            "artifactId": id,
+            "fileName": fname,
+            "filePath": path,
+            "location": path,
+            "path": path,
+            "exists": true
+        },
+        "artifact": {
+            "artifactId": id,
+            "fileName": fname,
+            "filePath": path,
+            "location": path,
+            "path": path,
+            "size": text.len(),
+            "exists": true
+        },
+    }))
+    .into_response()
+}
+
+async fn artifact_download_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let Some((path, fname)) = resolve_artifact_path_from_id(&state, &owner, &id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "id": id } })),
+        )
+            .into_response();
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "FILE_UNREADABLE" } })),
+        )
+            .into_response();
+    };
+    let lower = path.to_ascii_lowercase();
+    let mime = if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".rs") || lower.ends_with(".txt") || lower.ends_with(".md") {
+        "text/plain; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, mime.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{fname}\""),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn goals_list() -> Json<Value> {

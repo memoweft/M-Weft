@@ -2,7 +2,7 @@
  * Embedded Desktop GUI Bridge inside M-Weft.
  * 100% self-contained: runs M-Weft's native Node.js streaming GUI brain + private stdin/stdout
  * Windows UIA/WinRT-OCR executor using M-Weft's own active model credentials.
- * Zero external D:\AI\stream-pilot dependency, zero open TCP/HTTP ports.
+ * Zero external stream-pilot dependency, zero open TCP/HTTP ports.
  */
 import path from 'node:path';
 import { failure } from './common.mjs';

@@ -18,7 +18,7 @@ test('pickDefaultWorkspaceRoot chooses the largest writable non-system Windows d
   };
   const chosen = pickDefaultWorkspaceRoot({
     platform: 'win32',
-    home: 'C:\\Users\\demo',
+    home: 'C:\\Users\\runner',
     statfs: (root: string) => {
       const hit = drives[root];
       if (!hit) throw new Error('ENOENT');
@@ -37,7 +37,7 @@ test('pickDefaultWorkspaceRoot falls back to home workspace when only system dri
   const created: string[] = [];
   const chosen = pickDefaultWorkspaceRoot({
     platform: 'win32',
-    home: 'C:\\Users\\demo',
+    home: 'C:\\Users\\runner',
     statfs: (root: string) => {
       if (root === 'C:\\') return { bsize: 4096, bavail: 50_000_000, blocks: 100_000_000 } as any;
       throw new Error('ENOENT');
@@ -45,8 +45,8 @@ test('pickDefaultWorkspaceRoot falls back to home workspace when only system dri
     access: () => {},
     mkdir: (dir: string) => { created.push(dir); },
   });
-  assert.equal(chosen, path.join('C:\\Users\\demo', 'M-Weft-Workspace'));
-  assert.deepEqual(created, [path.join('C:\\Users\\demo', 'M-Weft-Workspace')]);
+  assert.equal(chosen, path.join('C:\\Users\\runner', 'M-Weft-Workspace'));
+  assert.deepEqual(created, [path.join('C:\\Users\\runner', 'M-Weft-Workspace')]);
 });
 
 test('desktop-bridge respects allowAll by disabling SafetyGate risk stops while preserving normal SafetyGate when false', async () => {

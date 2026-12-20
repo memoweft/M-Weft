@@ -4864,13 +4864,15 @@ dependencies = [
 
 [[package]]
 name = "weft-agent"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "futures-util",
  "ignore",
  "regex",
  "reqwest 0.12.28",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4880,11 +4882,12 @@ dependencies = [
  "weft-core",
  "weft-memory",
  "weft-pilot",
+ "weft-storage",
 ]
 
 [[package]]
 name = "weft-bench"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4902,7 +4905,7 @@ dependencies = [
 
 [[package]]
 name = "weft-cloud"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4922,7 +4925,7 @@ dependencies = [
 
 [[package]]
 name = "weft-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -4938,7 +4941,7 @@ dependencies = [
 
 [[package]]
 name = "weft-desktop"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "reqwest 0.12.28",
@@ -4957,7 +4960,7 @@ dependencies = [
 
 [[package]]
 name = "weft-host"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4983,7 +4986,7 @@ dependencies = [
 
 [[package]]
 name = "weft-memory"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "hex",
@@ -5000,7 +5003,7 @@ dependencies = [
 
 [[package]]
 name = "weft-mobile-ffi"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "serde_json",
  "weft-core",
@@ -5010,7 +5013,7 @@ dependencies = [
 
 [[package]]
 name = "weft-pilot"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -5023,7 +5026,7 @@ dependencies = [
 
 [[package]]
 name = "weft-storage"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -5035,7 +5038,7 @@ dependencies = [
 
 [[package]]
 name = "weft-stress"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5055,7 +5058,7 @@ dependencies = [
 
 [[package]]
 name = "weft-updater"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "hex",
  "serde",

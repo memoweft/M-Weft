@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 weft-core = { workspace = true }
+weft-storage = { workspace = true }
 weft-memory = { workspace = true }
 weft-pilot = { workspace = true }
 tokio = { workspace = true }
@@ -19,3 +20,5 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 ignore = { workspace = true }
 regex = { workspace = true }
+rusqlite = { workspace = true }
+base64 = { workspace = true }

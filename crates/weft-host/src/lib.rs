@@ -42,6 +42,86 @@ impl Default for HostConfig {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ApprovalRecord {
+    pub approval_id: String,
+    pub session_id: String,
+    pub chat_id: String,
+    pub task_id: String,
+    pub source_command_id: String,
+    pub source_receipt_id: String,
+    pub turn: i64,
+    pub call_id: String,
+    pub root_call_id: String,
+    pub tool_name: String,
+    pub reason: String,
+    pub arguments: serde_json::Value,
+    pub created_at: String,
+    pub status: String,
+    pub decision_outcome: Option<String>,
+    pub decision_request_id: Option<String>,
+    pub answered_at: Option<String>,
+    pub outcome: Option<String>,
+    pub resolved_at: Option<String>,
+}
+
+impl ApprovalRecord {
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut obj = serde_json::json!({
+            "approvalId": self.approval_id,
+            "sessionId": self.session_id,
+            "taskId": self.task_id,
+            "sourceCommandId": self.source_command_id,
+            "sourceReceiptId": self.source_receipt_id,
+            "turn": self.turn,
+            "callId": self.call_id,
+            "rootCallId": self.root_call_id,
+            "toolName": self.tool_name,
+            "reason": self.reason,
+            "arguments": self.arguments,
+            "status": self.status,
+            "createdAt": self.created_at,
+        });
+        if let Some(map) = obj.as_object_mut() {
+            if let Some(ref v) = self.decision_outcome {
+                map.insert("decisionOutcome".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.decision_request_id {
+                map.insert("decisionRequestId".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.answered_at {
+                map.insert("answeredAt".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.outcome {
+                map.insert("outcome".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.resolved_at {
+                map.insert("resolvedAt".to_string(), serde_json::json!(v));
+            }
+        }
+        obj
+    }
+}
+
+#[derive(Debug)]
+pub struct PendingApprovalEntry {
+    pub record: ApprovalRecord,
+    pub responder: Option<tokio::sync::oneshot::Sender<bool>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct QueuedSessionTurn {
+    pub owner: String,
+    pub session_id: String,
+    pub chat_id: String,
+    pub text: String,
+    pub request_id: String,
+    pub receipt_id: String,
+    pub command_id: String,
+    pub model_profile: Option<String>,
+    pub body: serde_json::Value,
+}
+
 pub struct AppState {
     pub db: WeftDb,
     pub memory: MemoryService,
@@ -57,6 +137,8 @@ pub struct AppState {
     pub vault_key: [u8; 32],
     pub change_tx: broadcast::Sender<String>,
     pub live_streams: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    pub pending_approvals: Arc<Mutex<HashMap<String, PendingApprovalEntry>>>,
+    pub queued_turns: Arc<Mutex<HashMap<String, Vec<QueuedSessionTurn>>>>,
     pub started_at: Instant,
 }
 
@@ -129,6 +211,8 @@ pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
         vault_key,
         change_tx,
         live_streams: Arc::new(Mutex::new(HashMap::new())),
+        pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+        queued_turns: Arc::new(Mutex::new(HashMap::new())),
         started_at: Instant::now(),
     });
 

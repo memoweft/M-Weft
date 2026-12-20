@@ -1010,7 +1010,7 @@ fn content_type_for(path: &std::path::Path) -> &'static str {
 }
 
 fn safe_join(root: &std::path::Path, rel: &str) -> Option<PathBuf> {
-    if rel.contains("..") || rel.contains('\\') || rel.starts_with('/') {
+    if rel.contains("..") || rel.contains('\\') || rel.contains(':') || rel.starts_with('/') {
         return None;
     }
     Some(root.join(rel))

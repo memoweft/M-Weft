@@ -102,6 +102,84 @@ fn open_external_url(url: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
+async fn pick_project_folder() -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let out = tokio::task::spawn_blocking(|| {
+            std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-Sta",
+                    "-Command",
+                    "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 M-Weft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
+                ])
+                .output()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        let selected = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if selected.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(selected))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+fn inspect_project_folder(path: String) -> Result<serde_json::Value, String> {
+    let p = Path::new(path.trim());
+    if !p.exists() || !p.is_dir() {
+        return Err("所选目录不存在或不可访问".to_string());
+    }
+    let lower = path.trim().to_ascii_lowercase();
+    let warning = if lower == "c:\\" || lower.starts_with("c:\\windows") || lower.starts_with("c:\\program files") {
+        Some("当前目录为系统目录，建议默认使用只读权限。")
+    } else {
+        None
+    };
+    let suggested = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "工作目录".to_string());
+    Ok(serde_json::json!({
+        "ok": true,
+        "rootPath": path.trim(),
+        "suggestedName": suggested,
+        "warning": warning,
+    }))
+}
+
+#[tauri::command]
+fn open_session_file_action(path: String, action: Option<String>) -> Result<bool, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || !Path::new(trimmed).exists() {
+        return Err("file does not exist".to_string());
+    }
+    #[cfg(windows)]
+    {
+        if action.as_deref() == Some("show") {
+            std::process::Command::new("explorer.exe")
+                .arg(format!("/select,{trimmed}"))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            std::process::Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", trimmed])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(true)
+}
+
+#[tauri::command]
 async fn pilot_capture_now() -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(|| {
         weft_pilot::enable_dpi_awareness();
@@ -342,15 +420,41 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     pilotCapture: () => invoke('pilot_capture_now'),
     pilotObserve: (maxNodes) => invoke('pilot_observe_now', {{ maxNodes }}),
     getRuntimeInfo: () => invoke('get_runtime_info'),
-    pickProjectFolder: async () => null,
-    inspectProjectFolder: async () => null,
-    createFolderProject: async () => null,
-    projectFolderInfo: async () => null,
-    relocateProjectFolder: async () => null,
+    pickProjectFolder: () => invoke('pick_project_folder'),
+    inspectProjectFolder: (path) => invoke('inspect_project_folder', {{ path: String(path || '') }}),
+    createFolderProject: async (fields) => {{
+      const res = await fetch('/personal/v1/projects', {{
+        method: 'POST',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify(fields || {{}}),
+      }});
+      return (await res.json().catch(() => ({{}})))?.project || null;
+    }},
+    projectFolderInfo: async (projectId) => {{
+      const res = await fetch('/personal/v1/projects');
+      const data = await res.json().catch(() => ({{}}));
+      const hit = (data.projects || []).find((p) => p.projectId === projectId);
+      return hit ? {{ projectId: hit.projectId, rootPath: hit.rootPath }} : null;
+    }},
+    relocateProjectFolder: async (projectId) => {{
+      const picked = await invoke('pick_project_folder');
+      if (!picked) return null;
+      await fetch(`/personal/v1/projects/${{encodeURIComponent(projectId)}}`, {{
+        method: 'PATCH',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{ rootPath: picked }}),
+      }});
+      return picked;
+    }},
     showProjectFolder: () => invoke('open_data_folder'),
     droppedProjectFolder: async () => null,
     artifact: async () => ({{ ok: true }}),
-    openSessionFile: async () => ({{ ok: true }}),
+    openSessionFile: (payload, mode) => {{
+      const p = typeof payload === 'string' ? payload : (payload?.path || payload?.location || '');
+      const act = mode || payload?.action || 'open';
+      if (!p) return invoke('open_data_folder');
+      return invoke('open_session_file_action', {{ path: p, action: act }});
+    }},
     exportMemories: undefined,
     previewHistoryImport: async () => ({{ items: [] }}),
     exportAllData: undefined,
@@ -580,6 +684,9 @@ fn main() {
             get_runtime_info,
             open_data_folder,
             open_external_url,
+            pick_project_folder,
+            inspect_project_folder,
+            open_session_file_action,
             window_minimize,
             window_toggle_maximize,
             window_close,

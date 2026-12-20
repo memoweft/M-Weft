@@ -172,8 +172,9 @@ def _find_start_menu_shortcut(query: str) -> Path | None:
         (Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Microsoft" / "Windows" / "Start Menu" / "Programs", True),
         (Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs", True),
         (user_profile / "Desktop", False),
-        (Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop", False),
     ]
+    if os.environ.get("PUBLIC"):
+        roots.append((Path(os.environ["PUBLIC"]) / "Desktop", False))
     exact: list[Path] = []
     partial: list[Path] = []
     for root, recursive in roots:

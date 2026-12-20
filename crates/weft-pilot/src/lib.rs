@@ -195,6 +195,69 @@ pub fn focus_window_by_hint(hint: &str) -> Result<Option<WindowInfo>, PilotError
     }
 }
 
+pub fn launch_app(app_id: &str) -> Result<String, PilotError> {
+    #[cfg(windows)]
+    {
+        let key = app_id.trim();
+        if key.is_empty() {
+            return Err(PilotError::Win32("empty appId".to_string()));
+        }
+        let lower = key.to_ascii_lowercase();
+        let launched = match lower.as_str() {
+            "notepad" | "记事本" => {
+                std::process::Command::new("notepad.exe").spawn()?;
+                "notepad.exe"
+            }
+            "calc" | "calculator" | "计算器" => {
+                std::process::Command::new("calc.exe").spawn()?;
+                "calc.exe"
+            }
+            "mspaint" | "paint" | "画图" => {
+                std::process::Command::new("mspaint.exe").spawn()?;
+                "mspaint.exe"
+            }
+            "explorer" | "文件资源管理器" => {
+                std::process::Command::new("explorer.exe").spawn()?;
+                "explorer.exe"
+            }
+            "cmd" => {
+                std::process::Command::new("cmd.exe").spawn()?;
+                "cmd.exe"
+            }
+            "powershell" => {
+                std::process::Command::new("powershell.exe").spawn()?;
+                "powershell.exe"
+            }
+            "taskmgr" | "任务管理器" => {
+                std::process::Command::new("taskmgr.exe").spawn()?;
+                "taskmgr.exe"
+            }
+            "msedge" | "edge" | "浏览器" => {
+                std::process::Command::new("cmd.exe")
+                    .args(["/C", "start", "", "msedge"])
+                    .spawn()?;
+                "msedge"
+            }
+            "settings" | "系统设置" => {
+                std::process::Command::new("cmd.exe")
+                    .args(["/C", "start", "", "ms-settings:"])
+                    .spawn()?;
+                "ms-settings:"
+            }
+            _ => {
+                std::process::Command::new(key).spawn()?;
+                key
+            }
+        };
+        Ok(launched.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app_id;
+        Err(PilotError::UnsupportedPlatform)
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
