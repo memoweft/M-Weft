@@ -2335,7 +2335,7 @@
       const days = state.stats.companionDays || (total > 0 ? 1 : 0);
       topMeta.textContent = total > 0
         ? (state.growPlaying
-          ? `已织入 ${total} / ${state.stars.length} 条 · 回放中 · ${activeN} 条活跃`
+          ? `已织入 ${total} / ${state.stars.length} 条记忆 · 轨迹回放中`
           : `已织入 ${total} 条记忆 · 相伴 ${days} 天 · ${activeN} 条活跃`)
         : '还没有织入记忆';
       emptyHint.hidden = state.view !== 'sphere' || state.stars.length > 0;

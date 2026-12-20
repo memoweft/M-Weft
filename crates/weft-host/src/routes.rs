@@ -237,9 +237,16 @@ async fn health_check(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 async fn memory_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_from_headers(&state, &headers);
+    let formed_count: usize = state
+        .memory
+        .list_durable_items(&owner, 5000, Utc::now().timestamp_millis())
+        .map(|items| items.len())
+        .unwrap_or(0);
     Json(json!({
         "ownerId": owner,
         "state": "ready",
+        "worldRevision": 1,
+        "formedMemoryCount": formed_count,
         "engine": "weft-memory-rust-sqlite-fts5",
         "capabilities": {
             "list": true,

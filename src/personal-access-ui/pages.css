@@ -234,7 +234,7 @@
 .memory-receipt-dismiss { width:28px; height:28px; min-height:28px; padding:0; }
 .memory-empty { max-width:none; padding:36px 20px; text-align:center; border:1px dashed var(--line); border-radius:14px; color:var(--ink-secondary); font-size:14px; line-height:1.7; background:var(--surface-soft); }
 /* Floating batch bar */
-.memory-batch-bar { position:sticky; bottom:16px; z-index:8; margin-top:20px; padding:10px 16px; border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line)); border-radius:14px; background:var(--surface); box-shadow:var(--shadow-float); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.memory-batch-bar { position:sticky; top:12px; z-index:8; margin:0 0 16px; padding:10px 16px; border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line)); border-radius:14px; background:var(--surface); box-shadow:var(--shadow-float); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .memory-batch-select-all { display:inline-flex; align-items:center; gap:6px; margin:0; font-size:13px; font-weight:500; color:var(--ink); cursor:pointer; }
 .memory-batch-select-all input { width:16px; height:16px; min-height:16px; margin:0; accent-color:var(--accent); }
 .memory-batch-count { font-size:13px; color:var(--ink-secondary); margin-right:auto; }
