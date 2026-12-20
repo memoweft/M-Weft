@@ -367,7 +367,7 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
           `通道：${formatControlTier(caps.controlBackend, caps)}`,
           `心跳：${formatRelativeTime(phone.lastSeenAt)}`,
         ].join(' · ')
-      : '在手机上打开 Mweft 并登录同一账号，即自动建立远程桥接';
+      : '在手机打开 Mweft 登录同一账号，自动建立桥接';
     copy.append(titleRow, node('p', 'muted', subText));
     left.append(iconWrap, copy);
 

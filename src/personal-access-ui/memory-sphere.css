@@ -98,6 +98,8 @@ body.memory-fullscreen-active[data-memory-look="porcelain"] .toast {
   background: #03050a;
   color: #eef2f7;
   --ms-glass: rgba(10, 14, 24, 0.56);
+  --ms-overlay-bg: rgba(4, 7, 15, 0.84);
+  --ms-card-bg: rgba(13, 18, 31, 0.94);
   --ms-drawer: rgba(9, 13, 22, 0.72);
   --ms-shadow: 0 20px 50px rgba(0, 0, 0, 0.38);
   --ms-hairline: rgba(255, 255, 255, 0.088);
@@ -121,6 +123,8 @@ body.memory-fullscreen-active[data-memory-look="porcelain"] .toast {
   background: #ffffff;
   color: #0f172a;
   --ms-glass: rgba(255, 255, 255, 0.72);
+  --ms-overlay-bg: rgba(248, 250, 252, 0.86);
+  --ms-card-bg: rgba(255, 255, 255, 0.97);
   --ms-drawer: rgba(255, 255, 255, 0.74);
   --ms-shadow: 0 14px 42px rgba(15, 23, 42, 0.06);
   --ms-hairline: rgba(15, 23, 42, 0.085);
@@ -192,12 +196,20 @@ body.memory-fullscreen-active[data-memory-look="porcelain"] .toast {
   left: 0;
   right: 0;
   z-index: 20;
-  padding: 14px 22px 10px;
+  padding: 14px 22px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
   pointer-events: none;
+  transition: background-color 220ms ease;
+}
+.ms-stage[data-view="profile"] .ms-topbar,
+.ms-stage[data-view="timeline"] .ms-topbar,
+.ms-stage[data-view="auto"] .ms-topbar {
+  background: linear-gradient(to bottom, var(--ms-overlay-bg) 72%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .weftmate-desktop .ms-topbar {
@@ -541,6 +553,8 @@ body.memory-fullscreen-active[data-memory-look="porcelain"] .toast {
   font-size: 12px;
   cursor: pointer;
   padding: 2px 4px;
+  white-space: nowrap;
+  flex: none;
 }
 .ms-text-btn:hover { color: var(--ms-ink-1); }
 .ms-text-btn.is-accent { color: var(--ms-accent); }
@@ -788,6 +802,9 @@ body.memory-fullscreen-active[data-memory-look="porcelain"] .toast {
   overflow-y: auto;
   scrollbar-width: none;
   user-select: text;
+  background: var(--ms-overlay-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 .ms-overlay::-webkit-scrollbar { display: none; }
 .ms-overlay[hidden] { display: none; }
@@ -812,6 +829,7 @@ body.memory-fullscreen-active[data-memory-look="porcelain"] .toast {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  background: var(--ms-card-bg);
 }
 .ms-card-head {
   display: flex;

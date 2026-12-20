@@ -2328,10 +2328,15 @@
 
     function updateTopTelemetry() {
       const total = state.growPlaying ? state.replayCount : state.stars.length;
-      const activeN = state.stats.activeCount ?? state.stars.filter(x => !isBoundaryDim(x)).length;
+      const revealedSubset = state.growPlaying ? state.chronoStars.slice(0, state.replayCount) : null;
+      const activeN = revealedSubset
+        ? revealedSubset.filter(x => !isBoundaryDim(x)).length
+        : (state.stats.activeCount ?? state.stars.filter(x => !isBoundaryDim(x)).length);
       const days = state.stats.companionDays || (total > 0 ? 1 : 0);
       topMeta.textContent = total > 0
-        ? `已织入 ${total} 条记忆 · 相伴 ${days} 天 · ${activeN} 条活跃`
+        ? (state.growPlaying
+          ? `已织入 ${total} / ${state.stars.length} 条 · 回放中 · ${activeN} 条活跃`
+          : `已织入 ${total} 条记忆 · 相伴 ${days} 天 · ${activeN} 条活跃`)
         : '还没有织入记忆';
       emptyHint.hidden = state.view !== 'sphere' || state.stars.length > 0;
       replayBtn.hidden = state.stars.length < 2;
@@ -2372,6 +2377,7 @@
 
     function syncUI() {
       stage.dataset.look = state.look;
+      stage.dataset.view = state.view;
       lookPorcelainBtn.classList.toggle('is-active', state.look === 'porcelain');
       lookCosmosBtn.classList.toggle('is-active', state.look === 'cosmos');
       for (const [id, btn] of navButtons) {
@@ -2425,6 +2431,14 @@
     globalThis.addEventListener?.('keydown', e => {
       if (!state.visible || e.key !== 'Escape') return;
       if (globalThis.document?.querySelector?.('dialog[open]')) return;
+      if (state.searchOpen || globalThis.document?.activeElement === searchInput) {
+        searchInput.value = '';
+        state.search = '';
+        state.searchOpen = false;
+        searchBox.classList.remove('is-open');
+        searchInput.blur?.();
+        return;
+      }
       if (state.selectedKey) { state.selectedKey = null; syncUI(); return; }
       if (state.view !== 'sphere') { state.view = 'sphere'; syncUI(); return; }
       callbacks.onBack?.();

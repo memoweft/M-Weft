@@ -29,12 +29,46 @@ pub(super) async fn settings_models_patch(
     Json(load_model_settings(&state, &owner))
 }
 
+fn approval_permission_types() -> Value {
+    json!([
+        { "id": "read", "label": "读取文件与资料", "description": "浏览工作区目录与读取文本或文档内容", "default": "allow", "restricted": false },
+        { "id": "write", "label": "修改或写入文件", "description": "在工作区新建、编辑或删除文件", "default": "ask", "restricted": false },
+        { "id": "exec", "label": "运行终端与脚本", "description": "执行 shell 命令、构建测试或自动化脚本", "default": "ask", "restricted": false },
+        { "id": "desktop", "label": "电脑界面与键鼠操控", "description": "打开软件、点击屏幕元素或输入文本", "default": "ask", "restricted": false },
+        { "id": "browser", "label": "浏览器页面操控", "description": "在 Edge/Chrome 中打开网页、填表或点击操作", "default": "ask", "restricted": false },
+        { "id": "network", "label": "外部网络请求", "description": "向联网接口或扩展服务发起查询请求", "default": "allow", "restricted": false }
+    ])
+}
+
+fn build_approvals_payload(state: &AppState, owner: &str) -> Value {
+    let saved = get_kv(state, owner, "settings_approvals").unwrap_or_else(|| json!({}));
+    let mode = saved.get("mode").and_then(|m| m.as_str()).unwrap_or("auto");
+    let work_switch = saved
+        .get("workSwitchMode")
+        .and_then(|m| m.as_str())
+        .filter(|m| matches!(*m, "seamless" | "ask"))
+        .unwrap_or("seamless");
+    let second_opinion = saved
+        .get("secondOpinionEnabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let rules = saved
+        .get("rules")
+        .cloned()
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}));
+    json!({
+        "mode": mode,
+        "workSwitchMode": work_switch,
+        "secondOpinionEnabled": second_opinion,
+        "rules": rules,
+        "types": approval_permission_types(),
+    })
+}
+
 pub(super) async fn settings_approvals_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let mode = get_kv(&state, &owner, "settings_approvals")
-        .and_then(|v| v.get("mode").and_then(|m| m.as_str()).map(str::to_string))
-        .unwrap_or_else(|| "auto".to_string());
-    Json(json!({ "mode": mode }))
+    Json(build_approvals_payload(&state, &owner))
 }
 
 pub(super) async fn settings_approvals_patch(
@@ -43,21 +77,82 @@ pub(super) async fn settings_approvals_patch(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let mode = body.get("mode").and_then(|v| v.as_str()).unwrap_or("auto");
-    set_kv(&state, &owner, "settings_approvals", &json!({ "mode": mode }));
-    Json(json!({ "mode": mode }))
+    let mut cur = get_kv(&state, &owner, "settings_approvals").unwrap_or_else(|| json!({}));
+    if let Some(dst) = cur.as_object_mut() {
+        if let Some(m) = body.get("mode").and_then(|v| v.as_str()) {
+            dst.insert("mode".to_string(), json!(m));
+        }
+        if let Some(w) = body.get("workSwitchMode").and_then(|v| v.as_str()) {
+            dst.insert("workSwitchMode".to_string(), json!(w));
+        }
+        if let Some(s) = body.get("secondOpinionEnabled").and_then(|v| v.as_bool()) {
+            dst.insert("secondOpinionEnabled".to_string(), json!(s));
+        }
+        if let Some(patch_rules) = body.get("rules").and_then(|v| v.as_object()) {
+            let entry = dst
+                .entry("rules".to_string())
+                .or_insert_with(|| json!({}));
+            if let Some(rules_obj) = entry.as_object_mut() {
+                for (k, v) in patch_rules {
+                    if v.is_null() {
+                        rules_obj.remove(k);
+                    } else {
+                        rules_obj.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+    }
+    set_kv(&state, &owner, "settings_approvals", &cur);
+    Json(build_approvals_payload(&state, &owner))
+}
+
+fn default_notifications_settings() -> Value {
+    json!({
+        "enabled": true,
+        "activityAlerts": false,
+        "approvalAlerts": true,
+        "sound": true,
+        "approval": "sound",
+        "question": "sound",
+        "task": "notify",
+        "reminder": "sound",
+        "memory": "notify",
+        "memoryReport": "activity",
+        "system": "notify",
+        "reviewEnabled": true,
+        "computerUsageEnabled": false,
+        "reviewRetentionDays": 90,
+        "memoryDigestEnabled": true,
+        "memoryDigestWeekday": 0,
+        "memoryDigestTime": "21:00",
+        "dndEnabled": false,
+        "dndStart": "23:00",
+        "dndEnd": "07:00",
+        "approvalException": true,
+        "dailyLimit": 5,
+        "soundEnabled": true
+    })
+}
+
+fn merge_with_defaults(mut defaults: Value, saved: Option<Value>) -> Value {
+    if let (Some(dst), Some(src)) = (
+        defaults.as_object_mut(),
+        saved.as_ref().and_then(|v| v.as_object()),
+    ) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    defaults
 }
 
 pub(super) async fn settings_notifications_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let val = get_kv(&state, &owner, "settings_notifications").unwrap_or_else(|| {
-        json!({
-            "enabled": true,
-            "activityAlerts": false,
-            "approvalAlerts": true,
-            "sound": true
-        })
-    });
+    let val = merge_with_defaults(
+        default_notifications_settings(),
+        get_kv(&state, &owner, "settings_notifications"),
+    );
     Json(json!({ "settings": val }))
 }
 
@@ -67,7 +162,10 @@ pub(super) async fn settings_notifications_patch(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let mut cur = get_kv(&state, &owner, "settings_notifications").unwrap_or_else(|| json!({}));
+    let mut cur = merge_with_defaults(
+        default_notifications_settings(),
+        get_kv(&state, &owner, "settings_notifications"),
+    );
     if let (Some(dst), Some(src)) = (cur.as_object_mut(), body.as_object()) {
         for (k, v) in src {
             dst.insert(k.clone(), v.clone());
@@ -77,12 +175,15 @@ pub(super) async fn settings_notifications_patch(
     Json(json!({ "settings": cur }))
 }
 
-pub(super) async fn settings_personalization_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
-    let owner = owner_id_of(&state, &headers);
-    let mut base = json!({
+fn default_personalization_settings() -> Value {
+    json!({
+        "preferredName": "",
         "preferredCallName": "",
+        "bio": "",
         "replyStyle": "concise",
-        "tone": "warm",
+        "tone": "natural",
+        "toneInstructions": "",
+        "fixedInstructions": "",
         "customInstructions": "",
         "useWritingStyle": false,
         "writingStyle": "",
@@ -94,16 +195,41 @@ pub(super) async fn settings_personalization_get(State(state): State<Arc<AppStat
         "messageMode": "queue",
         "nextSuggestionsEnabled": true,
         "inlineCompletionEnabled": false
-    });
-    if let (Some(dst), Some(saved)) = (
-        base.as_object_mut(),
-        get_kv(&state, &owner, "settings_personalization").and_then(|v| v.as_object().cloned()),
-    ) {
-        for (k, v) in saved {
-            dst.insert(k, v);
+    })
+}
+
+fn normalize_personalization_aliases(val: &mut Value) {
+    if let Some(obj) = val.as_object_mut() {
+        let pname = obj.get("preferredName").and_then(|v| v.as_str()).unwrap_or("");
+        let cname = obj.get("preferredCallName").and_then(|v| v.as_str()).unwrap_or("");
+        if pname.is_empty() && !cname.is_empty() {
+            let s = cname.to_string();
+            obj.insert("preferredName".to_string(), json!(s));
+        } else if cname.is_empty() && !pname.is_empty() {
+            let s = pname.to_string();
+            obj.insert("preferredCallName".to_string(), json!(s));
+        }
+        if let Some(t) = obj.get("tone").and_then(|v| v.as_str()) {
+            if !matches!(t, "natural" | "concise" | "detailed" | "formal" | "casual") {
+                obj.insert("tone".to_string(), json!("natural"));
+            }
         }
     }
-    Json(json!({ "personalization": base, "settings": base }))
+}
+
+pub(super) async fn settings_personalization_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let mut base = merge_with_defaults(
+        default_personalization_settings(),
+        get_kv(&state, &owner, "settings_personalization"),
+    );
+    normalize_personalization_aliases(&mut base);
+    Json(json!({
+        "synced": true,
+        "updatedAt": Utc::now().to_rfc3339(),
+        "personalization": base,
+        "settings": base,
+    }))
 }
 
 pub(super) async fn settings_personalization_patch(
@@ -112,21 +238,50 @@ pub(super) async fn settings_personalization_patch(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let mut cur = get_kv(&state, &owner, "settings_personalization").unwrap_or_else(|| json!({}));
+    let mut cur = merge_with_defaults(
+        default_personalization_settings(),
+        get_kv(&state, &owner, "settings_personalization"),
+    );
     if let (Some(dst), Some(src)) = (cur.as_object_mut(), body.as_object()) {
         for (k, v) in src {
             dst.insert(k.clone(), v.clone());
         }
+        if let Some(v) = src.get("preferredName") {
+            dst.insert("preferredCallName".to_string(), v.clone());
+        } else if let Some(v) = src.get("preferredCallName") {
+            dst.insert("preferredName".to_string(), v.clone());
+        }
     }
+    normalize_personalization_aliases(&mut cur);
     set_kv(&state, &owner, "settings_personalization", &cur);
-    Json(json!({ "personalization": cur, "settings": cur }))
+    Json(json!({
+        "synced": true,
+        "updatedAt": Utc::now().to_rfc3339(),
+        "personalization": cur,
+        "settings": cur,
+    }))
+}
+
+fn default_usage_settings() -> Value {
+    json!({
+        "timeZone": "Asia/Shanghai",
+        "canManage": true,
+        "monthlyLimit": null,
+        "temporaryLimit": null,
+        "models": [],
+        "monthlyBudgetCny": null,
+        "alertThresholdPct": 80
+    })
 }
 
 pub(super) async fn settings_usage_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let val = get_kv(&state, &owner, "settings_usage")
-        .unwrap_or_else(|| json!({ "monthlyBudgetCny": null, "alertThresholdPct": 80 }));
-    Json(json!({ "settings": val }))
+    let val = merge_with_defaults(default_usage_settings(), get_kv(&state, &owner, "settings_usage"));
+    let mut out = val.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("settings".to_string(), val);
+    }
+    Json(out)
 }
 
 pub(super) async fn settings_usage_patch(
@@ -135,19 +290,36 @@ pub(super) async fn settings_usage_patch(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    set_kv(&state, &owner, "settings_usage", &body);
-    Json(json!({ "settings": body }))
+    let mut cur = merge_with_defaults(default_usage_settings(), get_kv(&state, &owner, "settings_usage"));
+    if let (Some(dst), Some(src)) = (cur.as_object_mut(), body.as_object()) {
+        for (k, v) in src {
+            if k != "settings" {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    set_kv(&state, &owner, "settings_usage", &cur);
+    let mut out = cur.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("settings".to_string(), cur);
+    }
+    Json(out)
+}
+
+fn default_health_settings() -> Value {
+    json!({
+        "enabled": true,
+        "modelInsightsEnabled": true,
+        "itemAnalysisEnabled": true,
+        "lateNightReminder": true,
+        "sleepTargetMinutes": 480,
+        "retentionDays": 180
+    })
 }
 
 pub(super) async fn settings_health_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let val = get_kv(&state, &owner, "settings_health").unwrap_or_else(|| {
-        json!({
-            "enabled": true,
-            "itemAnalysisEnabled": true,
-            "lateNightReminder": true
-        })
-    });
+    let val = merge_with_defaults(default_health_settings(), get_kv(&state, &owner, "settings_health"));
     Json(json!({ "settings": val }))
 }
 
@@ -157,7 +329,7 @@ pub(super) async fn settings_health_patch(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let mut cur = get_kv(&state, &owner, "settings_health").unwrap_or_else(|| json!({}));
+    let mut cur = merge_with_defaults(default_health_settings(), get_kv(&state, &owner, "settings_health"));
     if let (Some(dst), Some(src)) = (cur.as_object_mut(), body.as_object()) {
         for (k, v) in src {
             dst.insert(k.clone(), v.clone());

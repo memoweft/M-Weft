@@ -342,6 +342,8 @@ body.health-open :is(.main-chat-tools,#conversation-resources,.usage-title-butto
 .health-fw-act-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
 .health-fw-pc-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
 .health-fw-subbox { background:var(--surface); border:1px solid color-mix(in srgb,var(--line) 80%,transparent); border-radius:13px; padding:11px 12px; display:flex; flex-direction:column; gap:6px; min-width:0; }
+.health-fw-pc-stats .health-muted { font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.health-fw-pc-val { font-size:16px !important; line-height:1.3; white-space:nowrap; }
 .health-fw-subval { display:flex; align-items:baseline; gap:4px; }
 .health-fw-track { position:relative; height:6px; border-radius:999px; background:color-mix(in srgb,var(--ink) 7%,transparent); overflow:hidden; }
 .health-fw-track-band { position:absolute; top:0; bottom:0; left:28%; width:44%; border-radius:999px; background:color-mix(in srgb,var(--ink) 14%,transparent); }

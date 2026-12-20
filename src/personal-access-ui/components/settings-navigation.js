@@ -478,7 +478,7 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
         productCopy.append(node('h2','','Mweft'),appVersion,node('p','muted','对话、工作与记忆，在你的电脑上。'));
         product.append(brandTile,productCopy);panels.get('about').prepend(product);
         if(globalThis.weftmateDesktop)void globalThis.weftmateDesktop.settings().then(settings=>{appVersion.textContent='Windows · '+settings.version;}).catch(()=>{appVersion.textContent='Windows · 版本暂时无法读取';});
-        else appVersion.textContent='远程网页';
+        else appVersion.textContent=['127.0.0.1','localhost','::1'].includes(globalThis.location?.hostname||'')?'Windows 本机界面':'网页客户端';
         const version = node('span', 'settings-value'); version.id = 'settings-host-version'; version.append(WeftControls.skeleton({rows:1,compact:true}));
         aboutLinks.append(globalThis.WeftSettingsControls.row('宿主版本', '来自当前连接的宿主。', version));
         const feedback = node('a', 'button secondary', '反馈问题'); feedback.href = 'https://github.com/memoweft/m-weft/issues'; feedback.target = '_blank'; feedback.rel = 'noopener noreferrer';
@@ -510,7 +510,7 @@ globalThis.WeftUiComponents.factories.settingsNavigation = (core, ui) => {
             schedules: () => ui.showSettingsSchedules(),
             usage: options => ui.showSettingsUsage(options),
             archived: () => ui.showSettingsArchived(panels.get('archived')),
-            about: () => { version.textContent = core.state.system?.host?.version || '版本未知'; void renderSettingsUpdates(false,true); },
+            about: () => { version.textContent = core.state.system?.host?.version || core.state.system?.version || '2.0.0'; void renderSettingsUpdates(false,true); },
         });
         search.addEventListener('input', renderSettingsNavigation); picker.addEventListener('change', () => selectSettings(picker.value));
         close.addEventListener('click', () => ui.byId('account-back').click());

@@ -56,7 +56,7 @@ globalThis.WeftHistoryImportView = ({ target, request, owner, desktop = null, re
     catch (e) {
         status.textContent = error(e);
     } }
-    function paint(jobs) { list.replaceChildren(); status.textContent = jobs.length ? '' : desktop ? '还没有导入过聊天记录。选择一份导出，先看看要读哪些内容。' : '还没有导入记录。在电脑的 Mweft 设置 → 记忆里导入。'; for (const job of jobs) {
+    function paint(jobs) { list.replaceChildren(); status.textContent = jobs.length ? '' : desktop ? '还没有导入过聊天记录。选择一份导出，先看看要读哪些内容。' : '还没有导入记录。可在「记忆 → 更多 → 导入已有对话」选择聊天导出文件。'; for (const job of jobs) {
         const description = `${states[job.state]} · ${job.processed} / ${job.total} ${job.app==='phone'?'轮':'段'} · 已记住 ${job.memoryCount} 件事`, usage = `${job.usage.requests} 次请求 · ${WeftHumanFormat.formatTextUsage(job.usage.inputTokens + job.usage.outputTokens)} · ${job.usage.cost === null ? '费用未知' : WeftHumanFormat.formatMoney(job.usage.cost)}${job.usage.unknownRequests ? '（部分用量未知）' : ''}${job.waitingForChat ? ' · 等你聊完再继续' : ''}`, row = node('div', 'history-import-row'), main = button(`${job.appName} · ${date(job.createdAt)}`, () => modal('导入记录', (body, footer, d) => { body.append(node('p', '', `${job.appName} · ${description}`), node('p', 'muted', usage)); if (job.error)
             body.append(node('p', 'error', job.error)); footer.append(button('关闭', () => d.close())); }), 'history-import-main');
         main.append(node('span', 'muted', description), node('span', 'muted', usage));

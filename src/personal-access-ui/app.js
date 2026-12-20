@@ -74,7 +74,8 @@
     window.addEventListener('online',()=>{core.connectionNetwork(true);void core.resumeSettingsSync?.();void core.resumeBodySync?.();});
     window.addEventListener('focus',()=>core.connectionVisibility(nativeHidden||document.visibilityState==='hidden'));
     globalThis.__WeftUiStarted = true;
-    if (!native && globalThis.navigator?.serviceWorker) void globalThis.navigator.serviceWorker.register('/personal/v1/ui/offline-worker.js').catch(() => {});
+    const isLoopback = ['127.0.0.1', 'localhost', '::1'].includes(globalThis.location?.hostname || '');
+    if (!native && !isLoopback && globalThis.navigator?.serviceWorker) void globalThis.navigator.serviceWorker.register('/personal/v1/ui/offline-worker.js').catch(() => {});
     if (globalThis.indexedDB && !native) globalThis.WeftOfflineView?.mount({ core, desktop: !!native,
         openConversation: () => ui.showConversation(),
         identity: async () => core.cloudOfflineIdentity(),

@@ -296,9 +296,47 @@ async fn memory_items_list(
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(100)
         .clamp(1, 500);
-    let query = q.get("query").map(String::as_str).unwrap_or("");
-    match state.memory.search_memories(&owner, query, limit) {
-        Ok(items) => Json(json!({ "ownerId": owner, "items": items, "worldRevision": 1 })).into_response(),
+    let after = q
+        .get("after")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(0);
+    let kind = q.get("kind").map(String::as_str).unwrap_or("all");
+    let query = q
+        .get("q")
+        .or_else(|| q.get("query"))
+        .map(String::as_str)
+        .unwrap_or("");
+    let fetch_n = after.saturating_add(limit).saturating_add(1).min(5000);
+    let raw = if kind == "episode" {
+        state.memory.search_history(&owner, query, fetch_n)
+    } else {
+        state.memory.search_memories(&owner, query, fetch_n)
+    };
+    match raw {
+        Ok(all_items) => {
+            let filtered: Vec<_> = all_items
+                .into_iter()
+                .filter(|it| kind == "all" || kind.is_empty() || it.kind == kind)
+                .collect();
+            let total = filtered.len();
+            let end = after.saturating_add(limit).min(total);
+            let page_items = if after < total {
+                filtered[after..end].to_vec()
+            } else {
+                Vec::new()
+            };
+            let has_more = end < total;
+            let next_cursor = if has_more { Some(end.to_string()) } else { None };
+            Json(json!({
+                "ownerId": owner,
+                "items": page_items,
+                "worldRevision": 1,
+                "searchScope": "account_snapshot",
+                "hasMore": has_more,
+                "nextCursor": next_cursor
+            }))
+            .into_response()
+        }
         Err(e) => memory_err_response(e),
     }
 }

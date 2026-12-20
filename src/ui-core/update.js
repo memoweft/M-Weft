@@ -18,8 +18,9 @@ globalThis.WeftUiCore.factories.update = (core, effects, environment) => {
             ], canRestart: false };
         }
         const manifest = await core.accessApi('/app/manifest');
-        return { layers: [{ layer: 'mobile-ui', currentVersion: environment.uiVersion || null,
-            availableVersion: manifest.version || manifest.uiVersion, status: 'device-managed', channel: manifest.channel || 'stable' }], canRestart: false };
+        const desktopWeb = !desktop && !environment.mobileState;
+        return { layers: [{ layer: desktopWeb ? 'app' : 'mobile-ui', currentVersion: desktopWeb ? (manifest.version || '2.0.0') : (environment.uiVersion || manifest.version || '2.0.0'),
+            availableVersion: manifest.version || manifest.uiVersion, status: desktopWeb ? 'current' : 'device-managed', channel: manifest.channel || 'stable' }], canRestart: false };
     }
     async function checkUpdates() {
         if (desktop?.checkUpdates) return desktop.checkUpdates();

@@ -1,10 +1,12 @@
 use crate::AppState;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::Utc;
+use chrono::{Datelike, NaiveDate, Utc};
+use rusqlite::params;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 use super::helpers::*;
@@ -16,15 +18,157 @@ pub(super) async fn goals_list() -> Json<Value> {
 }
 
 pub(super) async fn schedules_list() -> Json<Value> {
-    Json(json!({ "schedules": [] }))
+    Json(json!({ "items": [], "schedules": [] }))
 }
 
-pub(super) async fn usage_get() -> Json<Value> {
-    Json(json!({ "month": Utc::now().format("%Y-%m").to_string(), "tokens": 0, "costCny": 0.0, "limitCny": null }))
+pub(super) async fn usage_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let now = Utc::now();
+    let month = q
+        .get("month")
+        .filter(|s| s.len() == 7)
+        .cloned()
+        .unwrap_or_else(|| now.format("%Y-%m").to_string());
+    let tz = q
+        .get("timeZone")
+        .cloned()
+        .unwrap_or_else(|| "Asia/Shanghai".to_string());
+
+    let parts: Vec<u32> = month
+        .split('-')
+        .filter_map(|p| p.parse::<u32>().ok())
+        .collect();
+    let (year, mon) = if parts.len() == 2 {
+        (parts[0] as i32, parts[1].clamp(1, 12))
+    } else {
+        (now.year(), now.month())
+    };
+    let next_m = if mon == 12 {
+        NaiveDate::from_ymd_opt(year + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(year, mon + 1, 1)
+    };
+    let start_m = NaiveDate::from_ymd_opt(year, mon, 1);
+    let num_days = match (start_m, next_m) {
+        (Some(a), Some(b)) => (b - a).num_days().clamp(28, 31) as u32,
+        _ => 30,
+    };
+
+    let reqs: i64 = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM session_events WHERE owner_id = ?1 AND type = 'turn.ended' AND created_at LIKE ?2",
+                params![owner, format!("{month}%")],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .unwrap_or(0);
+
+    let limit = get_kv(&state, &owner, "settings_usage")
+        .and_then(|v| v.get("monthlyLimit").cloned())
+        .filter(|v| v.is_number());
+
+    let days: Vec<Value> = (1..=num_days)
+        .map(|d| {
+            json!({
+                "day": format!("{month}-{d:02}"),
+                "cost": 0.0,
+                "requests": 0,
+                "unknownRequests": 0,
+                "inputTokens": 0,
+                "outputTokens": 0
+            })
+        })
+        .collect();
+
+    Json(json!({
+        "month": month,
+        "timeZone": tz,
+        "total": {
+            "cost": 0.0,
+            "requests": reqs,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cachedInputTokens": 0,
+            "unpricedRequests": reqs
+        },
+        "budget": {
+            "effectiveLimit": limit,
+            "state": "ok"
+        },
+        "categories": [],
+        "days": days,
+        "sessions": [],
+        "models": [],
+        "tokens": 0,
+        "costCny": 0.0,
+        "limitCny": limit
+    }))
 }
 
-pub(super) async fn execution_records() -> Json<Value> {
-    Json(json!({ "records": [] }))
+pub(super) async fn execution_records(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let items: Vec<Value> = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT e.seq, e.session_id, e.type, e.data_json, e.created_at, COALESCE(s.title, '对话')
+                 FROM session_events e
+                 LEFT JOIN sessions s ON s.owner_id = e.owner_id AND s.session_id = e.session_id
+                 WHERE e.owner_id = ?1 AND (e.type = 'tool.finished' OR e.type = 'approval.resolved')
+                 ORDER BY e.seq DESC LIMIT 40",
+            )?;
+            let rows = stmt.query_map(params![owner], |r| {
+                let seq: i64 = r.get(0)?;
+                let sid: String = r.get(1)?;
+                let ev_type: String = r.get(2)?;
+                let data_s: String = r.get(3)?;
+                let created_at: String = r.get(4)?;
+                let conv_name: String = r.get(5)?;
+                let data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
+                let tool = data["tool"].as_str().or_else(|| data["name"].as_str()).unwrap_or("tool");
+                let summary = data["summary"].as_str().unwrap_or(tool);
+                let result = if ev_type == "approval.resolved" {
+                    match data["decision"].as_str().unwrap_or("") {
+                        "deny" | "rejected" => "rejected",
+                        _ => "allowed",
+                    }
+                } else if data["ok"].as_bool() == Some(false) {
+                    "blocked"
+                } else {
+                    "automatic"
+                };
+                Ok(json!({
+                    "id": format!("rec-{seq}"),
+                    "sessionId": sid,
+                    "conversationName": conv_name,
+                    "projectName": null,
+                    "types": [if tool.starts_with("desktop") { "desktop" } else if tool.starts_with("browser") { "browser" } else { "exec" }],
+                    "summary": format!("{tool} · {summary}"),
+                    "result": result,
+                    "executionState": if data["ok"].as_bool() == Some(false) { "failed" } else { "completed" },
+                    "at": created_at,
+                }))
+            })?;
+            Ok(rows.filter_map(Result::ok).collect())
+        })
+        .unwrap_or_default();
+    Json(json!({
+        "items": items.clone(),
+        "records": items,
+        "projects": [],
+        "hasMore": false,
+        "nextBefore": null
+    }))
 }
 
 pub(super) async fn daily_summaries() -> Json<Value> {
@@ -195,6 +339,16 @@ pub(super) async fn memory_item_sources() -> Json<Value> {
 
 pub(super) async fn cloud_binding_get() -> Json<Value> {
     Json(json!({ "status": "unbound", "bound": false }))
+}
+
+pub(super) async fn cloud_config_get() -> Json<Value> {
+    Json(json!({
+        "available": false,
+        "enabled": false,
+        "issuer": "https://www.weftmate.com/personal/v1/cloud/oidc",
+        "clientId": "mweft-local",
+        "hostId": "local-rust-host"
+    }))
 }
 
 pub(super) async fn memory_retry_cleanup(

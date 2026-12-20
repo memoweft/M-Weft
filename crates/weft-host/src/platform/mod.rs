@@ -52,6 +52,7 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/auth/logout", post(auth_logout))
         .route("/personal/v1/auth/change-password", post(auth_change_password))
         .route("/personal/v1/devices/sync", get(devices_sync))
+        .route("/personal/v1/cloud/config", get(cloud_config_get))
         .route("/personal/v1/cloud/binding", get(cloud_binding_get))
         .route("/personal/v1/cloud/devices/pending", get(cloud_pending_devices))
         .route("/personal/v1/cloud/devices/{id}/decision", post(cloud_device_decision))

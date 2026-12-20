@@ -305,9 +305,9 @@ globalThis.WeftHealthView={mount({target,core,mobile=false,toast,openDevices,ope
     const lastUsedText=usage.lastUsedAt?timeLabel(usage.lastUsedAt):'暂无记录';
     const lateMinsText=H.finite(usage.lateNightMinutes)?`${H.value(usage.lateNightMinutes)} 分钟`:'0 分钟';
     const activeMinsText=H.finite(usage.activeMinutes)?H.duration(usage.activeMinutes):'—';
-    const s1=el('div','health-fw-subbox');s1.append(el('span','health-muted','昨晚最晚使用电脑'),el('strong','health-medium',lastUsedText));
-    const s2=el('div','health-fw-subbox');s2.append(el('span','health-muted','凌晨 1–5 点使用'),el('strong','health-medium',lateMinsText));
-    const s3=el('div','health-fw-subbox');s3.append(el('span','health-muted','今日电脑活跃'),el('strong','health-medium',activeMinsText));
+    const s1=el('div','health-fw-subbox');s1.append(el('span','health-muted','最晚使用'),el('strong','health-medium health-fw-pc-val',lastUsedText));
+    const s2=el('div','health-fw-subbox');s2.append(el('span','health-muted','夜间 1–5 点'),el('strong','health-medium health-fw-pc-val',lateMinsText));
+    const s3=el('div','health-fw-subbox');s3.append(el('span','health-muted','今日活跃'),el('strong','health-medium health-fw-pc-val',activeMinsText));
     pcStats.append(s1,s2,s3);
 
     const rhythm=el('div','health-fw-rhythm');

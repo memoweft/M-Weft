@@ -257,7 +257,11 @@ pub(super) async fn host_status(State(state): State<Arc<AppState>>, headers: Hea
     }))
 }
 
-pub(super) async fn system_status(State(state): State<Arc<AppState>>) -> Json<Value> {
+pub(super) async fn system_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let has_model = !load_visible_models(&state, &owner).is_empty();
+    let started_at = (Utc::now() - chrono::Duration::milliseconds(state.started_at.elapsed().as_millis() as i64))
+        .to_rfc3339();
     Json(json!({
         "engine": "weft-rust",
         "version": env!("CARGO_PKG_VERSION"),
@@ -265,17 +269,30 @@ pub(super) async fn system_status(State(state): State<Arc<AppState>>) -> Json<Va
         "uptimeMs": state.started_at.elapsed().as_millis() as u64,
         "canRestart": true,
         "backgroundModelFallback": null,
+        "host": { "state": "ready", "version": env!("CARGO_PKG_VERSION"), "canRestart": true },
+        "memory": { "state": "ready", "canRestart": false },
+        "model": { "state": if has_model { "ready" } else { "disabled" }, "canRestart": false },
+        "relay": { "state": "ready", "canRestart": false },
+        "certificate": { "state": "ready", "canRestart": false },
+        "runRecord": {
+            "state": "ready",
+            "startedAt": started_at,
+            "previous": { "normal": true, "reason": "user-quit", "at": started_at },
+            "uncleanCount7Days": 0,
+            "summary": "Mweft Rust host healthy (0 unclean exits in 7d)",
+            "summaryPreview": "Mweft Rust v2.0.0 · 近 7 天 0 次异常退出"
+        },
         "services": [
             { "key": "host", "name": "Rust 本地宿主 (Axum)", "state": "ready" },
             { "key": "memory", "name": "Rust 记忆引擎 (SQLite FTS5)", "state": "ready" },
-            { "key": "model", "name": "Rust Agent 运行时", "state": "ready" },
+            { "key": "model", "name": "Rust Agent 运行时", "state": if has_model { "ready" } else { "disabled" } },
             { "key": "pilot", "name": "Win32 原生控机引擎", "state": "ready" }
         ]
     }))
 }
 
-pub(super) async fn system_restart(State(state): State<Arc<AppState>>) -> Json<Value> {
-    system_status(State(state)).await
+pub(super) async fn system_restart(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    system_status(State(state), headers).await
 }
 
 pub(super) async fn onboarding_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {

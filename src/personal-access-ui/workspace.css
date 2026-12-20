@@ -5,7 +5,8 @@ html.weftmate-desktop:has(.assistant-active) { overflow:hidden; scrollbar-gutter
 .panel-resizing .timeline-preview { transition:none; }
 .panel-resizing .timeline-preview :is(iframe,webview) { pointer-events:none; }
 .assistant-main { min-width:0; border-radius:0; }
-.session-rail { --rail-width:var(--wm-size-sidebar); padding:var(--wm-size-workspace-header) var(--wm-space-8) var(--wm-space-10); border-right:1px solid var(--line); }
+.session-rail { --rail-width:var(--wm-size-sidebar); padding:var(--wm-space-10) var(--wm-space-8) var(--wm-space-10); border-right:1px solid var(--line); }
+.weftmate-desktop .session-rail { padding-top:var(--wm-size-workspace-header); }
 .session-rail > * { min-width:calc(var(--rail-width) - var(--wm-space-16)); }
 .session-rail .session-list { flex:1 1 0; min-height:var(--wm-space-44); scrollbar-gutter:stable; overflow:auto; overscroll-behavior:contain; margin-top:var(--wm-space-8); padding-block:0 var(--wm-space-8); scroll-padding-block:var(--wm-space-8); }
 .rail-top { gap:var(--wm-space-4); }
