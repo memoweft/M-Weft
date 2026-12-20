@@ -248,14 +248,7 @@ pub(super) async fn commands_submit(
                 let chat_id = resolve_chat_id_for_session(&state, &owner, &session_id);
                 let turn_num = latest_turn_number(&state, &owner, &session_id).max(1);
                 let turn_task_id = format!("turn-{turn_num}");
-                {
-                    let mut guard = match state.live_streams.lock() {
-                        Ok(g) => g,
-                        Err(p) => p.into_inner(),
-                    };
-                    guard.remove(&session_id);
-                    guard.remove(&chat_id);
-                }
+                clear_live_stream_for_turn(&state, &session_id, &chat_id);
                 let _ = state.db.with_conn(|conn| {
                     conn.execute(
                         "UPDATE sessions SET running = 0 WHERE owner_id = ?1 AND session_id = ?2",

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use weft_agent::ModelEndpoint;
 use weft_memory::RecordEpisodeInput;
 
-use super::chats_helpers::append_session_event;
+use super::chats_helpers::{append_session_event, clear_live_stream_for_turn};
 use super::turn_start::start_durable_turn_now;
 
 pub(super) struct FinalizeTurnArgs {
@@ -48,16 +48,8 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         endpoint_for_title,
     } = args;
 
-    {
-        let mut guard = match state.live_streams.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        guard.remove(&session_id);
-        guard.remove(&chat_id);
-    }
+    clear_live_stream_for_turn(&state, &session_id, &chat_id);
 
-    let _ = stream_seq;
     let full_task_id = format!("{session_id}:{turn_task_id}");
     let mut msg_data = json!({
         "turn": turn_num,
@@ -65,6 +57,7 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         "turnTaskId": full_task_id,
         "text": reply_text,
         "streaming": false,
+        "streamSeq": stream_seq,
     });
     if !final_thinking.trim().is_empty() {
         if let Some(obj) = msg_data.as_object_mut() {

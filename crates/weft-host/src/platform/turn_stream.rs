@@ -7,7 +7,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use weft_agent::AgentEvent;
 
-use super::chats_helpers::append_session_event;
+use super::chats_helpers::{append_session_event, set_live_stream_for_turn};
 
 pub(super) struct StreamBridgeArgs {
     pub state: Arc<AppState>,
@@ -47,7 +47,6 @@ pub(super) fn spawn_agent_stream_bridge(
         let mut thinking_started_at: Option<Instant> = None;
         let mut round_thinking_ms: u64 = 0;
         let mut last_notify = Instant::now() - Duration::from_secs(1);
-        let mut rev = Utc::now().timestamp_millis();
         let mut step_counter = 0usize;
         let mut think_round = 0usize;
         let mut active_step_id: Option<String> = None;
@@ -248,13 +247,11 @@ pub(super) fn spawn_agent_stream_bridge(
                 + thinking_started_at
                     .map(|t0| t0.elapsed().as_millis() as u64)
                     .unwrap_or(0);
-            rev += 1;
             let now_str = Utc::now().to_rfc3339();
             let live_ev = json!({
                 "seq": stream_seq,
                 "orderKey": live_order_key,
                 "revision": 1,
-                "_liveRevision": rev,
                 "sessionId": session_id,
                 "chatId": chat_id,
                 "sourceRef": { "sessionId": session_id },
@@ -275,14 +272,7 @@ pub(super) fn spawn_agent_stream_bridge(
                     "streamSeq": stream_seq,
                 }
             });
-            {
-                let mut guard = match state.live_streams.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                guard.insert(session_id.clone(), live_ev.clone());
-                guard.insert(chat_id.clone(), live_ev);
-            }
+            let _ = set_live_stream_for_turn(&state, &session_id, &chat_id, live_ev);
             if last_notify.elapsed() >= Duration::from_millis(55) {
                 last_notify = Instant::now();
                 let _ = state.change_tx.send(session_id.clone());

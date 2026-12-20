@@ -414,18 +414,14 @@ pub(super) async fn session_changes(
         .await;
         events = read_events_for_key(&state, &owner, false, &id, cursor, 100);
     }
-    let live_events: Vec<Value> = {
-        let guard = match state.live_streams.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        guard.get(&id).cloned().into_iter().collect()
-    };
+    let (live_events, live_rev) = read_live_stream_for_key(&state, &id);
     Json(json!({
         "events": events,
         "upserts": events,
         "removals": [],
         "liveEvents": live_events,
+        "liveRevision": live_rev,
+        "liveSeq": live_rev,
         "hasMore": false,
     }))
 }

@@ -12,6 +12,7 @@ use phone_bridge::PhoneBridge;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::net::TcpListener;
@@ -141,6 +142,8 @@ pub struct AppState {
     pub vault_key: [u8; 32],
     pub change_tx: broadcast::Sender<String>,
     pub live_streams: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    pub live_revisions: Arc<Mutex<HashMap<String, i64>>>,
+    pub live_rev_seq: Arc<AtomicI64>,
     pub pending_approvals: Arc<Mutex<HashMap<String, PendingApprovalEntry>>>,
     pub queued_turns: Arc<Mutex<HashMap<String, Vec<QueuedSessionTurn>>>>,
     pub desktop_action_handler: Arc<Mutex<Option<DesktopActionHandler>>>,
@@ -240,6 +243,8 @@ pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
         vault_key,
         change_tx,
         live_streams: Arc::new(Mutex::new(HashMap::new())),
+        live_revisions: Arc::new(Mutex::new(HashMap::new())),
+        live_rev_seq: Arc::new(AtomicI64::new(chrono::Utc::now().timestamp_millis())),
         pending_approvals: Arc::new(Mutex::new(HashMap::new())),
         queued_turns: Arc::new(Mutex::new(HashMap::new())),
         desktop_action_handler: Arc::new(Mutex::new(None)),
@@ -445,7 +450,12 @@ mod tests {
             .unwrap();
         let ev_arr = evs["events"].as_array().unwrap();
         assert!(ev_arr.iter().any(|e| e["type"] == "user.message"));
-        assert!(ev_arr.iter().any(|e| e["type"] == "assistant.message"));
+        let assistant_ev = ev_arr
+            .iter()
+            .find(|e| e["type"] == "assistant.message")
+            .expect("assistant.message persisted");
+        assert!(assistant_ev["data"]["streamSeq"].as_i64().is_some());
+        assert_eq!(assistant_ev["data"]["streaming"], serde_json::json!(false));
         assert!(ev_arr.iter().any(|e| e["type"] == "turn.ended"));
 
         let pb_status: serde_json::Value = client

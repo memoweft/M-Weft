@@ -29,7 +29,7 @@ pub(super) fn run_background_agent_turn(
     let turn_task_id = format!("turn-{turn_num}");
     let full_task_id = format!("{session_id}:turn-{turn_num}");
     let stream_seq = 1_000_000_000i64.saturating_add(turn_started_seq.max(1));
-    let live_order_key = format!("{turn_started_seq:020}.live");
+    let live_order_key = format!("{stream_seq:020}");
     let (approval_mode, deep_thinking, thinking_effort, workspace) =
         resolve_session_runtime_prefs(&state, &owner, &session_id);
     let mut maybe_model = find_active_model_endpoint(&state, &owner, preferred_model_profile.as_deref());

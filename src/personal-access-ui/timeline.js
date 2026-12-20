@@ -110,7 +110,7 @@
       if (!taskId && resolvedTaskId) taskId = resolvedTaskId;
       const scoped = activeTurn || !!inferredTurn || !!event.data?.turnTaskId;
       const completed=tail.some(item=>item.type==='turn.ended' && item.data?.reason==='completed');
-      const data = event.data || {}, anchor = event.progressSeq ?? data.streamSeq ?? event.seq;
+      const data = event.data || {}, anchor = event.progressSeq ?? (data.live ? data.streamSeq : event.seq) ?? event.seq;
       const interim = data.interim === true || (scoped && (
         tail.some(item=>item.type==='assistant.message' && (item.data?.text || item.data?.images?.length)) ||
         tail.some(item=>item.type==='step.started' && item.data?.toolName!=='__thinking') ||
@@ -175,7 +175,7 @@
       const s = event.sourceRef?.sessionId || event.sessionId || '';
       return !processSession || !s || s === processSession;
     };
-    const boundSeq = msg => msg.progressSeq ?? msg.data?.streamSeq ?? msg.seq;
+    const boundSeq = msg => msg.progressSeq ?? (msg.data?.live ? msg.data?.streamSeq : msg.seq) ?? msg.seq;
     const factMinSeq = facts[0]?.seq ?? process.position ?? Infinity;
     const turnMatch = isRealTurnTask(process.taskId) ? eventsList.findLast(e => sameSession(e) && e.type === 'turn.started' && bareTask(`turn-${e.data?.turn}`) === bareTask(process.taskId)) : null;
     const prevBoundary = eventsList.findLast(e => sameSession(e) && ['user.message', 'turn.ended'].includes(e.type) && e.seq < factMinSeq);

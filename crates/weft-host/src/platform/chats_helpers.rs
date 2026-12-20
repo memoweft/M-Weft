@@ -2,6 +2,7 @@ use crate::AppState;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
+use std::sync::atomic::Ordering;
 use uuid::Uuid;
 use weft_agent::ModelEndpoint;
 use super::models::*;
@@ -138,19 +139,79 @@ pub(super) fn read_events_for_key(
         .unwrap_or_default()
 }
 
-pub(super) fn read_live_stream_for_key(state: &AppState, key: &str) -> (Vec<Value>, i64) {
-    let guard = match state.live_streams.lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
+pub(super) fn set_live_stream_for_turn(
+    state: &AppState,
+    session_id: &str,
+    chat_id: &str,
+    mut live_ev: Value,
+) -> i64 {
+    let rev = state.live_rev_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Some(obj) = live_ev.as_object_mut() {
+        obj.insert("_liveRevision".to_string(), json!(rev));
+    }
+    {
+        let mut guard = match state.live_streams.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.insert(session_id.to_string(), live_ev.clone());
+        guard.insert(chat_id.to_string(), live_ev);
+    }
+    {
+        let mut rev_guard = match state.live_revisions.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        rev_guard.insert(session_id.to_string(), rev);
+        rev_guard.insert(chat_id.to_string(), rev);
+    }
+    rev
+}
+
+pub(super) fn clear_live_stream_for_turn(state: &AppState, session_id: &str, chat_id: &str) -> i64 {
+    let had_entry = {
+        let mut guard = match state.live_streams.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.remove(session_id).is_some() | guard.remove(chat_id).is_some()
     };
-    if let Some(ev) = guard.get(key) {
+    let rev = state.live_rev_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    {
+        let mut rev_guard = match state.live_revisions.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        rev_guard.insert(session_id.to_string(), rev);
+        rev_guard.insert(chat_id.to_string(), rev);
+    }
+    if had_entry {
+        let _ = state.change_tx.send(session_id.to_string());
+        let _ = state.change_tx.send(chat_id.to_string());
+    }
+    rev
+}
+
+pub(super) fn read_live_stream_for_key(state: &AppState, key: &str) -> (Vec<Value>, i64) {
+    let live_ev = {
+        let guard = match state.live_streams.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.get(key).cloned()
+    };
+    if let Some(ev) = live_ev {
         let rev = ev
             .get("_liveRevision")
             .and_then(|v| v.as_i64())
             .unwrap_or(1);
-        (vec![ev.clone()], rev)
+        (vec![ev], rev)
     } else {
-        (Vec::new(), 0)
+        let rev = match state.live_revisions.lock() {
+            Ok(g) => g.get(key).copied().unwrap_or(0),
+            Err(p) => p.into_inner().get(key).copied().unwrap_or(0),
+        };
+        (Vec::new(), rev)
     }
 }
 
@@ -245,4 +306,45 @@ pub(super) fn find_active_model_endpoint(
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{start_host, HostConfig};
+
+    #[tokio::test]
+    async fn live_revision_increases_monotonically_when_cleared() {
+        let dir = std::env::temp_dir().join(format!("weft-live-rev-{}", Uuid::new_v4().simple()));
+        let host = start_host(HostConfig {
+            data_dir: dir.clone(),
+            ..HostConfig::default()
+        })
+        .await
+        .unwrap();
+
+        let (init_evs, init_rev) = read_live_stream_for_key(&host.state, "chat-main");
+        assert!(init_evs.is_empty());
+        assert_eq!(init_rev, 0);
+
+        let rev1 = set_live_stream_for_turn(
+            &host.state,
+            "sess-main",
+            "chat-main",
+            json!({ "seq": 1_000_000_001i64, "data": { "text": "hello", "streaming": true } }),
+        );
+        let (evs1, got_rev1) = read_live_stream_for_key(&host.state, "chat-main");
+        assert_eq!(evs1.len(), 1);
+        assert_eq!(got_rev1, rev1);
+
+        let rev2 = clear_live_stream_for_turn(&host.state, "sess-main", "chat-main");
+        assert!(rev2 > rev1, "clear revision {rev2} must exceed stream revision {rev1}");
+        let (evs2, got_rev2) = read_live_stream_for_key(&host.state, "chat-main");
+        assert!(evs2.is_empty());
+        assert_eq!(got_rev2, rev2);
+
+        host.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 
