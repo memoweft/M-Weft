@@ -1,67 +1,75 @@
-# M-Weft Rust Architecture Rewrite — Measured A/B Benchmark Report
+# M-Weft Rust Architecture Rewrite — Full Migration, Benchmark & Stability Report
 
-- **Branch**: `refactor/rust-architecture` (isolated worktree, `main` untouched at `ddf798373`)
+- **Branch**: `refactor/rust-architecture` (isolated worktree; `main` untouched at `ddf798373`)
 - **Baseline**: M-Weft `v1.3.1` (Electron + Node.js + Python `memory-runtime` + Python `win_executor`)
-- **Target**: M-Weft `v2.0.0-alpha.1` (100% Pure Rust backend workspace + Tauri 2 Windows shell; **0 Node.js, 0 Python**)
-- **Toolchain**: `rustc 1.100.1` (`stable-x86_64-pc-windows-msvc`), `--release` (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`)
-- **Verification**: All 11 workspace unit & live HTTP integration tests passed with 0 compiler warnings (`cargo test --workspace`), plus `weft-desktop.exe --headless-check` verified live HTTP 200 on `/personal/v1/health` and `/personal/v1/memory/sphere`.
+- **Target**: M-Weft `v2.0.0-alpha.1` (12-crate pure-Rust workspace + Tauri 2 Windows shell; **0 Node.js, 0 Python**)
+- **Toolchain**: `rustc 1.100.1` (`stable-x86_64-pc-windows-msvc`), `--release` (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "unwind"` for FFI/Axum fault isolation)
+- **Test Verification**: All **14/14** workspace unit & HTTP integration tests passed with **0 compiler warnings** (`cargo test --workspace`).
 
 ---
 
-## 1. Crate Architecture Implemented (Phase 0–3)
+## 1. Full Workspace Architecture (12 Crates)
 
-| Crate | Role | Replaces |
-|---|---|---|
-| `weft-core` | Shared domain core: secret/subscription masking, quality gate, portrait normalization, Ebbinghaus retention, inverted-index link graph, non-deadlocking `TurnCoordinator`, ChaCha20Poly1305 & Ed25519 crypto | Scattered JS/TS + Kotlin domain logic |
-| `weft-storage` | SQLite WAL + FTS5 schema & lossless v1.3.1 JSON importer | Multi-file JSON read/write + legacy Python SQLite |
-| `weft-memory` | Full three-layer memory engine (Profile / Episode / Task), FTS5 + CJK search, `/sphere` builder, auto-healing portrait, idle consolidator, cleanup queue, Markdown export | 298 MB Python `memory-runtime` + Node `personal-memory` |
-| `weft-pilot` | Native Win32 DPI-aware GDI BitBlt capture, COM `IUIAutomationCacheRequest` tree walker, `SendInput` mouse/Unicode/hotkey, window focus, `portable-pty` ConPTY | Python `win_executor` (`driver_win.py`, `uia_tree.py`, `dirty_frame.py`) + `node-pty` |
-| `weft-agent` | Pure-Rust Agent loop: OpenAI/Anthropic SSE streaming, instant `watch::channel` cancel, mid-run steer injection, native tools (`read_file`, `search_files`, `run_command`, memory & desktop pilot tools) | Node.js DSH runtime |
-| `weft-updater` | Ed25519 signed manifest verification + streaming `WMDELTA1` binary delta patcher | Node updater scripts |
-| `weft-host` | Axum 0.8 HTTP + WebSocket local personal host serving `/personal/v1/*` and static `/personal/v1/ui/*` | Node `personal-host` |
-| `weft-desktop` | Tauri 2 Windows desktop shell embedding `weft-host` in-process (uses Windows WebView2) | Electron + bundled Chromium + Node |
-| `weft-bench` | Reproducible A/B benchmark harness with real Win32 `GetProcessMemoryInfo` RSS measurement | — |
+| Crate | Release Artifact Size | Role | Replaces |
+|---|---:|---|---|
+| `weft-core` | lib | Shared domain core: secret/subscription masking, quality gate, portrait normalization, Ebbinghaus retention, inverted-index link graph, non-deadlocking `TurnCoordinator`, ChaCha20Poly1305 & Ed25519 | Scattered JS/TS + Kotlin domain logic |
+| `weft-storage` | lib | Unified SQLite WAL + FTS5 schema (16 tables) + lossless v1.3.1 JSON importer + `PRAGMA quick_check` | Fragmented JSON files + Python SQLite |
+| `weft-memory` | lib | Full three-layer memory engine (Profile / Episode / Task), FTS5 + CJK search, `/sphere`, auto-healing portrait, idle consolidator, cleanup queue | 298 MB Python `memory-runtime` + Node `personal-memory` |
+| `weft-pilot` | lib | Native Win32 DPI-aware GDI BitBlt capture, COM `IUIAutomationCacheRequest` tree walker, `SendInput`, window focus, `portable-pty` ConPTY | Python `win_executor` + `node-pty` |
+| `weft-agent` | lib | Pure-Rust Agent loop: OpenAI/Anthropic SSE streaming, instant `watch::channel` cancel, mid-run steer injection, native tools | Node.js DSH runtime |
+| `weft-updater` | lib | Ed25519 signed manifest verification + streaming `WMDELTA1` binary delta patcher | Node updater scripts |
+| `weft-host` | `weft-host.exe` **10.71 MiB** *(5.00 MiB w/ abort)* | Full Axum 0.8 HTTP + WS local personal host: Auth, Status, Sessions/Chats/Timeline, Commands, Models, Settings, Projects/Files, Memory, Pilot, Phone Bridge, Health, Sync, Zero-Node UI Server | Node `personal-access` + `personal-host` |
+| `weft-desktop` | `weft-desktop.exe` **18.47 MiB** *(10.85 MiB w/ abort)* | Tauri 2 Windows shell embedding `weft-host` in-process, mounting full `personal-access-ui` + `window.weftmateDesktop` preload bridge | Electron + Chromium + Node |
+| `weft-cloud` | `weft-cloud.exe` **4.33 MiB** | Pure-Rust Cloud server (`/healthz`, accounts/profiles, multi-host registry & heartbeats, E2EE chunked backups, offline tasks, push tokens, feedback) | Node `services/cloud` (30 files) |
+| `weft-mobile-ffi` | `weft_mobile_ffi.dll` **3.79 MiB** | Panic-isolated C-ABI shared library (`weft_mobile_ffi.h`) + Android Kotlin facade (`WeftRustCore.kt`) | Shared mobile core |
+| `weft-bench` | `weft-bench.exe` **10.55 MiB** | Automated A/B benchmark suite | — |
+| `weft-stress` | `weft-stress.exe` **11.14 MiB** | Automated stability, GDI/COM leak, SQLite concurrency, chaos & HTTP/Bridge/Cloud stress suite | — |
 
 ---
 
 ## 2. Measured A/B Performance Comparison (Same Machine)
 
-All Rust metrics below are the **median of 3 consecutive `--release` runs** of `weft-bench.exe`, standalone `weft-host.exe`, and `weft-desktop.exe --headless-check`.
-
 | Metric | `v1.3.1` (Node / Electron / Python) | Rust `v2.0.0-alpha.1` | Result |
 |---|---:|---:|---|
-| **Unpacked App Footprint** | **448.5 MiB** (470.3 MB unpacked + 298 MB Python `memory-runtime`; **378.0 MiB** installer) | **26.99 MiB** (`weft-desktop.exe` **10.85 MiB** + static UI assets **16.14 MiB**; standalone `weft-host.exe` **5.00 MiB**) | **-94.0% (~16.6× smaller)** |
-| **Idle Backend Memory (Working Set / Private)** | **101.40 MiB** bare Node RSS (+ **55.74 MiB** Python `win_executor` = **157.14 MiB** before Electron/Chromium) | **`weft-host.exe`: 9.59 MiB WS / 2.74 MiB Private** (loaded `weft-bench` w/ 300 memories + HTTP + GDI + UIA: **34.58 MiB WS / 12.45 MiB Private**) | **-90.5% vs bare Node (~10.6× less); ~16.4× less vs Node+Python** |
-| **300 Durable Memory Writes** | **2,441.73 ms** (Node atomic JSON writes) | **89.00 ms** (SQLite WAL + FTS5 index, durable per-write tx) | **27.4× faster** |
-| **300-Item Memory Link Graph** | **82.99 ms** (JS O(N²)) | **6.07 ms** (Rust inverted index) | **13.7× faster** |
-| **100 Indexed Memory Searches (FTS5 + CJK)** | *(No FTS index in v1.3.1 JSON layer)* | **4.21 ms avg / 9.90 ms P95** | Sub-5 ms indexed recall |
-| **300-Item `/sphere` Live HTTP Request** | *(JSON parse + O(N²) links + portrait)* | **43.34 ms** (SQLite + links + portrait + stats + JSON) | Ready in 1 frame budget |
-| **Backend Boot → HTTP 200 `/health`** | Multi-second (Electron + Node + Python spawn) | **4.02 ms** (embedded `weft-host`) / **21.47 ms** (`weft-desktop.exe` cold process → `/health` + `/sphere` in **22.82 ms**) | **>100× faster** |
-| **Desktop Pilot: 1280×720 JPEG Q80 Capture** | **133.24 ms** warm import (**910.08 ms** cold) + **34.47 ms** avg (min 24.01 ms) | **0 ms** Python import + **24.87 ms** avg (min **20.17 ms**) | **1.39× faster steady; zero Python startup** |
-| **Desktop Pilot: Foreground UIA Tree (80 nodes)** | **176.70 ms** first init + **47.91 ms** steady avg (+55.74 MiB Python process) | **0 ms** child spawn + **34.40 ms** steady avg (80 real nodes via COM `CacheRequest`) | **1.39× faster; zero child processes** |
-| **3,000 Secret Masks (`mask_secret_text`)** | **3.28 ms** (V8 JIT) | **5.45 ms** (Rust `regex` Unicode engine) | Both ~0.0018 ms/call; V8 slightly faster on pure regex micro-loop |
-| **300 Retention Refreshes** | **1.20 ms** (V8 JIT) | **5.50 ms** (RFC3339 parse + secret guard + star title) | Both <6 ms total |
+| **Unpacked Desktop Footprint** | **448.5 MiB** (+ 298 MB Python `memory-runtime`; **378.0 MiB** installer) | **34.61 MiB** (`weft-desktop.exe` 18.47 MiB w/ unwind + static UI 16.14 MiB; **26.99 MiB** w/ `panic=abort`) | **-92.3% to -94.0% (~13–16.6× smaller)** |
+| **Idle Backend Host Memory** | **101.40 MiB** bare Node (+ **55.74 MiB** Python pilot = **157.14 MiB** before Electron) | Standalone `weft-host.exe`: **9.59 MiB WS / 2.74 MiB Private**; Live GUI `weft-desktop.exe`: **32.94 MiB WS / 7.13 MiB Private** | **-90.5% vs bare Node** |
+| **300 Durable Memory Writes** | **2,441.73 ms** (Node JSON atomic writes) | **89.00 ms** (SQLite WAL + FTS5 per-write tx, median of 3) | **27.4× faster** |
+| **300-Item Memory Link Graph** | **82.99 ms** (JS O(N²)) | **6.07 ms** (Rust inverted index, median of 3) | **13.7× faster** |
+| **100 Indexed Memory Searches** | *(No FTS index in v1.3.1 JSON layer)* | **4.21 ms avg / 9.90 ms P95** | Sub-5 ms recall |
+| **300-Item `/sphere` Live HTTP** | *(JSON parse + O(N²) + portrait)* | **43.34 ms** | Ready within 2–3 frames |
+| **Desktop Host Cold Boot → HTTP 200** | Multi-second (Electron + Node + Python) | **4.02 ms** embedded / **20.62 ms** `weft-desktop.exe` cold process (`uiMounted: true`, full probe 23.60 ms) | **>100× faster** |
+| **Desktop Pilot: 1280×720 JPEG Capture** | **133.24 ms** warm import (**910.08 ms** cold) + **34.47 ms** avg | **0 ms** Python import + **24.87 ms** avg (min **20.17 ms**) | **1.39× faster steady; zero Python startup** |
+| **Desktop Pilot: Foreground UIA (80 nodes)** | **176.70 ms** first init + **47.91 ms** avg (+55.74 MiB child) | **0 ms** child spawn + **34.40 ms** avg (80 real nodes via COM `CacheRequest`) | **1.39× faster; zero child processes** |
+| **3,000 Secret Masks** | **3.28 ms** (V8 JIT) | **5.45 ms** (Rust Unicode `regex`) | Both ~0.0018 ms/call |
+| **300 Retention Refreshes** | **1.20 ms** (V8 JIT) | **5.50 ms** (RFC3339 + secret guard + title) | Both <6 ms total |
 
 ---
 
-## 3. Raw Rust Release Runs (`weft-bench.exe`)
+## 3. Automated Stability, Leak & Chaos Stress Results (`weft-stress.exe`)
 
-| Run | `add300ManualSqliteMs` | `linkGraph300Ms` | `search100AvgMs` | `sphere300HttpMs` | `hostBootToHealthMs` | `pilotCaptureAvgMs` | `pilotUiaAvgMs` (nodes) | Working Set / Private |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Run 1 | 89.01 ms | 5.65 ms | 4.13 ms | 45.13 ms | 4.01 ms | 24.87 ms | 37.31 ms (80) | 34.58 MiB / 12.17 MiB |
-| Run 2 | 86.49 ms | 6.23 ms | 4.21 ms | 43.34 ms | 4.22 ms | 24.99 ms | 34.40 ms (80) | 34.88 MiB / 12.45 MiB |
-| Run 3 | 89.00 ms | 6.07 ms | 4.28 ms | 41.93 ms | 4.02 ms | 23.39 ms | 33.84 ms (80) | 29.43 MiB / 12.73 MiB |
-| **Median** | **89.00 ms** | **6.07 ms** | **4.21 ms** | **43.34 ms** | **4.02 ms** | **24.87 ms** | **34.40 ms (80)** | **34.58 MiB / 12.45 MiB** |
+Executed in `--release` on Windows (total elapsed: **8.64 s**, overall **`passed: true`**):
 
-Standalone idle `weft-host.exe` (listening on loopback and passing HTTP 200 `/personal/v1/health`):
-- **Working Set**: `10,055,680` B (**9.59 MiB**)
-- **Private Bytes**: `2,871,296` B (**2.74 MiB**)
+| Stress Suite | Workload | Key Measurements | Status |
+|---|---|---|---:|
+| **Win32 GDI & COM UIA Leak Test** | 200× 1280×720 JPEG captures + 120× 60-node COM UIA observations | `capturesOk=200/200`, `uiaOk=120/120`, **`gdiDelta=0`**, **`userDelta=0`**, **`handleDelta=0`** (`232 → 232`), `privateDelta=+380 KiB` | **PASS** |
+| **SQLite WAL Concurrency & Integrity** | 8 parallel threads × 100 mixed writes/FTS5/episodes/sphere (800 ops) + close/reopen `PRAGMA quick_check` | `errors=0`, `integrityOk=true`, `668.09 ms` | **PASS** |
+| **Agent `TurnCoordinator` Chaos** | 2,000 randomized transitions (`start_run`, `enqueue`, `steer`, `promote`, `cancel`, `finish_run`) | `deadlocks=0`, `invariantViolations=0`, `finalPhase=Idle` | **PASS** |
+| **HTTP + Phone Bridge + Cloud Stress** | 200 concurrent HTTP requests + 20 Phone Bridge long-poll round-trips + 8-chunk Cloud E2EE backup | `failedRequests=0/220`, `phoneBridgeRoundtripsOk=20/20`, `cloudBackupOk=true`, P50 **12.91 ms**, P95 **21.05 ms**, P99 **22.09 ms**, `123.87 ms` total | **PASS** |
+
+*Real bug caught & fixed during stress testing*: The first `weft-stress` run caught a Tokio `Notify` stale-permit wakeup race in `PhoneBridge::poll` (2 of 20 polls woke early on a leftover permit and returned empty). Fixed with a deadline-bounded re-check loop; re-run improved elapsed time from `10,150 ms` to `123.87 ms` with `20/20` (100%) round-trip success.
 
 ---
 
-## 4. Next Steps (Phase 4 — Pending Review)
+## 4. Real-Machine Live Verification Results (Windows)
 
-1. Port remaining legacy Node `personal-access-ui` API surface (device telemetry, phone bridge, health workspace, auth/profile sync, streaming chat composer UI binding) onto `weft-host`.
-2. Rewrite `services/cloud` in Rust (`weft-cloud`, Axum + SQLite/Postgres).
-3. Export `weft-core` + `weft-memory` via **UniFFI** to Android (`libweft_core.so` Kotlin bindings) and future iOS/watchOS Swift bindings.
-4. Build signed NSIS / MSIX Tauri installer and run full user acceptance before considering merge into `main`.
+Launched the actual Release `weft-desktop.exe` GUI against real `src/personal-access-ui` + `src/ui-core` on this machine:
+
+1. **Real GUI Window & Memory**: Window created cleanly (`MainWindowTitle = "M-Weft · 织忆 (Rust)"`, `HasExited = False`); desktop process used **32.94 MiB Working Set / 7.13 MiB Private / 356 handles**.
+2. **Zero-404 Full Frontend Asset Audit**: All **193 / 193** `<script>` and `<link>` assets referenced by `src/personal-access-ui/index.html` returned HTTP 200 directly from `weft-host` (0 missing).
+3. **Live Rendered WebView2 UIA Inspection**: Calling live `GET /personal/v1/pilot/observe` captured **25 accessible UI controls** directly inside the rendered `M-Weft · 织忆 (Rust)` WebView2 document (`切换会话侧栏`, `新对话`, `输出与来源`, `打开工作面板`, `搜索`, `通知与提醒`), proving automatic local auth + full assistant workspace render.
+4. **Abrupt Kill (`kill -9`) & SQLite WAL Recovery**: Created a pinned manual memory + new chat session + sent message (4 durable events + 1 timeline episode), forcefully killed `weft-desktop.exe`, restarted on the same `--data-dir`, and verified **100% recovery** (`RecoveredSphereItems=1`, `RecoveredEpisodes=1`, `RecoveredEvents=4`, `RecoveredSessions=2`).
+
+### What Has NOT Yet Been Live-Tested (Honest Gaps)
+- **Physical Android phone USB / LAN live pairing**: No Android device was attached via `adb devices` during this run; Android Phone Bridge was verified via live local HTTP long-poll simulation (20/20) and `weft-mobile-ffi` C-ABI unit tests (`aarch64-linux-android` NDK `.so` cross-compilation requires installing Android NDK via `sdkmanager`).
+- **Real external LLM API streaming & multi-hour soak**: Live OpenAI/Anthropic streaming calls with real API keys and 24-hour unattended desktop soak have not yet been executed; offline/local chat turn loop and instant cancellation were verified end-to-end.
+- **Native Tauri NSIS/MSIX installer bundle**: Verified unpacked Release executables; signed installer packaging is deferred until user acceptance of the Rust branch.

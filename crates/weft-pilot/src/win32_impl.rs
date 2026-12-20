@@ -150,8 +150,8 @@ pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> R
     enable_dpi_awareness();
     let t0 = Instant::now();
     let rect = region.unwrap_or_else(get_virtual_screen_bounds);
-    let w = rect.width.max(1);
-    let h = rect.height.max(1);
+    let w = rect.width.clamp(1, 8192);
+    let h = rect.height.clamp(1, 8192);
 
     let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
     unsafe {
@@ -160,7 +160,16 @@ pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> R
             return Err(PilotError::Win32("GetDC returned null".to_string()));
         }
         let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.is_invalid() {
+            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+            return Err(PilotError::Win32("CreateCompatibleDC returned null".to_string()));
+        }
         let bmp = CreateCompatibleBitmap(screen_dc, w, h);
+        if bmp.is_invalid() {
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+            return Err(PilotError::Win32("CreateCompatibleBitmap returned null".to_string()));
+        }
         let old = SelectObject(mem_dc, bmp);
 
         let blit_res = BitBlt(mem_dc, 0, 0, w, h, screen_dc, rect.left, rect.top, SRCCOPY);

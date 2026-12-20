@@ -2,7 +2,7 @@ use crate::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use base64::Engine;
@@ -19,8 +19,10 @@ use weft_memory::{AddManualInput, MemoryError, PatchMemoryInput, RecordEpisodeIn
 use weft_pilot::ScreenRect;
 
 pub fn create_router(state: Arc<AppState>) -> Router {
+    let platform = crate::platform_routes::create_platform_router(state.clone());
     Router::new()
-        .route("/", get(landing_page))
+        .route("/", get(root_entry))
+        .route("/sphere-preview", get(landing_page))
         .route("/personal/v1/health", get(health_check))
         // Memory API (100% compatible with Windows UI & Android 1.6.1)
         .route("/personal/v1/memory/status", get(memory_status))
@@ -85,7 +87,20 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/personal/v1/ui", get(serve_ui_index))
         .route("/personal/v1/ui/", get(serve_ui_index))
         .route("/personal/v1/ui/{*path}", get(serve_ui_asset))
+        .merge(platform)
         .with_state(state)
+}
+
+async fn root_entry(State(state): State<Arc<AppState>>) -> Response {
+    if state
+        .ui_root
+        .as_deref()
+        .map(|r| r.join("index.html").is_file())
+        .unwrap_or(false)
+    {
+        return Redirect::temporary("/personal/v1/ui/").into_response();
+    }
+    landing_page(State(state)).await.into_response()
 }
 
 fn owner_from_headers(state: &AppState, headers: &HeaderMap) -> String {
@@ -863,25 +878,42 @@ async fn serve_ui_path(state: &AppState, rel: &str) -> Response {
             .as_deref()
             .and_then(|root| safe_join(root, rest))
     } else {
-        state
-            .ui_root
-            .as_deref()
-            .and_then(|root| safe_join(root, rel))
+        state.ui_root.as_deref().and_then(|root| {
+            let direct = safe_join(root, rel)?;
+            if direct.is_file() {
+                return Some(direct);
+            }
+            if !rel.contains('.') {
+                let with_js = safe_join(root, &format!("{rel}.js"))?;
+                if with_js.is_file() {
+                    return Some(with_js);
+                }
+            }
+            Some(direct)
+        })
     };
 
     let Some(path) = full else {
         return StatusCode::NOT_FOUND.into_response();
     };
     match tokio::fs::read(&path).await {
-        Ok(bytes) => (
-            [
-                (header::CONTENT_TYPE, content_type_for(&path)),
-                (header::CACHE_CONTROL, "no-store"),
-                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            ],
-            bytes,
-        )
-            .into_response(),
+        Ok(mut bytes) => {
+            if rel == "index.html" {
+                if let Ok(text) = String::from_utf8(bytes.clone()) {
+                    let nonce = Uuid::new_v4().simple().to_string();
+                    bytes = text.replace("__WEFT_STYLE_NONCE__", &nonce).into_bytes();
+                }
+            }
+            (
+                [
+                    (header::CONTENT_TYPE, content_type_for(&path)),
+                    (header::CACHE_CONTROL, "no-store"),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }

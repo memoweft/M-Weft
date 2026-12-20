@@ -188,6 +188,139 @@ CREATE TABLE IF NOT EXISTS kv_settings (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (owner_id, key)
 );
+
+CREATE TABLE IF NOT EXISTS profiles (
+    owner_id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    preferred_call_name TEXT NOT NULL DEFAULT '',
+    bio TEXT NOT NULL DEFAULT '',
+    avatar_data TEXT,
+    profile_revision INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+    owner_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'windows',
+    auth_kind TEXT NOT NULL DEFAULT 'desktop',
+    revoked INTEGER NOT NULL DEFAULT 0,
+    enrolled_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, device_id)
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+    owner_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, project_id)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    owner_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'side',
+    title TEXT NOT NULL DEFAULT '',
+    project_id TEXT,
+    model_profile_id TEXT,
+    approval_mode TEXT NOT NULL DEFAULT 'auto',
+    deep_thinking INTEGER NOT NULL DEFAULT 0,
+    thinking_effort TEXT NOT NULL DEFAULT 'off',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    unread INTEGER NOT NULL DEFAULT 0,
+    running INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 1,
+    content_revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, session_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_owner_updated
+    ON sessions (owner_id, archived, pinned DESC, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS session_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_events_session_seq
+    ON session_events (owner_id, session_id, seq ASC);
+
+CREATE INDEX IF NOT EXISTS idx_session_events_chat_seq
+    ON session_events (owner_id, chat_id, seq ASC);
+
+CREATE TABLE IF NOT EXISTS model_services (
+    owner_id TEXT NOT NULL,
+    service_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    api_key_sealed TEXT NOT NULL DEFAULT '',
+    models_json TEXT NOT NULL DEFAULT '[]',
+    selected_model_id TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, service_id)
+);
+
+CREATE TABLE IF NOT EXISTS commands (
+    owner_id TEXT NOT NULL,
+    command_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    session_id TEXT,
+    state TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, command_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_commands_owner_request
+    ON commands (owner_id, request_id);
+
+CREATE TABLE IF NOT EXISTS health_metrics (
+    owner_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    metric_id TEXT NOT NULL,
+    value REAL NOT NULL,
+    low REAL,
+    high REAL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, day, metric_id)
+);
+
+CREATE TABLE IF NOT EXISTS sync_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL,
+    device_id TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_events_owner_seq
+    ON sync_events (owner_id, seq ASC);
 "#;
 
 impl WeftDb {
@@ -232,6 +365,20 @@ impl WeftDb {
     {
         let mut guard = self.lock()?;
         f(&mut guard)
+    }
+
+    pub fn integrity_check(&self) -> Result<bool, StorageError> {
+        self.with_conn(|conn| {
+            let status: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+            Ok(status.eq_ignore_ascii_case("ok"))
+        })
+    }
+
+    pub fn checkpoint_wal(&self) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+            Ok(())
+        })
     }
 }
 

@@ -36,6 +36,24 @@ pub fn verify_ed25519_pem(public_pem: &str, payload: &[u8], sig_base64: &str) ->
     vk.verify(payload, &sig).map_err(|_| CryptoError::SignatureMismatch)
 }
 
+pub fn generate_key_32() -> [u8; 32] {
+    let mut key = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut key);
+    key
+}
+
+pub fn seal_secret_b64(key_32: &[u8; 32], plaintext: &[u8]) -> Result<String, CryptoError> {
+    let boxed = seal_secret_box(key_32, plaintext)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(boxed))
+}
+
+pub fn open_secret_b64(key_32: &[u8; 32], encoded: &str) -> Result<Vec<u8>, CryptoError> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| CryptoError::DecryptFailed)?;
+    open_secret_box(key_32, &bytes)
+}
+
 pub fn seal_secret_box(key_32: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let cipher = ChaCha20Poly1305::new(key_32.into());
     let mut nonce_bytes = [0u8; 12];

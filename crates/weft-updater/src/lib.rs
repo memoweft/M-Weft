@@ -45,8 +45,8 @@ pub fn apply_wmdelta1(old_path: &Path, delta_path: &Path, out_path: &Path) -> Re
 
     let mut hdr = [0u8; 12];
     patch_f.read_exact(&mut hdr)?;
-    let expected_size = u64::from_le_bytes(hdr[0..8].try_into().unwrap());
-    let op_count = u32::from_le_bytes(hdr[8..12].try_into().unwrap());
+    let expected_size = u64::from_le_bytes(hdr[0..8].try_into().map_err(|_| UpdaterError::InvalidMagic)?);
+    let op_count = u32::from_le_bytes(hdr[8..12].try_into().map_err(|_| UpdaterError::InvalidMagic)?);
 
     let mut hasher = Sha256::new();
     let mut written: u64 = 0;
@@ -58,8 +58,8 @@ pub fn apply_wmdelta1(old_path: &Path, delta_path: &Path, out_path: &Path) -> Re
         if kind[0] == 0 {
             let mut copy_hdr = [0u8; 16];
             patch_f.read_exact(&mut copy_hdr)?;
-            let off = u64::from_le_bytes(copy_hdr[0..8].try_into().unwrap());
-            let mut rem = u64::from_le_bytes(copy_hdr[8..16].try_into().unwrap());
+            let off = u64::from_le_bytes(copy_hdr[0..8].try_into().map_err(|_| UpdaterError::InvalidMagic)?);
+            let mut rem = u64::from_le_bytes(copy_hdr[8..16].try_into().map_err(|_| UpdaterError::InvalidMagic)?);
             old_f.seek(SeekFrom::Start(off))?;
             while rem > 0 {
                 let want = (rem as usize).min(buf.len());

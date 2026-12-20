@@ -8,8 +8,11 @@ members = [
     "crates/weft-agent",
     "crates/weft-updater",
     "crates/weft-host",
+    "crates/weft-cloud",
+    "crates/weft-mobile-ffi",
     "crates/weft-desktop",
     "crates/weft-bench",
+    "crates/weft-stress",
 ]
 
 [workspace.package]
@@ -67,10 +70,11 @@ weft-pilot = { path = "crates/weft-pilot" }
 weft-agent = { path = "crates/weft-agent" }
 weft-updater = { path = "crates/weft-updater" }
 weft-host = { path = "crates/weft-host" }
+weft-cloud = { path = "crates/weft-cloud" }
 
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
-panic = "abort"
+panic = "unwind"
