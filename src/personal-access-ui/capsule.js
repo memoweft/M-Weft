@@ -88,8 +88,8 @@
 
   const scheduleResize = () => {
     requestAnimationFrame(() => {
-      const measured = Math.ceil(root.getBoundingClientRect().height) + 22;
-      const target = expanded ? Math.max(150, Math.min(430, measured)) : 54;
+      const measured = Math.ceil(root.getBoundingClientRect().height) + 8;
+      const target = expanded ? Math.max(136, Math.min(430, measured)) : 46;
       if (Math.abs(target - lastResizeHeight) >= 4) {
         lastResizeHeight = target;
         void controlCapsule('resize', { expanded, height: target });
