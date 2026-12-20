@@ -2556,6 +2556,16 @@ async fn commands_submit(
             let _ = state.agent.cancel_active_run();
             if !session_id.is_empty() {
                 let chat_id = resolve_chat_id_for_session(&state, &owner, &session_id);
+                let turn_num = latest_turn_number(&state, &owner, &session_id).max(1);
+                let turn_task_id = format!("turn-{turn_num}");
+                {
+                    let mut guard = match state.live_streams.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard.remove(&session_id);
+                    guard.remove(&chat_id);
+                }
                 let _ = state.db.with_conn(|conn| {
                     conn.execute(
                         "UPDATE sessions SET running = 0 WHERE owner_id = ?1 AND session_id = ?2",
@@ -2569,7 +2579,15 @@ async fn commands_submit(
                     &session_id,
                     &chat_id,
                     "turn.ended",
-                    json!({ "reason": "aborted" }),
+                    json!({ "turn": turn_num, "taskId": turn_task_id, "turnTaskId": turn_task_id, "reason": "aborted" }),
+                );
+                append_session_event(
+                    &state,
+                    &owner,
+                    &session_id,
+                    &chat_id,
+                    "task.ended",
+                    json!({ "turn": turn_num, "taskId": turn_task_id, "turnTaskId": turn_task_id, "reason": "aborted" }),
                 );
             }
             let _ = state.db.with_conn(|conn| {
@@ -2664,32 +2682,76 @@ async fn commands_submit(
                 Ok(())
             });
 
-            append_session_event(
-                &state,
-                &owner,
-                &session_id,
-                &chat_id,
-                "user.message",
-                json!({
-                    "text": text,
-                    "requestId": request_id,
-                    "receiptId": receipt_id,
-                    "commandId": command_id,
-                }),
-            );
-
             // If caller requested mid-run steer while an agent turn is active, inject directly
             let is_busy = state.agent.turn_snapshot().phase != TurnPhase::Idle;
             if is_busy && mode == "steer" {
+                let cur_turn = latest_turn_number(&state, &owner, &session_id).max(1);
+                let turn_task_id = format!("turn-{cur_turn}");
+                append_session_event(
+                    &state,
+                    &owner,
+                    &session_id,
+                    &chat_id,
+                    "user.message",
+                    json!({
+                        "turn": cur_turn,
+                        "taskId": turn_task_id,
+                        "text": text,
+                        "requestId": request_id,
+                        "receiptId": receipt_id,
+                        "commandId": command_id,
+                        "steered": true,
+                    }),
+                );
                 let _ = state.agent.steer_active_run(text.clone());
             } else {
+                let turn_num = latest_turn_number(&state, &owner, &session_id) + 1;
+                let turn_task_id = format!("turn-{turn_num}");
+                append_session_event(
+                    &state,
+                    &owner,
+                    &session_id,
+                    &chat_id,
+                    "task.started",
+                    json!({
+                        "turn": turn_num,
+                        "taskId": turn_task_id,
+                        "turnTaskId": turn_task_id,
+                        "requestId": request_id,
+                        "receiptId": receipt_id,
+                        "commandId": command_id,
+                        "text": text,
+                    }),
+                );
                 let turn_started_seq = append_session_event(
                     &state,
                     &owner,
                     &session_id,
                     &chat_id,
                     "turn.started",
-                    json!({ "requestId": request_id, "receiptId": receipt_id }),
+                    json!({
+                        "turn": turn_num,
+                        "taskId": turn_task_id,
+                        "turnTaskId": turn_task_id,
+                        "requestId": request_id,
+                        "receiptId": receipt_id,
+                        "commandId": command_id,
+                    }),
+                );
+                append_session_event(
+                    &state,
+                    &owner,
+                    &session_id,
+                    &chat_id,
+                    "user.message",
+                    json!({
+                        "turn": turn_num,
+                        "taskId": turn_task_id,
+                        "text": text,
+                        "requestId": request_id,
+                        "receiptId": receipt_id,
+                        "commandId": command_id,
+                    }),
                 );
 
                 // Execute real Rust Agent turn asynchronously (streams live chunks + writes durable reply)
@@ -2699,6 +2761,9 @@ async fn commands_submit(
                 let cid_bg = chat_id.clone();
                 let text_bg = text.clone();
                 let model_bg = session_model_profile.clone();
+                let req_bg = request_id.clone();
+                let rcpt_bg = receipt_id.clone();
+                let cmd_bg = command_id.clone();
                 tokio::spawn(async move {
                     run_background_agent_turn(
                         state_bg,
@@ -2706,7 +2771,11 @@ async fn commands_submit(
                         sid_bg,
                         cid_bg,
                         text_bg,
+                        turn_num,
                         turn_started_seq,
+                        req_bg,
+                        rcpt_bg,
+                        cmd_bg,
                         model_bg,
                     )
                     .await;
@@ -2751,15 +2820,35 @@ fn resolve_chat_id_for_session(state: &AppState, owner: &str, session_id: &str) 
         .unwrap_or_else(|| format!("chat-main-{owner}"))
 }
 
+fn latest_turn_number(state: &AppState, owner: &str, session_id: &str) -> i64 {
+    state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM session_events WHERE owner_id = ?1 AND session_id = ?2 AND event_type = 'turn.started'",
+                params![owner, session_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .unwrap_or(0)
+}
+
 async fn run_background_agent_turn(
     state: Arc<AppState>,
     owner: String,
     session_id: String,
     chat_id: String,
     user_text: String,
+    turn_num: i64,
     turn_started_seq: i64,
+    request_id: String,
+    receipt_id: String,
+    command_id: String,
     preferred_model_profile: Option<String>,
 ) {
+    let turn_task_id = format!("turn-{turn_num}");
+    let full_task_id = format!("{session_id}:turn-{turn_num}");
     let stream_seq = 1_000_000_000i64.saturating_add(turn_started_seq.max(1));
     let live_order_key = format!("{turn_started_seq:020}.live");
     let maybe_model = find_active_model_endpoint(&state, &owner, preferred_model_profile.as_deref());
@@ -2835,12 +2924,15 @@ async fn run_background_agent_turn(
             });
         }
 
-        // Bridge real-time streaming deltas into state.live_streams + state.change_tx
+        // Bridge real-time streaming deltas & tool steps into state.live_streams + session_events
         let mut agent_rx = state.agent.subscribe();
         let state_stream = state.clone();
+        let owner_stream = owner.clone();
         let sid_stream = session_id.clone();
         let cid_stream = chat_id.clone();
         let order_stream = live_order_key.clone();
+        let turn_task_stream = turn_task_id.clone();
+        let full_task_stream = full_task_id.clone();
         let captured_thinking = Arc::new(std::sync::Mutex::new(String::new()));
         let thinking_out = captured_thinking.clone();
 
@@ -2851,6 +2943,8 @@ async fn run_background_agent_turn(
             let mut thinking_active = false;
             let mut last_notify = Instant::now() - Duration::from_secs(1);
             let mut rev = Utc::now().timestamp_millis();
+            let mut step_counter = 0usize;
+            let mut active_step_id: Option<String> = None;
 
             while let Ok(ev) = agent_rx.recv().await {
                 match ev {
@@ -2858,6 +2952,54 @@ async fn run_background_agent_turn(
                         if conversation_id == sid_stream {
                             active_run_id = Some(run_id);
                         }
+                        continue;
+                    }
+                    AgentEvent::ToolStarted { run_id, tool, args_summary } => {
+                        if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            step_counter += 1;
+                            let step_id = format!("step-{turn_num}-{step_counter}");
+                            active_step_id = Some(step_id.clone());
+                            append_session_event(
+                                &state_stream,
+                                &owner_stream,
+                                &sid_stream,
+                                &cid_stream,
+                                "step.started",
+                                json!({
+                                    "turn": turn_num,
+                                    "taskId": full_task_stream,
+                                    "turnTaskId": turn_task_stream,
+                                    "stepId": step_id,
+                                    "toolName": tool,
+                                    "argsSummary": args_summary,
+                                }),
+                            );
+                        }
+                        continue;
+                    }
+                    AgentEvent::ToolFinished { run_id, tool, ok, preview } => {
+                        if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            let step_id = active_step_id
+                                .take()
+                                .unwrap_or_else(|| format!("step-{turn_num}-{step_counter}"));
+                            append_session_event(
+                                &state_stream,
+                                &owner_stream,
+                                &sid_stream,
+                                &cid_stream,
+                                "step.completed",
+                                json!({
+                                    "turn": turn_num,
+                                    "taskId": full_task_stream,
+                                    "turnTaskId": turn_task_stream,
+                                    "stepId": step_id,
+                                    "toolName": tool,
+                                    "ok": ok,
+                                    "output": preview,
+                                }),
+                            );
+                        }
+                        continue;
                     }
                     AgentEvent::ThinkingDelta { run_id, delta } => {
                         if active_run_id.as_deref() == Some(run_id.as_str()) {
@@ -2903,6 +3045,9 @@ async fn run_background_agent_turn(
                     "type": "assistant.message",
                     "at": now_str,
                     "data": {
+                        "turn": turn_num,
+                        "taskId": turn_task_stream,
+                        "turnTaskId": turn_task_stream,
                         "text": acc_text,
                         "thinking": acc_thinking,
                         "thinkingActive": thinking_active,
@@ -2973,6 +3118,9 @@ async fn run_background_agent_turn(
     }
 
     let mut msg_data = json!({
+        "turn": turn_num,
+        "taskId": turn_task_id,
+        "turnTaskId": turn_task_id,
         "text": reply_text,
         "streaming": false,
         "streamSeq": stream_seq,
@@ -2983,6 +3131,14 @@ async fn run_background_agent_turn(
             obj.insert("thinkingActive".to_string(), json!(false));
         }
     }
+
+    let _ = state.db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE sessions SET running = 0 WHERE owner_id = ?1 AND session_id = ?2",
+            params![owner, session_id],
+        )?;
+        Ok(())
+    });
 
     append_session_event(
         &state,
@@ -2998,15 +3154,29 @@ async fn run_background_agent_turn(
         &session_id,
         &chat_id,
         "turn.ended",
-        json!({ "reason": end_reason }),
+        json!({
+            "turn": turn_num,
+            "taskId": turn_task_id,
+            "turnTaskId": turn_task_id,
+            "reason": end_reason,
+        }),
     );
-    let _ = state.db.with_conn(|conn| {
-        conn.execute(
-            "UPDATE sessions SET running = 0 WHERE owner_id = ?1 AND session_id = ?2",
-            params![owner, session_id],
-        )?;
-        Ok(())
-    });
+    append_session_event(
+        &state,
+        &owner,
+        &session_id,
+        &chat_id,
+        "task.ended",
+        json!({
+            "turn": turn_num,
+            "taskId": turn_task_id,
+            "turnTaskId": turn_task_id,
+            "requestId": request_id,
+            "receiptId": receipt_id,
+            "commandId": command_id,
+            "reason": end_reason,
+        }),
+    );
 
     // Record durable episode into memory timeline (respects secret & chatter filters automatically)
     let _ = state.memory.record_episode(
