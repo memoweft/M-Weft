@@ -43,6 +43,33 @@ fn get_runtime_info(state: State<'_, DesktopHostState>) -> RuntimeInfo {
 }
 
 #[tauri::command]
+fn window_minimize(window: tauri::Window) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::Window) -> Result<bool, String> {
+    let is_max = window.is_maximized().map_err(|e| e.to_string())?;
+    if is_max {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn window_close(window: tauri::Window) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_start_drag(window: tauri::Window) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn open_data_folder(state: State<'_, DesktopHostState>) -> Result<bool, String> {
     let dir = state.data_dir.clone();
     #[cfg(windows)]
@@ -107,6 +134,119 @@ fn desktop_preload_bridge_script(version: &str) -> String {
   }};
   const noopUnsub = () => () => {{}};
   const memCreds = new Map();
+
+  let captionHost = null;
+  function applyCaptionPalette(palette) {{
+    if (!captionHost) return;
+    const fg = (palette && palette.symbolColor) || '#1f2328';
+    captionHost.style.setProperty('--weft-cap-fg', fg);
+    const isLightIcon = /^#(?:[89a-f][0-9a-f]{{5}}|fff)/i.test(fg) || fg.includes('238') || fg.includes('241') || fg.includes('255');
+    captionHost.style.setProperty('--weft-cap-hover', isLightIcon ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.07)');
+  }}
+
+  function mountSeamlessWindowChrome() {{
+    if (document.getElementById('weft-rust-caption-controls')) return;
+    const style = document.createElement('style');
+    style.id = 'weft-rust-caption-style';
+    style.textContent = `
+      #weft-rust-caption-controls {{
+        position: fixed;
+        top: 0;
+        right: 0;
+        height: 44px;
+        z-index: 2147483646;
+        display: flex;
+        align-items: stretch;
+        pointer-events: auto;
+        user-select: none;
+        --weft-cap-fg: #1f2328;
+        --weft-cap-hover: rgba(15, 23, 42, 0.07);
+      }}
+      #weft-rust-caption-controls button {{
+        width: 46px;
+        height: 44px;
+        min-height: 0;
+        border: 0;
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        color: var(--weft-cap-fg);
+        display: grid;
+        place-items: center;
+        cursor: default;
+        transition: background-color 120ms ease, color 120ms ease;
+        outline: none;
+      }}
+      #weft-rust-caption-controls button:hover {{
+        background: var(--weft-cap-hover);
+      }}
+      #weft-rust-caption-controls button.is-close:hover {{
+        background: #c42b1c;
+        color: #ffffff;
+      }}
+      #weft-rust-caption-controls svg {{
+        width: 11px;
+        height: 11px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        pointer-events: none;
+      }}
+    `;
+    (document.head || document.documentElement).appendChild(style);
+
+    captionHost = document.createElement('div');
+    captionHost.id = 'weft-rust-caption-controls';
+    captionHost.innerHTML = `
+      <button type="button" data-win-act="min" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 12 12"><line x1="1.5" y1="6" x2="10.5" y2="6"/></svg>
+      </button>
+      <button type="button" data-win-act="max" title="最大化" aria-label="最大化">
+        <svg viewBox="0 0 12 12"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="1"/></svg>
+      </button>
+      <button type="button" data-win-act="close" class="is-close" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 12 12"><line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/></svg>
+      </button>
+    `;
+    captionHost.addEventListener('click', (e) => {{
+      const btn = e.target.closest('button[data-win-act]');
+      if (!btn) return;
+      const act = btn.dataset.winAct;
+      if (act === 'min') void invoke('window_minimize');
+      else if (act === 'max') void invoke('window_toggle_maximize');
+      else if (act === 'close') void invoke('window_close');
+    }});
+    document.documentElement.appendChild(captionHost);
+
+    const dragSelectors = '.desktop-titlebar, .assistant-topbar, .preview-heading, .rail-brand-row, .ms-topbar';
+    const noDragSelectors = 'button, input, textarea, select, a, label, [role="button"], .ms-top-nav, .ms-search-box, .ms-look-switch, .ms-back-btn, #weft-rust-caption-controls';
+    document.addEventListener('mousedown', (e) => {{
+      if (e.button !== 0 || e.detail > 1) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(noDragSelectors)) return;
+      if (target.closest(dragSelectors)) {{
+        void invoke('window_start_drag');
+      }}
+    }});
+    document.addEventListener('dblclick', (e) => {{
+      if (e.button !== 0) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(noDragSelectors)) return;
+      if (target.closest(dragSelectors)) {{
+        void invoke('window_toggle_maximize');
+      }}
+    }});
+  }}
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', mountSeamlessWindowChrome, {{ once: true }});
+  }} else {{
+    mountSeamlessWindowChrome();
+  }}
+
   window.weftmateDesktop = {{
     platform: 'win32',
     engine: 'weft-rust-tauri2',
@@ -133,7 +273,7 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     checkUpdates: async () => ({{ status: 'up-to-date', version: '{version}' }}),
     setUpdateChannel: async () => ({{ ok: true }}),
     restartForUpdate: async () => ({{ ok: true }}),
-    setTheme: async () => ({{ ok: true }}),
+    setTheme: async (palette) => {{ applyCaptionPalette(palette); return {{ ok: true }}; }},
     setModelName: async () => ({{ ok: true }}),
     setAutoStart: async () => ({{ ok: true, autoStart: false }}),
     settings: async () => ({{ autoStart: false, sendToEnabled: false }}),
@@ -414,6 +554,10 @@ fn main() {
             get_host_url,
             get_runtime_info,
             open_data_folder,
+            window_minimize,
+            window_toggle_maximize,
+            window_close,
+            window_start_drag,
             pilot_capture_now,
             pilot_observe_now,
             verify_update_manifest
@@ -443,6 +587,8 @@ fn main() {
                 .title("M-Weft · 织忆 (Rust)")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(920.0, 620.0)
+                .decorations(false)
+                .shadow(true)
                 .center()
                 .initialization_script(&preload)
                 .build()?;
