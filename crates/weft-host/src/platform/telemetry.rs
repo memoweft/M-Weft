@@ -142,6 +142,7 @@ pub(super) async fn usage_get(
                 .unwrap_or(if m_id.is_empty() { "当前默认模型" } else { m_id.as_str() });
             json!({
                 "id": m_id,
+                "profileId": m_id,
                 "name": label,
                 "local": is_local,
                 "cost": 0.0,

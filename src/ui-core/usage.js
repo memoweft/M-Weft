@@ -48,7 +48,7 @@ globalThis.WeftUiCore.factories.usage = (core, effects) => {
         const models = new Map(settings.models.map(row => [row.id, row]));
         return { summary, settings, notice: budgetText(summary.budget),
             sessions: summary.sessions.map(row => ({ ...row, name: row.sessionId === null ? '后台 / 手机独立请求' : names.get(row.sessionId) || '已移除的对话' })),
-            models: summary.models.map(row => ({ ...row, name: models.get(row.profileId)?.name || '已移除的模型', local: models.get(row.profileId)?.local === true })) };
+            models: summary.models.map(row => ({ ...row, name: models.get(row.profileId ?? row.id)?.name || row.name || '已移除的模型', local: models.get(row.profileId ?? row.id)?.local ?? (row.local === true) })) };
     }
     async function saveUsageSettings(input) {
         core.syncMobileIdentity?.();

@@ -276,7 +276,29 @@ fn default_usage_settings() -> Value {
 
 pub(super) async fn settings_usage_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let val = merge_with_defaults(default_usage_settings(), get_kv(&state, &owner, "settings_usage"));
+    let mut val = merge_with_defaults(default_usage_settings(), get_kv(&state, &owner, "settings_usage"));
+    let services = super::models::load_model_services_raw(&state, &owner);
+    let visible = super::models::load_visible_models(&state, &owner);
+    let model_list: Vec<Value> = visible
+        .into_iter()
+        .map(|m| {
+            let sid = m["serviceId"].as_str().unwrap_or("");
+            let base = services
+                .iter()
+                .find(|s| s["serviceId"].as_str() == Some(sid))
+                .and_then(|s| s["baseUrl"].as_str())
+                .unwrap_or("");
+            let is_local = base.contains("127.0.0.1") || base.contains("localhost") || sid == "local";
+            json!({
+                "id": m["id"],
+                "name": m["name"],
+                "local": is_local,
+            })
+        })
+        .collect();
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("models".to_string(), json!(model_list));
+    }
     let mut out = val.clone();
     if let Some(obj) = out.as_object_mut() {
         obj.insert("settings".to_string(), val);
