@@ -1,13 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser_panel;
+mod browser_panel_scripts;
+mod capsule;
 mod commands;
 mod headless;
 mod preload;
 
+use browser_panel::PanelBrowserManager;
+use capsule::CapsuleManager;
 use commands::*;
 use headless::{build_host_config, parse_cli, run_headless_check};
 use preload::desktop_preload_bridge_script;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use weft_host::start_host;
@@ -72,13 +77,6 @@ fn main() {
             let boot_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let url = tauri::Url::parse(&entry_url)?;
 
-            app.manage(DesktopHostState {
-                base_url: base_url.clone(),
-                data_dir: data_dir.clone(),
-                boot_ms,
-                host: Mutex::new(Some(host)),
-            });
-
             let preload = desktop_preload_bridge_script(env!("CARGO_PKG_VERSION"));
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Mweft · 织忆")
@@ -90,7 +88,36 @@ fn main() {
                 .initialization_script(&preload)
                 .build()?;
 
-            let handler = build_desktop_action_handler(win, data_dir, base_url, boot_ms);
+            let browser_panel = Arc::new(PanelBrowserManager::new(
+                app.handle().clone(),
+                win.clone(),
+                data_dir.clone(),
+                &base_url,
+            ));
+            let capsule = Arc::new(CapsuleManager::new(
+                app.handle().clone(),
+                win.clone(),
+                &base_url,
+            ));
+            capsule.spawn_auto_monitor(host_state.clone());
+
+            app.manage(DesktopHostState {
+                base_url: base_url.clone(),
+                data_dir: data_dir.clone(),
+                boot_ms,
+                host: Mutex::new(Some(host)),
+                browser_panel: Some(browser_panel.clone()),
+                capsule: Some(capsule.clone()),
+            });
+
+            let handler = build_desktop_action_handler(
+                win,
+                data_dir,
+                base_url,
+                boot_ms,
+                browser_panel,
+                capsule,
+            );
             if let Ok(mut guard) = host_state.desktop_action_handler.lock() {
                 *guard = Some(handler);
             }
@@ -99,10 +126,18 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
-                if let Some(state) = window.try_state::<DesktopHostState>() {
-                    if let Ok(mut guard) = state.host.lock() {
-                        if let Some(host) = guard.take() {
-                            host.shutdown();
+                if window.label() == "main" {
+                    if let Some(state) = window.try_state::<DesktopHostState>() {
+                        if let Some(ref bp) = state.browser_panel {
+                            bp.close_all();
+                        }
+                        if let Some(ref cap) = state.capsule {
+                            cap.close();
+                        }
+                        if let Ok(mut guard) = state.host.lock() {
+                            if let Some(host) = guard.take() {
+                                host.shutdown();
+                            }
                         }
                     }
                 }

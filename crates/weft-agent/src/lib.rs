@@ -4,6 +4,7 @@
 
 pub mod compaction;
 pub mod llm;
+mod llm_helpers;
 pub mod mcp;
 mod mcp_pool;
 pub mod prompt;
@@ -190,6 +191,7 @@ impl AgentRuntime {
             approval_mode,
             approval_decider: extras.approval_decider,
             phone_handler: extras.phone_handler,
+            browser_panel_handler: extras.browser_panel_handler,
             mcp_tools,
             endpoint: Some(endpoint.clone()),
             is_subagent: false,
@@ -249,12 +251,7 @@ impl AgentRuntime {
                     &mut cancel_rx,
                 )
                 .await?;
-                usage.prompt_tokens += step_out.prompt_tokens;
-                usage.completion_tokens += step_out.completion_tokens;
-                usage.total_tokens += step_out.total_tokens;
-                usage.cached_tokens += step_out.cached_tokens;
-                usage.last_prompt_tokens = step_out.prompt_tokens;
-                usage.elapsed_ms += step_out.elapsed_ms;
+                accumulate_step_usage(&mut usage, &step_out);
 
                 if !step_out.text.is_empty() {
                     fallback_text = step_out.text.clone();
@@ -421,12 +418,7 @@ impl AgentRuntime {
                 )
                 .await
                 {
-                    usage.prompt_tokens += wrap.prompt_tokens;
-                    usage.completion_tokens += wrap.completion_tokens;
-                    usage.total_tokens += wrap.total_tokens;
-                    usage.cached_tokens += wrap.cached_tokens;
-                    usage.last_prompt_tokens = wrap.prompt_tokens;
-                    usage.elapsed_ms += wrap.elapsed_ms;
+                    accumulate_step_usage(&mut usage, &wrap);
                     if !wrap.text.trim().is_empty() {
                         final_text = wrap.text;
                     }
@@ -476,5 +468,25 @@ impl AgentRuntime {
             }
         }
         result
+    }
+}
+
+fn accumulate_step_usage(usage: &mut TurnUsage, step: &llm::StepCompletion) {
+    usage.prompt_tokens += step.prompt_tokens;
+    usage.completion_tokens += step.completion_tokens;
+    usage.total_tokens += step.total_tokens;
+    usage.cached_tokens += step.cached_tokens;
+    usage.reasoning_tokens += step.reasoning_tokens;
+    usage.last_prompt_tokens = step.prompt_tokens;
+    usage.elapsed_ms += step.elapsed_ms;
+    usage.ttft_ms += step.ttft_ms;
+    usage.decode_ms += step.decode_ms;
+    usage.draft_total += step.draft_total;
+    usage.draft_accepted += step.draft_accepted;
+    if let Some(ds) = step.decode_tok_s {
+        usage.decode_tok_s = Some(ds);
+    }
+    if let Some(ps) = step.prompt_tok_s {
+        usage.prompt_tok_s = Some(ps);
     }
 }

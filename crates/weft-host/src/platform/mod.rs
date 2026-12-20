@@ -3,6 +3,7 @@
 mod activity_library;
 mod approvals_tasks;
 mod auth_sys;
+mod capsule;
 mod chats;
 mod chats_helpers;
 mod commands;
@@ -29,6 +30,7 @@ use std::sync::Arc;
 use activity_library::*;
 use approvals_tasks::*;
 use auth_sys::*;
+use capsule::*;
 use chats::*;
 use commands::*;
 use data_voice::*;
@@ -139,6 +141,8 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/personal/v1/workspaces/browser", get(browser_workspace_get))
         .route("/personal/v1/workspaces/browser/sessions", post(browser_session_create))
+        .route("/personal/v1/capsule/state", get(capsule_state_get))
+        .route("/personal/v1/capsule/control", post(capsule_control_post))
         .route(
             "/personal/v1/extensions",
             get(extensions_list).put(extensions_mcp_put),

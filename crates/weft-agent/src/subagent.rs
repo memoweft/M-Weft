@@ -91,6 +91,7 @@ pub async fn exec_run_subagent(
         approval_mode: ctx.approval_mode,
         approval_decider: ctx.approval_decider.clone(),
         phone_handler: ctx.phone_handler.clone(),
+        browser_panel_handler: ctx.browser_panel_handler.clone(),
         mcp_tools: ctx.mcp_tools.clone(),
         endpoint: ctx.endpoint.clone(),
         is_subagent: true,

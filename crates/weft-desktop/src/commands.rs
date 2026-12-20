@@ -1,3 +1,5 @@
+use crate::browser_panel::PanelBrowserManager;
+use crate::capsule::CapsuleManager;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -9,6 +11,8 @@ pub(crate) struct DesktopHostState {
     pub(crate) data_dir: PathBuf,
     pub(crate) boot_ms: f64,
     pub(crate) host: Mutex<Option<RunningHost>>,
+    pub(crate) browser_panel: Option<Arc<PanelBrowserManager>>,
+    pub(crate) capsule: Option<Arc<CapsuleManager>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -244,10 +248,14 @@ pub(crate) fn build_desktop_action_handler(
     data_dir_cb: PathBuf,
     base_url_cb: String,
     boot_ms: f64,
+    browser_panel: Arc<PanelBrowserManager>,
+    capsule: Arc<CapsuleManager>,
 ) -> weft_host::DesktopActionHandler {
     Arc::new(move |cmd: &str, args: &serde_json::Value| {
         use serde_json::json;
         match cmd {
+            "browser_panel" => browser_panel.handle_action(args),
+            "capsule_control" => capsule.handle_action(args),
             "window_minimize" => {
                 win_handle.minimize().map_err(|e| e.to_string())?;
                 Ok(json!(true))

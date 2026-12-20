@@ -782,6 +782,29 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         });
 
         ui.byId('rail-backdrop').addEventListener('click', ui.closeRail);
+        const capsuleToggle = ui.byId('capsule-toggle');
+        if (capsuleToggle) {
+            capsuleToggle.addEventListener('click', async () => {
+                try {
+                    const res = typeof globalThis.weftmateDesktop?.capsule === 'function'
+                        ? await globalThis.weftmateDesktop.capsule('toggle')
+                        : await fetch('/personal/v1/capsule/control', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'toggle' }),
+                        }).then(r => r.json().catch(() => null)).then(d => d?.result || d);
+                    if (res?.headless) {
+                        window.open('/personal/v1/ui/capsule.html', 'mweft_capsule', 'width=440,height=340,noopener');
+                        return;
+                    }
+                    const vis = Boolean(res?.visible);
+                    capsuleToggle.setAttribute('aria-pressed', String(vis));
+                    capsuleToggle.classList.toggle('is-active', vis);
+                } catch {
+                    ui.toast('悬浮胶囊暂不可用');
+                }
+            });
+        }
         window.WeftDesktop?.init({ renderSessions: ui.renderSessions, openAccount: core.openAccount, sendDraft: core.sendDraft, addFiles: core.addAttachmentFiles, toast: ui.toast,
             stop: core.stopCurrentTurn, isAssistant: () => core.state.currentView === 'assistant', openSearch: () => ui.openSearch?.(), openShortcuts: () => ui.openShortcuts?.(), resources: core.loadConversationResources, openResource: ui.openConversationResource });
         if (window.WeftDesktop)

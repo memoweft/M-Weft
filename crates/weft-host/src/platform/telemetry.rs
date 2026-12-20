@@ -310,3 +310,182 @@ pub(super) async fn usage_get(
         "limitCny": limit
     }))
 }
+
+pub(super) fn load_session_telemetry(state: &AppState, owner: &str, session_id: &str) -> Value {
+    get_kv(state, owner, &format!("session_telemetry:{session_id}")).unwrap_or_else(|| {
+        json!({
+            "turns": 0,
+            "steps": 0,
+            "totalTokens": 0,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "cacheReadTokens": 0,
+            "reasoningTokens": 0,
+            "tokensPerSecond": null,
+            "promptTokPerSec": null,
+            "ttftMs": null,
+            "decodeMs": null,
+            "lastTurnMs": null,
+            "draftAcceptRate": null,
+            "cacheHitRate": null,
+            "modelName": null,
+            "modelIsLocal": null,
+            "contextUsage": { "usedTokens": 0, "contextWindow": 262144 }
+        })
+    })
+}
+
+pub(super) fn record_session_telemetry(
+    state: &AppState,
+    owner: &str,
+    session_id: &str,
+    steps_added: usize,
+    usage: &weft_agent::TurnUsage,
+    endpoint: Option<&weft_agent::ModelEndpoint>,
+) {
+    let mut cur = load_session_telemetry(state, owner, session_id);
+    let turns = cur["turns"].as_u64().unwrap_or(0) + 1;
+    let steps = cur["steps"].as_u64().unwrap_or(0) + (steps_added.max(1) as u64);
+    let total_tokens = cur["totalTokens"].as_u64().unwrap_or(0) + usage.total_tokens;
+    let prompt_tokens = cur["promptTokens"].as_u64().unwrap_or(0) + usage.prompt_tokens;
+    let completion_tokens = cur["completionTokens"].as_u64().unwrap_or(0) + usage.completion_tokens;
+    let cache_read_tokens = cur["cacheReadTokens"].as_u64().unwrap_or(0) + usage.cached_tokens;
+    let reasoning_tokens = cur["reasoningTokens"].as_u64().unwrap_or(0) + usage.reasoning_tokens;
+    let tps = usage
+        .decode_tok_s
+        .filter(|v| *v > 0.0)
+        .map(|v| v.round().max(1.0) as u64)
+        .or_else(|| {
+            if usage.decode_ms >= 25 && usage.completion_tokens > 0 {
+                Some(((usage.completion_tokens as f64) * 1000.0 / (usage.decode_ms as f64)).round().max(1.0) as u64)
+            } else if usage.elapsed_ms > 50 && usage.completion_tokens > 0 {
+                Some(((usage.completion_tokens as f64) * 1000.0 / (usage.elapsed_ms as f64)).round().max(1.0) as u64)
+            } else {
+                cur["tokensPerSecond"].as_u64()
+            }
+        });
+    let prompt_tps = usage
+        .prompt_tok_s
+        .filter(|v| *v > 0.0)
+        .map(|v| v.round().max(1.0) as u64)
+        .or_else(|| cur["promptTokPerSec"].as_u64());
+    let draft_rate = if usage.draft_total > 0 {
+        Some(((usage.draft_accepted as f64 / usage.draft_total as f64) * 100.0).round() as u64)
+    } else {
+        cur["draftAcceptRate"].as_u64()
+    };
+    let cache_rate = if prompt_tokens > 0 && cache_read_tokens > 0 {
+        Some(((cache_read_tokens as f64 / prompt_tokens as f64) * 100.0).round() as u64)
+    } else {
+        None
+    };
+    let used_tokens = if usage.last_prompt_tokens > 0 {
+        usage.last_prompt_tokens + usage.completion_tokens
+    } else {
+        usage.total_tokens
+    };
+    let model_name = endpoint
+        .map(|ep| ep.model.clone())
+        .or_else(|| cur["modelName"].as_str().map(str::to_string));
+    let model_is_local = endpoint
+        .map(|ep| {
+            ep.base_url.contains("127.0.0.1")
+                || ep.base_url.contains("localhost")
+                || ep.base_url.contains("[::1]")
+        })
+        .or_else(|| cur["modelIsLocal"].as_bool());
+    let default_ctx = match model_name.as_deref() {
+        Some(m) if m.to_lowercase().contains("qwen4") || m.to_lowercase().contains("qwen3") => 262_144,
+        _ => 131_072,
+    };
+    let context_window = cur
+        .pointer("/contextUsage/contextWindow")
+        .and_then(Value::as_u64)
+        .filter(|w| *w >= default_ctx)
+        .unwrap_or(default_ctx);
+    cur = json!({
+        "turns": turns,
+        "steps": steps,
+        "totalTokens": total_tokens,
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "cacheReadTokens": cache_read_tokens,
+        "reasoningTokens": reasoning_tokens,
+        "lastPromptTokens": usage.last_prompt_tokens,
+        "lastCompletionTokens": usage.completion_tokens,
+        "tokensPerSecond": tps,
+        "promptTokPerSec": prompt_tps,
+        "ttftMs": if usage.ttft_ms > 0 { json!(usage.ttft_ms) } else { cur["ttftMs"].clone() },
+        "decodeMs": if usage.decode_ms > 0 { json!(usage.decode_ms) } else { cur["decodeMs"].clone() },
+        "lastTurnMs": if usage.elapsed_ms > 0 { json!(usage.elapsed_ms) } else { cur["lastTurnMs"].clone() },
+        "draftTotal": usage.draft_total,
+        "draftAccepted": usage.draft_accepted,
+        "draftAcceptRate": draft_rate,
+        "cacheHitRate": cache_rate,
+        "modelName": model_name,
+        "modelIsLocal": model_is_local,
+        "contextUsage": {
+            "usedTokens": used_tokens,
+            "contextWindow": context_window,
+        }
+    });
+    set_kv(state, owner, &format!("session_telemetry:{session_id}"), &cur);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{start_host, HostConfig};
+    use weft_agent::{ModelEndpoint, TurnUsage};
+
+    #[tokio::test]
+    async fn record_session_telemetry_preserves_true_decode_speed_and_strata_metrics() {
+        let dir = std::env::temp_dir().join(format!(
+            "mweft-telemetry-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let host = start_host(HostConfig {
+            bind_addr: "127.0.0.1:0".into(),
+            data_dir: dir.clone(),
+            ..Default::default()
+        })
+        .await
+        .expect("start host");
+        let owner = host.state.default_owner_id.clone();
+        let ep = ModelEndpoint {
+            protocol: "openai".into(),
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            api_key: String::new(),
+            model: "qwen4-35b-a3b-uncensored".into(),
+            deep_thinking: true,
+            thinking_effort: "high".into(),
+        };
+        let usage = TurnUsage {
+            prompt_tokens: 12_000,
+            completion_tokens: 480,
+            total_tokens: 12_480,
+            cached_tokens: 9_600,
+            reasoning_tokens: 180,
+            last_prompt_tokens: 12_000,
+            elapsed_ms: 8_000, // wall time would falsely give 60 tok/s
+            ttft_ms: 5_100,
+            decode_ms: 2_860,
+            prompt_tok_s: Some(470.5),
+            decode_tok_s: Some(167.8),
+            draft_total: 40,
+            draft_accepted: 18,
+        };
+        record_session_telemetry(&host.state, &owner, "sess-test-t1", 2, &usage, Some(&ep));
+        let loaded = load_session_telemetry(&host.state, &owner, "sess-test-t1");
+        assert_eq!(loaded["tokensPerSecond"], json!(168));
+        assert_eq!(loaded["promptTokPerSec"], json!(471));
+        assert_eq!(loaded["ttftMs"], json!(5100));
+        assert_eq!(loaded["reasoningTokens"], json!(180));
+        assert_eq!(loaded["draftAcceptRate"], json!(45));
+        assert_eq!(loaded["cacheHitRate"], json!(80));
+        assert_eq!(loaded["modelIsLocal"], json!(true));
+        assert_eq!(loaded["contextUsage"]["contextWindow"], json!(262144));
+        host.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

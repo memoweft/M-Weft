@@ -247,6 +247,39 @@ pub(super) fn run_background_agent_turn(
             })
         });
 
+        let state_browser = state.clone();
+        let browser_panel_handler: Option<PhoneActionHandler> = {
+            let has_desktop = state_browser
+                .desktop_action_handler
+                .lock()
+                .ok()
+                .map(|g| g.is_some())
+                .unwrap_or(false);
+            if has_desktop {
+                Some(Arc::new(move |action: String, mut b_args: Value| {
+                    let st = state_browser.clone();
+                    Box::pin(async move {
+                        let handler = st
+                            .desktop_action_handler
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.clone())
+                            .ok_or_else(|| "desktop browser panel unavailable".to_string())?;
+                        if let Some(obj) = b_args.as_object_mut() {
+                            obj.insert("action".to_string(), json!(action));
+                        } else {
+                            b_args = json!({ "action": action });
+                        }
+                        tokio::task::spawn_blocking(move || handler("browser_panel", &b_args))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    })
+                }))
+            } else {
+                None
+            }
+        };
+
         let turn_res = state
             .agent
             .run_turn_with_metrics(
@@ -261,6 +294,7 @@ pub(super) fn run_background_agent_turn(
                     data_dir: Some(state.data_dir.clone()),
                     approval_decider: Some(decider),
                     phone_handler: Some(phone_handler),
+                    browser_panel_handler,
                 },
             )
             .await;

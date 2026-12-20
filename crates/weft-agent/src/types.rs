@@ -123,8 +123,15 @@ pub struct TurnUsage {
     pub completion_tokens: u64,
     pub total_tokens: u64,
     pub cached_tokens: u64,
+    pub reasoning_tokens: u64,
     pub last_prompt_tokens: u64,
     pub elapsed_ms: u64,
+    pub ttft_ms: u64,
+    pub decode_ms: u64,
+    pub prompt_tok_s: Option<f64>,
+    pub decode_tok_s: Option<f64>,
+    pub draft_total: u64,
+    pub draft_accepted: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -142,4 +149,5 @@ pub struct TurnRunExtras {
     pub data_dir: Option<PathBuf>,
     pub approval_decider: Option<ApprovalDecider>,
     pub phone_handler: Option<PhoneActionHandler>,
+    pub browser_panel_handler: Option<PhoneActionHandler>,
 }

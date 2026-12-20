@@ -1,8 +1,11 @@
+use crate::llm_helpers::drain_inline_think_or_text;
 use crate::{AgentError, AgentEvent, ChatMessage, ModelEndpoint};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use tokio::sync::{broadcast, watch};
+
+pub use crate::llm_helpers::generate_short_title;
 
 #[derive(Debug, Clone)]
 pub struct ToolCallRequest {
@@ -20,10 +23,17 @@ pub struct StepCompletion {
     pub completion_tokens: u64,
     pub total_tokens: u64,
     pub cached_tokens: u64,
+    pub reasoning_tokens: u64,
     pub elapsed_ms: u64,
+    pub ttft_ms: u64,
+    pub decode_ms: u64,
+    pub prompt_tok_s: Option<f64>,
+    pub decode_tok_s: Option<f64>,
+    pub draft_total: u64,
+    pub draft_accepted: u64,
 }
 
-fn build_http_client(base_url: &str, connect_secs: u64, total_secs: Option<u64>) -> Result<reqwest::Client, AgentError> {
+pub(crate) fn build_http_client(base_url: &str, connect_secs: u64, total_secs: Option<u64>) -> Result<reqwest::Client, AgentError> {
     let is_loopback = base_url.starts_with("http://127.0.0.1")
         || base_url.starts_with("http://localhost")
         || base_url.starts_with("http://[::1]");
@@ -48,7 +58,7 @@ fn format_transport_error(url: &str, err: &reqwest::Error) -> String {
     }
 }
 
-fn resolve_completions_url(endpoint: &ModelEndpoint) -> String {
+pub(crate) fn resolve_completions_url(endpoint: &ModelEndpoint) -> String {
     let base = endpoint.base_url.trim_end_matches('/');
     if endpoint.protocol.eq_ignore_ascii_case("anthropic") {
         format!("{base}/messages")
@@ -214,6 +224,11 @@ pub async fn stream_completion(
     let mut pending_calls: BTreeMap<usize, ToolCallRequest> = BTreeMap::new();
     let mut in_inline_think = false;
     let mut content_tag_buf = String::new();
+    let mut first_token_ms: Option<u64> = None;
+    let mut server_prompt_ms: Option<f64> = None;
+    let mut server_predicted_ms: Option<f64> = None;
+    let mut server_prompt_tps: Option<f64> = None;
+    let mut server_decode_tps: Option<f64> = None;
 
     const STREAM_IDLE_TIMEOUT_SECS: u64 = 90;
     loop {
@@ -263,6 +278,37 @@ pub async fn stream_completion(
                 {
                     out.cached_tokens = cached;
                 }
+                if let Some(rt) = usage
+                    .pointer("/completion_tokens_details/reasoning_tokens")
+                    .and_then(Value::as_u64)
+                {
+                    out.reasoning_tokens = rt;
+                }
+            }
+            if let Some(timings) = v.get("timings").filter(|t| t.is_object()) {
+                if let Some(pm) = timings.get("prompt_ms").and_then(Value::as_f64) {
+                    server_prompt_ms = Some(pm);
+                }
+                if let Some(dm) = timings.get("predicted_ms").and_then(Value::as_f64) {
+                    server_predicted_ms = Some(dm);
+                }
+                if let Some(ps) = timings.get("prompt_per_second").and_then(Value::as_f64).filter(|x| *x > 0.0) {
+                    server_prompt_tps = Some(ps);
+                }
+                if let Some(ds) = timings.get("predicted_per_second").and_then(Value::as_f64).filter(|x| *x > 0.0) {
+                    server_decode_tps = Some(ds);
+                }
+                if let Some(dn) = timings.get("draft_n").and_then(Value::as_u64) {
+                    out.draft_total = dn;
+                }
+                if let Some(da) = timings.get("draft_n_accepted").and_then(Value::as_u64) {
+                    out.draft_accepted = da;
+                }
+                if out.cached_tokens == 0 {
+                    if let Some(cn) = timings.get("cache_n").and_then(Value::as_u64) {
+                        out.cached_tokens = cn;
+                    }
+                }
             }
             if let Some(delta) = v.pointer("/choices/0/delta") {
                 let rc_opt = delta
@@ -271,6 +317,7 @@ pub async fn stream_completion(
                     .or_else(|| delta.get("reasoning").and_then(Value::as_str));
                 if let Some(rc) = rc_opt {
                     if !rc.is_empty() {
+                        first_token_ms.get_or_insert_with(|| t_req.elapsed().as_millis() as u64);
                         out.reasoning.push_str(rc);
                         let _ = events_tx.send(AgentEvent::ThinkingDelta {
                             run_id: run_id.to_string(),
@@ -280,6 +327,7 @@ pub async fn stream_completion(
                 }
                 if let Some(c) = delta.get("content").and_then(Value::as_str) {
                     if !c.is_empty() {
+                        first_token_ms.get_or_insert_with(|| t_req.elapsed().as_millis() as u64);
                         content_tag_buf.push_str(c);
                         drain_inline_think_or_text(
                             &mut content_tag_buf,
@@ -292,6 +340,9 @@ pub async fn stream_completion(
                     }
                 }
                 if let Some(arr) = delta.get("tool_calls").and_then(Value::as_array) {
+                    if !arr.is_empty() {
+                        first_token_ms.get_or_insert_with(|| t_req.elapsed().as_millis() as u64);
+                    }
                     for tc in arr {
                         let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                         let entry = pending_calls.entry(idx).or_insert_with(|| ToolCallRequest {
@@ -348,194 +399,30 @@ pub async fn stream_completion(
     if out.total_tokens == 0 {
         out.total_tokens = out.prompt_tokens + out.completion_tokens;
     }
-    Ok(out)
-}
-
-fn drain_inline_think_or_text(
-    buf: &mut String,
-    in_think: &mut bool,
-    flush_all: bool,
-    out: &mut StepCompletion,
-    run_id: &str,
-    events_tx: &broadcast::Sender<AgentEvent>,
-) {
-    loop {
-        if *in_think {
-            if let Some(end_idx) = buf.find("</think>") {
-                let piece = buf[..end_idx].to_string();
-                buf.drain(..end_idx + "</think>".len());
-                *in_think = false;
-                if !piece.is_empty() {
-                    out.reasoning.push_str(&piece);
-                    let _ = events_tx.send(AgentEvent::ThinkingDelta {
-                        run_id: run_id.to_string(),
-                        delta: piece,
-                    });
-                }
-                // Trim immediate leading newline after </think>
-                while buf.starts_with('\n') || buf.starts_with('\r') {
-                    buf.remove(0);
-                }
-                continue;
-            }
-            if flush_all {
-                let piece = std::mem::take(buf);
-                if !piece.is_empty() {
-                    out.reasoning.push_str(&piece);
-                    let _ = events_tx.send(AgentEvent::ThinkingDelta {
-                        run_id: run_id.to_string(),
-                        delta: piece,
-                    });
-                }
-            } else if buf.len() > 16 {
-                // Keep last 8 bytes in case "</think>" straddles chunk boundary
-                let safe_end = floor_char_boundary_str(buf, buf.len() - 8);
-                if safe_end > 0 {
-                    let piece = buf[..safe_end].to_string();
-                    buf.drain(..safe_end);
-                    out.reasoning.push_str(&piece);
-                    let _ = events_tx.send(AgentEvent::ThinkingDelta {
-                        run_id: run_id.to_string(),
-                        delta: piece,
-                    });
-                }
-            }
-            break;
+    if out.reasoning_tokens == 0 && !out.reasoning.is_empty() {
+        out.reasoning_tokens = ((out.reasoning.chars().count() as u64) / 3).min(out.completion_tokens);
+    }
+    out.ttft_ms = server_prompt_ms
+        .map(|m| m.round().max(0.0) as u64)
+        .or(first_token_ms)
+        .unwrap_or(out.elapsed_ms);
+    out.decode_ms = server_predicted_ms
+        .map(|m| m.round().max(0.0) as u64)
+        .unwrap_or_else(|| out.elapsed_ms.saturating_sub(out.ttft_ms));
+    out.decode_tok_s = server_decode_tps.or_else(|| {
+        if out.decode_ms >= 25 && out.completion_tokens > 0 {
+            Some((out.completion_tokens as f64) * 1000.0 / (out.decode_ms as f64))
         } else {
-            if let Some(start_idx) = buf.find("<think>") {
-                let before = buf[..start_idx].to_string();
-                buf.drain(..start_idx + "<think>".len());
-                *in_think = true;
-                if !before.is_empty() {
-                    out.text.push_str(&before);
-                    let _ = events_tx.send(AgentEvent::TextDelta {
-                        run_id: run_id.to_string(),
-                        delta: before,
-                    });
-                }
-                continue;
-            }
-            if !flush_all && "<think>".starts_with(buf.as_str()) {
-                break;
-            }
-            if flush_all {
-                let piece = std::mem::take(buf);
-                if !piece.is_empty() {
-                    out.text.push_str(&piece);
-                    let _ = events_tx.send(AgentEvent::TextDelta {
-                        run_id: run_id.to_string(),
-                        delta: piece,
-                    });
-                }
-            } else if buf.contains('<') {
-                let lt = buf.rfind('<').unwrap_or(0);
-                if buf.len() - lt < 8 {
-                    if lt > 0 {
-                        let piece = buf[..lt].to_string();
-                        buf.drain(..lt);
-                        out.text.push_str(&piece);
-                        let _ = events_tx.send(AgentEvent::TextDelta {
-                            run_id: run_id.to_string(),
-                            delta: piece,
-                        });
-                    }
-                    break;
-                } else {
-                    let piece = std::mem::take(buf);
-                    out.text.push_str(&piece);
-                    let _ = events_tx.send(AgentEvent::TextDelta {
-                        run_id: run_id.to_string(),
-                        delta: piece,
-                    });
-                }
-            } else {
-                let piece = std::mem::take(buf);
-                if !piece.is_empty() {
-                    out.text.push_str(&piece);
-                    let _ = events_tx.send(AgentEvent::TextDelta {
-                        run_id: run_id.to_string(),
-                        delta: piece,
-                    });
-                }
-            }
-            break;
+            None
         }
-    }
-}
-
-fn floor_char_boundary_str(s: &str, mut idx: usize) -> usize {
-    if idx >= s.len() {
-        return s.len();
-    }
-    while idx > 0 && !s.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    idx
-}
-
-/// Non-blocking short AI conversation title generator (4–14 chars, thinking disabled).
-pub async fn generate_short_title(
-    endpoint: &ModelEndpoint,
-    user_text: &str,
-    assistant_text: &str,
-) -> Option<String> {
-    if endpoint.protocol.eq_ignore_ascii_case("anthropic") {
-        return None;
-    }
-    let client = build_http_client(&endpoint.base_url, 5, Some(10)).ok()?;
-    let url = resolve_completions_url(endpoint);
-    let user_snip: String = user_text.chars().take(180).collect();
-    let asst_snip: String = assistant_text.chars().take(180).collect();
-    let body = json!({
-        "model": endpoint.model,
-        "stream": false,
-        "max_tokens": 28,
-        "temperature": 0.2,
-        "chat_template_kwargs": { "enable_thinking": false },
-        "messages": [
-            {
-                "role": "system",
-                "content": "Summarize the conversation into a concise, natural title in the user's language (4 to 14 characters for Chinese, or 3 to 6 words for English). Output ONLY the title text without quotes, punctuation, prefixes, or explanation."
-            },
-            {
-                "role": "user",
-                "content": format!("User: {user_snip}\nAssistant: {asst_snip}")
-            }
-        ]
     });
-    let mut req = client.post(&url).json(&body);
-    if !endpoint.api_key.is_empty() {
-        req = req.bearer_auth(&endpoint.api_key);
-    }
-    let resp = req.send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let v: Value = resp.json().await.ok()?;
-    let raw = v.pointer("/choices/0/message/content")?.as_str()?;
-    // Strip any accidental <think>...</think> or quotes/newlines
-    let cleaned = if let Some(idx) = raw.find("</think>") {
-        &raw[idx + "</think>".len()..]
-    } else {
-        raw
-    };
-    let title: String = cleaned
-        .trim()
-        .trim_matches(|c: char| {
-            matches!(
-                c,
-                '"' | '\'' | '“' | '”' | '「' | '」' | '《' | '》' | '。' | '！' | '？' | '#' | '*'
-            )
-        })
-        .lines()
-        .next()?
-        .trim()
-        .chars()
-        .take(20)
-        .collect();
-    if title.chars().count() >= 2 {
-        Some(title)
-    } else {
-        None
-    }
+    out.prompt_tok_s = server_prompt_tps.or_else(|| {
+        let uncached = out.prompt_tokens.saturating_sub(out.cached_tokens);
+        if out.ttft_ms >= 25 && uncached > 0 {
+            Some((uncached as f64) * 1000.0 / (out.ttft_ms as f64))
+        } else {
+            None
+        }
+    });
+    Ok(out)
 }

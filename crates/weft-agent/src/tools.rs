@@ -23,6 +23,7 @@ pub struct ToolContext {
     pub approval_mode: ApprovalMode,
     pub approval_decider: Option<ApprovalDecider>,
     pub phone_handler: Option<PhoneActionHandler>,
+    pub browser_panel_handler: Option<PhoneActionHandler>,
     pub mcp_tools: Vec<McpToolSpec>,
     pub endpoint: Option<ModelEndpoint>,
     pub is_subagent: bool,

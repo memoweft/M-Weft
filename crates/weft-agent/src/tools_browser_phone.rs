@@ -163,13 +163,18 @@ pub(crate) fn browser_and_phone_tool_defs() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "browser",
-                "description": "Control the user's Microsoft Edge or Google Chrome directly via CDP (Chrome DevTools Protocol). Automatically attaches to debug ports (9222..9229) or opens a persistent browser window with preserved login cookies. Use for web navigation, interactive DOM clicking/typing, reading pages, and screenshots.",
+                "description": "Control either Mweft's built-in sidebar collaborative browser (target='panel', visible right inside Mweft with persistent cookies, DOM click/type/snapshot/read/screenshot) OR the user's real Microsoft Edge/Chrome via CDP (target='external'). Default target='auto' uses 'panel' if the sidebar browser already has a page open, otherwise 'external'. Use target='panel' whenever the user asks to open Mweft's built-in/sidebar browser or co-browse inside Mweft.",
                 "parameters": {
                     "type": "object",
                     "properties": {
+                        "target": {
+                            "type": "string",
+                            "enum": ["auto", "panel", "external"],
+                            "description": "'panel' = Mweft built-in sidebar browser (auto-opens right panel); 'external' = user's Edge/Chrome via CDP; 'auto' = follow active panel or default to external."
+                        },
                         "action": {
                             "type": "string",
-                            "enum": ["status", "open", "snapshot", "click", "type", "press", "scroll", "read", "screenshot"]
+                            "enum": ["status", "open", "snapshot", "click", "type", "press", "scroll", "read", "screenshot", "back", "forward", "reload"]
                         },
                         "url": { "type": "string" },
                         "ref": { "type": "string", "description": "Element ref from open/snapshot (e.g. 'e1', 'e4')." },
@@ -227,12 +232,61 @@ pub(crate) async fn exec_browser(
         .ok_or_else(|| AgentError::Tool("missing browser action".into()))?;
     let is_mut = !matches!(action, "status" | "snapshot" | "read" | "screenshot");
     check_approval(ctx, "browser", raw_args, is_mut).await?;
-    let dd = ctx.data_dir.as_deref();
 
+    let target = args
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or("auto");
+
+    let use_panel = if let Some(ref panel) = ctx.browser_panel_handler {
+        match target {
+            "panel" => true,
+            "external" => false,
+            _ => {
+                // In `auto` mode, follow the sidebar panel if the user already has a page open there.
+                if let Ok(st) = panel("status".to_string(), json!({})).await {
+                    let has_url = st
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                    let visible_or_detached = st.get("visible").and_then(Value::as_bool).unwrap_or(false)
+                        || st.get("detached").and_then(Value::as_bool).unwrap_or(false);
+                    has_url && visible_or_detached
+                } else {
+                    false
+                }
+            }
+        }
+    } else {
+        if target == "panel" {
+            return Err(AgentError::Tool(
+                "Mweft built-in sidebar browser is unavailable in headless mode; retry with target='external'.".into(),
+            ));
+        }
+        false
+    };
+
+    if use_panel {
+        return exec_panel_browser(ctx, action, args).await;
+    }
+
+    let dd = ctx.data_dir.as_deref();
     match action {
         "status" => {
             let st = weft_pilot::browser_cdp::status(dd).await;
-            Ok(ToolOutput::plain(serde_json::to_string_pretty(&st).unwrap_or_default()))
+            let panel_st = if let Some(ref panel) = ctx.browser_panel_handler {
+                panel("status".to_string(), json!({})).await.ok()
+            } else {
+                None
+            };
+            Ok(ToolOutput::plain(
+                serde_json::to_string_pretty(&json!({
+                    "external": st,
+                    "panel": panel_st,
+                }))
+                .unwrap_or_default(),
+            ))
         }
         "open" => {
             let url = args
@@ -301,6 +355,17 @@ pub(crate) async fn exec_browser(
                 .map_err(|e| AgentError::Tool(e.to_string()))?;
             Ok(ToolOutput::plain(serde_json::to_string_pretty(&res).unwrap_or_default()))
         }
+        "back" | "forward" | "reload" => {
+            let key = match action {
+                "back" => "Alt+ArrowLeft",
+                "forward" => "Alt+ArrowRight",
+                _ => "F5",
+            };
+            let res = weft_pilot::browser_cdp::press_key(dd, key)
+                .await
+                .map_err(|e| AgentError::Tool(e.to_string()))?;
+            Ok(ToolOutput::plain(serde_json::to_string(&res).unwrap_or_default()))
+        }
         "screenshot" => {
             let bytes = weft_pilot::browser_cdp::screenshot_jpeg(dd)
                 .await
@@ -317,6 +382,60 @@ pub(crate) async fn exec_browser(
         }
         other => Err(AgentError::Tool(format!("unsupported browser action: {other}"))),
     }
+}
+
+async fn exec_panel_browser(
+    ctx: &ToolContext,
+    action: &str,
+    args: &Value,
+) -> Result<ToolOutput, AgentError> {
+    let panel = ctx
+        .browser_panel_handler
+        .as_ref()
+        .ok_or_else(|| AgentError::Tool("built-in sidebar browser unavailable".into()))?;
+    let mut payload = args.as_object().cloned().unwrap_or_default();
+    payload.insert("conversationId".to_string(), json!(ctx.conversation_id));
+    payload.insert("fromAgent".to_string(), json!(true));
+    let mapped = match action {
+        "open" => "agent_open",
+        "snapshot" => "agent_snapshot",
+        "read" => "agent_read",
+        "click" => "agent_click",
+        "type" => "agent_type",
+        "press" => "agent_press",
+        "scroll" => "agent_scroll",
+        "screenshot" => "screenshot",
+        other => other,
+    };
+    let res = panel(mapped.to_string(), Value::Object(payload))
+        .await
+        .map_err(AgentError::Tool)?;
+    if action == "screenshot" {
+        if let Some(data_url) = res.get("dataUrl").and_then(Value::as_str) {
+            if let Some((_, b64)) = data_url.split_once(',') {
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                    let saved = save_step_image(ctx, "panel-web", &bytes);
+                    return Ok(ToolOutput {
+                        text: json!({
+                            "channel": "panel",
+                            "captured": true,
+                            "url": res["url"],
+                            "title": res["title"],
+                            "bytes": bytes.len(),
+                        })
+                        .to_string(),
+                        file_path: saved.clone(),
+                        image_path: saved,
+                        image_data_url: Some(data_url.to_string()),
+                        is_output_artifact: false,
+                    });
+                }
+            }
+        }
+    }
+    Ok(ToolOutput::plain(
+        serde_json::to_string_pretty(&res).unwrap_or_else(|_| res.to_string()),
+    ))
 }
 
 pub(crate) async fn exec_phone(

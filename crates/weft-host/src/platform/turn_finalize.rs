@@ -54,7 +54,14 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
 
     clear_live_stream_for_turn(&state, &session_id, &chat_id);
     if turn_usage.total_tokens > 0 {
-        record_session_telemetry(&state, &owner, &session_id, turn_steps, &turn_usage);
+        record_session_telemetry(
+            &state,
+            &owner,
+            &session_id,
+            turn_steps,
+            &turn_usage,
+            endpoint_for_title.as_ref(),
+        );
     }
 
     let full_task_id = format!("{session_id}:{turn_task_id}");

@@ -5229,3 +5229,97 @@ body.devices-open :is(.main-chat-tools, #conversation-resources, .usage-title-bu
   word-break: break-word;
   overflow-x: auto;
 }
+.telemetry-popover {
+  position: fixed;
+  z-index: 1200;
+  width: 318px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface, #ffffff) 94%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.telemetry-popover[hidden] { display: none; }
+.tele-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.tele-pop-model {
+  font-size: 11px;
+  color: var(--ink-muted);
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tele-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.tele-pop-cell {
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle, rgba(127, 127, 127, 0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tele-pop-cell.is-accent {
+  border-color: color-mix(in srgb, var(--accent, #2563eb) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent, #2563eb) 7%, transparent);
+}
+.tele-pop-k {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.tele-pop-v {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.tele-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.tele-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tele-pop-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.tele-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+.telemetry-pace {
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 999px;
+  transition: background-color 140ms ease;
+}
+.telemetry-pace:hover,
+.telemetry-pace[aria-expanded="true"] {
+  background: var(--surface-hover, rgba(15, 23, 42, 0.06));
+}
+#capsule-toggle.is-active {
+  color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 11%, transparent);
+}

@@ -10,9 +10,11 @@ path = "src/main.rs"
 
 [dependencies]
 weft-core = { workspace = true }
+weft-agent = { workspace = true }
 weft-host = { workspace = true }
 weft-pilot = { workspace = true }
 weft-updater = { workspace = true }
+base64 = { workspace = true }
 tauri = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }

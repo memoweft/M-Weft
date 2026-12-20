@@ -459,6 +459,7 @@ mod tests {
             approval_mode: ApprovalMode::AllowAll,
             approval_decider: None,
             phone_handler: None,
+            browser_panel_handler: None,
             mcp_tools: vec![],
             endpoint: None,
             is_subagent: false,

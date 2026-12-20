@@ -34,6 +34,12 @@ pub(crate) fn desktop_preload_bridge_script(version: &str) -> String {
     return invoke(fallbackCmd);
   }};
   const noopUnsub = () => () => {{}};
+  const browserStateListeners = new Set();
+  window.__weftEmitBrowserState = (state) => {{
+    for (const cb of browserStateListeners) {{
+      try {{ cb(state); }} catch (_e) {{}}
+    }}
+  }};
 
   let captionHost = null;
   function applyCaptionPalette(palette) {{
@@ -243,7 +249,11 @@ pub(crate) fn desktop_preload_bridge_script(version: &str) -> String {
     onUpdateState: noopUnsub,
     onConversation: noopUnsub,
     onSendTo: noopUnsub,
-    onBrowserState: noopUnsub,
+    onBrowserState: (cb) => {{
+      if (typeof cb !== 'function') return () => {{}};
+      browserStateListeners.add(cb);
+      return () => {{ browserStateListeners.delete(cb); }};
+    }},
     onBrowserScreenshot: noopUnsub,
     updateState: async () => ({{ status: 'up-to-date', version: '{version}', layers: [] }}),
     checkUpdates: async () => ({{ status: 'up-to-date', version: '{version}' }}),
@@ -293,10 +303,12 @@ pub(crate) fn desktop_preload_bridge_script(version: &str) -> String {
       return {{ status: res.status, body, headers }};
     }},
     abortPersonalFetch: async () => ({{ ok: true }}),
-    browser: async () => {{
-      const res = await fetch('/personal/v1/workspaces/browser');
-      return res.json().catch(() => ({{ available: false }}));
+    browser: async (action, payload) => {{
+      const res = await invoke('browser_panel', {{ action: String(action || 'status'), ...(payload || {{}}) }});
+      if (res && typeof res === 'object') return res;
+      throw new Error('BROWSER_RECONNECTING');
     }},
+    capsule: async (action, payload) => invoke('capsule_control', {{ action: String(action || 'toggle'), ...(payload || {{}}) }}),
     clipboardImage: async () => null,
     captureRegion: () => invoke('pilot_capture_now'),
     pilotCapture: () => invoke('pilot_capture_now'),
