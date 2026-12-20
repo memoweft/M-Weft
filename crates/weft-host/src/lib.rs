@@ -3,6 +3,7 @@
 //! plus zero-Node static asset hosting for `/personal/v1/ui/*`.
 
 pub mod phone_bridge;
+pub mod platform;
 pub mod platform_routes;
 pub mod routes;
 
