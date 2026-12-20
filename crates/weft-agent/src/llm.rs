@@ -26,8 +26,14 @@ pub async fn stream_completion(
     events_tx: &broadcast::Sender<AgentEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> Result<StepCompletion, AgentError> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
+    let is_loopback = endpoint.base_url.starts_with("http://127.0.0.1")
+        || endpoint.base_url.starts_with("http://localhost")
+        || endpoint.base_url.starts_with("http://[::1]");
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(180));
+    if is_loopback {
+        builder = builder.no_proxy();
+    }
+    let client = builder
         .build()
         .map_err(|e| AgentError::Llm(e.to_string()))?;
 

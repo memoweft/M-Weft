@@ -497,8 +497,11 @@
         (b.strength + b.recency * 0.5) - (a.strength + a.recency * 0.5));
       cachedMeSpokes = ranked.slice(0, Math.min(12, Math.max(4, Math.round(n * 0.16)))).map(m => m.key);
 
-      // Exact geodesic lattice connects ONLY active sphere stars (r <= 0.99 -> razor-clean round sphere!)
-      const surfaceList = activeList.filter(m => m.pinned || m.strength >= 0.50);
+      // Exact geodesic lattice connects top active sphere stars (capped at 280 for 60fps even with 2,000+ stars!)
+      const surfaceAll = activeList.filter(m => m.pinned || m.strength >= 0.50);
+      const surfaceList = surfaceAll.length > 280
+        ? surfaceAll.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.strength - a.strength).slice(0, 280)
+        : surfaceAll;
       const sn = surfaceList.length;
       const kNeighbors = sn <= 20 ? 3 : sn <= 80 ? 3 : 4;
       const maxAng = sn <= 20 ? 1.65 : sn <= 80 ? 0.95 : 0.48;
@@ -688,6 +691,64 @@
       c.restore();
     }
 
+    const starSpriteCache = new Map();
+    function getStarSprite(dark, dim, warm) {
+      const key = `${dark ? 'd' : 'l'}:${dim ? '0' : '1'}:${warm ? 'w' : 'c'}`;
+      let sp = starSpriteCache.get(key);
+      if (sp) return sp;
+      const sz = 64;
+      const half = sz / 2;
+      sp = document.createElement('canvas');
+      sp.width = sz;
+      sp.height = sz;
+      const sc = sp.getContext('2d');
+      const g = sc.createRadialGradient(half, half, 0, half, half, half);
+      if (dark) {
+        if (dim) {
+          g.addColorStop(0.00, 'rgba(180,194,212,0.85)');
+          g.addColorStop(0.22, 'rgba(130,148,172,0.34)');
+          g.addColorStop(0.55, 'rgba(94,112,138,0.08)');
+          g.addColorStop(1.00, 'rgba(94,112,138,0)');
+        } else {
+          const innerRgb = warm ? '255,250,242' : '244,249,255';
+          const midRgb = warm ? '238,236,246' : '212,232,255';
+          const outerRgb = '165,204,252';
+          g.addColorStop(0.00, 'rgba(255,255,255,0.96)');
+          g.addColorStop(0.10, `rgba(${innerRgb},0.86)`);
+          g.addColorStop(0.22, `rgba(${midRgb},0.42)`);
+          g.addColorStop(0.38, `rgba(${outerRgb},0.17)`);
+          g.addColorStop(0.60, `rgba(${outerRgb},0.055)`);
+          g.addColorStop(1.00, `rgba(${outerRgb},0)`);
+        }
+      } else {
+        if (dim) {
+          g.addColorStop(0.00, 'rgba(100,116,139,0.84)');
+          g.addColorStop(0.28, 'rgba(148,163,184,0.34)');
+          g.addColorStop(1.00, 'rgba(148,163,184,0)');
+        } else {
+          const coreRgb = warm ? '2,132,199' : '29,78,216';
+          const midRgb = warm ? '14,165,233' : '59,130,246';
+          const outerRgb = warm ? '56,189,248' : '96,165,250';
+          g.addColorStop(0.00, `rgba(${coreRgb},0.98)`);
+          g.addColorStop(0.18, `rgba(${coreRgb},0.88)`);
+          g.addColorStop(0.34, `rgba(${midRgb},0.42)`);
+          g.addColorStop(0.56, `rgba(${outerRgb},0.16)`);
+          g.addColorStop(0.82, `rgba(${outerRgb},0.04)`);
+          g.addColorStop(1.00, `rgba(${outerRgb},0)`);
+        }
+      }
+      sc.fillStyle = g;
+      sc.fillRect(0, 0, sz, sz);
+      if (!dim) {
+        sc.fillStyle = dark ? '#ffffff' : '#f0f9ff';
+        sc.beginPath();
+        sc.arc(half, half, dark ? 3.2 : 2.4, 0, Math.PI * 2);
+        sc.fill();
+      }
+      starSpriteCache.set(key, sp);
+      return sp;
+    }
+
     // True Optical PSF Starlight Renderer (Deep Space crystal white->ice-blue; Pure White Aurora Blue-Cyan + #F0F9FF core)
     function drawStar(c, x, y, r, alpha, dark, opts = {}) {
       const {
@@ -734,6 +795,13 @@
       if (dark) {
         c.globalCompositeOperation = 'lighter';
         const bloomR = dim ? coreR * 3.4 : coreR * (5.2 + pulse * 1.9 + glow * 1.6 + focusEnergy * 4.4);
+        if (!hovered && !selected && ripple <= 0 && synapseRing <= 0 && state.stars.length > 350) {
+          const sprite = getStarSprite(true, dim, warmth > 0.65);
+          c.globalAlpha = Math.min(1, alpha);
+          c.drawImage(sprite, x - bloomR, y - bloomR, bloomR * 2, bloomR * 2);
+          c.restore();
+          return;
+        }
         const g = c.createRadialGradient(x, y, 0, x, y, bloomR);
         if (dim) {
           g.addColorStop(0.00, `rgba(180,194,212,${(alpha * 0.85).toFixed(3)})`);
@@ -770,6 +838,13 @@
         // Pure White mode: Luminous M-Weft Aurora Blue-Cyan star pearls with gamma-lifted clarity
         const a = Math.min(1, Math.pow(Math.max(0.01, alpha), 0.58));
         const bloomR = dim ? coreR * 3.1 : coreR * (5.2 + pulse * 1.7 + glow * 1.4 + focusEnergy * 3.8);
+        if (!hovered && !selected && ripple <= 0 && synapseRing <= 0 && state.stars.length > 350) {
+          const sprite = getStarSprite(false, dim, warmth > 0.65);
+          c.globalAlpha = Math.min(1, a);
+          c.drawImage(sprite, x - bloomR, y - bloomR, bloomR * 2, bloomR * 2);
+          c.restore();
+          return;
+        }
         const g = c.createRadialGradient(x, y, 0, x, y, bloomR);
         if (dim) {
           g.addColorStop(0.00, `rgba(100,116,139,${(a * 0.84).toFixed(3)})`);

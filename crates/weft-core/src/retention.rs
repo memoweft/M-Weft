@@ -313,7 +313,7 @@ pub fn build_memory_links(items: &[MemoryItem]) -> HashMap<String, Vec<String>> 
     }
 
     // Accumulate pairwise scores only across co-occurring postings (skip overly frequent stop-postings)
-    let max_bucket = (n / 2).max(24);
+    let max_bucket = (n / 6).clamp(24, 96);
     let mut scores: Vec<HashMap<usize, u32>> = vec![HashMap::new(); n];
 
     for list in postings.values() {

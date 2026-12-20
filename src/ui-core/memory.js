@@ -1065,7 +1065,7 @@ globalThis.WeftUiCore.factories.memory = (core, effects, environment) => {
     async function scanSmartCleanMemories() {
         return core.memoryRequest('/smart-clean', { method: 'POST', body: {} });
     }
-    async function loadMemorySphere({ limit = 400, includeEpisodes = true } = {}) {
+    async function loadMemorySphere({ limit = 2500, includeEpisodes = true } = {}) {
         const params = new URLSearchParams({ limit: String(limit), includeEpisodes: includeEpisodes ? 'true' : 'false' });
         const result = await core.memoryRequest(`/sphere?${params.toString()}`);
         core.memory.sphere = result ?? null;

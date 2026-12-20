@@ -253,8 +253,8 @@ async fn memory_sphere(
     let limit = q
         .get("limit")
         .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(400)
-        .clamp(1, 1000);
+        .unwrap_or(2500)
+        .clamp(1, 5000);
     let include_episodes = q.get("includeEpisodes").map(|s| s != "false").unwrap_or(true);
     match state.memory.build_sphere(&owner, limit, include_episodes) {
         Ok(sphere) => {
