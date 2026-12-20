@@ -1549,6 +1549,10 @@ body.preview-open .welcome-cards {
   padding: 0 4px;
   font-size: 11px;
   line-height: 1.4;
+  min-height: 1.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink-muted);
 }
 
