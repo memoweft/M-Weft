@@ -92,8 +92,13 @@ function toHexColor(value, fallback = '#1f2328') {
     const key = JSON.stringify(palette);
     if (key !== lastPalette) { lastPalette = key; void native.setTheme(palette).catch(() => { lastPalette = ''; }); }
   };
-  new MutationObserver(updateTheme).observe(document.documentElement, { attributes: true });
-  new MutationObserver(updateTheme).observe(document.body, { attributes: true });
+  let themeRaf = 0;
+  const scheduleThemeUpdate = () => {
+    if (themeRaf) return;
+    themeRaf = requestAnimationFrame(() => { themeRaf = 0; updateTheme(); });
+  };
+  new MutationObserver(scheduleThemeUpdate).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent', 'class'] });
+  new MutationObserver(scheduleThemeUpdate).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-memory-look'] });
   if (native.platform === 'win32') {
     // Track modal opening order rather than DOM order, including dynamically
     // created confirmations, Esc/form closes, removal and close/reopen cycles.
@@ -111,10 +116,10 @@ function toHexColor(value, fallback = '#1f2328') {
         }
       }
       for (const dialog of document.querySelectorAll('dialog:modal')) if (!modals.includes(dialog)) modals.push(dialog);
-      updateTheme();
-    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['open', 'class', 'style', 'hidden'] });
+      scheduleThemeUpdate();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['open', 'class', 'hidden'] });
   }
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateTheme);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', scheduleThemeUpdate);
   updateTheme();
   globalThis.WeftDesktopUI = {
     init({ openConversation, error, readyForFiles, receiveFiles }) {

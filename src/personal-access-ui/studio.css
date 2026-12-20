@@ -2621,12 +2621,12 @@ body.preview-open .welcome-cards {
   grid-template-columns: 224px minmax(0, 1fr);
 }
 #settings-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(7px);
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: none;
 }
 :root[data-theme="dark"] #settings-dialog::backdrop {
-  background: rgba(4, 6, 10, 0.66);
-  backdrop-filter: blur(10px);
+  background: rgba(4, 6, 10, 0.68);
+  backdrop-filter: none;
 }
 /* Enforce bright high-contrast setting titles across BOTH light and dark modes */
 .settings-dialog .settings-row :is(label, .wm-row-title) {
@@ -5327,4 +5327,102 @@ body.devices-open :is(.main-chat-tools, #conversation-resources, .usage-title-bu
 #capsule-toggle.is-active {
   color: var(--accent, #2563eb);
   background: color-mix(in srgb, var(--accent, #2563eb) 11%, transparent);
+}
+
+/* ==========================================================================
+   14. High-Contrast ::selection (Literal hex — immune to Chromium Highlight Inheritance)
+   ========================================================================== */
+::selection {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  text-shadow: none !important;
+}
+:root[data-accent="purple"] ::selection {
+  background-color: #7c3aed !important;
+  color: #ffffff !important;
+}
+:root[data-accent="green"] ::selection {
+  background-color: #15803d !important;
+  color: #ffffff !important;
+}
+:root[data-accent="blue"] ::selection {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"] ::selection {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"][data-accent="purple"] ::selection {
+  background-color: #7c3aed !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"][data-accent="green"] ::selection {
+  background-color: #15803d !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   15. Clear Reading Hierarchy: Main Reply Body vs Process/Thinking/UI Chrome
+   ========================================================================== */
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) {
+  padding-top: 10px;
+}
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) :is(.markdown-body, .markdown, .message-text),
+#conversation-pane.chat-workspace .message.user > .message-text,
+#conversation-pane.chat-workspace .message.user .message-user-bubble {
+  font-size: calc(var(--text-size, 14px) + 1px) !important;
+  line-height: 1.78;
+  font-weight: 420;
+  color: var(--ink);
+  letter-spacing: 0.005em;
+}
+:root:not([data-theme="dark"]):not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) :is(.markdown-body, .markdown, .message-text),
+:root:not([data-theme="dark"]):not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.user > .message-text {
+  color: #0f172a;
+}
+:root[data-theme="dark"]:not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) :is(.markdown-body, .markdown, .message-text),
+:root[data-theme="dark"]:not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.user > .message-text {
+  color: #f4f7fc;
+}
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) .markdown-body :is(h1, h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: inherit;
+}
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) .markdown-body strong {
+  font-weight: 640;
+  color: inherit;
+}
+/* Quieter, clearly subordinate process / tool / thinking / interim layers */
+#conversation-pane.chat-workspace .message.assistant.is-interim-reply :is(.markdown-body, .markdown, .message-text) {
+  font-size: calc(var(--text-size, 14px) - 1px) !important;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+#conversation-pane.chat-workspace .execution-block > .inline-progress-summary {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+#conversation-pane.chat-workspace .execution-records .execution-step > summary,
+#conversation-pane.chat-workspace .execution-records .execution-step-group > summary {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+#conversation-pane.chat-workspace .execution-step .step-title {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+#conversation-pane.chat-workspace .model-thinking .thinking-body p {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-muted);
+}
+.session-rail .session-list .session-row > button:first-child {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.session-rail .session-list .session-row.is-current > button:first-child {
+  color: var(--ink);
+  font-weight: 560;
 }

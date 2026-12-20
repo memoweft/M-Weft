@@ -95,7 +95,7 @@ body:has(#settings-dialog[open]) dialog.cloud-login-dialog::backdrop { backdrop-
 #settings-dialog details > summary::after { content:''; width:6px; height:6px; flex:none; margin-right:4px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg); transition:transform var(--dur-3) var(--ease-out); }
 #settings-dialog details[open] > summary::after { transform:rotate(225deg); }
 #settings-dialog details > summary:hover { color:var(--ink); }
-.settings-dialog ::selection { background:var(--wm-selection-bg, color-mix(in srgb,var(--accent) 36%,transparent)); color:var(--wm-selection-ink, var(--ink)); }
+.settings-dialog ::selection { background:#2563eb; color:#ffffff; }
 .settings-dialog :is(.settings-category,.settings-navigation) { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--ink) 20%,transparent) transparent; }
 .settings-category-picker { display:none; }
 .settings-empty { padding:12px; font-size:var(--settings-small); color:var(--ink-muted); }
@@ -430,4 +430,4 @@ html[data-reduced-motion] :is(#settings-dialog,#cloud-login-dialog,.model-editor
 :root .markdown-body,:root .message-body,:root .message-text,:root #message-text { font-size:var(--text-size,var(--wm-font-size-15)); }
 html[data-page-full-width] :is(.chat-scroll,.main-chat-scroll,.transcript,.main-chat-timeline,.composer,.message-form,.chat-intro) { max-width:none; width:100%; }
 html[data-page-full-width] :is(.chat-scroll,.composer-area) { padding-inline:var(--wm-space-24); }
-html[data-translucent-sidebar] .session-rail { background:color-mix(in srgb,var(--canvas) 76%,transparent); backdrop-filter:blur(var(--wm-space-16)); }
+html[data-translucent-sidebar] .session-rail { background:linear-gradient(180deg, color-mix(in srgb,var(--canvas) 88%,var(--surface)), color-mix(in srgb,var(--canvas) 95%,var(--accent-soft))); backdrop-filter:none; }
