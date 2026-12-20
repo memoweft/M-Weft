@@ -137,14 +137,36 @@ pub(super) async fn session_event_detail(
         .find(|e| e["seq"].as_i64() == Some(seq));
     match found {
         Some(ev) => {
-            let text = ev["data"]["text"]
+            let args_val = ev.pointer("/data/arguments").cloned().unwrap_or(Value::Null);
+            let out = ev["data"]["output"]
                 .as_str()
-                .or_else(|| ev["data"]["output"].as_str())
-                .or_else(|| ev["data"]["argsSummary"].as_str())
+                .or_else(|| ev["data"]["preview"].as_str())
                 .unwrap_or("")
                 .to_string();
-            let out = ev["data"]["output"].as_str().unwrap_or("").to_string();
-            Json(json!({ "event": ev, "text": text, "output": out, "hasMoreOutput": false })).into_response()
+            let command = args_val
+                .get("command")
+                .or_else(|| args_val.get("cmd"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let text = if args_val.is_object() {
+                json!({ "arguments": args_val, "output": out }).to_string()
+            } else {
+                ev["data"]["text"]
+                    .as_str()
+                    .or_else(|| ev["data"]["output"].as_str())
+                    .or_else(|| ev["data"]["argsSummary"].as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            Json(json!({
+                "event": ev,
+                "text": text,
+                "output": out,
+                "command": command,
+                "truncated": false,
+                "hasMoreOutput": false,
+            }))
+            .into_response()
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND" } }))).into_response(),
     }

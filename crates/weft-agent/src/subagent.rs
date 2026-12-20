@@ -94,6 +94,7 @@ pub async fn exec_run_subagent(
         mcp_tools: ctx.mcp_tools.clone(),
         endpoint: ctx.endpoint.clone(),
         is_subagent: true,
+        cancel_rx: ctx.cancel_rx.clone(),
     };
 
     let (events_tx, _) = broadcast::channel(64);

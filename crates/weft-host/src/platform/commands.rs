@@ -243,15 +243,33 @@ pub(super) async fn commands_submit(
                     Some(session_id.as_str())
                 },
             );
-            if !session_id.is_empty() {
+            let cleared_queued: Vec<QueuedSessionTurn> = if !session_id.is_empty() {
                 let mut q_guard = match state.queued_turns.lock() {
                     Ok(g) => g,
                     Err(p) => p.into_inner(),
                 };
-                q_guard.remove(&session_id);
+                q_guard.remove(&session_id).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            for q in cleared_queued {
+                append_session_event(
+                    &state,
+                    &owner,
+                    &q.session_id,
+                    &q.chat_id,
+                    "task.ended",
+                    json!({
+                        "taskId": q.command_id,
+                        "commandId": q.command_id,
+                        "receiptId": q.receipt_id,
+                        "requestId": q.request_id,
+                        "reason": "cancelled",
+                    }),
+                );
             }
-            let _ = state.agent.cancel_active_run();
-            if !session_id.is_empty() {
+            let cancelled_active = state.agent.cancel_active_run();
+            if !session_id.is_empty() && !cancelled_active {
                 let chat_id = resolve_chat_id_for_session(&state, &owner, &session_id);
                 let turn_num = latest_turn_number(&state, &owner, &session_id).max(1);
                 let turn_task_id = format!("turn-{turn_num}");
@@ -263,22 +281,8 @@ pub(super) async fn commands_submit(
                     )?;
                     Ok(())
                 });
-                append_session_event(
-                    &state,
-                    &owner,
-                    &session_id,
-                    &chat_id,
-                    "turn.ended",
-                    json!({ "turn": turn_num, "taskId": turn_task_id, "turnTaskId": turn_task_id, "reason": "aborted" }),
-                );
-                append_session_event(
-                    &state,
-                    &owner,
-                    &session_id,
-                    &chat_id,
-                    "task.ended",
-                    json!({ "turn": turn_num, "taskId": turn_task_id, "turnTaskId": turn_task_id, "reason": "aborted" }),
-                );
+                append_session_event(&state, &owner, &session_id, &chat_id, "turn.ended", json!({ "turn": turn_num, "taskId": turn_task_id, "turnTaskId": turn_task_id, "reason": "aborted" }));
+                append_session_event(&state, &owner, &session_id, &chat_id, "task.ended", json!({ "turn": turn_num, "taskId": turn_task_id, "turnTaskId": turn_task_id, "reason": "aborted" }));
             }
             let _ = state.db.with_conn(|conn| {
                 conn.execute(
@@ -303,13 +307,37 @@ pub(super) async fn commands_submit(
         }
         _ => {
             // session.message or steer
-            let session_id = body
+            let raw_session_id = body
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("sess-main-{owner}"));
-            let chat_id = resolve_chat_id_for_session(&state, &owner, &session_id);
+            let session_row: Option<(String, String)> = state
+                .db
+                .with_conn(|conn| {
+                    conn.query_row(
+                        "SELECT session_id, chat_id FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
+                        params![owner, raw_session_id],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .optional()
+                    .map_err(Into::into)
+                })
+                .ok()
+                .flatten();
+            let Some((session_id, chat_id)) = session_row else {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({
+                        "error": {
+                            "code": "CHAT_UNAVAILABLE",
+                            "message": "该对话不存在或已被删除，请刷新列表或新建对话。"
+                        }
+                    })),
+                )
+                    .into_response();
+            };
             let text = body
                 .get("text")
                 .and_then(|v| v.as_str())

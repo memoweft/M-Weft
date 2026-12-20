@@ -51,6 +51,7 @@ pub(super) fn spawn_agent_stream_bridge(
         let mut think_round = 0usize;
         let mut active_step_id: Option<String> = None;
         let mut active_step_args: Option<Value> = None;
+        let mut active_step_args_raw: Option<String> = None;
 
         while let Ok(ev) = agent_rx.recv().await {
             let thinking_active;
@@ -128,6 +129,7 @@ pub(super) fn spawn_agent_stream_bridge(
                         let parsed_args = serde_json::from_str::<Value>(&args_summary)
                             .unwrap_or_else(|_| json!(args_summary));
                         active_step_args = Some(parsed_args.clone());
+                        active_step_args_raw = Some(args_summary.clone());
                         append_session_event(
                             &state,
                             &owner,
@@ -143,6 +145,7 @@ pub(super) fn spawn_agent_stream_bridge(
                                 "toolName": tool,
                                 "summary": format!("执行工具 {tool}"),
                                 "status": "running",
+                                "state": "running",
                                 "arguments": parsed_args,
                                 "argsSummary": args_summary,
                             }),
@@ -164,30 +167,41 @@ pub(super) fn spawn_agent_stream_bridge(
                             .take()
                             .unwrap_or_else(|| format!("step-{turn_num}-{step_counter}"));
                         let step_args = active_step_args.take().unwrap_or_else(|| json!({}));
+                        let step_args_raw = active_step_args_raw.take().unwrap_or_default();
                         let has_image = image_path.is_some();
+                        let state_str = if ok { "completed" } else { "failed" };
+                        let file_changes = compute_file_changes(&tool, &step_args, file_path.as_deref());
+                        let mut completed_data = json!({
+                            "turn": turn_num,
+                            "taskId": full_task_id,
+                            "turnTaskId": full_task_id,
+                            "stepId": step_id,
+                            "callId": step_id,
+                            "toolName": tool,
+                            "summary": format!("执行工具 {tool}"),
+                            "status": state_str,
+                            "state": state_str,
+                            "ok": ok,
+                            "arguments": step_args,
+                            "argsSummary": step_args_raw,
+                            "output": preview,
+                            "preview": preview,
+                            "filePath": file_path,
+                            "imagePath": image_path,
+                            "hasImage": has_image,
+                        });
+                        if !file_changes.is_empty() {
+                            if let Some(obj) = completed_data.as_object_mut() {
+                                obj.insert("fileChanges".to_string(), json!(file_changes));
+                            }
+                        }
                         let completed_seq = append_session_event(
                             &state,
                             &owner,
                             &session_id,
                             &chat_id,
                             "step.completed",
-                            json!({
-                                "turn": turn_num,
-                                "taskId": full_task_id,
-                                "turnTaskId": full_task_id,
-                                "stepId": step_id,
-                                "callId": step_id,
-                                "toolName": tool,
-                                "summary": format!("执行工具 {tool}"),
-                                "status": if ok { "completed" } else { "failed" },
-                                "ok": ok,
-                                "arguments": step_args,
-                                "output": preview,
-                                "preview": preview,
-                                "filePath": file_path,
-                                "imagePath": image_path,
-                                "hasImage": has_image,
-                            }),
+                            completed_data,
                         );
                         if ok && is_output_artifact {
                             if let Some(ref fp) = file_path {
@@ -306,4 +320,37 @@ pub(super) fn spawn_agent_stream_bridge(
         }
     });
     (handle, captured_thinking)
+}
+
+fn compute_file_changes(tool: &str, args: &Value, file_path: Option<&str>) -> Vec<Value> {
+    let Some(path) = file_path
+        .or_else(|| args.get("path").and_then(Value::as_str))
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return Vec::new();
+    };
+    match tool {
+        "write_file" => {
+            let added = args
+                .get("content")
+                .and_then(Value::as_str)
+                .map(|s| if s.is_empty() { 0 } else { s.lines().count() })
+                .unwrap_or(0);
+            vec![json!({ "path": path, "added": added, "removed": 0 })]
+        }
+        "edit_file" => {
+            let removed = args
+                .get("target")
+                .and_then(Value::as_str)
+                .map(|s| if s.is_empty() { 0 } else { s.lines().count() })
+                .unwrap_or(0);
+            let added = args
+                .get("replacement")
+                .and_then(Value::as_str)
+                .map(|s| if s.is_empty() { 0 } else { s.lines().count() })
+                .unwrap_or(0);
+            vec![json!({ "path": path, "added": added, "removed": removed })]
+        }
+        _ => Vec::new(),
+    }
 }

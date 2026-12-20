@@ -108,6 +108,7 @@ pub(crate) async fn pick_project_folder() -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
         let out = tokio::task::spawn_blocking(|| {
+            use std::os::windows::process::CommandExt;
             std::process::Command::new("powershell.exe")
                 .args([
                     "-NoProfile",
@@ -115,6 +116,7 @@ pub(crate) async fn pick_project_folder() -> Result<Option<String>, String> {
                     "-Command",
                     "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 Mweft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
                 ])
+                .creation_flags(0x0800_0000)
                 .output()
         })
         .await
@@ -294,6 +296,7 @@ pub(crate) fn build_desktop_action_handler(
             "pick_project_folder" => {
                 #[cfg(windows)]
                 {
+                    use std::os::windows::process::CommandExt;
                     let out = std::process::Command::new("powershell.exe")
                         .args([
                             "-NoProfile",
@@ -301,6 +304,7 @@ pub(crate) fn build_desktop_action_handler(
                             "-Command",
                             "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 Mweft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
                         ])
+                        .creation_flags(0x0800_0000)
                         .output()
                         .map_err(|e| e.to_string())?;
                     let selected = String::from_utf8_lossy(&out.stdout).trim().to_string();

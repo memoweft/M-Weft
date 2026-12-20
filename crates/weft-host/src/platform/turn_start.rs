@@ -25,7 +25,13 @@ pub(super) fn resolve_chat_id_for_session(state: &AppState, owner: &str, session
         })
         .ok()
         .flatten()
-        .unwrap_or_else(|| format!("chat-main-{owner}"))
+        .unwrap_or_else(|| {
+            if session_id == format!("sess-main-{owner}") || session_id == format!("chat-main-{owner}") {
+                format!("chat-main-{owner}")
+            } else {
+                format!("chat-{session_id}")
+            }
+        })
 }
 
 pub(super) fn latest_turn_number(state: &AppState, owner: &str, session_id: &str) -> i64 {
@@ -202,8 +208,9 @@ pub(super) fn resolve_session_runtime_prefs(
         .ok()
         .flatten();
 
+    let (def_deep, def_effort) = default_thinking_for_owner(state, owner);
     let (mode_str, deep, effort, proj_root) =
-        row.unwrap_or_else(|| ("auto".to_string(), false, "off".to_string(), None));
+        row.unwrap_or_else(|| ("auto".to_string(), def_deep, def_effort, None));
     let approval_mode = match mode_str.as_str() {
         "allow-all" => ApprovalMode::AllowAll,
         "ask" => ApprovalMode::AskAlways,
@@ -215,5 +222,69 @@ pub(super) fn resolve_session_runtime_prefs(
         .map(PathBuf::from)
         .unwrap_or_else(|| pick_default_workspace_dir(&state.data_dir));
     (approval_mode, deep, effort, workspace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::HostConfig;
+
+    #[tokio::test]
+    async fn deleted_session_never_leaks_to_main_chat_and_defaults_thinking_on() {
+        let dir = std::env::temp_dir().join(format!(
+            "weft-orphan-guard-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let host = crate::start_host(HostConfig {
+            bind_addr: "127.0.0.1:0".to_string(),
+            data_dir: dir.clone(),
+            ui_root: None,
+            ui_core_root: None,
+            default_owner_id: "owner-orphan-test".to_string(),
+        })
+        .await
+        .unwrap();
+
+        let base = host.base_url();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let resp = client
+            .post(format!("{base}/personal/v1/commands"))
+            .json(&json!({
+                "kind": "session.message",
+                "sessionId": "sess-deleted-zombie-1234",
+                "text": "hello zombie"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 404);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["error"]["code"], "CHAT_UNAVAILABLE");
+
+        // Ensure main chat has ZERO leaked events
+        let main_ev: Value = client
+            .get(format!("{base}/personal/v1/chats/chat-main-owner-orphan-test/events"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(main_ev["events"].as_array().unwrap().len(), 0);
+
+        // Missing session thinking endpoint defaults to enabled/high (never off)
+        let think: Value = client
+            .get(format!("{base}/personal/v1/sessions/sess-deleted-zombie-1234/thinking"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(think["deepThinking"], true);
+        assert_eq!(think["effort"], "high");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 

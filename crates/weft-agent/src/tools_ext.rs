@@ -166,19 +166,46 @@ async fn exec_run_command(
     }
 
     #[cfg(windows)]
-    let fut = tokio::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", cmd_str])
-        .current_dir(&ctx.workspace_root)
-        .output();
+    let mut cmd = {
+        let mut c = tokio::process::Command::new("powershell.exe");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", cmd_str])
+            .current_dir(&ctx.workspace_root)
+            .creation_flags(0x0800_0000);
+        c
+    };
     #[cfg(not(windows))]
-    let fut = tokio::process::Command::new("sh")
-        .args(["-c", cmd_str])
-        .current_dir(&ctx.workspace_root)
-        .output();
-    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), fut)
-        .await
-        .map_err(|_| AgentError::Tool(format!("command timed out after {timeout_secs}s")))?
-        .map_err(|e| AgentError::Tool(e.to_string()))?;
+    let mut cmd = {
+        let mut c = tokio::process::Command::new("sh");
+        c.args(["-c", cmd_str]).current_dir(&ctx.workspace_root);
+        c
+    };
+    cmd.kill_on_drop(true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = cmd.spawn().map_err(|e| AgentError::Tool(e.to_string()))?;
+    let mut cancel_watch = ctx.cancel_rx.clone();
+    if cancel_watch.as_ref().map(|rx| *rx.borrow()).unwrap_or(false) {
+        return Err(AgentError::Cancelled);
+    }
+    let wait_fut = child.wait_with_output();
+    let output = tokio::select! {
+        _ = async {
+            if let Some(ref mut rx) = cancel_watch {
+                while rx.changed().await.is_ok() {
+                    if *rx.borrow() {
+                        return;
+                    }
+                }
+            }
+            std::future::pending::<()>().await;
+        } => {
+            return Err(AgentError::Cancelled);
+        }
+        res = tokio::time::timeout(Duration::from_secs(timeout_secs), wait_fut) => {
+            res.map_err(|_| AgentError::Tool(format!("command timed out after {timeout_secs}s")))?
+                .map_err(|e| AgentError::Tool(e.to_string()))?
+        }
+    };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let combined = format!(
@@ -279,9 +306,13 @@ async fn exec_load_skill(ctx: &ToolContext, args: &Value) -> Result<ToolOutput, 
     let (meta, content) =
         skills::load_skill(skill_name, ctx.data_dir.as_deref(), Some(&ctx.workspace_root))
             .map_err(AgentError::Tool)?;
+    let skill_dir = std::path::Path::new(&meta.path)
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
     Ok(ToolOutput::plain(format!(
-        "# Skill: {} ({})\n\n{}",
-        meta.name, meta.path, content
+        "# Skill: {}\nSkill File: {}\nSkill Directory: {} (resolve relative links like references/*.md against this directory)\n\n{}",
+        meta.name, meta.path, skill_dir, content
     )))
 }
 

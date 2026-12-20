@@ -26,6 +26,7 @@ pub struct ToolContext {
     pub mcp_tools: Vec<McpToolSpec>,
     pub endpoint: Option<ModelEndpoint>,
     pub is_subagent: bool,
+    pub cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 pub struct ToolOutput {

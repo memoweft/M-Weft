@@ -223,13 +223,16 @@ impl AgentRuntime {
             mcp_tools,
             endpoint: Some(endpoint.clone()),
             is_subagent: false,
+            cancel_rx: Some(cancel_rx.clone()),
         };
         let mut final_text = String::new();
         let mut fallback_text = String::new();
         let mut completed_cleanly = false;
         let mut steps = 0usize;
         let mut tool_calls_count = 0usize;
-        let mut max_steps = 36usize;
+        let mut max_steps = 48usize;
+        let mut last_batch_sig = String::new();
+        let mut repeated_batches = 0usize;
         let mut cancelled = false;
         let mut usage = TurnUsage::default();
 
@@ -318,10 +321,13 @@ impl AgentRuntime {
                 }
 
                 if step_out.tool_calls.iter().any(|tc| {
-                    tc.name.starts_with("desktop_") || tc.name == "browser" || tc.name == "open_app"
+                    tc.name.starts_with("desktop_")
+                        || matches!(tc.name.as_str(), "browser" | "open_app" | "run_command" | "pty_terminal" | "load_skill" | "mcp_call" | "read_file" | "search_files")
                 }) {
-                    max_steps = 50;
+                    max_steps = 72;
                 }
+                let batch_sig: String = step_out.tool_calls.iter().map(|tc| format!("{}:{}", tc.name, tc.arguments.trim())).collect::<Vec<_>>().join("|");
+                if batch_sig == last_batch_sig { repeated_batches += 1; } else { last_batch_sig = batch_sig; repeated_batches = 0; }
 
                 // Append assistant intent (including OpenAI tool_calls array) + execute each requested native tool
                 let tc_json: Vec<serde_json::Value> = step_out
@@ -352,7 +358,7 @@ impl AgentRuntime {
                         cancelled = true;
                         return Err(AgentError::Cancelled);
                     }
-                    let summary: String = tc.arguments.chars().take(200).collect();
+                    let summary = compaction::sanitize_args_for_event(&tc.name, &tc.arguments);
                     let _ = self.events_tx.send(AgentEvent::ToolStarted {
                         run_id: run_id.clone(),
                         tool: tc.name.clone(),
@@ -377,7 +383,7 @@ impl AgentRuntime {
                         captured_vision_images.push(data_url);
                     }
                     let bounded_text = compaction::truncate_tool_output(&out_obj.text, 16_000);
-                    let preview: String = bounded_text.chars().take(220).collect();
+                    let preview: String = bounded_text.chars().take(4_000).collect();
                     let _ = self.events_tx.send(AgentEvent::ToolFinished {
                         run_id: run_id.clone(),
                         tool: tc.name.clone(),
@@ -405,6 +411,14 @@ impl AgentRuntime {
                         images: Some(captured_vision_images),
                         ..Default::default()
                     });
+                }
+                if repeated_batches >= 2 {
+                    history.push(ChatMessage {
+                        role: "user".to_string(),
+                        content: "[System: identical tool call repeated 3 times. Change strategy, inspect the error, or summarize truthfully.]".to_string(),
+                        ..Default::default()
+                    });
+                    repeated_batches = 0;
                 }
             }
             if !completed_cleanly {

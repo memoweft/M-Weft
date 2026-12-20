@@ -255,7 +255,7 @@ pub(super) async fn session_thinking_get(
         })
         .ok()
         .flatten()
-        .unwrap_or((false, "off".to_string()));
+        .unwrap_or_else(|| default_thinking_for_owner(&state, &owner));
     Json(json!({
         "supported": true,
         "enabled": enabled,

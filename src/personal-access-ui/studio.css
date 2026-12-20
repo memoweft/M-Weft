@@ -5122,3 +5122,101 @@ body.devices-open :is(.main-chat-tools, #conversation-resources, .usage-title-bu
   margin: 4px 0;
   font-size: 13px;
 }
+.execution-step-group-list {
+  margin-left: 16px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.turn-todo-card {
+  margin: 8px 0 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-subtle, rgba(127, 127, 127, 0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.turn-todo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.turn-todo-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.turn-todo-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.turn-todo-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.turn-todo-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #2563eb);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.turn-todo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.turn-todo-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.turn-todo-mark {
+  flex: 0 0 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.turn-todo-item.is-completed {
+  color: var(--ink-muted);
+}
+.turn-todo-item.is-completed .turn-todo-mark {
+  color: var(--ok, #16a34a);
+  font-weight: 700;
+}
+.turn-todo-item.is-completed .turn-todo-text {
+  text-decoration: line-through;
+}
+.turn-todo-item.is-in_progress {
+  font-weight: 500;
+  color: var(--ink);
+}
+.turn-todo-item.is-in_progress .turn-todo-mark {
+  color: var(--accent, #2563eb);
+  animation: weft-todo-pulse 1.4s ease-in-out infinite;
+}
+.turn-todo-item.is-cancelled {
+  color: var(--ink-muted);
+  opacity: 0.7;
+}
+@keyframes weft-todo-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}

@@ -100,8 +100,13 @@ pub(super) async fn session_delete(
             "DELETE FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) AND kind != 'main'",
             params![owner, id],
         )?;
+        conn.execute(
+            "DELETE FROM kv_settings WHERE owner_id = ?1 AND key = ?2",
+            params![owner, format!("session_telemetry:{id}")],
+        )?;
         Ok(())
     });
+    let _ = state.change_tx.send(id);
     Json(json!({ "ok": true }))
 }
 

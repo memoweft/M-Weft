@@ -150,6 +150,34 @@ pub fn truncate_tool_output(text: &str, max_chars: usize) -> String {
     format!("{head}\n\n<truncated {omitted} chars of tool output; use targeted search/line ranges if needed>\n\n{tail}")
 }
 
+/// Keep tool-call JSON arguments structurally valid when emitting UI timeline events so fields like
+/// `command`, `path`, `content`, `target`, `replacement`, and `items` never break mid-JSON.
+pub fn sanitize_args_for_event(tool: &str, raw_args: &str) -> String {
+    let max_bytes = if matches!(tool, "write_file" | "edit_file" | "run_command" | "todo_write") {
+        32_000
+    } else {
+        4_000
+    };
+    if raw_args.len() <= max_bytes {
+        return raw_args.to_string();
+    }
+    if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw_args) {
+        if let Some(obj) = v.as_object_mut() {
+            let field_cap = if matches!(tool, "write_file" | "edit_file") { 24_000 } else { 1_500 };
+            for val in obj.values_mut() {
+                if let Some(s) = val.as_str() {
+                    if s.chars().count() > field_cap {
+                        let clipped: String = s.chars().take(field_cap).collect();
+                        *val = serde_json::Value::String(format!("{clipped}\n... (truncated)"));
+                    }
+                }
+            }
+        }
+        return v.to_string();
+    }
+    raw_args.chars().take(2000).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +303,18 @@ mod tests {
         assert!(capped.ends_with("_END"));
         assert!(capped.contains("<truncated "));
         assert!(capped.chars().count() < 2200);
+    }
+
+    #[test]
+    fn sanitize_args_preserves_valid_json_for_large_write_file() {
+        let payload = serde_json::json!({
+            "path": "codex-re/export.js",
+            "content": "console.log('hi');\n".repeat(2500),
+        })
+        .to_string();
+        let out = sanitize_args_for_event("write_file", &payload);
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("must remain valid JSON");
+        assert_eq!(parsed["path"], "codex-re/export.js");
+        assert!(parsed["content"].as_str().unwrap().starts_with("console.log"));
     }
 }

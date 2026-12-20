@@ -91,14 +91,18 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         });
     }
 
-    append_session_event(
-        &state,
-        &owner,
-        &session_id,
-        &chat_id,
-        "assistant.message",
-        msg_data,
-    );
+    let skip_empty_abort_msg = end_reason == "aborted"
+        && (reply_text.trim().is_empty() || reply_text.trim() == "已停止本次回复。");
+    if !skip_empty_abort_msg {
+        append_session_event(
+            &state,
+            &owner,
+            &session_id,
+            &chat_id,
+            "assistant.message",
+            msg_data,
+        );
+    }
     append_session_event(
         &state,
         &owner,

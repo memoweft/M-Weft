@@ -120,12 +120,24 @@ fn parse_frontmatter(raw: &str, fallback_name: &str) -> (String, String) {
     (name, desc)
 }
 
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+}
+
 pub fn discover_skills(
     data_dir: Option<&Path>,
     workspace_root: Option<&Path>,
 ) -> Vec<SkillSummary> {
     let mut map: BTreeMap<String, SkillSummary> = BTreeMap::new();
     let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(home) = user_home_dir() {
+        roots.push(home.join(".codex").join("skills"));
+        roots.push(home.join(".claude").join("skills"));
+        roots.push(home.join(".agents").join("skills"));
+    }
     if let Some(d) = data_dir {
         roots.push(d.join("skills"));
     }
@@ -173,8 +185,18 @@ pub fn load_skill(
     let needle = name.trim().to_lowercase();
     let skills = discover_skills(data_dir, workspace_root);
     let found = skills
-        .into_iter()
-        .find(|s| s.name.to_lowercase() == needle || s.name.to_lowercase().contains(&needle))
+        .iter()
+        .find(|s| s.name.to_lowercase() == needle)
+        .or_else(|| skills.iter().find(|s| s.name.to_lowercase().contains(&needle)))
+        .or_else(|| {
+            (!needle.is_empty()).then(|| {
+                skills
+                    .iter()
+                    .find(|s| s.description.to_lowercase().contains(&needle))
+            })
+            .flatten()
+        })
+        .cloned()
         .ok_or_else(|| format!("skill `{name}` not found"))?;
     let content = std::fs::read_to_string(&found.path).map_err(|e| e.to_string())?;
     Ok((found, content))
@@ -210,6 +232,9 @@ mod tests {
         let (meta, content) = load_skill("document-reader", Some(&dir), None).unwrap();
         assert_eq!(meta.name, "document-reader");
         assert!(content.contains("PDF"));
+        // Keyword match against description works when user calls short alias
+        let (meta_by_desc, _) = load_skill("PowerPoint", Some(&dir), None).unwrap();
+        assert_eq!(meta_by_desc.name, "document-reader");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

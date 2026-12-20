@@ -75,11 +75,24 @@ pub(super) fn attach_session_telemetry(state: &AppState, owner: &str, item: &mut
     let Some(sid) = item.get("sessionId").and_then(Value::as_str).map(str::to_string) else {
         return;
     };
+    let is_running = item.get("running").and_then(Value::as_bool).unwrap_or(false);
     let tel = load_session_telemetry(state, owner, &sid);
     let ctx_usage = tel.get("contextUsage").cloned().unwrap_or(Value::Null);
+    let processing = if is_running {
+        let (live_evs, _) = read_live_stream_for_key(state, &sid);
+        let phase = live_evs.last().map(|ev| {
+            if ev.pointer("/data/thinkingActive").and_then(Value::as_bool).unwrap_or(false) { "reasoning" }
+            else if ev.pointer("/data/text").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false) { "answering" }
+            else { "waiting" }
+        }).unwrap_or("reasoning");
+        json!({ "phase": phase })
+    } else {
+        Value::Null
+    };
     if let Some(map) = item.as_object_mut() {
         map.insert("contextUsage".to_string(), ctx_usage);
         map.insert("telemetry".to_string(), tel);
+        map.insert("processing".to_string(), processing);
     }
 }
 

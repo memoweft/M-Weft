@@ -169,8 +169,8 @@
                 const args={...WeftUiCore.toolArguments(step.arguments),...WeftUiCore.toolArguments(data)},command=result.command || args.command || args.cmd || args.script;
                 const filePath=args.file_path || args.filePath || args.path || step.fileChanges?.[0]?.path || '';
                 const isShell=typeof command==='string' && /^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
-                const isEditDiff=(step.toolName==='edit' || (step.toolName==='str_replace_editor' && args.command==='str_replace')) &&
-                    (typeof (args.old_string ?? args.old_str) === 'string' || typeof (args.new_string ?? args.new_str) === 'string');
+                const isEditDiff=(/^(edit|edit_file)$/.test(step.toolName) || (step.toolName==='str_replace_editor' && args.command==='str_replace')) &&
+                    (typeof (args.old_string ?? args.old_str ?? args.target) === 'string' || typeof (args.new_string ?? args.new_str ?? args.replacement) === 'string');
                 const isInsertDiff=step.toolName==='str_replace_editor' && args.command==='insert' && typeof args.new_str==='string';
                 const isApplyPatch=step.toolName==='apply_patch' && typeof (args.patch ?? args.input)==='string';
                 const writeContent=args.content ?? args.file_text;
@@ -246,8 +246,8 @@
                         ? parsePatchDiff(args.patch ?? args.input)
                         : isInsertDiff
                             ? buildLineDiff('', args.new_str)
-                            : buildLineDiff(args.old_string ?? args.old_str ?? '', args.new_string ?? args.new_str ?? '');
-                    const copyCode = isApplyPatch ? (args.patch ?? args.input) : (args.new_string ?? args.new_str ?? '');
+                            : buildLineDiff(args.old_string ?? args.old_str ?? args.target ?? '', args.new_string ?? args.new_str ?? args.replacement ?? '');
+                    const copyCode = isApplyPatch ? (args.patch ?? args.input) : (args.new_string ?? args.new_str ?? args.replacement ?? '');
                     const frame = renderDiffCard(diffRows, filePath, copyCode, actions, progress, english, detail.stepOptions);
                     const outText = extractOutput();
                     if (outText && (detail.dataset.state === 'failed' || /error|failed|not found|失败|错误/i.test(outText))) {
@@ -369,7 +369,7 @@
         detail.dataset.step=String(step.stepId);detail.dataset.state=state;detail.dataset.detailSeq=seq;detail.dataset.motion='unfold';
         const args={...WeftUiCore.toolArguments(step.arguments),...detail.detailMetadata},editor=step.toolName==='str_replace_editor',viewing=editor && args.command==='view';
         const command=/^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
-        const editing=/^(edit|write|write_file|create_file|apply_patch)$/.test(step.toolName) || editor && ['create','str_replace','insert'].includes(args.command);
+        const editing=/^(edit|edit_file|write|write_file|create_file|apply_patch)$/.test(step.toolName) || editor && ['create','str_replace','insert'].includes(args.command);
         const iconName=command?'terminal':editing?'edit':step.toolName==='compaction'?'collapse':step.toolName==='read_image'?'image':viewing || /read|file/.test(step.toolName)?'file':/search|grep|glob/.test(step.toolName)?'search':/web|browser|fetch/.test(step.toolName)?'web':'tool';
         const icon=detail.querySelector('.step-type-icon');
         if(icon.dataset.icon!==iconName){icon.replaceChildren(WeftIcons.create(iconName,16));icon.dataset.icon=iconName;}
