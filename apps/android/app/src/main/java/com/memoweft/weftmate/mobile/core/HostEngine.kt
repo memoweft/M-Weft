@@ -852,13 +852,13 @@ class HostEngine(
 
     private fun encodeMemoryId(id: String): String = id.replace(":", "%3A")
 
-    suspend fun loadMemorySphere(host: HostIdentity, limit: Int = 400): Pair<MemorySphereSnapshot, String> =
+    suspend fun loadMemorySphere(host: HostIdentity, limit: Int = 2500): Pair<MemorySphereSnapshot, String> =
         withContext(Dispatchers.IO) {
             val statusObj = runCatching {
                 api.business(host, "/personal/v1/memory/status", "GET", null)
             }.getOrNull()
             val sphereObj = runCatching {
-                api.business(host, "/personal/v1/memory/sphere?limit=${limit.coerceIn(20, 400)}&includeEpisodes=true", "GET", null)
+                api.business(host, "/personal/v1/memory/sphere?limit=${limit.coerceIn(20, 2500)}&includeEpisodes=true", "GET", null)
             }.getOrElse {
                 // Graceful fallback for older desktop hosts without /sphere
                 val legacy = api.business(host, "/personal/v1/memory/items?kind=all&limit=50", "GET", null)

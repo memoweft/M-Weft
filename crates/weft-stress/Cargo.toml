@@ -1,0 +1,31 @@
+[package]
+name = "weft-stress"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "weft-stress"
+path = "src/main.rs"
+
+[dependencies]
+weft-core = { workspace = true }
+weft-storage = { workspace = true }
+weft-memory = { workspace = true }
+weft-pilot = { workspace = true }
+weft-host = { workspace = true }
+weft-cloud = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+base64 = { workspace = true }
+anyhow = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

@@ -1,0 +1,15 @@
+[package]
+name = "weft-mobile-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "weft_mobile_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+weft-core = { workspace = true }
+weft-storage = { workspace = true }
+weft-memory = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,29 @@
+[package]
+name = "weft-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+weft-core = { workspace = true }
+weft-storage = { workspace = true }
+weft-memory = { workspace = true }
+weft-pilot = { workspace = true }
+weft-agent = { workspace = true }
+tokio = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+base64 = { workspace = true }
+rusqlite = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true }

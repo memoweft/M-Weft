@@ -1,0 +1,451 @@
+use crate::{AgentError, AgentEvent, ChatMessage, ModelEndpoint};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use tokio::sync::{broadcast, watch};
+
+#[derive(Debug, Clone)]
+pub struct ToolCallRequest {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Default)]
+pub struct StepCompletion {
+    pub text: String,
+    pub reasoning: String,
+    pub tool_calls: Vec<ToolCallRequest>,
+}
+
+fn build_http_client(base_url: &str, timeout_secs: u64) -> Result<reqwest::Client, AgentError> {
+    let is_loopback = base_url.starts_with("http://127.0.0.1")
+        || base_url.starts_with("http://localhost")
+        || base_url.starts_with("http://[::1]");
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(timeout_secs));
+    if is_loopback {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|e| AgentError::Llm(e.to_string()))
+}
+
+fn resolve_completions_url(endpoint: &ModelEndpoint) -> String {
+    let base = endpoint.base_url.trim_end_matches('/');
+    if endpoint.protocol.eq_ignore_ascii_case("anthropic") {
+        format!("{base}/messages")
+    } else if base.ends_with("/chat/completions") {
+        base.to_string()
+    } else {
+        format!("{base}/chat/completions")
+    }
+}
+
+pub async fn stream_completion(
+    endpoint: &ModelEndpoint,
+    messages: &[ChatMessage],
+    tools: &Value,
+    run_id: &str,
+    events_tx: &broadcast::Sender<AgentEvent>,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<StepCompletion, AgentError> {
+    let client = build_http_client(&endpoint.base_url, 180)?;
+    let url = resolve_completions_url(endpoint);
+
+    let msg_json: Vec<Value> = messages
+        .iter()
+        .map(|m| {
+            let content_val = if let Some(imgs) = &m.images {
+                if !imgs.is_empty() {
+                    let mut parts = Vec::with_capacity(1 + imgs.len());
+                    if !m.content.is_empty() {
+                        parts.push(json!({ "type": "text", "text": m.content }));
+                    }
+                    for img_url in imgs {
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": { "url": img_url }
+                        }));
+                    }
+                    Value::Array(parts)
+                } else {
+                    json!(m.content)
+                }
+            } else if m.role == "assistant" && m.tool_calls.is_some() && m.content.is_empty() {
+                Value::Null
+            } else {
+                json!(m.content)
+            };
+
+            let mut obj = json!({
+                "role": m.role,
+                "content": content_val,
+            });
+            if let Some(tcs) = &m.tool_calls {
+                obj["tool_calls"] = json!(tcs);
+            }
+            if let Some(tcid) = &m.tool_call_id {
+                obj["tool_call_id"] = json!(tcid);
+            }
+            if let Some(name) = &m.name {
+                obj["name"] = json!(name);
+            }
+            obj
+        })
+        .collect();
+
+    let mut body = json!({
+        "model": endpoint.model,
+        "messages": msg_json,
+        "tools": tools,
+        "stream": true,
+        "chat_template_kwargs": {
+            "enable_thinking": endpoint.deep_thinking,
+        }
+    });
+    if endpoint.deep_thinking && !endpoint.thinking_effort.is_empty() && endpoint.thinking_effort != "off" {
+        let normalized_effort = match endpoint.thinking_effort.as_str() {
+            "low" => "low",
+            "medium" => "medium",
+            "xhigh" | "high" => "high",
+            _ => "medium",
+        };
+        body["reasoning_effort"] = json!(normalized_effort);
+    }
+
+    let mut req = client.post(&url).json(&body);
+    if !endpoint.api_key.is_empty() {
+        if endpoint.protocol.eq_ignore_ascii_case("anthropic") {
+            req = req
+                .header("x-api-key", &endpoint.api_key)
+                .header("anthropic-version", "2023-06-01");
+        } else {
+            req = req.bearer_auth(&endpoint.api_key);
+        }
+    }
+
+    let mut resp = tokio::select! {
+        _ = cancel_rx.changed() => return Err(AgentError::Cancelled),
+        r = req.send() => r.map_err(|e| AgentError::Llm(e.to_string()))?,
+    };
+    // Graceful fallback: if a text-only model rejects multimodal image_url, retry stripping images
+    if resp.status().as_u16() == 400 && messages.iter().any(|m| m.images.as_ref().map(|v| !v.is_empty()).unwrap_or(false)) {
+        let fallback_msgs: Vec<Value> = messages
+            .iter()
+            .map(|m| {
+                let mut obj = json!({
+                    "role": m.role,
+                    "content": if m.role == "assistant" && m.tool_calls.is_some() && m.content.is_empty() { Value::Null } else { json!(m.content) },
+                });
+                if let Some(tcs) = &m.tool_calls { obj["tool_calls"] = json!(tcs); }
+                if let Some(tcid) = &m.tool_call_id { obj["tool_call_id"] = json!(tcid); }
+                if let Some(name) = &m.name { obj["name"] = json!(name); }
+                obj
+            })
+            .collect();
+        let mut fb_body = body.clone();
+        fb_body["messages"] = Value::Array(fallback_msgs);
+        let mut fb_req = client.post(&url).json(&fb_body);
+        if !endpoint.api_key.is_empty() {
+            fb_req = fb_req.bearer_auth(&endpoint.api_key);
+        }
+        if let Ok(r2) = fb_req.send().await {
+            resp = r2;
+        }
+    }
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let err_body = resp.text().await.unwrap_or_default();
+        return Err(AgentError::Llm(format!(
+            "HTTP {code}: {}",
+            err_body.chars().take(300).collect::<String>()
+        )));
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    let mut out = StepCompletion::default();
+    let mut pending_calls: BTreeMap<usize, ToolCallRequest> = BTreeMap::new();
+    let mut in_inline_think = false;
+    let mut content_tag_buf = String::new();
+
+    loop {
+        let chunk_opt = tokio::select! {
+            _ = cancel_rx.changed() => {
+                if *cancel_rx.borrow() { return Err(AgentError::Cancelled); }
+                continue;
+            }
+            next = stream.next() => next,
+        };
+        let Some(chunk_res) = chunk_opt else { break };
+        let chunk = chunk_res.map_err(|e| AgentError::Llm(e.to_string()))?;
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+
+        while let Some(nl) = buf.find('\n') {
+            let line = buf[..nl].trim().to_string();
+            buf.drain(..=nl);
+            if !line.starts_with("data:") {
+                continue;
+            }
+            let payload = line.trim_start_matches("data:").trim();
+            if payload.is_empty() || payload == "[DONE]" {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(payload) else { continue };
+            if let Some(delta) = v.pointer("/choices/0/delta") {
+                let rc_opt = delta
+                    .get("reasoning_content")
+                    .and_then(Value::as_str)
+                    .or_else(|| delta.get("reasoning").and_then(Value::as_str));
+                if let Some(rc) = rc_opt {
+                    if !rc.is_empty() {
+                        out.reasoning.push_str(rc);
+                        let _ = events_tx.send(AgentEvent::ThinkingDelta {
+                            run_id: run_id.to_string(),
+                            delta: rc.to_string(),
+                        });
+                    }
+                }
+                if let Some(c) = delta.get("content").and_then(Value::as_str) {
+                    if !c.is_empty() {
+                        content_tag_buf.push_str(c);
+                        drain_inline_think_or_text(
+                            &mut content_tag_buf,
+                            &mut in_inline_think,
+                            false,
+                            &mut out,
+                            run_id,
+                            events_tx,
+                        );
+                    }
+                }
+                if let Some(arr) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for tc in arr {
+                        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let entry = pending_calls.entry(idx).or_insert_with(|| ToolCallRequest {
+                            id: format!("call_{idx}"),
+                            name: String::new(),
+                            arguments: String::new(),
+                        });
+                        if let Some(id) = tc.get("id").and_then(Value::as_str) {
+                            if !id.is_empty() {
+                                entry.id = id.to_string();
+                            }
+                        }
+                        if let Some(name) = tc.pointer("/function/name").and_then(Value::as_str) {
+                            entry.name.push_str(name);
+                        }
+                        if let Some(args) = tc.pointer("/function/arguments").and_then(Value::as_str) {
+                            entry.arguments.push_str(args);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !content_tag_buf.is_empty() {
+        drain_inline_think_or_text(
+            &mut content_tag_buf,
+            &mut in_inline_think,
+            true,
+            &mut out,
+            run_id,
+            events_tx,
+        );
+    }
+
+    out.tool_calls = pending_calls
+        .into_values()
+        .filter(|tc| !tc.name.is_empty())
+        .collect();
+    Ok(out)
+}
+
+fn drain_inline_think_or_text(
+    buf: &mut String,
+    in_think: &mut bool,
+    flush_all: bool,
+    out: &mut StepCompletion,
+    run_id: &str,
+    events_tx: &broadcast::Sender<AgentEvent>,
+) {
+    loop {
+        if *in_think {
+            if let Some(end_idx) = buf.find("</think>") {
+                let piece = buf[..end_idx].to_string();
+                buf.drain(..end_idx + "</think>".len());
+                *in_think = false;
+                if !piece.is_empty() {
+                    out.reasoning.push_str(&piece);
+                    let _ = events_tx.send(AgentEvent::ThinkingDelta {
+                        run_id: run_id.to_string(),
+                        delta: piece,
+                    });
+                }
+                // Trim immediate leading newline after </think>
+                while buf.starts_with('\n') || buf.starts_with('\r') {
+                    buf.remove(0);
+                }
+                continue;
+            }
+            if flush_all {
+                let piece = std::mem::take(buf);
+                if !piece.is_empty() {
+                    out.reasoning.push_str(&piece);
+                    let _ = events_tx.send(AgentEvent::ThinkingDelta {
+                        run_id: run_id.to_string(),
+                        delta: piece,
+                    });
+                }
+            } else if buf.len() > 16 {
+                // Keep last 8 bytes in case "</think>" straddles chunk boundary
+                let safe_end = floor_char_boundary_str(buf, buf.len() - 8);
+                if safe_end > 0 {
+                    let piece = buf[..safe_end].to_string();
+                    buf.drain(..safe_end);
+                    out.reasoning.push_str(&piece);
+                    let _ = events_tx.send(AgentEvent::ThinkingDelta {
+                        run_id: run_id.to_string(),
+                        delta: piece,
+                    });
+                }
+            }
+            break;
+        } else {
+            if let Some(start_idx) = buf.find("<think>") {
+                let before = buf[..start_idx].to_string();
+                buf.drain(..start_idx + "<think>".len());
+                *in_think = true;
+                if !before.is_empty() {
+                    out.text.push_str(&before);
+                    let _ = events_tx.send(AgentEvent::TextDelta {
+                        run_id: run_id.to_string(),
+                        delta: before,
+                    });
+                }
+                continue;
+            }
+            if !flush_all && "<think>".starts_with(buf.as_str()) {
+                break;
+            }
+            if flush_all {
+                let piece = std::mem::take(buf);
+                if !piece.is_empty() {
+                    out.text.push_str(&piece);
+                    let _ = events_tx.send(AgentEvent::TextDelta {
+                        run_id: run_id.to_string(),
+                        delta: piece,
+                    });
+                }
+            } else if buf.contains('<') {
+                let lt = buf.rfind('<').unwrap_or(0);
+                if buf.len() - lt < 8 {
+                    if lt > 0 {
+                        let piece = buf[..lt].to_string();
+                        buf.drain(..lt);
+                        out.text.push_str(&piece);
+                        let _ = events_tx.send(AgentEvent::TextDelta {
+                            run_id: run_id.to_string(),
+                            delta: piece,
+                        });
+                    }
+                    break;
+                } else {
+                    let piece = std::mem::take(buf);
+                    out.text.push_str(&piece);
+                    let _ = events_tx.send(AgentEvent::TextDelta {
+                        run_id: run_id.to_string(),
+                        delta: piece,
+                    });
+                }
+            } else {
+                let piece = std::mem::take(buf);
+                if !piece.is_empty() {
+                    out.text.push_str(&piece);
+                    let _ = events_tx.send(AgentEvent::TextDelta {
+                        run_id: run_id.to_string(),
+                        delta: piece,
+                    });
+                }
+            }
+            break;
+        }
+    }
+}
+
+fn floor_char_boundary_str(s: &str, mut idx: usize) -> usize {
+    if idx >= s.len() {
+        return s.len();
+    }
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+/// Non-blocking short AI conversation title generator (4–14 chars, thinking disabled).
+pub async fn generate_short_title(
+    endpoint: &ModelEndpoint,
+    user_text: &str,
+    assistant_text: &str,
+) -> Option<String> {
+    if endpoint.protocol.eq_ignore_ascii_case("anthropic") {
+        return None;
+    }
+    let client = build_http_client(&endpoint.base_url, 10).ok()?;
+    let url = resolve_completions_url(endpoint);
+    let user_snip: String = user_text.chars().take(180).collect();
+    let asst_snip: String = assistant_text.chars().take(180).collect();
+    let body = json!({
+        "model": endpoint.model,
+        "stream": false,
+        "max_tokens": 28,
+        "temperature": 0.2,
+        "chat_template_kwargs": { "enable_thinking": false },
+        "messages": [
+            {
+                "role": "system",
+                "content": "请把下面这段对话概括为一个简短自然的中文标题（4到12个字），不要带引号、句号、前缀或解释，只输出标题本身。"
+            },
+            {
+                "role": "user",
+                "content": format!("用户：{user_snip}\n助理：{asst_snip}")
+            }
+        ]
+    });
+    let mut req = client.post(&url).json(&body);
+    if !endpoint.api_key.is_empty() {
+        req = req.bearer_auth(&endpoint.api_key);
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let v: Value = resp.json().await.ok()?;
+    let raw = v.pointer("/choices/0/message/content")?.as_str()?;
+    // Strip any accidental <think>...</think> or quotes/newlines
+    let cleaned = if let Some(idx) = raw.find("</think>") {
+        &raw[idx + "</think>".len()..]
+    } else {
+        raw
+    };
+    let title: String = cleaned
+        .trim()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '“' | '”' | '「' | '」' | '《' | '》' | '。' | '！' | '？' | '#' | '*'
+            )
+        })
+        .lines()
+        .next()?
+        .trim()
+        .chars()
+        .take(20)
+        .collect();
+    if title.chars().count() >= 2 {
+        Some(title)
+    } else {
+        None
+    }
+}

@@ -1,0 +1,448 @@
+//! Pure-Rust local personal host (Axum HTTP + WebSocket).
+//! Serves 100% contract-compatible `/personal/v1/*` endpoints for Windows UI & Android 1.6.1+
+//! plus zero-Node static asset hosting for `/personal/v1/ui/*`.
+
+pub mod phone_bridge;
+pub mod platform_routes;
+pub mod routes;
+
+use axum::Router;
+use phone_bridge::PhoneBridge;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+use tower_http::cors::{Any, CorsLayer};
+use uuid::Uuid;
+use weft_agent::AgentRuntime;
+use weft_memory::MemoryService;
+use weft_storage::WeftDb;
+
+#[derive(Debug, Clone)]
+pub struct HostConfig {
+    pub bind_addr: String,
+    pub data_dir: PathBuf,
+    pub ui_root: Option<PathBuf>,
+    pub ui_core_root: Option<PathBuf>,
+    pub default_owner_id: String,
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: "127.0.0.1:0".to_string(),
+            data_dir: std::env::temp_dir().join("m-weft-rust-data"),
+            ui_root: None,
+            ui_core_root: None,
+            default_owner_id: "owner-local-default".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ApprovalRecord {
+    pub approval_id: String,
+    pub session_id: String,
+    pub chat_id: String,
+    pub task_id: String,
+    pub source_command_id: String,
+    pub source_receipt_id: String,
+    pub turn: i64,
+    pub call_id: String,
+    pub root_call_id: String,
+    pub tool_name: String,
+    pub reason: String,
+    pub arguments: serde_json::Value,
+    pub created_at: String,
+    pub status: String,
+    pub decision_outcome: Option<String>,
+    pub decision_request_id: Option<String>,
+    pub answered_at: Option<String>,
+    pub outcome: Option<String>,
+    pub resolved_at: Option<String>,
+}
+
+impl ApprovalRecord {
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut obj = serde_json::json!({
+            "approvalId": self.approval_id,
+            "sessionId": self.session_id,
+            "taskId": self.task_id,
+            "sourceCommandId": self.source_command_id,
+            "sourceReceiptId": self.source_receipt_id,
+            "turn": self.turn,
+            "callId": self.call_id,
+            "rootCallId": self.root_call_id,
+            "toolName": self.tool_name,
+            "reason": self.reason,
+            "arguments": self.arguments,
+            "status": self.status,
+            "createdAt": self.created_at,
+        });
+        if let Some(map) = obj.as_object_mut() {
+            if let Some(ref v) = self.decision_outcome {
+                map.insert("decisionOutcome".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.decision_request_id {
+                map.insert("decisionRequestId".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.answered_at {
+                map.insert("answeredAt".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.outcome {
+                map.insert("outcome".to_string(), serde_json::json!(v));
+            }
+            if let Some(ref v) = self.resolved_at {
+                map.insert("resolvedAt".to_string(), serde_json::json!(v));
+            }
+        }
+        obj
+    }
+}
+
+#[derive(Debug)]
+pub struct PendingApprovalEntry {
+    pub record: ApprovalRecord,
+    pub responder: Option<tokio::sync::oneshot::Sender<bool>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct QueuedSessionTurn {
+    pub owner: String,
+    pub session_id: String,
+    pub chat_id: String,
+    pub text: String,
+    pub request_id: String,
+    pub receipt_id: String,
+    pub command_id: String,
+    pub model_profile: Option<String>,
+    pub body: serde_json::Value,
+}
+
+pub struct AppState {
+    pub db: WeftDb,
+    pub memory: MemoryService,
+    pub agent: Arc<AgentRuntime>,
+    pub phone_bridge: PhoneBridge,
+    pub data_dir: PathBuf,
+    pub ui_root: Option<PathBuf>,
+    pub ui_core_root: Option<PathBuf>,
+    pub default_owner_id: String,
+    pub host_id: String,
+    pub desktop_device_id: String,
+    pub csrf_token: String,
+    pub vault_key: [u8; 32],
+    pub change_tx: broadcast::Sender<String>,
+    pub live_streams: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    pub pending_approvals: Arc<Mutex<HashMap<String, PendingApprovalEntry>>>,
+    pub queued_turns: Arc<Mutex<HashMap<String, Vec<QueuedSessionTurn>>>>,
+    pub started_at: Instant,
+}
+
+pub struct RunningHost {
+    pub addr: SocketAddr,
+    pub state: Arc<AppState>,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl RunningHost {
+    pub fn base_url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    pub fn shutdown(mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    routes::create_router(state).layer(
+        CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(Any)
+            .allow_headers(Any),
+    )
+}
+
+fn load_or_create_vault_key(data_dir: &std::path::Path) -> [u8; 32] {
+    let key_path = data_dir.join(".weft-vault.key");
+    if let Ok(bytes) = std::fs::read(&key_path) {
+        if bytes.len() == 32 {
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&bytes);
+            return key;
+        }
+    }
+    let key = weft_core::crypto::generate_key_32();
+    let _ = std::fs::write(&key_path, key);
+    key
+}
+
+pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
+    std::fs::create_dir_all(&config.data_dir)?;
+    let db_path = config.data_dir.join("weftmate.db");
+    let db = WeftDb::open(&db_path)?;
+    let memory = MemoryService::new(db.clone());
+    let agent = Arc::new(AgentRuntime::new(memory.clone()));
+    let phone_bridge = PhoneBridge::new();
+    let vault_key = load_or_create_vault_key(&config.data_dir);
+    let host_id = format!("host-rust-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    let desktop_device_id = "device-desktop-local".to_string();
+    let csrf_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let (change_tx, _) = broadcast::channel(256);
+
+    let state = Arc::new(AppState {
+        db,
+        memory,
+        agent,
+        phone_bridge,
+        data_dir: config.data_dir.clone(),
+        ui_root: config.ui_root,
+        ui_core_root: config.ui_core_root,
+        default_owner_id: config.default_owner_id,
+        host_id,
+        desktop_device_id,
+        csrf_token,
+        vault_key,
+        change_tx,
+        live_streams: Arc::new(Mutex::new(HashMap::new())),
+        pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+        queued_turns: Arc::new(Mutex::new(HashMap::new())),
+        started_at: Instant::now(),
+    });
+
+    let app = build_router(state.clone());
+    let listener = TcpListener::bind(&config.bind_addr).await?;
+    let addr = listener.local_addr()?;
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = rx.await;
+            })
+            .await;
+    });
+
+    Ok(RunningHost {
+        addr,
+        state,
+        shutdown_tx: Some(tx),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn host_http_endpoints_serve_memory_sphere_episodes_and_conversations() {
+        let dir = std::env::temp_dir().join(format!(
+            "weft-host-inttest-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let host = start_host(HostConfig {
+            bind_addr: "127.0.0.1:0".to_string(),
+            data_dir: dir.clone(),
+            ui_root: None,
+            ui_core_root: None,
+            default_owner_id: "owner-test".to_string(),
+        })
+        .await
+        .unwrap();
+
+        let base = host.base_url();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // 1. Health check
+        let health: serde_json::Value = client
+            .get(format!("{base}/personal/v1/health"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health["status"], "ok");
+
+        // 2. Add durable manual memory
+        let added: serde_json::Value = client
+            .post(format!("{base}/personal/v1/memory/manual"))
+            .json(&serde_json::json!({
+                "text": "2000年生，喜欢简洁深空星云风格界面",
+                "topic": "生活偏好",
+                "pinned": true
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(added["item"]["id"].as_str().unwrap_or("").starts_with("man-"));
+
+        // 3. Record conversation episode and confirm sphere separates durable vs episode
+        client
+            .post(format!("{base}/personal/v1/memory/episodes"))
+            .json(&serde_json::json!({
+                "sessionId": "conv-1",
+                "sessionTitle": "Rust 架构讨论",
+                "userText": "我们要把整个后端用 Rust 重构并跑真机基准对比",
+                "assistantText": "好的，先建独立分支做全套测试与基准对比"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+
+        let sphere: serde_json::Value = client
+            .get(format!("{base}/personal/v1/memory/sphere"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sphere["items"].as_array().unwrap().len(), 1);
+        assert_eq!(sphere["episodes"].as_array().unwrap().len(), 1);
+
+        // 4. Create & list conversations
+        let created: serde_json::Value = client
+            .post(format!("{base}/personal/v1/conversations"))
+            .json(&serde_json::json!({ "title": "新对话测试" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(created["conversation"]["title"], "新对话测试");
+
+        // 5. Full platform API surface (Auth, Status, Projects, Models, Commands/Chat, Phone Bridge, Health, Sync)
+        let me: serde_json::Value = client
+            .get(format!("{base}/personal/v1/auth/me"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(me["account"]["ownerId"], "owner-test");
+        assert!(!me["csrfToken"].as_str().unwrap_or("").is_empty());
+
+        let st: serde_json::Value = client
+            .get(format!("{base}/personal/v1/status"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(st["backend"]["runtime"], "ready");
+        assert_eq!(st["personalCapabilities"]["modelServices"], 1);
+
+        let projects: serde_json::Value = client
+            .get(format!("{base}/personal/v1/projects"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(!projects["projects"].as_array().unwrap().is_empty());
+
+        let cmd_create: serde_json::Value = client
+            .post(format!("{base}/personal/v1/commands"))
+            .json(&serde_json::json!({
+                "kind": "session.create",
+                "requestId": "req-create-1",
+                "title": "Rust 全量联调"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let sid = cmd_create["command"]["sessionId"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{base}/personal/v1/commands"))
+            .json(&serde_json::json!({
+                "kind": "session.message",
+                "requestId": "req-msg-1",
+                "sessionId": sid,
+                "text": "你好 Rust 织忆"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        let evs: serde_json::Value = client
+            .get(format!("{base}/personal/v1/sessions/{sid}/events"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ev_arr = evs["events"].as_array().unwrap();
+        assert!(ev_arr.iter().any(|e| e["type"] == "user.message"));
+        assert!(ev_arr.iter().any(|e| e["type"] == "assistant.message"));
+        assert!(ev_arr.iter().any(|e| e["type"] == "turn.ended"));
+
+        let pb_status: serde_json::Value = client
+            .get(format!("{base}/personal/v1/phone-bridge/status"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(pb_status["connected"], false);
+
+        let health_ov: serde_json::Value = client
+            .get(format!("{base}/personal/v1/health/overview"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health_ov["capabilities"]["record"], 3);
+
+        host.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
