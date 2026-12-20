@@ -96,12 +96,14 @@ pub async fn stream_completion(
     let mut body = json!({
         "model": endpoint.model,
         "messages": msg_json,
-        "tools": tools,
         "stream": true,
         "chat_template_kwargs": {
             "enable_thinking": endpoint.deep_thinking,
         }
     });
+    if tools.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+        body["tools"] = tools.clone();
+    }
     if endpoint.deep_thinking && !endpoint.thinking_effort.is_empty() && endpoint.thinking_effort != "off" {
         let normalized_effort = match endpoint.thinking_effort.as_str() {
             "low" => "low",

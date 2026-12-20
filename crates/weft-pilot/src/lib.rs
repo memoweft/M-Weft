@@ -2,7 +2,13 @@
 //! Replaces Python win_executor scripts (driver_win.py, uia_tree.py, dirty_frame.py) and node-pty.
 //! Runs in-process with ~10-30ms screen capture + UI Automation tree extraction and zero Python dependency.
 
+#[cfg(windows)]
+mod app_launcher;
+pub mod browser_cdp;
+#[cfg(windows)]
+mod ocr_winrt;
 pub mod pty;
+pub mod visual_grid;
 #[cfg(windows)]
 mod win32_impl;
 
@@ -123,6 +129,23 @@ pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> R
     }
 }
 
+pub fn capture_screen_annotated(
+    region: Option<ScreenRect>,
+    elements: &[UiElementNode],
+    draw_grid: bool,
+    jpeg_quality: u8,
+) -> Result<(CaptureResult, ScreenRect, f64, f64), PilotError> {
+    #[cfg(windows)]
+    {
+        win32_impl::capture_screen_annotated(region, elements, draw_grid, jpeg_quality)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (region, elements, draw_grid, jpeg_quality);
+        Err(PilotError::UnsupportedPlatform)
+    }
+}
+
 pub fn observe_ui_tree(max_nodes: usize) -> Result<UiTreeSnapshot, PilotError> {
     #[cfg(windows)]
     {
@@ -198,58 +221,7 @@ pub fn focus_window_by_hint(hint: &str) -> Result<Option<WindowInfo>, PilotError
 pub fn launch_app(app_id: &str) -> Result<String, PilotError> {
     #[cfg(windows)]
     {
-        let key = app_id.trim();
-        if key.is_empty() {
-            return Err(PilotError::Win32("empty appId".to_string()));
-        }
-        let lower = key.to_ascii_lowercase();
-        let launched = match lower.as_str() {
-            "notepad" | "记事本" => {
-                std::process::Command::new("notepad.exe").spawn()?;
-                "notepad.exe"
-            }
-            "calc" | "calculator" | "计算器" => {
-                std::process::Command::new("calc.exe").spawn()?;
-                "calc.exe"
-            }
-            "mspaint" | "paint" | "画图" => {
-                std::process::Command::new("mspaint.exe").spawn()?;
-                "mspaint.exe"
-            }
-            "explorer" | "文件资源管理器" => {
-                std::process::Command::new("explorer.exe").spawn()?;
-                "explorer.exe"
-            }
-            "cmd" => {
-                std::process::Command::new("cmd.exe").spawn()?;
-                "cmd.exe"
-            }
-            "powershell" => {
-                std::process::Command::new("powershell.exe").spawn()?;
-                "powershell.exe"
-            }
-            "taskmgr" | "任务管理器" => {
-                std::process::Command::new("taskmgr.exe").spawn()?;
-                "taskmgr.exe"
-            }
-            "msedge" | "edge" | "浏览器" => {
-                std::process::Command::new("cmd.exe")
-                    .args(["/C", "start", "", "msedge"])
-                    .spawn()?;
-                "msedge"
-            }
-            "settings" | "系统设置" => {
-                std::process::Command::new("cmd.exe")
-                    .args(["/C", "start", "", "ms-settings:"])
-                    .spawn()?;
-                "ms-settings:"
-            }
-            _ => {
-                std::process::Command::new(key).spawn()?;
-                key
-            }
-        };
-        Ok(launched.to_string())
+        app_launcher::launch_app(app_id)
     }
     #[cfg(not(windows))]
     {
@@ -282,5 +254,27 @@ mod tests {
         .unwrap();
         assert!(cap.bytes_len > 100);
         assert_eq!(cap.format, "jpeg");
+
+        let (ann, _, sx, sy) = capture_screen_annotated(
+            Some(ScreenRect { left: bounds.left, top: bounds.top, width: 800, height: 450 }),
+            &[UiElementNode {
+                index: 1,
+                control_type: "OcrText".to_string(),
+                name: "Test".to_string(),
+                automation_id: String::new(),
+                rect: ScreenRect { left: bounds.left + 40, top: bounds.top + 40, width: 120, height: 32 },
+                center_x: bounds.left + 100,
+                center_y: bounds.top + 56,
+            }],
+            true,
+            78,
+        )
+        .unwrap();
+        assert!(ann.bytes_len > 150);
+        assert!(sx > 0.0 && sy > 0.0);
+
+        let ocr_dummy = vec![255u8; 64 * 32 * 4];
+        let ocr_res = ocr_winrt::recognize_bgra_region(0, 0, 64, 32, &ocr_dummy, 1);
+        assert!(ocr_res.is_ok());
     }
 }

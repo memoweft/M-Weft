@@ -221,6 +221,25 @@ async fn pilot_observe_now(max_nodes: Option<usize>) -> Result<serde_json::Value
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn vault_credential_op(
+    state: State<'_, DesktopHostState>,
+    key: String,
+    value: Option<String>,
+    remove: Option<bool>,
+) -> Result<Option<String>, String> {
+    let vault = weft_core::dpapi::CredentialVault::new(&state.data_dir);
+    if remove.unwrap_or(false) {
+        vault.remove(&key)?;
+        return Ok(None);
+    }
+    if let Some(v) = value {
+        vault.set(&key, &v)?;
+        return Ok(Some(v));
+    }
+    vault.get(&key)
+}
+
 /// Initialization script injected before page scripts so the existing `personal-access-ui`
 /// (`app.js`, `native-desktop.js`, `components/*`) operates seamlessly on Tauri 2 + Rust.
 fn desktop_preload_bridge_script(version: &str) -> String {
@@ -449,12 +468,12 @@ fn desktop_preload_bridge_script(version: &str) -> String {
       deviceName: 'Windows PC',
     }}),
     installAccountKey: async () => ({{ ok: true }}),
-    credentials: async (key, value, remove) => {{
-      if (remove) {{ memCreds.delete(key); return null; }}
-      if (value !== undefined) {{ memCreds.set(key, value); return value; }}
-      return memCreds.get(key) ?? null;
-    }},
-    cloudCredentialsPresent: async () => false,
+    credentials: async (key, value, remove) => invoke('vault_credential_op', {{
+      key: String(key || ''),
+      value: value === undefined ? null : String(value),
+      remove: Boolean(remove),
+    }}),
+    cloudCredentialsPresent: async () => Boolean(await invoke('vault_credential_op', {{ key: 'cloud_account_key' }})),
     cloudKey: async () => null,
     cloudProof: async () => null,
     resetCloudKey: async () => ({{ ok: true }}),
@@ -473,7 +492,10 @@ fn desktop_preload_bridge_script(version: &str) -> String {
       return {{ status: res.status, body, headers }};
     }},
     abortPersonalFetch: async () => ({{ ok: true }}),
-    browser: async () => ({{ available: false }}),
+    browser: async () => {{
+      const res = await fetch('/personal/v1/workspaces/browser');
+      return res.json().catch(() => ({{ available: false }}));
+    }},
     clipboardImage: async () => null,
     captureRegion: () => invoke('pilot_capture_now'),
     pilotCapture: () => invoke('pilot_capture_now'),
@@ -767,7 +789,8 @@ fn main() {
             window_start_drag,
             pilot_capture_now,
             pilot_observe_now,
-            verify_update_manifest
+            verify_update_manifest,
+            vault_credential_op
         ])
         .setup(move |app| {
             let host = tauri::async_runtime::block_on(async move { start_host(config).await })
@@ -902,6 +925,24 @@ fn main() {
                                 .and_then(|v| v.as_str())
                                 .map(str::to_string);
                             open_session_file_action(p_str.to_string(), action).map(|b| json!(b))
+                        }
+                        "vault_credential_op" => {
+                            let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                            let val = args.get("value").and_then(|v| v.as_str());
+                            let remove = args.get("remove").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let vault = weft_core::dpapi::CredentialVault::new(&data_dir_cb);
+                            if remove {
+                                vault.remove(key)?;
+                                Ok(serde_json::Value::Null)
+                            } else if let Some(v) = val {
+                                vault.set(key, v)?;
+                                Ok(json!(v))
+                            } else {
+                                Ok(match vault.get(key)? {
+                                    Some(v) => json!(v),
+                                    None => serde_json::Value::Null,
+                                })
+                            }
                         }
                         "get_runtime_info" => Ok(json!({
                             "engine": "weft-rust-tauri2",

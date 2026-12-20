@@ -1,10 +1,15 @@
-//! Pure-Rust AI Agent Engine (replaces Node.js DSH runtime).
-//! Includes OpenAI-compatible & Anthropic-compatible SSE streaming, deep-thinking effort control,
-//! multimodal vision support, full native tool suite (files, regex search, shell, memory, cross-chat read,
-//! in-process Win32 desktop pilot), interactive approval policy gate, and non-deadlocking TurnCoordinator.
+//! Pure-Rust AI Agent Engine.
+//! Includes OpenAI/Anthropic SSE streaming, deep-thinking effort control, multimodal vision,
+//! MCP protocol client, SKILL.md loader, context compaction, Edge/Chrome CDP, and WinRT OCR pilot.
 
+pub mod compaction;
 pub mod llm;
+pub mod mcp;
+pub mod skills;
+pub mod subagent;
 pub mod tools;
+mod tools_ext;
+mod tools_pilot;
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -47,6 +52,9 @@ impl Default for ApprovalMode {
 
 pub type ApprovalDecider =
     Arc<dyn Fn(String, String) -> BoxFuture<'static, bool> + Send + Sync>;
+
+pub type PhoneActionHandler =
+    Arc<dyn Fn(String, serde_json::Value) -> BoxFuture<'static, Result<serde_json::Value, String>> + Send + Sync>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +136,7 @@ pub struct TurnRunExtras {
     pub db: Option<WeftDb>,
     pub data_dir: Option<PathBuf>,
     pub approval_decider: Option<ApprovalDecider>,
+    pub phone_handler: Option<PhoneActionHandler>,
 }
 
 pub struct AgentRuntime {
@@ -248,6 +257,26 @@ impl AgentRuntime {
             conversation_id: conversation_id.clone(),
         });
 
+        if let Some(ref dd) = extras.data_dir {
+            mcp::ensure_default_mcp_file(dd);
+            skills::ensure_starter_skills(dd);
+        }
+        let skill_prompt = skills::catalog_prompt_section(
+            extras.data_dir.as_deref(),
+            Some(&workspace_root),
+        );
+        if !skill_prompt.is_empty() {
+            if let Some(sys) = history.first_mut().filter(|m| m.role == "system") {
+                sys.content.push_str(&skill_prompt);
+            }
+        }
+        let mcp_tools = mcp::discover_all_tools(
+            extras.data_dir.as_deref(),
+            Some(&workspace_root),
+        )
+        .await;
+        let tool_defs = tools::tool_definitions_json_with_mcp(&mcp_tools);
+
         let tool_ctx = tools::ToolContext {
             owner_id: owner_id.clone(),
             conversation_id: conversation_id.clone(),
@@ -257,11 +286,16 @@ impl AgentRuntime {
             data_dir: extras.data_dir,
             approval_mode,
             approval_decider: extras.approval_decider,
+            phone_handler: extras.phone_handler,
+            mcp_tools,
+            endpoint: Some(endpoint.clone()),
+            is_subagent: false,
         };
-        let tool_defs = tools::tool_definitions_json();
         let mut final_text = String::new();
+        let mut fallback_text = String::new();
+        let mut completed_cleanly = false;
         let mut steps = 0usize;
-        let max_steps = 16usize;
+        let mut max_steps = 36usize;
         let mut cancelled = false;
 
         let take_pending_steer = || {
@@ -295,6 +329,7 @@ impl AgentRuntime {
                 }
 
                 steps += 1;
+                compaction::compact_history_if_needed(&mut history, 42_000);
                 let step_out = llm::stream_completion(
                     &endpoint,
                     &history,
@@ -306,10 +341,13 @@ impl AgentRuntime {
                 .await?;
 
                 if !step_out.text.is_empty() {
-                    final_text = step_out.text.clone();
+                    fallback_text = step_out.text.clone();
                 }
 
                 if step_out.tool_calls.is_empty() {
+                    if !step_out.text.is_empty() {
+                        final_text = step_out.text.clone();
+                    }
                     // If a mid-stream steer arrived while the model was generating text, continue smoothly!
                     if let Some(st) = take_pending_steer() {
                         if !step_out.text.is_empty() {
@@ -334,7 +372,14 @@ impl AgentRuntime {
                         });
                         continue;
                     }
+                    completed_cleanly = true;
                     break;
+                }
+
+                if step_out.tool_calls.iter().any(|tc| {
+                    tc.name.starts_with("desktop_") || tc.name == "browser" || tc.name == "open_app"
+                }) {
+                    max_steps = 50;
                 }
 
                 // Append assistant intent (including OpenAI tool_calls array) + execute each requested native tool
@@ -418,6 +463,31 @@ impl AgentRuntime {
                         ..Default::default()
                     });
                 }
+            }
+            if !completed_cleanly {
+                history.push(ChatMessage {
+                    role: "user".to_string(),
+                    content: "已达到本轮最大工具步数上限，请勿再调用工具。请根据已经执行的结果与最新画面，简洁如实地总结当前完成了什么、卡在何处以及建议下一步做法。".to_string(),
+                    ..Default::default()
+                });
+                compaction::prune_old_images(&mut history, 1);
+                if let Ok(wrap) = llm::stream_completion(
+                    &endpoint,
+                    &history,
+                    &serde_json::json!([]),
+                    &run_id,
+                    &self.events_tx,
+                    &mut cancel_rx,
+                )
+                .await
+                {
+                    if !wrap.text.trim().is_empty() {
+                        final_text = wrap.text;
+                    }
+                }
+            }
+            if final_text.is_empty() {
+                final_text = fallback_text;
             }
             Ok(final_text.clone())
         }

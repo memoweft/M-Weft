@@ -174,8 +174,21 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 }
 
 fn load_or_create_vault_key(data_dir: &std::path::Path) -> [u8; 32] {
-    let key_path = data_dir.join(".weft-vault.key");
-    if let Ok(bytes) = std::fs::read(&key_path) {
+    use base64::Engine;
+    let dpapi_path = data_dir.join(".weft-vault.dpapi");
+    if let Ok(sealed) = std::fs::read_to_string(&dpapi_path) {
+        if let Ok(b64) = weft_core::dpapi::unprotect_secret(sealed.trim()) {
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                if bytes.len() == 32 {
+                    let mut key = [0u8; 32];
+                    key.copy_from_slice(&bytes);
+                    return key;
+                }
+            }
+        }
+    }
+    let legacy_path = data_dir.join(".weft-vault.key");
+    if let Ok(bytes) = std::fs::read(&legacy_path) {
         if bytes.len() == 32 {
             let mut key = [0u8; 32];
             key.copy_from_slice(&bytes);
@@ -183,7 +196,12 @@ fn load_or_create_vault_key(data_dir: &std::path::Path) -> [u8; 32] {
         }
     }
     let key = weft_core::crypto::generate_key_32();
-    let _ = std::fs::write(&key_path, key);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(key);
+    if let Ok(sealed) = weft_core::dpapi::protect_secret(&b64) {
+        let _ = std::fs::write(&dpapi_path, sealed);
+    } else {
+        let _ = std::fs::write(&legacy_path, key);
+    }
     key
 }
 

@@ -1,0 +1,247 @@
+//! Extension & shell executors: bounded/background PowerShell commands, dynamic `load_skill`,
+//! MCP server discovery & tool execution (`mcp_list_servers`, `mcp_call`, and `mcp__*`).
+
+use crate::mcp;
+use crate::skills;
+use crate::tools::{check_approval, ToolContext, ToolOutput};
+use crate::AgentError;
+use serde_json::{json, Value};
+use std::process::Stdio;
+use std::time::Duration;
+use uuid::Uuid;
+
+pub fn ext_tool_defs() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "run_command",
+                "description": "Execute a PowerShell command in the workspace (configurable timeoutSecs up to 180, or background=true to run detached and log to job_logs).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "command": { "type": "string" },
+                        "timeoutSecs": { "type": "integer" },
+                        "background": { "type": "boolean" }
+                    },
+                    "required": ["command"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "load_skill",
+                "description": "Load full instructions from an available local Skill (`SKILL.md`) for specialized workflows like PDF/Office document parsing, Edge/Chrome browser automation, or MCP extensions.",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "name": { "type": "string" } },
+                    "required": ["name"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "mcp_list_servers",
+                "description": "Inspect configured external MCP servers (`mcp.json`) and list their discovered tools.",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "mcp_call",
+                "description": "Invoke a tool exposed by an external MCP server.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "server": { "type": "string" },
+                        "tool": { "type": "string" },
+                        "arguments": { "type": "object" }
+                    },
+                    "required": ["server", "tool"]
+                }
+            }
+        }),
+    ]
+}
+
+pub async fn execute_ext_tool(
+    ctx: &ToolContext,
+    name: &str,
+    raw_args: &str,
+    args: &Value,
+) -> Option<Result<ToolOutput, AgentError>> {
+    match name {
+        "run_command" => Some(exec_run_command(ctx, raw_args, args).await),
+        "load_skill" => Some(exec_load_skill(ctx, args).await),
+        "mcp_list_servers" => Some(exec_mcp_list(ctx).await),
+        "mcp_call" => Some(exec_mcp_call(ctx, raw_args, args).await),
+        _ if name.starts_with("mcp__") => Some(exec_direct_mcp(ctx, name, raw_args, args).await),
+        _ => None,
+    }
+}
+
+async fn exec_run_command(
+    ctx: &ToolContext,
+    raw_args: &str,
+    args: &Value,
+) -> Result<ToolOutput, AgentError> {
+    check_approval(ctx, "run_command", raw_args, true).await?;
+    let cmd_str = args
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AgentError::Tool("missing command".into()))?;
+    let background = args.get("background").and_then(Value::as_bool).unwrap_or(false);
+    let timeout_secs = args
+        .get("timeoutSecs")
+        .and_then(Value::as_u64)
+        .unwrap_or(60)
+        .clamp(5, 180);
+
+    if background {
+        let log_dir = ctx
+            .data_dir
+            .as_ref()
+            .map(|d| d.join("job_logs"))
+            .unwrap_or_else(|| std::env::temp_dir().join("mweft-jobs"));
+        let _ = std::fs::create_dir_all(&log_dir);
+        let job_id = format!("job-{}", &Uuid::new_v4().simple().to_string()[..10]);
+        let log_path = log_dir.join(format!("{job_id}.log"));
+        let out_file = std::fs::File::create(&log_path).map_err(|e| AgentError::Tool(e.to_string()))?;
+        let err_file = out_file.try_clone().map_err(|e| AgentError::Tool(e.to_string()))?;
+
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = tokio::process::Command::new("powershell.exe");
+            c.args(["-NoProfile", "-NonInteractive", "-Command", cmd_str]);
+            c.creation_flags(0x0800_0000);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = tokio::process::Command::new("sh");
+            c.args(["-c", cmd_str]);
+            c
+        };
+        cmd.current_dir(&ctx.workspace_root)
+            .stdout(Stdio::from(out_file))
+            .stderr(Stdio::from(err_file));
+        let child = cmd.spawn().map_err(|e| AgentError::Tool(e.to_string()))?;
+        let pid = child.id().unwrap_or(0);
+        return Ok(ToolOutput::plain(
+            json!({
+                "background": true,
+                "jobId": job_id,
+                "pid": pid,
+                "logPath": log_path.to_string_lossy(),
+            })
+            .to_string(),
+        ));
+    }
+
+    #[cfg(windows)]
+    let fut = tokio::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", cmd_str])
+        .current_dir(&ctx.workspace_root)
+        .output();
+    #[cfg(not(windows))]
+    let fut = tokio::process::Command::new("sh")
+        .args(["-c", cmd_str])
+        .current_dir(&ctx.workspace_root)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), fut)
+        .await
+        .map_err(|_| AgentError::Tool(format!("command timed out after {timeout_secs}s")))?
+        .map_err(|e| AgentError::Tool(e.to_string()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!(
+        "exit={}\n{}{}",
+        output.status.code().unwrap_or(-1),
+        stdout.chars().take(10000).collect::<String>(),
+        if stderr.is_empty() {
+            String::new()
+        } else {
+            format!("\nSTDERR:\n{}", stderr.chars().take(2500).collect::<String>())
+        }
+    );
+    Ok(ToolOutput::plain(combined))
+}
+
+async fn exec_load_skill(ctx: &ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
+    let skill_name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AgentError::Tool("missing skill name".into()))?;
+    let (meta, content) =
+        skills::load_skill(skill_name, ctx.data_dir.as_deref(), Some(&ctx.workspace_root))
+            .map_err(AgentError::Tool)?;
+    Ok(ToolOutput::plain(format!(
+        "# Skill: {} ({})\n\n{}",
+        meta.name, meta.path, content
+    )))
+}
+
+async fn exec_mcp_list(ctx: &ToolContext) -> Result<ToolOutput, AgentError> {
+    let servers = mcp::load_merged_servers(ctx.data_dir.as_deref(), Some(&ctx.workspace_root));
+    let mut rows = Vec::new();
+    for (name, spec) in servers {
+        match mcp::list_server_tools(&name, &spec).await {
+            Ok(tools) => rows.push(json!({ "server": name, "ok": true, "tools": tools })),
+            Err(e) => rows.push(json!({ "server": name, "ok": false, "error": e })),
+        }
+    }
+    Ok(ToolOutput::plain(
+        serde_json::to_string_pretty(&json!({ "servers": rows })).unwrap_or_default(),
+    ))
+}
+
+async fn exec_mcp_call(
+    ctx: &ToolContext,
+    raw_args: &str,
+    args: &Value,
+) -> Result<ToolOutput, AgentError> {
+    check_approval(ctx, "mcp_call", raw_args, true).await?;
+    let server = args
+        .get("server")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AgentError::Tool("missing server".into()))?;
+    let tool = args
+        .get("tool")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AgentError::Tool("missing tool".into()))?;
+    let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let servers = mcp::load_merged_servers(ctx.data_dir.as_deref(), Some(&ctx.workspace_root));
+    let spec = servers
+        .get(server)
+        .ok_or_else(|| AgentError::Tool(format!("MCP server `{server}` not configured")))?;
+    let text = mcp::call_server_tool(spec, tool, tool_args)
+        .await
+        .map_err(AgentError::Tool)?;
+    Ok(ToolOutput::plain(text))
+}
+
+async fn exec_direct_mcp(
+    ctx: &ToolContext,
+    full_name: &str,
+    raw_args: &str,
+    args: &Value,
+) -> Result<ToolOutput, AgentError> {
+    check_approval(ctx, full_name, raw_args, true).await?;
+    let spec_ref = ctx
+        .mcp_tools
+        .iter()
+        .find(|t| t.full_name == full_name)
+        .cloned()
+        .ok_or_else(|| AgentError::Tool(format!("unknown dynamic MCP tool: {full_name}")))?;
+    let servers = mcp::load_merged_servers(ctx.data_dir.as_deref(), Some(&ctx.workspace_root));
+    let server_spec = servers
+        .get(&spec_ref.server)
+        .ok_or_else(|| AgentError::Tool(format!("MCP server `{}` not found", spec_ref.server)))?;
+    let text = mcp::call_server_tool(server_spec, &spec_ref.tool_name, args.clone())
+        .await
+        .map_err(AgentError::Tool)?;
+    Ok(ToolOutput::plain(text))
+}

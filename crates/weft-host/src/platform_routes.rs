@@ -19,7 +19,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-use weft_agent::{AgentEvent, ApprovalDecider, ApprovalMode, ChatMessage, ModelEndpoint, TurnRunExtras};
+use weft_agent::{
+    mcp, skills, AgentEvent, ApprovalDecider, ApprovalMode, ChatMessage, ModelEndpoint,
+    PhoneActionHandler, TurnRunExtras,
+};
 use weft_core::TurnPhase;
 use weft_memory::RecordEpisodeInput;
 
@@ -118,6 +121,10 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/projects/{id}/sessions", get(project_sessions_list))
         .route("/personal/v1/workspaces/browser", get(browser_workspace_get))
         .route("/personal/v1/workspaces/browser/sessions", post(browser_session_create))
+        .route(
+            "/personal/v1/extensions",
+            get(extensions_list).put(extensions_mcp_put),
+        )
         // Chats, Sessions, Timeline Events & Commands
         .route("/personal/v1/chats/main", get(chats_main))
         .route("/personal/v1/chats", get(chats_list))
@@ -1446,11 +1453,76 @@ async fn project_files_list(
 }
 
 async fn browser_workspace_get(State(state): State<Arc<AppState>>) -> Json<Value> {
-    Json(json!({ "available": false, "hostId": state.host_id }))
+    let st = weft_pilot::browser_cdp::status(Some(&state.data_dir)).await;
+    Json(json!({
+        "available": st.available,
+        "connected": st.connected,
+        "engine": st.engine,
+        "binaryPath": st.binary_path,
+        "activePort": st.active_port,
+        "profileDir": st.profile_dir,
+        "tabs": st.tabs,
+        "hostId": state.host_id,
+    }))
 }
 
-async fn browser_session_create() -> Json<Value> {
-    Json(json!({ "ok": false, "error": { "code": "BROWSER_UNAVAILABLE" } }))
+async fn browser_session_create(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let url = body
+        .as_ref()
+        .and_then(|b| b.get("url"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("about:blank")
+        .to_string();
+    match weft_pilot::browser_cdp::open_and_snapshot(Some(&state.data_dir), &url).await {
+        Ok(snap) => Json(json!({ "ok": true, "session": snap })).into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": { "code": "BROWSER_UNAVAILABLE", "message": e.to_string() } })),
+        )
+            .into_response(),
+    }
+}
+
+async fn extensions_list(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let workspace = pick_default_workspace_dir(&state.data_dir);
+    mcp::ensure_default_mcp_file(&state.data_dir);
+    skills::ensure_starter_skills(&state.data_dir);
+    let servers = mcp::load_merged_servers(Some(&state.data_dir), Some(&workspace));
+    let mcp_tools = mcp::discover_all_tools(Some(&state.data_dir), Some(&workspace)).await;
+    let skill_list = skills::discover_skills(Some(&state.data_dir), Some(&workspace));
+    Json(json!({
+        "mcpPath": state.data_dir.join("mcp.json").to_string_lossy(),
+        "skillsDir": state.data_dir.join("skills").to_string_lossy(),
+        "mcpServers": servers,
+        "mcpTools": mcp_tools,
+        "skills": skill_list,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpConfigUpdateBody {
+    mcp_servers: std::collections::BTreeMap<String, mcp::McpServerSpec>,
+}
+
+async fn extensions_mcp_put(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<McpConfigUpdateBody>,
+) -> Response {
+    let cfg = mcp::McpConfigFile {
+        mcp_servers: body.mcp_servers,
+    };
+    let path = state.data_dir.join("mcp.json");
+    match serde_json::to_string_pretty(&cfg) {
+        Ok(s) => match std::fs::write(&path, s) {
+            Ok(()) => Json(json!({ "ok": true, "path": path.to_string_lossy() })).into_response(),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        },
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
 }
 
 // ==================== CHATS, SESSIONS, EVENTS & COMMANDS ====================
@@ -3911,6 +3983,27 @@ fn run_background_agent_turn(
             }
         });
 
+        let state_phone = state.clone();
+        let owner_phone = owner.clone();
+        let phone_handler: PhoneActionHandler = Arc::new(move |action: String, p_args: Value| {
+            let st = state_phone.clone();
+            let ow = owner_phone.clone();
+            Box::pin(async move {
+                let device_id = p_args
+                    .get("deviceId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                match st
+                    .phone_bridge
+                    .invoke(&ow, &action, p_args, device_id, 25_000)
+                    .await
+                {
+                    Ok(res) => Ok(serde_json::to_value(res).unwrap_or_else(|_| json!({ "ok": true }))),
+                    Err(code) => Err(code.to_string()),
+                }
+            })
+        });
+
         let turn_res = state
             .agent
             .run_turn_with_extras(
@@ -3924,6 +4017,7 @@ fn run_background_agent_turn(
                     db: Some(state.db.clone()),
                     data_dir: Some(state.data_dir.clone()),
                     approval_decider: Some(decider),
+                    phone_handler: Some(phone_handler),
                 },
             )
             .await;

@@ -1,3 +1,4 @@
+use crate::visual_grid;
 use crate::{CaptureResult, PilotError, ScreenRect, UiElementNode, UiTreeSnapshot, WindowInfo};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
@@ -14,6 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, TreeScope,
     TreeScope_Children, TreeScope_Element, UIA_AutomationIdPropertyId,
@@ -137,19 +139,27 @@ pub fn focus_window_by_hint(hint: &str) -> Result<Option<WindowInfo>, PilotError
     if let Some(win) = &target {
         let hwnd = HWND(win.hwnd as *mut core::ffi::c_void);
         unsafe {
+            let fg = GetForegroundWindow();
+            let fg_tid = if !fg.0.is_null() {
+                GetWindowThreadProcessId(fg, None)
+            } else {
+                0
+            };
+            let cur_tid = GetCurrentThreadId();
+            let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
             let _ = SetForegroundWindow(hwnd);
+            if attached {
+                let _ = AttachThreadInput(cur_tid, fg_tid, false);
+            }
         }
     }
     Ok(target)
 }
 
-pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> Result<CaptureResult, PilotError> {
-    enable_dpi_awareness();
-    let t0 = Instant::now();
-    let rect = region.unwrap_or_else(get_virtual_screen_bounds);
+fn capture_raw_bgra(rect: ScreenRect) -> Result<(u32, u32, Vec<u8>), PilotError> {
     let w = rect.width.clamp(1, 8192);
     let h = rect.height.clamp(1, 8192);
 
@@ -177,7 +187,7 @@ pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> R
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w,
-                biHeight: -h, // top-down DIB
+                biHeight: -h,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -203,23 +213,34 @@ pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> R
         ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
         blit_res.map_err(|e| PilotError::Win32(format!("BitBlt failed: {e}")))?;
     }
+    Ok((w as u32, h as u32, bgra))
+}
 
-    // Fast tight-loop BGRA -> RGB conversion
-    let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+fn bgra_to_rgb(bgra: &[u8]) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity((bgra.len() / 4) * 3);
     for px in bgra.chunks_exact(4) {
         rgb.push(px[2]);
         rgb.push(px[1]);
         rgb.push(px[0]);
     }
+    rgb
+}
+
+pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> Result<CaptureResult, PilotError> {
+    enable_dpi_awareness();
+    let t0 = Instant::now();
+    let rect = region.unwrap_or_else(get_virtual_screen_bounds);
+    let (w, h, bgra) = capture_raw_bgra(rect)?;
+    let rgb = bgra_to_rgb(&bgra);
 
     let mut out = Vec::with_capacity(64 * 1024);
     let format = if let Some(q) = jpeg_quality {
         let mut enc = JpegEncoder::new_with_quality(&mut out, q.clamp(30, 95));
-        enc.encode(&rgb, w as u32, h as u32, ColorType::Rgb8.into())?;
+        enc.encode(&rgb, w, h, ColorType::Rgb8.into())?;
         "jpeg".to_string()
     } else {
         let enc = PngEncoder::new(Cursor::new(&mut out));
-        enc.write_image(&rgb, w as u32, h as u32, ColorType::Rgb8.into())?;
+        enc.write_image(&rgb, w, h, ColorType::Rgb8.into())?;
         "png".to_string()
     };
 
@@ -227,14 +248,50 @@ pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> R
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let bytes_len = out.len();
     Ok(CaptureResult {
-        width: w as u32,
-        height: h as u32,
+        width: w,
+        height: h,
         format,
         sha256,
         elapsed_ms,
         bytes_len,
         bytes: out,
     })
+}
+
+pub fn capture_screen_annotated(
+    region: Option<ScreenRect>,
+    elements: &[UiElementNode],
+    draw_grid: bool,
+    jpeg_quality: u8,
+) -> Result<(CaptureResult, ScreenRect, f64, f64), PilotError> {
+    enable_dpi_awareness();
+    let t0 = Instant::now();
+    let rect = region.unwrap_or_else(get_virtual_screen_bounds);
+    let (w, h, bgra) = capture_raw_bgra(rect)?;
+    let rgb = bgra_to_rgb(&bgra);
+    let (annotated, sx, sy) = visual_grid::annotate_for_vision(rgb, w, h, rect, elements, draw_grid);
+    let out_w = annotated.width();
+    let out_h = annotated.height();
+    let mut out = Vec::with_capacity(64 * 1024);
+    let mut enc = JpegEncoder::new_with_quality(&mut out, jpeg_quality.clamp(40, 95));
+    enc.encode(annotated.as_raw(), out_w, out_h, ColorType::Rgb8.into())?;
+    let sha256 = sha256_hex(&out);
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let bytes_len = out.len();
+    Ok((
+        CaptureResult {
+            width: out_w,
+            height: out_h,
+            format: "jpeg".to_string(),
+            sha256,
+            elapsed_ms,
+            bytes_len,
+            bytes: out,
+        },
+        rect,
+        sx,
+        sy,
+    ))
 }
 
 fn control_type_label(id: i32) -> Option<&'static str> {
@@ -328,6 +385,27 @@ pub fn observe_ui_tree(max_nodes: usize) -> Result<UiTreeSnapshot, PilotError> {
             };
             if let Ok(root) = root_res {
                 collect_uia_cached_bfs(&req, root, cap, &mut nodes);
+            }
+        }
+    }
+
+    // Automatic WinRT OCR fallback for self-rendered apps (NetEase CEF, Electron, etc.)
+    if nodes.len() <= 4 {
+        let ocr_rect = window
+            .as_ref()
+            .filter(|w| w.rect.width > 40 && w.rect.height > 40)
+            .map(|w| w.rect)
+            .unwrap_or_else(get_virtual_screen_bounds);
+        if let Ok((w, h, bgra)) = capture_raw_bgra(ocr_rect) {
+            if let Ok(ocr_nodes) = crate::ocr_winrt::recognize_bgra_region(
+                ocr_rect.left,
+                ocr_rect.top,
+                w,
+                h,
+                &bgra,
+                nodes.len() + 1,
+            ) {
+                nodes.extend(ocr_nodes);
             }
         }
     }
@@ -455,11 +533,12 @@ pub fn click_at(x: i32, y: i32, right_button: bool, double_click: bool) -> Resul
     } else {
         (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
     };
-    let mut seq = vec![
-        mouse_input(ax, ay, move_flags, 0),
-        mouse_input(ax, ay, down, 0),
-        mouse_input(ax, ay, up, 0),
-    ];
+    let move_step = [mouse_input(ax, ay, move_flags, 0)];
+    unsafe {
+        SendInput(&move_step, size_of::<INPUT>() as i32);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(35));
+    let mut seq = vec![mouse_input(ax, ay, down, 0), mouse_input(ax, ay, up, 0)];
     if double_click {
         seq.push(mouse_input(ax, ay, down, 0));
         seq.push(mouse_input(ax, ay, up, 0));
