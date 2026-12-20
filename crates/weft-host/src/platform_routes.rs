@@ -15,9 +15,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
-use weft_agent::{ApprovalMode, ChatMessage, ModelEndpoint};
+use weft_agent::{AgentEvent, ApprovalMode, ChatMessage, ModelEndpoint};
+use weft_core::TurnPhase;
 use weft_memory::RecordEpisodeInput;
 
 pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -621,16 +622,44 @@ fn load_model_services_raw(state: &AppState, owner: &str) -> Vec<Value> {
                  FROM model_services WHERE owner_id = ?1 AND status = 'active' ORDER BY created_at DESC",
             )?;
             let rows = stmt.query_map(params![owner], |r| {
+                let sid: String = r.get(0)?;
                 let models_s: String = r.get(5)?;
-                let models: Value = serde_json::from_str(&models_s).unwrap_or_else(|_| json!([]));
+                let raw_models: Value = serde_json::from_str(&models_s).unwrap_or_else(|_| json!([]));
+                let normalized_models: Vec<Value> = raw_models
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|m| {
+                                let mid = m["modelId"]
+                                    .as_str()
+                                    .or_else(|| m["id"].as_str())
+                                    .or_else(|| m.as_str())
+                                    .unwrap_or("default");
+                                let label = m["name"].as_str().unwrap_or(mid);
+                                let profile_id = format!("{sid}:{mid}");
+                                json!({
+                                    "id": mid,
+                                    "modelId": mid,
+                                    "profileId": profile_id,
+                                    "profileIds": [profile_id],
+                                    "name": label,
+                                    "enabled": m["enabled"].as_bool().unwrap_or(true),
+                                    "available": m["available"].as_bool().unwrap_or(true),
+                                    "supportsThinking": m["supportsThinking"].as_bool().unwrap_or(true),
+                                    "supportsVision": m["supportsVision"].as_bool().unwrap_or(true),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let has_key = !r.get::<_, String>(4)?.is_empty();
                 Ok(json!({
-                    "serviceId": r.get::<_, String>(0)?,
+                    "serviceId": sid,
                     "name": r.get::<_, String>(1)?,
                     "provider": r.get::<_, String>(2)?,
                     "baseUrl": r.get::<_, String>(3)?,
                     "hasApiKey": has_key,
-                    "models": models,
+                    "models": normalized_models,
                     "selectedModelId": r.get::<_, Option<String>>(6)?,
                     "status": r.get::<_, String>(7)?,
                     "createdAt": r.get::<_, String>(8)?,
@@ -889,21 +918,44 @@ async fn model_service_select(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
+    let mut profile_id: Option<String> = None;
+    let session_id = body.get("sessionId").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let preference = body.get("preference").and_then(|v| v.as_str()).unwrap_or("default");
     if let Some(model_id) = body.get("modelId").and_then(|v| v.as_str()) {
+        let pid = format!("{id}:{model_id}");
+        let now = Utc::now().to_rfc3339();
         let _ = state.db.with_conn(|conn| {
             conn.execute(
-                "UPDATE model_services SET selected_model_id = ?3 WHERE owner_id = ?1 AND service_id = ?2",
-                params![owner, id, model_id],
+                "UPDATE model_services SET selected_model_id = ?3, updated_at = ?4 WHERE owner_id = ?1 AND service_id = ?2",
+                params![owner, id, model_id, now],
             )?;
+            if let Some(sid) = session_id {
+                conn.execute(
+                    "UPDATE sessions SET model_profile_id = ?3, updated_at = ?4 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)",
+                    params![owner, sid, pid, now],
+                )?;
+            }
             Ok(())
         });
-        let mut settings = load_model_settings(&state, &owner);
-        if let Some(obj) = settings.as_object_mut() {
-            obj.insert("defaultModelProfileId".to_string(), json!(format!("{id}:{model_id}")));
+        if preference != "conversation" || session_id.is_none() {
+            let mut settings = load_model_settings(&state, &owner);
+            if let Some(obj) = settings.as_object_mut() {
+                obj.insert("defaultModelProfileId".to_string(), json!(pid));
+            }
+            set_kv(&state, &owner, "settings_models", &settings);
         }
-        set_kv(&state, &owner, "settings_models", &settings);
+        profile_id = Some(pid);
     }
-    Json(json!({ "ok": true, "modelSettings": load_model_settings(&state, &owner) }))
+    let service = load_model_services_raw(&state, &owner)
+        .into_iter()
+        .find(|s| s["serviceId"].as_str() == Some(id.as_str()));
+    Json(json!({
+        "ok": true,
+        "profileId": profile_id,
+        "service": service,
+        "models": load_visible_models(&state, &owner),
+        "modelSettings": load_model_settings(&state, &owner),
+    }))
 }
 
 async fn models_list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
@@ -1395,12 +1447,18 @@ fn read_events_for_key(
         .with_conn(|conn| {
             let mut stmt = conn.prepare(sql)?;
             let rows = stmt.query_map(params![owner, key, after_seq, limit as i64], |r| {
+                let seq = r.get::<_, i64>(0)?;
+                let session_id = r.get::<_, String>(1)?;
+                let chat_id = r.get::<_, String>(2)?;
                 let data_s: String = r.get(5)?;
                 let data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
                 Ok(json!({
-                    "seq": r.get::<_, i64>(0)?,
-                    "sessionId": r.get::<_, String>(1)?,
-                    "chatId": r.get::<_, String>(2)?,
+                    "seq": seq,
+                    "orderKey": format!("{seq:020}"),
+                    "revision": 1,
+                    "sessionId": session_id,
+                    "chatId": chat_id,
+                    "sourceRef": { "sessionId": session_id },
                     "eventId": r.get::<_, String>(3)?,
                     "type": r.get::<_, String>(4)?,
                     "data": data,
@@ -1416,48 +1474,110 @@ fn read_events_for_key(
         .unwrap_or_default()
 }
 
-fn find_active_model_endpoint(state: &AppState, owner: &str) -> Option<ModelEndpoint> {
-    state
+fn read_live_stream_for_key(state: &AppState, key: &str) -> (Vec<Value>, i64) {
+    let guard = match state.live_streams.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    if let Some(ev) = guard.get(key) {
+        let rev = ev
+            .get("_liveRevision")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(1);
+        (vec![ev.clone()], rev)
+    } else {
+        (Vec::new(), 0)
+    }
+}
+
+fn find_active_model_endpoint(
+    state: &AppState,
+    owner: &str,
+    preferred_profile_id: Option<&str>,
+) -> Option<ModelEndpoint> {
+    let saved_default = load_model_settings(state, owner)
+        .get("defaultModelProfileId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let target_profile = preferred_profile_id
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(saved_default);
+    let (target_service_id, target_model_id) = match target_profile.as_deref() {
+        Some(p) => match p.split_once(':') {
+            Some((sid, mid)) => (Some(sid.to_string()), Some(mid.to_string())),
+            None => (None, Some(p.to_string())),
+        },
+        None => (None, None),
+    };
+
+    let row = state
         .db
         .with_conn(|conn| {
+            if let Some(ref sid) = target_service_id {
+                if let Some(hit) = conn
+                    .query_row(
+                        "SELECT provider, base_url, api_key_sealed, models_json, selected_model_id
+                         FROM model_services WHERE owner_id = ?1 AND service_id = ?2 AND status = 'active' AND api_key_sealed != '' LIMIT 1",
+                        params![owner, sid],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                                r.get::<_, String>(3)?,
+                                r.get::<_, Option<String>>(4)?,
+                            ))
+                        },
+                    )
+                    .optional()?
+                {
+                    return Ok(Some(hit));
+                }
+            }
             conn.query_row(
                 "SELECT provider, base_url, api_key_sealed, models_json, selected_model_id
                  FROM model_services WHERE owner_id = ?1 AND status = 'active' AND api_key_sealed != '' ORDER BY updated_at DESC LIMIT 1",
                 params![owner],
                 |r| {
-                    let provider_s: String = r.get(0)?;
-                    let base_url: String = r.get(1)?;
-                    let sealed: String = r.get(2)?;
-                    let models_s: String = r.get(3)?;
-                    let selected: Option<String> = r.get(4)?;
-                    Ok((provider_s, base_url, sealed, models_s, selected))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                    ))
                 },
             )
             .optional()
             .map_err(Into::into)
         })
         .ok()
-        .flatten()
-        .and_then(|(provider_s, base_url, sealed, models_s, selected)| {
-            let raw_key = weft_core::crypto::open_secret_b64(&state.vault_key, &sealed).ok()?;
-            let api_key = String::from_utf8(raw_key).ok()?;
-            let model = selected.or_else(|| {
+        .flatten();
+
+    row.and_then(|(provider_s, base_url, sealed, models_s, selected)| {
+        let raw_key = weft_core::crypto::open_secret_b64(&state.vault_key, &sealed).ok()?;
+        let api_key = String::from_utf8(raw_key).ok()?;
+        let model = target_model_id
+            .filter(|m| !m.is_empty())
+            .or(selected)
+            .or_else(|| {
                 serde_json::from_str::<Value>(&models_s)
                     .ok()
                     .and_then(|v| v.as_array()?.first()?.get("id")?.as_str().map(str::to_string))
             })?;
-            let protocol = if provider_s.to_ascii_lowercase().contains("anthropic") {
-                "anthropic".to_string()
-            } else {
-                "openai".to_string()
-            };
-            Some(ModelEndpoint {
-                protocol,
-                base_url,
-                api_key,
-                model,
-            })
+        let protocol = if provider_s.to_ascii_lowercase().contains("anthropic") {
+            "anthropic".to_string()
+        } else {
+            "openai".to_string()
+        };
+        Some(ModelEndpoint {
+            protocol,
+            base_url,
+            api_key,
+            model,
         })
+    })
 }
 
 async fn chats_main(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
@@ -1494,7 +1614,13 @@ async fn chats_list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> J
             Ok(out)
         })
         .unwrap_or_default();
-    Json(json!({ "chats": chats, "snapshotAt": Utc::now().to_rfc3339() }))
+    Json(json!({
+        "chats": chats,
+        "items": chats,
+        "nextCursor": null,
+        "statusSummary": {},
+        "snapshotAt": Utc::now().to_rfc3339(),
+    }))
 }
 
 async fn chat_get(
@@ -1561,6 +1687,12 @@ async fn chat_patch(
                 params![owner, id, i32::from(dt), now],
             )?;
         }
+        if let Some(mp) = body.get("modelProfileId").and_then(|v| v.as_str()) {
+            conn.execute(
+                "UPDATE sessions SET model_profile_id = ?3, updated_at = ?4 WHERE owner_id = ?1 AND (chat_id = ?2 OR session_id = ?2)",
+                params![owner, id, mp, now],
+            )?;
+        }
         Ok(())
     });
     chat_get(State(state), headers, Path(id)).await
@@ -1584,17 +1716,27 @@ async fn chat_events(
         .unwrap_or(120)
         .clamp(1, 500);
     let events = read_events_for_key(&state, &owner, true, &id, after_seq, limit);
+    let (live_events, live_rev) = read_live_stream_for_key(&state, &id);
     let next_cursor = events
         .last()
         .and_then(|e| e["seq"].as_i64())
         .unwrap_or(after_seq.max(0));
     Json(json!({
+        "items": events,
         "events": events,
-        "liveEvents": [],
+        "liveEvents": live_events,
+        "liveRevision": live_rev,
+        "syncCursor": next_cursor.to_string(),
+        "nextCursor": next_cursor.to_string(),
         "cursor": next_cursor.to_string(),
-        "liveRevision": 0,
+        "olderCursor": null,
+        "newerCursor": null,
+        "contentRevision": 1,
+        "timeZone": "Asia/Shanghai",
+        "indexState": "ready",
         "hasMore": false,
         "hasOlder": false,
+        "hasNewer": false,
     }))
 }
 
@@ -1614,9 +1756,15 @@ async fn chat_changes(
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0)
         .min(15_000);
+    let client_live_rev = q
+        .get("liveRevision")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(-1);
 
     let mut upserts = read_events_for_key(&state, &owner, true, &id, cursor, 100);
-    if upserts.is_empty() && wait_ms > 0 {
+    let (mut live_events, mut live_rev) = read_live_stream_for_key(&state, &id);
+    let live_changed = live_rev > client_live_rev && !(live_rev == 0 && client_live_rev <= 0);
+    if upserts.is_empty() && !live_changed && wait_ms > 0 {
         let mut rx = state.change_tx.subscribe();
         let _ = tokio::time::timeout(Duration::from_millis(wait_ms), async {
             while let Ok(changed_key) = rx.recv().await {
@@ -1627,28 +1775,28 @@ async fn chat_changes(
         })
         .await;
         upserts = read_events_for_key(&state, &owner, true, &id, cursor, 100);
+        let pair = read_live_stream_for_key(&state, &id);
+        live_events = pair.0;
+        live_rev = pair.1;
     }
 
-    let live_events: Vec<Value> = {
-        let guard = match state.live_streams.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        guard.get(&id).cloned().into_iter().collect()
-    };
     let next_cursor = upserts
         .last()
         .and_then(|e| e["seq"].as_i64())
         .unwrap_or(cursor);
+    let changed = !upserts.is_empty() || (live_rev > client_live_rev && live_rev > 0);
 
     Json(json!({
         "upserts": upserts,
+        "events": upserts,
         "removals": [],
         "liveEvents": live_events,
+        "liveRevision": live_rev,
+        "nextCursor": next_cursor.to_string(),
         "cursor": next_cursor.to_string(),
-        "liveRevision": if live_events.is_empty() { 0 } else { Utc::now().timestamp_millis() },
+        "contentRevision": 1,
         "hasMore": false,
-        "waitOutcome": if upserts.is_empty() { "timeout" } else { "changed" },
+        "waitOutcome": if changed { "changed" } else { "timeout" },
     }))
 }
 
@@ -1806,17 +1954,44 @@ async fn session_events(
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(120)
         .clamp(1, 500);
-    let events = read_events_for_key(&state, &owner, false, &id, after_seq, limit);
-    let live_events: Vec<Value> = {
-        let guard = match state.live_streams.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        guard.get(&id).cloned().into_iter().collect()
-    };
+    let wait_ms = q
+        .get("waitMs")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0)
+        .min(15_000);
+    let wait_seq = q
+        .get("waitSeq")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(-1);
+
+    let mut events = read_events_for_key(&state, &owner, false, &id, after_seq, limit);
+    let (mut live_events, mut live_rev) = read_live_stream_for_key(&state, &id);
+    if events.is_empty() && live_rev <= wait_seq && wait_ms > 0 {
+        let mut rx = state.change_tx.subscribe();
+        let _ = tokio::time::timeout(Duration::from_millis(wait_ms), async {
+            while let Ok(changed_key) = rx.recv().await {
+                if changed_key == id {
+                    break;
+                }
+            }
+        })
+        .await;
+        events = read_events_for_key(&state, &owner, false, &id, after_seq, limit);
+        let pair = read_live_stream_for_key(&state, &id);
+        live_events = pair.0;
+        live_rev = pair.1;
+    }
+    let next_seq = events
+        .last()
+        .and_then(|e| e["seq"].as_i64())
+        .unwrap_or(after_seq.max(0))
+        .max(after_seq);
     Json(json!({
         "events": events,
+        "nextSeq": next_seq,
+        "liveSeq": live_rev,
         "liveEvents": live_events,
+        "nextBeforeSeq": null,
         "hasOlder": false,
         "hasMore": false,
     }))
@@ -2094,7 +2269,36 @@ async fn commands_submit(
                 .unwrap_or("")
                 .trim()
                 .to_string();
+            let mode = body.get("mode").and_then(|v| v.as_str()).unwrap_or("normal");
+            let req_model_profile = body
+                .get("modelProfileId")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let receipt_id = format!("rcpt-{}", Uuid::new_v4().simple());
+
+            // Resolve session's preferred model profile (and persist if caller specified one)
+            let session_model_profile: Option<String> = state
+                .db
+                .with_conn(|conn| {
+                    if let Some(ref mp) = req_model_profile {
+                        let _ = conn.execute(
+                            "UPDATE sessions SET model_profile_id = ?3 WHERE owner_id = ?1 AND session_id = ?2",
+                            params![owner, session_id, mp],
+                        );
+                        return Ok(Some(mp.clone()));
+                    }
+                    conn.query_row(
+                        "SELECT model_profile_id FROM sessions WHERE owner_id = ?1 AND session_id = ?2",
+                        params![owner, session_id],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .optional()
+                    .map(Option::flatten)
+                    .map_err(Into::into)
+                })
+                .ok()
+                .flatten();
 
             let _ = state.db.with_conn(|conn| {
                 conn.execute(
@@ -2130,24 +2334,41 @@ async fn commands_submit(
                     "commandId": command_id,
                 }),
             );
-            append_session_event(
-                &state,
-                &owner,
-                &session_id,
-                &chat_id,
-                "turn.started",
-                json!({ "requestId": request_id, "receiptId": receipt_id }),
-            );
 
-            // Execute real Rust Agent turn asynchronously (streams live chunks + writes durable reply)
-            let state_bg = state.clone();
-            let owner_bg = owner.clone();
-            let sid_bg = session_id.clone();
-            let cid_bg = chat_id.clone();
-            let text_bg = text.clone();
-            tokio::spawn(async move {
-                run_background_agent_turn(state_bg, owner_bg, sid_bg, cid_bg, text_bg).await;
-            });
+            // If caller requested mid-run steer while an agent turn is active, inject directly
+            let is_busy = state.agent.turn_snapshot().phase != TurnPhase::Idle;
+            if is_busy && mode == "steer" {
+                let _ = state.agent.steer_active_run(text.clone());
+            } else {
+                let turn_started_seq = append_session_event(
+                    &state,
+                    &owner,
+                    &session_id,
+                    &chat_id,
+                    "turn.started",
+                    json!({ "requestId": request_id, "receiptId": receipt_id }),
+                );
+
+                // Execute real Rust Agent turn asynchronously (streams live chunks + writes durable reply)
+                let state_bg = state.clone();
+                let owner_bg = owner.clone();
+                let sid_bg = session_id.clone();
+                let cid_bg = chat_id.clone();
+                let text_bg = text.clone();
+                let model_bg = session_model_profile.clone();
+                tokio::spawn(async move {
+                    run_background_agent_turn(
+                        state_bg,
+                        owner_bg,
+                        sid_bg,
+                        cid_bg,
+                        text_bg,
+                        turn_started_seq,
+                        model_bg,
+                    )
+                    .await;
+                });
+            }
 
             (
                 StatusCode::ACCEPTED,
@@ -2193,25 +2414,177 @@ async fn run_background_agent_turn(
     session_id: String,
     chat_id: String,
     user_text: String,
+    turn_started_seq: i64,
+    preferred_model_profile: Option<String>,
 ) {
-    let maybe_model = find_active_model_endpoint(&state, &owner);
-    let reply_text = if let Some(endpoint) = maybe_model {
+    let stream_seq = 1_000_000_000i64.saturating_add(turn_started_seq.max(1));
+    let live_order_key = format!("{turn_started_seq:020}.live");
+    let maybe_model = find_active_model_endpoint(&state, &owner, preferred_model_profile.as_deref());
+
+    let (reply_text, final_thinking, end_reason) = if let Some(endpoint) = maybe_model {
         let workspace = pick_default_workspace_dir(&state.data_dir);
-        let history = vec![
-            ChatMessage {
-                role: "system".to_string(),
-                content: "你是 M-Weft（织忆）纯 Rust 本地个人助理，回复简洁直接、如实说明执行结果。".to_string(),
-                tool_call_id: None,
-                name: None,
-            },
-            ChatMessage {
+
+        // Sub-millisecond FTS5 recall from local SQLite memory store
+        let recalled = state
+            .memory
+            .search_memories(&owner, &user_text, 6)
+            .unwrap_or_default();
+        let mut system_prompt =
+            "你是 M-Weft（织忆）纯 Rust 本地个人助理，回复简洁自然、如实说明执行结果。你可以使用 memory_search / memory_remember 检索或记录用户记忆。".to_string();
+        if !recalled.is_empty() {
+            system_prompt.push_str("\n\n【相关本地记忆参考】\n");
+            for item in recalled.iter().take(6) {
+                system_prompt.push_str("- ");
+                system_prompt.push_str(&item.text);
+                system_prompt.push('\n');
+            }
+        }
+
+        // Load recent multi-turn history from session_events (last 20 user/assistant turns before this turn)
+        let prior_events = read_events_for_key(&state, &owner, false, &session_id, -1, 120);
+        let mut history = vec![ChatMessage {
+            role: "system".to_string(),
+            content: system_prompt,
+            tool_call_id: None,
+            name: None,
+        }];
+        let mut dialog: Vec<ChatMessage> = prior_events
+            .into_iter()
+            .filter(|ev| ev["seq"].as_i64().unwrap_or(0) < turn_started_seq)
+            .filter_map(|ev| {
+                let kind = ev["type"].as_str()?;
+                let text = ev["data"]["text"].as_str()?.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                match kind {
+                    "user.message" => Some(ChatMessage {
+                        role: "user".to_string(),
+                        content: text.to_string(),
+                        tool_call_id: None,
+                        name: None,
+                    }),
+                    "assistant.message" => Some(ChatMessage {
+                        role: "assistant".to_string(),
+                        content: text.to_string(),
+                        tool_call_id: None,
+                        name: None,
+                    }),
+                    _ => None,
+                }
+            })
+            .collect();
+        if dialog.len() > 20 {
+            dialog = dialog.split_off(dialog.len() - 20);
+        }
+        // Ensure the current user message is at the end (avoid duplicate if already captured)
+        let ends_with_same = dialog
+            .last()
+            .map(|m| m.role == "user" && m.content == user_text)
+            .unwrap_or(false);
+        history.extend(dialog);
+        if !ends_with_same {
+            history.push(ChatMessage {
                 role: "user".to_string(),
                 content: user_text.clone(),
                 tool_call_id: None,
                 name: None,
-            },
-        ];
-        match state
+            });
+        }
+
+        // Bridge real-time streaming deltas into state.live_streams + state.change_tx
+        let mut agent_rx = state.agent.subscribe();
+        let state_stream = state.clone();
+        let sid_stream = session_id.clone();
+        let cid_stream = chat_id.clone();
+        let order_stream = live_order_key.clone();
+        let captured_thinking = Arc::new(std::sync::Mutex::new(String::new()));
+        let thinking_out = captured_thinking.clone();
+
+        let stream_task = tokio::spawn(async move {
+            let mut active_run_id: Option<String> = None;
+            let mut acc_text = String::new();
+            let mut acc_thinking = String::new();
+            let mut thinking_active = false;
+            let mut last_notify = Instant::now() - Duration::from_secs(1);
+            let mut rev = Utc::now().timestamp_millis();
+
+            while let Ok(ev) = agent_rx.recv().await {
+                match ev {
+                    AgentEvent::RunStarted { run_id, conversation_id } => {
+                        if conversation_id == sid_stream {
+                            active_run_id = Some(run_id);
+                        }
+                    }
+                    AgentEvent::ThinkingDelta { run_id, delta } => {
+                        if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            acc_thinking.push_str(&delta);
+                            thinking_active = true;
+                            if let Ok(mut g) = thinking_out.lock() {
+                                *g = acc_thinking.clone();
+                            }
+                        } else {
+                            continue;
+                        }
+                    }
+                    AgentEvent::TextDelta { run_id, delta } => {
+                        if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            acc_text.push_str(&delta);
+                            thinking_active = false;
+                        } else {
+                            continue;
+                        }
+                    }
+                    AgentEvent::RunFinished { run_id, .. }
+                    | AgentEvent::RunCancelled { run_id }
+                    | AgentEvent::RunError { run_id, .. } => {
+                        if active_run_id.as_deref() == Some(run_id.as_str()) {
+                            break;
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                }
+
+                rev += 1;
+                let now_str = Utc::now().to_rfc3339();
+                let live_ev = json!({
+                    "seq": stream_seq,
+                    "orderKey": order_stream,
+                    "revision": 1,
+                    "_liveRevision": rev,
+                    "sessionId": sid_stream,
+                    "chatId": cid_stream,
+                    "sourceRef": { "sessionId": sid_stream },
+                    "eventId": format!("live-{stream_seq}"),
+                    "type": "assistant.message",
+                    "at": now_str,
+                    "data": {
+                        "text": acc_text,
+                        "thinking": acc_thinking,
+                        "thinkingActive": thinking_active,
+                        "streaming": true,
+                        "live": true,
+                        "streamSeq": stream_seq,
+                    }
+                });
+                {
+                    let mut guard = match state_stream.live_streams.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard.insert(sid_stream.clone(), live_ev.clone());
+                    guard.insert(cid_stream.clone(), live_ev);
+                }
+                if last_notify.elapsed() >= Duration::from_millis(55) {
+                    last_notify = Instant::now();
+                    let _ = state_stream.change_tx.send(sid_stream.clone());
+                    let _ = state_stream.change_tx.send(cid_stream.clone());
+                }
+            }
+        });
+
+        let turn_res = state
             .agent
             .run_turn(
                 owner.clone(),
@@ -2221,16 +2594,29 @@ async fn run_background_agent_turn(
                 history,
                 ApprovalMode::AskDestructive,
             )
-            .await
-        {
-            Ok(out) => out,
-            Err(err) => format!("模型调用未完成：{err}"),
+            .await;
+        stream_task.abort();
+
+        let thinking_text = captured_thinking
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        match turn_res {
+            Ok(out) => (out, thinking_text, "completed"),
+            Err(weft_agent::AgentError::Cancelled) => {
+                ("已停止本次回复。".to_string(), thinking_text, "aborted")
+            }
+            Err(err) => (format!("模型调用未完成：{err}"), thinking_text, "error"),
         }
     } else {
-        format!(
-            "已收到你的消息：「{}」。\n\n当前运行在 **M-Weft 纯 Rust 引擎 v{}**（SQLite WAL + FTS5，0 Node.js / 0 Python）。你尚未配置外部模型 API Key，请到「设置 → 模型服务」填入 OpenAI / Anthropic 兼容接口，即可启用完整流式对话与原生桌面控机工具。",
-            user_text,
-            env!("CARGO_PKG_VERSION")
+        (
+            format!(
+                "已收到你的消息：「{}」。\n\n当前运行在 **M-Weft 纯 Rust 引擎 v{}**（SQLite WAL + FTS5，0 Node.js / 0 Python）。你尚未配置外部模型 API Key，请到「设置 → 模型服务」填入 OpenAI / Anthropic 兼容接口，即可启用完整流式对话与原生桌面控机工具。",
+                user_text,
+                env!("CARGO_PKG_VERSION")
+            ),
+            String::new(),
+            "completed",
         )
     };
 
@@ -2243,13 +2629,25 @@ async fn run_background_agent_turn(
         guard.remove(&chat_id);
     }
 
+    let mut msg_data = json!({
+        "text": reply_text,
+        "streaming": false,
+        "streamSeq": stream_seq,
+    });
+    if !final_thinking.trim().is_empty() {
+        if let Some(obj) = msg_data.as_object_mut() {
+            obj.insert("thinking".to_string(), json!(final_thinking));
+            obj.insert("thinkingActive".to_string(), json!(false));
+        }
+    }
+
     append_session_event(
         &state,
         &owner,
         &session_id,
         &chat_id,
         "assistant.message",
-        json!({ "text": reply_text, "streaming": false }),
+        msg_data,
     );
     append_session_event(
         &state,
@@ -2257,7 +2655,7 @@ async fn run_background_agent_turn(
         &session_id,
         &chat_id,
         "turn.ended",
-        json!({ "reason": "completed" }),
+        json!({ "reason": end_reason }),
     );
     let _ = state.db.with_conn(|conn| {
         conn.execute(
