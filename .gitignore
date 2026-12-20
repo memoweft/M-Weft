@@ -56,3 +56,10 @@ Thumbs.db
 
 # Generated acceptance evidence (use WEFTMATE_EVIDENCE_DIR or .local/evidence/)
 /tests/evidence/
+
+# ── Rust workspace & Tauri 2 ──
+/target/
+crates/*/gen/
+!crates/weft-desktop/dist/
+!crates/weft-desktop/dist/**
+
