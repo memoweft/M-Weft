@@ -53,7 +53,12 @@ pub(super) fn spawn_agent_stream_bridge(
         let mut active_step_args: Option<Value> = None;
         let mut active_step_args_raw: Option<String> = None;
 
-        while let Ok(ev) = agent_rx.recv().await {
+        loop {
+            let ev = match agent_rx.recv().await {
+                Ok(ev) => ev,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            };
             let thinking_active;
             match ev {
                 AgentEvent::RunStarted { run_id, conversation_id } => {

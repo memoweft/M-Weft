@@ -96,29 +96,42 @@ pub(super) fn run_background_agent_turn(
             content: system_prompt,
             ..Default::default()
         }];
-        let dialog: Vec<ChatMessage> = prior_events
-            .into_iter()
-            .filter_map(|ev| {
-                let kind = ev["type"].as_str()?;
-                let text = ev["data"]["text"].as_str()?.trim();
-                if text.is_empty() {
-                    return None;
-                }
-                match kind {
-                    "user.message" => Some(ChatMessage {
+        let mut dialog: Vec<ChatMessage> = Vec::new();
+        for ev in prior_events {
+            let Some(kind) = ev["type"].as_str() else { continue };
+            let Some(text) = ev["data"]["text"].as_str().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+            match kind {
+                "user.message" => {
+                    if dialog.last().map(|m| m.role == "user").unwrap_or(false) {
+                        dialog.push(ChatMessage {
+                            role: "assistant".to_string(),
+                            content: "[Previous turn was interrupted by the user before completion. Do NOT execute or continue that cancelled request unless the user explicitly asks to resume it.]".to_string(),
+                            ..Default::default()
+                        });
+                    }
+                    dialog.push(ChatMessage {
                         role: "user".to_string(),
                         content: text.to_string(),
                         ..Default::default()
-                    }),
-                    "assistant.message" => Some(ChatMessage {
+                    });
+                }
+                "assistant.message" => {
+                    dialog.push(ChatMessage {
                         role: "assistant".to_string(),
                         content: text.to_string(),
                         ..Default::default()
-                    }),
-                    _ => None,
+                    });
                 }
-            })
-            .collect();
+                _ => {}
+            }
+        }
+        if dialog.last().map(|m| m.role == "user").unwrap_or(false) {
+            dialog.push(ChatMessage {
+                role: "assistant".to_string(),
+                content: "[Previous turn was interrupted by the user before completion. Do NOT execute or continue that cancelled request unless the user explicitly asks to resume it.]".to_string(),
+                ..Default::default()
+            });
+        }
         history.extend(dialog);
 
         let attached_images = load_attachment_image_data_urls(&state, &raw_body);
@@ -251,14 +264,23 @@ pub(super) fn run_background_agent_turn(
                 },
             )
             .await;
-        let _ = tokio::time::timeout(Duration::from_millis(80), stream_task).await;
+        let _ = tokio::time::timeout(Duration::from_millis(500), stream_task).await;
 
         let (thinking_text, thinking_ms) = captured_thinking
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default();
         match turn_res {
-            Ok(tr) => (tr.final_text, thinking_text, thinking_ms, "completed", tr.steps, tr.usage),
+            Ok(tr) => {
+                let (best_thinking, best_ms) = if tr.final_thinking.trim().len() >= thinking_text.trim().len()
+                    && !tr.final_thinking.trim().is_empty()
+                {
+                    (tr.final_thinking, tr.final_thinking_ms.max(thinking_ms))
+                } else {
+                    (thinking_text, thinking_ms)
+                };
+                (tr.final_text, best_thinking, best_ms, "completed", tr.steps, tr.usage)
+            }
             Err(weft_agent::AgentError::Cancelled) => {
                 ("已停止本次回复。".to_string(), thinking_text, thinking_ms, "aborted", 1, TurnUsage::default())
             }

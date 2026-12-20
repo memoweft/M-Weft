@@ -34,7 +34,7 @@ pub struct AgentRuntime {
 
 impl AgentRuntime {
     pub fn new(memory: MemoryService) -> Self {
-        let (events_tx, _) = broadcast::channel(512);
+        let (events_tx, _) = broadcast::channel(4096);
         Self {
             memory,
             events_tx,
@@ -90,47 +90,17 @@ impl AgentRuntime {
     }
 
     pub async fn run_turn(
-        &self,
-        owner_id: String,
-        conversation_id: String,
-        workspace_root: PathBuf,
-        endpoint: ModelEndpoint,
-        history: Vec<ChatMessage>,
-        approval_mode: ApprovalMode,
+        &self, owner_id: String, conversation_id: String, workspace_root: PathBuf,
+        endpoint: ModelEndpoint, history: Vec<ChatMessage>, approval_mode: ApprovalMode,
     ) -> Result<String, AgentError> {
-        self.run_turn_with_extras(
-            owner_id,
-            conversation_id,
-            workspace_root,
-            endpoint,
-            history,
-            approval_mode,
-            TurnRunExtras::default(),
-        )
-        .await
+        self.run_turn_with_extras(owner_id, conversation_id, workspace_root, endpoint, history, approval_mode, TurnRunExtras::default()).await
     }
 
     pub async fn run_turn_with_extras(
-        &self,
-        owner_id: String,
-        conversation_id: String,
-        workspace_root: PathBuf,
-        endpoint: ModelEndpoint,
-        history: Vec<ChatMessage>,
-        approval_mode: ApprovalMode,
-        extras: TurnRunExtras,
+        &self, owner_id: String, conversation_id: String, workspace_root: PathBuf,
+        endpoint: ModelEndpoint, history: Vec<ChatMessage>, approval_mode: ApprovalMode, extras: TurnRunExtras,
     ) -> Result<String, AgentError> {
-        self.run_turn_with_metrics(
-            owner_id,
-            conversation_id,
-            workspace_root,
-            endpoint,
-            history,
-            approval_mode,
-            extras,
-        )
-        .await
-        .map(|r| r.final_text)
+        self.run_turn_with_metrics(owner_id, conversation_id, workspace_root, endpoint, history, approval_mode, extras).await.map(|r| r.final_text)
     }
 
     /// Execute a multi-step streaming agent turn returning final text, step count, and real token usage.
@@ -227,6 +197,8 @@ impl AgentRuntime {
         };
         let mut final_text = String::new();
         let mut fallback_text = String::new();
+        let mut last_reasoning = String::new();
+        let mut last_reasoning_ms = 0u64;
         let mut completed_cleanly = false;
         let mut steps = 0usize;
         let mut tool_calls_count = 0usize;
@@ -287,6 +259,13 @@ impl AgentRuntime {
                 if !step_out.text.is_empty() {
                     fallback_text = step_out.text.clone();
                 }
+                if !step_out.reasoning.trim().is_empty() {
+                    last_reasoning = step_out.reasoning.clone();
+                    last_reasoning_ms = step_out.elapsed_ms.max(100);
+                } else if step_out.tool_calls.is_empty() {
+                    last_reasoning.clear();
+                    last_reasoning_ms = 0;
+                }
 
                 if step_out.tool_calls.is_empty() {
                     if !step_out.text.is_empty() {
@@ -320,6 +299,10 @@ impl AgentRuntime {
                     break;
                 }
 
+                if !step_out.tool_calls.is_empty() {
+                    last_reasoning.clear();
+                    last_reasoning_ms = 0;
+                }
                 if step_out.tool_calls.iter().any(|tc| {
                     tc.name.starts_with("desktop_")
                         || matches!(tc.name.as_str(), "browser" | "open_app" | "run_command" | "pty_terminal" | "load_skill" | "mcp_call" | "read_file" | "search_files")
@@ -447,6 +430,10 @@ impl AgentRuntime {
                     if !wrap.text.trim().is_empty() {
                         final_text = wrap.text;
                     }
+                    if !wrap.reasoning.trim().is_empty() {
+                        last_reasoning = wrap.reasoning;
+                        last_reasoning_ms = wrap.elapsed_ms.max(100);
+                    }
                 }
             }
             if final_text.is_empty() {
@@ -454,6 +441,8 @@ impl AgentRuntime {
             }
             Ok(TurnResult {
                 final_text: final_text.clone(),
+                final_thinking: last_reasoning.clone(),
+                final_thinking_ms: last_reasoning_ms,
                 steps: tool_calls_count.max(1),
                 usage: usage.clone(),
             })

@@ -436,3 +436,45 @@ fn exec_read_conversation(ctx: &ToolContext, args: &Value) -> Result<ToolOutput,
         .unwrap_or_default(),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ApprovalMode;
+
+    #[tokio::test]
+    async fn run_command_aborts_immediately_on_cancel() {
+        let dir = std::env::temp_dir().join(format!("weft-cancel-test-{}", Uuid::new_v4().simple()));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = weft_storage::WeftDb::open(dir.join("test.db")).unwrap();
+        let mem = weft_memory::MemoryService::new(db);
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let ctx = ToolContext {
+            owner_id: "o".into(),
+            conversation_id: "c".into(),
+            workspace_root: dir.clone(),
+            memory: mem,
+            db: None,
+            data_dir: Some(dir.clone()),
+            approval_mode: ApprovalMode::AllowAll,
+            approval_decider: None,
+            phone_handler: None,
+            mcp_tools: vec![],
+            endpoint: None,
+            is_subagent: false,
+            cancel_rx: Some(rx),
+        };
+        let sleep_cmd = if cfg!(windows) { "Start-Sleep -Seconds 10; Write-Output done" } else { "sleep 10" };
+        let args = json!({ "command": sleep_cmd, "timeoutSecs": 20 });
+        let raw = args.to_string();
+        let t0 = std::time::Instant::now();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let _ = tx.send(true);
+        });
+        let res = exec_run_command(&ctx, &raw, &args).await;
+        assert!(matches!(res, Err(AgentError::Cancelled)), "expected Cancelled, got {res:?}");
+        assert!(t0.elapsed() < Duration::from_millis(2000), "abort took too long: {:?}", t0.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

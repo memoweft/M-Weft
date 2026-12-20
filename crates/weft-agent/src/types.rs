@@ -130,6 +130,8 @@ pub struct TurnUsage {
 #[derive(Debug, Clone, Default)]
 pub struct TurnResult {
     pub final_text: String,
+    pub final_thinking: String,
+    pub final_thinking_ms: u64,
     pub steps: usize,
     pub usage: TurnUsage,
 }

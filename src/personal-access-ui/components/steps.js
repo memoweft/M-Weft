@@ -394,11 +394,15 @@
         const title=`${summary || (english?'Tool execution':'工具执行')}${command || editing?'':step.statusText?` · ${step.statusText}`:state==='failed'?english?' · Encountered an issue':' · 遇到问题':state==='cancelled'?english?' · Stopped':' · 已停止':state==='running'?english?' · Running':' · 运行中':''}${step.approvalText && step.approvalStatus!=='pending'?` · ${step.approvalText}`:''}`;
         const titleNode=detail.querySelector('.step-title');if(titleNode.textContent!==title)titleNode.textContent=title;
         titleNode.title=title;
-        const at=new Date(step.at),ms=Date.parse(step.endAt)-Date.parse(step.at),time=detail.querySelector('time');
+        const at=new Date(step.at),endMs=Date.parse(step.endAt),startMs=Date.parse(step.at);
+        const ms=Number.isFinite(endMs)?endMs-startMs:(state==='running'&&Number.isFinite(startMs)?Math.max(0,Date.now()-startMs):NaN);
+        const time=detail.querySelector('time');
         const recorded=Number.isFinite(at.getTime());
         const stamp=recorded?new Intl.DateTimeFormat(english?'en-GB':'zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(at):english?'Time unavailable':'时间未记录';
         const duration = step.startRecorded!==false&&Number.isFinite(ms)&&ms>=0
-            ? (ms < 60000 ? `${Math.round(ms/100)/10} ${english?'s':'秒'}`
+            ? (state==='running'
+                ? `${Math.floor(ms/1000)} ${english?'s':'秒'}`
+                : ms < 60000 ? `${Math.round(ms/100)/10} ${english?'s':'秒'}`
                 : `${Math.floor(ms/60000)}${english?'m ':' 分 '}${Math.floor((ms%60000)/1000)}${english?'s':' 秒'}`)
             : '';
         time.textContent=duration || (recorded?new Intl.DateTimeFormat(english?'en-GB':'zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(at):'');

@@ -29,6 +29,7 @@ pub struct ToolContext {
     pub cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
+#[derive(Debug)]
 pub struct ToolOutput {
     pub text: String,
     pub file_path: Option<String>,

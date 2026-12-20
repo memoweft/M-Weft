@@ -105,7 +105,8 @@
         if (name === 'todo_write') return '更新任务清单';
         if (name === 'health_query') return `查询健康数据${args.metric ? `（${short(args.metric)}）` : ''}`;
         if (name === 'web_search') return `联网搜索${Array.isArray(args.queries) && args.queries.length ? `：${args.queries.map(short).join('、')}` : ''}`;
-        const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, args.target]
+        const targetPath = name === 'edit_file' || args.path || args.file_path || args.filePath ? undefined : args.target;
+        const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, targetPath]
             .flat().filter(value => typeof value === 'string' && value))];
         const files = paths.slice(0, 3).map(value => value.split(/[\\/]/).at(-1)).join('、');
         const suffix = paths.length ? ` ${paths.length} 个文件：${files}${paths.length > 3 ? '…' : ''}` : '';
@@ -365,7 +366,9 @@
                 : /write|save|create_file|edit|patch|replace|modify/.test(name) || /^写入|^修改/.test(summary) ? 'write'
                 : /web|browser|fetch|navigate/.test(name) ? 'web'
                 : /subagent|spawn_agent|delegate|task/.test(name) ? 'subagent' : 'extension');
-            const args = toolArguments(step.arguments), paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, args.target].flat().filter(value => typeof value === 'string'))];
+            const args = toolArguments(step.arguments);
+            const targetPath = name === 'edit_file' || args.path || args.file_path || args.filePath ? undefined : args.target;
+            const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, targetPath].flat().filter(value => typeof value === 'string'))];
             const amount = ['read','write','delete'].includes(kind) ? paths.length || Number(/(\d+) 个文件/.exec(summary)?.[1]) || 1 : 1;
             counts.set(kind, (counts.get(kind) || 0) + amount);
         }
