@@ -1,5 +1,6 @@
-//! Agent context-window hygiene: keeps recent visual screenshots fresh while pruning
-//! older heavyweight image attachments and compacting overly long conversation histories.
+//! Agent context-window hygiene: keeps recent visual screenshots fresh, isolates saved memory
+//! snapshots from compacted summaries (preventing stale preference amplification), and compacts
+//! long conversation histories without splitting assistant(tool_calls) -> tool pairs.
 
 use crate::ChatMessage;
 
@@ -21,8 +22,24 @@ pub fn prune_old_images(history: &mut [ChatMessage], keep_image_turns: usize) {
     }
 }
 
-/// Compact overly long middle history while strictly preserving leading system prompt(s)
-/// and the most recent tail turns, avoiding context-window exhaustion on 20+ step tasks.
+/// Remove `<user_memory_snapshot>...</user_memory_snapshot>` blocks so saved preferences
+/// never get baked into compacted conversation summaries (they remain injected independently).
+fn strip_memory_snapshot_blocks(input: &str) -> String {
+    let mut out = input.to_string();
+    while let Some(start) = out.find("<user_memory_snapshot>") {
+        if let Some(rel_end) = out[start..].find("</user_memory_snapshot>") {
+            let end = start + rel_end + "</user_memory_snapshot>".len();
+            out.replace_range(start..end, "");
+        } else {
+            out.truncate(start);
+            break;
+        }
+    }
+    out
+}
+
+/// Compact overly long middle history while strictly preserving leading system prompt(s),
+/// tool_call/tool pairing, and the most recent tail turns, while isolating saved memory payloads.
 pub fn compact_history_if_needed(history: &mut Vec<ChatMessage>, max_chars: usize) -> bool {
     prune_old_images(history, 2);
     let total_chars: usize = history.iter().map(|m| m.content.chars().count()).sum();
@@ -65,17 +82,30 @@ pub fn compact_history_if_needed(history: &mut Vec<ChatMessage>, max_chars: usiz
         return false;
     }
 
-    let mut summary = String::from("[Auto-compacted summary of earlier conversation and tool steps]\n");
+    let mut summary = String::from(
+        "[Auto-compacted summary of earlier conversation and tool steps — continue smoothly from here without restarting from scratch or redoing completed work]\n",
+    );
     for m in middle {
-        let snippet: String = m
-            .content
+        // Memory isolation: never copy raw memory tool payloads into compacted chat summaries.
+        if m.role == "tool"
+            && matches!(
+                m.name.as_deref(),
+                Some("memory_search" | "memory_remember" | "memory_forget")
+            )
+        {
+            let tname = m.name.as_deref().unwrap_or("memory");
+            summary.push_str(&format!("- [{tname}] (memory tool invoked; omitted from summary for isolation)\n"));
+            continue;
+        }
+        let cleaned = strip_memory_snapshot_blocks(&m.content);
+        let snippet: String = cleaned
             .lines()
             .filter(|l| !l.trim().is_empty())
             .take(2)
             .collect::<Vec<_>>()
             .join(" / ")
             .chars()
-            .take(140)
+            .take(150)
             .collect();
         if snippet.is_empty() {
             continue;
@@ -103,6 +133,21 @@ pub fn compact_history_if_needed(history: &mut Vec<ChatMessage>, max_chars: usiz
     next.extend_from_slice(&history[middle_end..]);
     *history = next;
     true
+}
+
+/// Cap oversized tool output using head + explicit `<truncated>` notice + tail so one verbose command
+/// or web page never blows out context or degrades local-model attention.
+pub fn truncate_tool_output(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars || max_chars < 512 {
+        return text.to_string();
+    }
+    let head_len = (max_chars * 7) / 10;
+    let tail_len = max_chars - head_len;
+    let head: String = text.chars().take(head_len).collect();
+    let tail: String = text.chars().skip(total - tail_len).collect();
+    let omitted = total.saturating_sub(head_len + tail_len);
+    format!("{head}\n\n<truncated {omitted} chars of tool output; use targeted search/line ranges if needed>\n\n{tail}")
 }
 
 #[cfg(test)]
@@ -178,5 +223,57 @@ mod tests {
                 assert!(valid_prev, "orphaned tool message at index {idx} after role {}", prev.role);
             }
         }
+    }
+
+    #[test]
+    fn compaction_isolates_saved_memory_snapshots() {
+        let mut msgs = vec![
+            ChatMessage { role: "system".to_string(), content: "sys".to_string(), ..Default::default() },
+            ChatMessage {
+                role: "user".to_string(),
+                content: "Check my preferences <user_memory_snapshot>- SECRET_PREF_NEVER_COPY</user_memory_snapshot>".to_string(),
+                ..Default::default()
+            },
+            ChatMessage {
+                role: "assistant".to_string(),
+                content: String::new(),
+                tool_calls: Some(vec![serde_json::json!({
+                    "id": "call_mem",
+                    "type": "function",
+                    "function": { "name": "memory_search", "arguments": "{\"query\":\"pref\"}" }
+                })]),
+                ..Default::default()
+            },
+            ChatMessage {
+                role: "tool".to_string(),
+                content: "RAW_MEMORY_PAYLOAD_DO_NOT_BAKE".to_string(),
+                tool_call_id: Some("call_mem".to_string()),
+                name: Some("memory_search".to_string()),
+                ..Default::default()
+            },
+        ];
+        for i in 0..20 {
+            msgs.push(ChatMessage {
+                role: if i % 2 == 0 { "user" } else { "assistant" }.to_string(),
+                content: format!("filler-{i} {}", "z".repeat(250)),
+                ..Default::default()
+            });
+        }
+        assert!(compact_history_if_needed(&mut msgs, 2000));
+        assert!(!msgs[1].content.contains("SECRET_PREF_NEVER_COPY"));
+        assert!(!msgs[1].content.contains("RAW_MEMORY_PAYLOAD_DO_NOT_BAKE"));
+        assert!(msgs[1].content.contains("omitted from summary for isolation"));
+    }
+
+    #[test]
+    fn tool_output_truncation_keeps_head_and_tail_cleanly() {
+        let short = "hello world";
+        assert_eq!(truncate_tool_output(short, 1000), short);
+        let long = format!("START_{}_END", "A".repeat(20_000));
+        let capped = truncate_tool_output(&long, 2000);
+        assert!(capped.starts_with("START_"));
+        assert!(capped.ends_with("_END"));
+        assert!(capped.contains("<truncated "));
+        assert!(capped.chars().count() < 2200);
     }
 }

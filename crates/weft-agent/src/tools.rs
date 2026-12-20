@@ -8,7 +8,6 @@ use crate::tools_web::{execute_web_or_utility_tool, web_and_utility_tool_defs};
 use crate::{AgentError, ApprovalDecider, ApprovalMode, ModelEndpoint, PhoneActionHandler};
 use ignore::WalkBuilder;
 use regex::Regex;
-use rusqlite::params;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use weft_memory::{AddManualInput, MemoryService};
@@ -212,15 +211,31 @@ fn resolve_workspace_path(root: &Path, raw: &str) -> Result<PathBuf, AgentError>
     Ok(if p.is_absolute() { p } else { root.join(p) })
 }
 
-fn is_high_risk_command(cmd: &str) -> bool {
-    let lower = cmd.to_ascii_lowercase();
-    lower.contains("format ")
-        || lower.contains("diskpart")
-        || lower.contains("remove-item -recurse -force c:\\")
+fn classify_destructive_risk(tool: &str, raw_args: &str) -> Option<&'static str> {
+    if tool != "run_command" && tool != "pty_terminal" {
+        return None;
+    }
+    let lower = raw_args.to_ascii_lowercase();
+    if lower.contains("format ") || lower.contains("diskpart") || lower.contains("bcdedit") {
+        return Some("disk or boot partition modification");
+    }
+    if lower.contains("remove-item -recurse -force c:\\")
         || lower.contains("rd /s /q c:\\")
         || lower.contains("del /f /s /q c:\\")
-        || lower.contains("shutdown ")
-        || lower.contains("restart-computer")
+        || lower.contains("rm -rf /")
+    {
+        return Some("recursive system drive deletion");
+    }
+    if lower.contains("shutdown ") || lower.contains("restart-computer") || lower.contains("stop-computer") {
+        return Some("machine shutdown or restart");
+    }
+    if lower.contains("reg delete ") || lower.contains("netsh advfirewall") {
+        return Some("OS registry or firewall security modification");
+    }
+    if lower.contains("git reset --hard") || lower.contains("git push --force") || lower.contains("git push -f ") {
+        return Some("destructive git history overwrite");
+    }
+    None
 }
 
 pub async fn check_approval(
@@ -235,29 +250,33 @@ pub async fn check_approval(
     match ctx.approval_mode {
         ApprovalMode::AllowAll => Ok(()),
         ApprovalMode::PlanOnly => Err(AgentError::ApprovalDenied(format!(
-            "{tool}（当前对话处于「先出计划」只读模式，请先向用户给出清晰方案，用户切回自动或允许后再执行修改/控机操作）"
+            "{tool} (blocked: conversation is in read-only Plan mode — present a concrete plan first and wait for the user to switch modes)"
         ))),
-        ApprovalMode::DenyAll => Err(AgentError::ApprovalDenied(tool.to_string())),
+        ApprovalMode::DenyAll => Err(AgentError::ApprovalDenied(format!(
+            "{tool} (blocked: tool execution is disabled by deny_all policy)"
+        ))),
         ApprovalMode::AskAlways => {
             if let Some(decider) = &ctx.approval_decider {
                 if decider(tool.to_string(), raw_args.to_string()).await {
                     Ok(())
                 } else {
-                    Err(AgentError::ApprovalDenied(tool.to_string()))
+                    Err(AgentError::ApprovalDenied(format!(
+                        "{tool} (user declined confirmation)"
+                    )))
                 }
             } else {
                 Ok(())
             }
         }
         ApprovalMode::AskDestructive => {
-            if tool == "run_command" && is_high_risk_command(raw_args) {
+            if let Some(risk) = classify_destructive_risk(tool, raw_args) {
                 if let Some(decider) = &ctx.approval_decider {
                     if decider(tool.to_string(), raw_args.to_string()).await {
                         return Ok(());
                     }
                 }
                 return Err(AgentError::ApprovalDenied(format!(
-                    "{tool}（高风险系统命令已被安全拦截）"
+                    "{tool} (high-risk action blocked by destructive guard: {risk})"
                 )));
             }
             Ok(())
@@ -428,66 +447,6 @@ pub async fn execute_tool_rich(
             }
             Ok(ToolOutput::plain(json!({ "deleted": false, "reason": "not_found" }).to_string()))
         }
-        "read_conversation" => exec_read_conversation(ctx, &args),
         other => Err(AgentError::Tool(format!("unknown tool: {other}"))),
     }
-}
-
-fn exec_read_conversation(ctx: &ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
-    let Some(ref db) = ctx.db else {
-        return Err(AgentError::Tool("conversation database unavailable".into()));
-    };
-    let target = args.get("conversationId").and_then(Value::as_str).unwrap_or("list").trim();
-    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(30).clamp(1, 100) as i64;
-    let owner = ctx.owner_id.clone();
-
-    if target.eq_ignore_ascii_case("list") || target.is_empty() {
-        let rows = db
-            .with_conn(|conn| {
-                let mut stmt = conn.prepare("SELECT session_id, chat_id, title, updated_at FROM sessions WHERE owner_id = ?1 ORDER BY updated_at DESC LIMIT 20")?;
-                let iter = stmt.query_map(params![owner], |r| {
-                    Ok(json!({ "sessionId": r.get::<_, String>(0)?, "chatId": r.get::<_, String>(1)?, "title": r.get::<_, String>(2)?, "updatedAt": r.get::<_, String>(3)? }))
-                })?;
-                let mut out = Vec::new();
-                for row in iter { out.push(row?); }
-                Ok(out)
-            })
-            .map_err(|e| AgentError::Tool(e.to_string()))?;
-        return Ok(ToolOutput::plain(serde_json::to_string_pretty(&json!({ "conversations": rows })).unwrap_or_default()));
-    }
-
-    let target_str = target.to_string();
-    let result = db
-        .with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT event_type, data_json, created_at FROM session_events
-                 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)
-                 AND event_type IN ('user.message', 'assistant.message')
-                 ORDER BY seq ASC LIMIT ?3",
-            )?;
-            let iter = stmt.query_map(params![owner, target_str, limit], |r| {
-                let et: String = r.get(0)?;
-                let ds: String = r.get(1)?;
-                let at: String = r.get(2)?;
-                let dv: Value = serde_json::from_str(&ds).unwrap_or_else(|_| json!({}));
-                Ok(json!({
-                    "role": if et == "user.message" { "user" } else { "assistant" },
-                    "text": dv["text"].as_str().unwrap_or(""),
-                    "at": at,
-                }))
-            })?;
-            let mut msgs = Vec::new();
-            for row in iter { msgs.push(row?); }
-            Ok(msgs)
-        })
-        .map_err(|e| AgentError::Tool(e.to_string()))?;
-
-    Ok(ToolOutput::plain(
-        serde_json::to_string_pretty(&json!({
-            "conversationId": target,
-            "messageCount": result.len(),
-            "messages": result,
-        }))
-        .unwrap_or_default(),
-    ))
 }

@@ -288,7 +288,7 @@ pub(super) async fn execution_records(
                 };
                 let kind_tag = if ev_type == "approval.resolved" {
                     "approval"
-                } else if tool.starts_with("desktop") || tool == "open_app" {
+                } else if tool.starts_with("desktop") || matches!(tool, "open_app" | "request_user_takeover") {
                     "desktop"
                 } else if tool.starts_with("browser") {
                     "browser"
@@ -364,6 +364,16 @@ fn extract_json_string_field(raw: &str, key: &str) -> Option<String> {
 
 fn humanize_tool_preview(tool: &str, raw: &str) -> String {
     let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("WINDOW: \"") {
+        if let Some(end_q) = rest.find('"') {
+            let title: String = rest[..end_q].chars().take(48).collect();
+            return if title.is_empty() {
+                "识别当前窗口控件与文字".to_string()
+            } else {
+                format!("窗口「{title}」")
+            };
+        }
+    }
     if trimmed.starts_with('{') {
         if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
             if tool == "desktop_capture" || v.get("captured").is_some() {

@@ -6,6 +6,9 @@
 mod app_launcher;
 pub mod browser_cdp;
 #[cfg(windows)]
+mod clipboard;
+pub mod observe_diff;
+#[cfg(windows)]
 mod ocr_winrt;
 pub mod pty;
 pub mod visual_grid;
@@ -195,6 +198,18 @@ pub fn type_unicode_text(text: &str) -> Result<(), PilotError> {
     #[cfg(not(windows))]
     {
         let _ = text;
+        Err(PilotError::UnsupportedPlatform)
+    }
+}
+
+pub fn paste_text_preserving_clipboard(text: &str, clear_first: bool) -> Result<bool, PilotError> {
+    #[cfg(windows)]
+    {
+        clipboard::paste_text_preserving_clipboard(text, clear_first)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (text, clear_first);
         Err(PilotError::UnsupportedPlatform)
     }
 }

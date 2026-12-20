@@ -76,6 +76,7 @@ pub(super) fn run_background_agent_turn(
         let tz = FixedOffset::east_opt(8 * 3600).unwrap();
         let local_time = Utc::now().with_timezone(&tz).format("%Y-%m-%d %H:%M:%S (UTC+8)").to_string();
 
+        let workspace_agents_md = weft_agent::prompt::load_workspace_agents_md(&workspace);
         let system_prompt = build_agent_system_prompt(&PromptContext {
             workspace_root: &workspace,
             approval_mode,
@@ -83,6 +84,8 @@ pub(super) fn run_background_agent_turn(
             recalled_memories: &recalled,
             skill_catalog: &skill_catalog,
             mcp_servers: &mcp_servers,
+            deferred_mcp_catalog: "",
+            workspace_agents_md: &workspace_agents_md,
             phone_connected,
         });
 
@@ -161,7 +164,7 @@ pub(super) fn run_background_agent_turn(
                     call_id: call_id.clone(),
                     root_call_id: call_id.clone(),
                     tool_name: tool_name.clone(),
-                    reason: format!("请求执行操作：{tool_name}"),
+                    reason: format_approval_reason(&tool_name, &parsed_args),
                     arguments: parsed_args.clone(),
                     created_at: now_s.clone(),
                     status: "pending".to_string(),
@@ -304,5 +307,39 @@ pub(super) fn run_background_agent_turn(
         turn_usage,
     });
     })
+}
+
+fn format_approval_reason(tool: &str, args: &Value) -> String {
+    let target = args
+        .get("command")
+        .or_else(|| args.get("path"))
+        .or_else(|| args.get("app"))
+        .or_else(|| args.get("titleHint"))
+        .or_else(|| args.get("url"))
+        .or_else(|| args.get("action"))
+        .and_then(Value::as_str)
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|s| s.chars().take(72).collect::<String>())
+        .unwrap_or_default();
+    let label = match tool {
+        "run_command" => "执行终端命令",
+        "pty_terminal" => "操作交互终端",
+        "write_file" => "写入文件",
+        "edit_file" => "修改文件",
+        "open_app" => "启动桌面应用",
+        "desktop_click" => "点击桌面界面",
+        "desktop_type" => "向桌面窗口输入内容",
+        "desktop_hotkey" => "发送桌面快捷键",
+        "desktop_scroll" => "滚动桌面界面",
+        "browser" => "操作浏览器页面",
+        "phone" => "执行手机指令",
+        "memory_forget" => "删除长期记忆",
+        _ => tool,
+    };
+    if target.is_empty() {
+        format!("请确认是否允许「{label}」")
+    } else {
+        format!("请确认是否允许「{label}」：{target}")
+    }
 }
 

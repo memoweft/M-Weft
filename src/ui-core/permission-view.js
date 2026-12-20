@@ -151,6 +151,7 @@
           desktop_list_windows: '获取窗口列表',
           desktop_type: '键盘输入',
           desktop_hotkey: '发送快捷键',
+          request_user_takeover: '移交用户接管',
         };
         const formatSummary = raw => {
           const clean = String(raw || '').replace(/\s*·\s*$/, '').trim();

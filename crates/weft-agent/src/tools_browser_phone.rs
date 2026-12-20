@@ -4,6 +4,159 @@ use crate::AgentError;
 use base64::Engine;
 use serde_json::{json, Value};
 
+pub fn pilot_and_browser_tool_defs() -> Vec<Value> {
+    let mut defs = vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "open_app",
+                "description": "Launch or focus any Windows desktop application by display name, Start Menu shortcut, App Path, URI scheme, or executable (e.g. 'cloudmusic', '网易云音乐', 'wechat', 'msedge', 'notepad').",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "app": { "type": "string" } },
+                    "required": ["app"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_list_windows",
+                "description": "List all visible Windows desktop windows with title, process name, class, PID, HWND, and screen bounds.",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_focus_window",
+                "description": "Restore and bring a Windows desktop window to the foreground by window title, process name (e.g. 'cloudmusic', 'msedge'), or window class substring.",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "titleHint": { "type": "string" } },
+                    "required": ["titleHint"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_observe",
+                "description": "Observe the foreground (or named) Windows app via UI Automation + WinRT OCR. Returns compact numbered [#index] controls, automatically diffs (+/-/~) on repeat calls in the same window to save tokens, and auto-settles after recent UI actions.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "app": { "type": "string", "description": "Optional app/window hint to focus (or launch if not running) before observing." },
+                        "full": { "type": "boolean", "description": "Return full element list instead of incremental diff (default false)." },
+                        "maxNodes": { "type": "integer" },
+                        "withImage": { "type": "boolean", "description": "Attach annotated foreground window JPEG when visual inspection is needed (default false)." }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_capture",
+                "description": "Capture a live Windows screenshot (JPEG) overlaid by default with .1~.9 ruler grid and numbered UI/OCR boxes for visual fallback when UIA text is insufficient.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "left": { "type": "integer" },
+                        "top": { "type": "integer" },
+                        "width": { "type": "integer" },
+                        "height": { "type": "integer" },
+                        "annotate": { "type": "boolean", "description": "Overlay .1~.9 grid and numbered element boxes (default true)." }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_click",
+                "description": "Click a desktop UI control. Strongly prefer elementIndex from the latest desktop_observe snapshot; fall back to screen pixel (x, y) only when visual coordinates are needed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "elementIndex": { "type": "integer", "description": "Preferred: #index from latest desktop_observe." },
+                        "x": { "type": "integer", "description": "Fallback screen X coordinate." },
+                        "y": { "type": "integer", "description": "Fallback screen Y coordinate." },
+                        "right": { "type": "boolean" },
+                        "doubleClick": { "type": "boolean" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_type",
+                "description": "Enter Unicode text (Chinese/English/multiline) into a desktop control. Uses clipboard-preserving paste by default for CJK/search boxes so IME/autocomplete never corrupts input; optionally clicks elementIndex first, clears existing text, and presses Enter.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "text": { "type": "string" },
+                        "elementIndex": { "type": "integer", "description": "Optional: click this #index input control before entering text." },
+                        "clear": { "type": "boolean", "description": "Select-all and clear existing text before entry (recommended for search boxes)." },
+                        "usePaste": { "type": "boolean", "description": "Paste via clipboard and restore user's clipboard (auto-enabled for CJK, multiline, or clear=true)." },
+                        "submit": { "type": "boolean", "description": "Press Enter after entering text (default false)." }
+                    },
+                    "required": ["text"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_hotkey",
+                "description": "Send a keyboard shortcut or key press on Windows (e.g. ['ctrl','s'], ['alt','f4'], ['enter'], ['ctrl','l']).",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "keys": { "type": "array", "items": { "type": "string" } } },
+                    "required": ["keys"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "desktop_scroll",
+                "description": "Scroll mouse wheel over elementIndex (preferred) or screen (x, y). Pass direction ('up'/'down') + pages, or raw delta (positive=up, negative=down).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "elementIndex": { "type": "integer" },
+                        "x": { "type": "integer" },
+                        "y": { "type": "integer" },
+                        "direction": { "type": "string", "enum": ["up", "down"] },
+                        "pages": { "type": "integer" },
+                        "delta": { "type": "integer" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "request_user_takeover",
+                "description": "Hand off control cleanly to the user when blocked by login/QR scan, 2FA, CAPTCHA, password change, payment, or security barrier instead of retrying blindly.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "reason": { "type": "string", "description": "Concise reason user action is required (e.g. 'CAPTCHA', 'login', 'payment')." },
+                        "instruction": { "type": "string", "description": "Exact step the user should take before asking to resume." },
+                        "app": { "type": "string" }
+                    },
+                    "required": ["reason", "instruction"]
+                }
+            }
+        }),
+    ];
+    defs.extend(browser_and_phone_tool_defs());
+    defs
+}
+
 pub(crate) fn browser_and_phone_tool_defs() -> Vec<Value> {
     vec![
         json!({

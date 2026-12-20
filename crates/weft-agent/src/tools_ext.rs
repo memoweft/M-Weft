@@ -5,6 +5,7 @@ use crate::mcp;
 use crate::skills;
 use crate::tools::{check_approval, ToolContext, ToolOutput};
 use crate::AgentError;
+use rusqlite::params;
 use serde_json::{json, Value};
 use std::process::Stdio;
 use std::time::Duration;
@@ -100,6 +101,7 @@ pub async fn execute_ext_tool(
         "load_skill" => Some(exec_load_skill(ctx, args).await),
         "mcp_list_servers" => Some(exec_mcp_list(ctx).await),
         "mcp_call" => Some(exec_mcp_call(ctx, raw_args, args).await),
+        "read_conversation" => Some(exec_read_conversation(ctx, args)),
         _ if name.starts_with("mcp__") => Some(exec_direct_mcp(ctx, name, raw_args, args).await),
         _ => None,
     }
@@ -343,4 +345,63 @@ async fn exec_direct_mcp(
         .await
         .map_err(AgentError::Tool)?;
     Ok(ToolOutput::plain(text))
+}
+
+fn exec_read_conversation(ctx: &ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
+    let Some(ref db) = ctx.db else {
+        return Err(AgentError::Tool("conversation database unavailable".into()));
+    };
+    let target = args.get("conversationId").and_then(Value::as_str).unwrap_or("list").trim();
+    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(30).clamp(1, 100) as i64;
+    let owner = ctx.owner_id.clone();
+
+    if target.eq_ignore_ascii_case("list") || target.is_empty() {
+        let rows = db
+            .with_conn(|conn| {
+                let mut stmt = conn.prepare("SELECT session_id, chat_id, title, updated_at FROM sessions WHERE owner_id = ?1 ORDER BY updated_at DESC LIMIT 20")?;
+                let iter = stmt.query_map(params![owner], |r| {
+                    Ok(json!({ "sessionId": r.get::<_, String>(0)?, "chatId": r.get::<_, String>(1)?, "title": r.get::<_, String>(2)?, "updatedAt": r.get::<_, String>(3)? }))
+                })?;
+                let mut out = Vec::new();
+                for row in iter { out.push(row?); }
+                Ok(out)
+            })
+            .map_err(|e| AgentError::Tool(e.to_string()))?;
+        return Ok(ToolOutput::plain(serde_json::to_string_pretty(&json!({ "conversations": rows })).unwrap_or_default()));
+    }
+
+    let target_str = target.to_string();
+    let result = db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT event_type, data_json, created_at FROM session_events
+                 WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2)
+                 AND event_type IN ('user.message', 'assistant.message')
+                 ORDER BY seq ASC LIMIT ?3",
+            )?;
+            let iter = stmt.query_map(params![owner, target_str, limit], |r| {
+                let et: String = r.get(0)?;
+                let ds: String = r.get(1)?;
+                let at: String = r.get(2)?;
+                let dv: Value = serde_json::from_str(&ds).unwrap_or_else(|_| json!({}));
+                Ok(json!({
+                    "role": if et == "user.message" { "user" } else { "assistant" },
+                    "text": dv["text"].as_str().unwrap_or(""),
+                    "at": at,
+                }))
+            })?;
+            let mut msgs = Vec::new();
+            for row in iter { msgs.push(row?); }
+            Ok(msgs)
+        })
+        .map_err(|e| AgentError::Tool(e.to_string()))?;
+
+    Ok(ToolOutput::plain(
+        serde_json::to_string_pretty(&json!({
+            "conversationId": target,
+            "messageCount": result.len(),
+            "messages": result,
+        }))
+        .unwrap_or_default(),
+    ))
 }

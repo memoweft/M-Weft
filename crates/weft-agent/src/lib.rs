@@ -185,7 +185,30 @@ impl AgentRuntime {
             Some(&workspace_root),
         )
         .await;
-        let tool_defs = tools::tool_definitions_json_with_mcp(&mcp_tools);
+        // Deferred MCP tool discovery: keep tools JSON lean on local/35B models when >6 MCP tools exist.
+        const DIRECT_MCP_SCHEMA_CAP: usize = 6;
+        let tool_defs = if mcp_tools.len() <= DIRECT_MCP_SCHEMA_CAP {
+            tools::tool_definitions_json_with_mcp(&mcp_tools)
+        } else {
+            let mut grouped: std::collections::BTreeMap<&str, Vec<&str>> =
+                std::collections::BTreeMap::new();
+            for mt in &mcp_tools {
+                grouped.entry(&mt.server).or_default().push(&mt.tool_name);
+            }
+            let mut deferred = String::from(
+                "\n\n## Deferred External MCP Tools (call via `mcp_call` or `mcp__<server>__<tool>`; run `mcp_list_servers` for schemas)\n",
+            );
+            for (srv, names) in grouped {
+                deferred.push_str(&format!("- mcp__{srv}__: {}\n", names.join(", ")));
+            }
+            if let Some(sys) = history.first_mut().filter(|m| m.role == "system") {
+                if !sys.content.contains("## Deferred External MCP Tools") {
+                    sys.content.push_str(&deferred);
+                }
+            }
+            tools::tool_definitions_json_with_mcp(&[])
+        };
+        weft_pilot::observe_diff::reset_observe_cache();
 
         let tool_ctx = tools::ToolContext {
             owner_id: owner_id.clone(),
@@ -351,7 +374,8 @@ impl AgentRuntime {
                     if let Some(data_url) = out_obj.image_data_url {
                         captured_vision_images.push(data_url);
                     }
-                    let preview: String = out_obj.text.chars().take(220).collect();
+                    let bounded_text = compaction::truncate_tool_output(&out_obj.text, 16_000);
+                    let preview: String = bounded_text.chars().take(220).collect();
                     let _ = self.events_tx.send(AgentEvent::ToolFinished {
                         run_id: run_id.clone(),
                         tool: tc.name.clone(),
@@ -364,7 +388,7 @@ impl AgentRuntime {
 
                     history.push(ChatMessage {
                         role: "tool".to_string(),
-                        content: out_obj.text,
+                        content: bounded_text,
                         tool_call_id: Some(tc.id),
                         name: Some(tc.name),
                         ..Default::default()
@@ -423,6 +447,7 @@ impl AgentRuntime {
         if let Ok(mut guard) = self.cancel_tx.lock() {
             *guard = None;
         }
+        weft_pilot::observe_diff::reset_observe_cache();
         if let Ok(mut coord) = self.coordinator.lock() {
             let _ = coord.finish_run(cancelled || matches!(result, Err(AgentError::Cancelled)));
         }
