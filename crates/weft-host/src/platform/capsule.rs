@@ -128,6 +128,7 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
             "activeTool": null,
             "statusText": "Mweft 待命中",
             "detailText": "随时语音或文字交办任务",
+            "latestUserMessage": "",
             "latestReply": "",
             "pendingApproval": pending_approval,
             "updatedAt": Utc::now().to_rfc3339(),
@@ -168,6 +169,7 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
 
     let mut running_tool: Option<(String, String)> = None;
     let mut latest_reply = String::new();
+    let mut latest_user_message = String::new();
     let mut latest_step_detail = String::new();
     let mut completed_step_ids = std::collections::HashSet::<String>::new();
     let mut in_latest_turn = true;
@@ -175,12 +177,18 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
     if let Some(ref lv) = live_ev {
         let t = lv["data"]["text"].as_str().unwrap_or("").trim();
         if !t.is_empty() {
-            latest_reply = take_tail_chars(t, 420);
+            latest_reply = take_tail_chars(t, 1200);
         }
     }
 
     for (et, data) in &recent_events {
         if et == "user.message" {
+            if latest_user_message.is_empty() {
+                let ut = data["text"].as_str().unwrap_or("").trim();
+                if !ut.is_empty() {
+                    latest_user_message = take_tail_chars(ut, 160);
+                }
+            }
             // Stop scanning steps across earlier turns so old browser/tool steps never leak into a new turn!
             in_latest_turn = false;
             continue;
@@ -216,7 +224,7 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
         if et == "assistant.message" && latest_reply.is_empty() {
             let t = data["text"].as_str().unwrap_or("").trim();
             if !t.is_empty() {
-                latest_reply = take_tail_chars(t, 420);
+                latest_reply = take_tail_chars(t, 1200);
             }
         }
     }
@@ -298,6 +306,7 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
         "activeTool": active_tool_name,
         "statusText": status_text,
         "detailText": detail_text,
+        "latestUserMessage": latest_user_message,
         "latestReply": latest_reply,
         "pendingApproval": pending_approval,
         "updatedAt": updated_at,

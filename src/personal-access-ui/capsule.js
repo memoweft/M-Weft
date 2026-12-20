@@ -21,6 +21,7 @@
   const approvalReasonEl = byId('cap-approval-reason');
   const allowBtn = byId('cap-approve-allow');
   const denyBtn = byId('cap-approve-deny');
+  const userLineEl = byId('cap-user-line');
   const detailLineEl = byId('cap-detail-line');
   const replyPreviewEl = byId('cap-reply-preview');
   const voiceBannerEl = byId('cap-voice-banner');
@@ -172,6 +173,11 @@
     }
 
     detailLineEl.textContent = formatIdleDetail(state.detailText);
+    const userMsg = String(state.latestUserMessage || '').trim();
+    if (userLineEl) {
+      userLineEl.textContent = userMsg ? `你：${userMsg}` : '';
+      userLineEl.hidden = !userMsg;
+    }
     const reply = stripMarkdownForPreview(state.latestReply);
     replyPreviewEl.textContent = reply;
     replyPreviewEl.hidden = !reply;
@@ -329,7 +335,7 @@
     if (!short) return;
     stopCapsuleTts();
     speakingTts = true;
-    if (activeRecorder) stopVoice(false, false);
+    if (activeRecorder) stopVoice(false, false, true);
     const finishSpeak = () => {
       speakingTts = false;
       if (continuousVoice) scheduleContinuousRestart(320);
@@ -399,26 +405,48 @@
     }, delayMs);
   };
 
-  const transcribeCapturedChunks = async (chunks, sampleRate, wasContinuous) => {
+  const looksIncompleteSpeech = (text) => {
+    const s = String(text || '').trim();
+    if (!s) return true;
+    if (/[。！？!?]$/.test(s)) return false;
+    if (s.length <= 3) return true;
+    return /(?:那个|这个|就是|然后|但是|不过|因为|所以|如果|或者|还有|而且|帮我|给我|我想|我要|打开|播放|搜索|查找|看看|把|对|嗯|呃|啊|哦|，|、|…|\.\.\.|—)$/.test(s);
+  };
+
+  const transcribeCapturedChunks = async (chunks, sampleRate, wasContinuous, shouldAutoSend) => {
     const audioBase64 = encodeWavBase64(chunks, sampleRate);
     if (!audioBase64) return;
-    voiceTranscriptEl.textContent = '正在本地识别语音…';
+    voiceTranscriptEl.textContent = '正在校对识别文字…';
     try {
       const res = await fetch('/personal/v1/speech/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audioBase64, language: 'zh', continuous: wasContinuous }),
+        body: JSON.stringify({
+          audioBase64,
+          language: 'zh',
+          continuous: wasContinuous,
+          partial: false,
+          llmPolish: true,
+          sessionId: state.sessionId || '',
+        }),
       });
       const data = res.ok ? await res.json().catch(() => null) : null;
       const text = String(data?.text || '').trim();
       if (text) {
         voiceTranscriptEl.textContent = `「${text}」`;
         steerInput.value = text;
+        if (userLineEl) {
+          userLineEl.textContent = `你：${text}`;
+          userLineEl.hidden = false;
+        }
         if (state.running && isStopVoiceCommand(text)) {
           steerInput.value = '';
           await cancelActiveRun();
-        } else {
+        } else if (shouldAutoSend) {
           await submitCommandText(text);
+        } else {
+          steerInput.focus();
+          showToast('已校对文字，确认无误后按回车或点发送');
         }
       } else if (!wasContinuous) {
         showToast('未识别到清晰人声，请靠近麦克风再试一次');
@@ -428,13 +456,15 @@
     }
   };
 
-  const stopVoice = (autoSend = false, stopContinuous = true) => {
+  const stopVoice = (autoSend = false, stopContinuous = true, discard = false) => {
     clearTimeout(restartTimer);
     if (stopContinuous) continuousVoice = false;
     const rec = activeRecorder;
     activeRecorder = null;
     if (rec) {
       clearTimeout(rec.maxTimer);
+      clearInterval(rec.partialTimer);
+      rec.stopped = true;
       try { rec.processor?.disconnect(); } catch {}
       try { rec.sourceNode?.disconnect(); } catch {}
       try { rec.sink?.disconnect(); } catch {}
@@ -445,8 +475,8 @@
       const hadSpeech = rec.speechDetected;
       const wasContinuous = rec.isContinuous;
       setVoiceUi(false);
-      if (autoSend && hadSpeech && chunks.length) {
-        void transcribeCapturedChunks(chunks, sampleRate, wasContinuous).finally(() => {
+      if (!discard && hadSpeech && chunks.length && (autoSend || !wasContinuous)) {
+        void transcribeCapturedChunks(chunks, sampleRate, wasContinuous, autoSend).finally(() => {
           if (continuousVoice && !speakingTts) {
             setVoiceUi(true);
             scheduleContinuousRestart(300);
@@ -471,9 +501,7 @@
       return false;
     }
     voiceDraft = '';
-    voiceTranscriptEl.textContent = isContinuous
-      ? '实时常开监听中 · 随时说话自动识别（说“停止”秒停）'
-      : '正在录音 · 说完停顿或点右侧发送即可识别';
+    voiceTranscriptEl.textContent = isContinuous ? '常开聆听中 · 直接说话' : '聆听中 · 说完点发送或再点麦克风';
     try {
       const devPrefs = loadVoiceDevicePrefs();
       const audioConstraints = {
@@ -493,8 +521,8 @@
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       const sink = audioCtx.createGain();
       sink.gain.value = 0;
-      const meterGlyphs = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
-      let lastMeterAt = 0;
+      let partialBusy = false;
+      let lastPartialChunks = 0;
       const rec = {
         isContinuous,
         stream,
@@ -507,8 +535,39 @@
         speechDetected: false,
         lastSpeechAt: 0,
         startedAt: Date.now(),
+        liveText: '',
+        stopped: false,
+        partialTimer: null,
         maxTimer: null,
       };
+      // Stream real-time spoken words every ~950ms so user sees exact text live as they speak!
+      rec.partialTimer = setInterval(() => {
+        if (rec.stopped || activeRecorder !== rec || partialBusy || !rec.speechDetected) return;
+        if (rec.chunks.length <= lastPartialChunks + 3) return;
+        lastPartialChunks = rec.chunks.length;
+        const b64 = encodeWavBase64(rec.chunks.slice(), rec.sampleRate);
+        if (!b64) return;
+        partialBusy = true;
+        void fetch('/personal/v1/speech/transcribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioBase64: b64, language: 'zh', partial: true, llmPolish: false }),
+        }).then((r) => (r.ok ? r.json() : null)).then((data) => {
+          if (rec.stopped || activeRecorder !== rec) return;
+          const live = String(data?.text || '').trim();
+          if (live) {
+            rec.liveText = live;
+            voiceTranscriptEl.textContent = `「${live}」`;
+            steerInput.value = live;
+            if (isContinuous && state.running && isStopVoiceCommand(live)) {
+              stopVoice(false, false);
+              steerInput.value = '';
+              void cancelActiveRun();
+            }
+          }
+        }).catch(() => {}).finally(() => { partialBusy = false; });
+      }, 950);
+
       processor.onaudioprocess = (ev) => {
         if (activeRecorder !== rec) return;
         const ch = ev.inputBuffer.getChannelData(0);
@@ -521,28 +580,30 @@
         if (rms >= 0.006) {
           rec.speechDetected = true;
           rec.lastSpeechAt = now;
-        } else if (rec.speechDetected && now - rec.lastSpeechAt >= 1200) {
-          stopVoice(true, !isContinuous);
-          return;
+        } else if (isContinuous && rec.speechDetected) {
+          // Semantic End-of-Turn in always-on mode: generous grace window when thinking mid-sentence!
+          const incomplete = looksIncompleteSpeech(rec.liveText);
+          const silenceLimitMs = incomplete ? 4400 : 2300;
+          const silentFor = now - rec.lastSpeechAt;
+          if (silentFor >= silenceLimitMs) {
+            stopVoice(true, false);
+            return;
+          }
+          if (silentFor >= 1200 && rec.liveText) {
+            voiceTranscriptEl.textContent = incomplete
+              ? `「${rec.liveText}」…`
+              : `「${rec.liveText}」 · 即将发送`;
+          }
         } else if (!rec.speechDetected && rec.chunks.length > 80) {
-          // Keep rolling pre-speech buffer small while idle in continuous listening
           rec.chunks.splice(0, rec.chunks.length - 16);
-        }
-        if (now - lastMeterAt >= 100) {
-          lastMeterAt = now;
-          const bars = Math.min(5, Math.max(0, Math.round(rms * 70)));
-          const wave = meterGlyphs.slice(0, bars + 1).join('');
-          voiceTranscriptEl.textContent = rec.speechDetected
-            ? `已收到声音 ${wave} · 说完停顿自动发送`
-            : (isContinuous ? `常开监听中 ${wave} · 随时说话` : `正在收音 ${wave} · 请对着麦克风说话`);
         }
       };
       sourceNode.connect(processor);
       processor.connect(sink);
       sink.connect(audioCtx.destination);
       rec.maxTimer = setTimeout(() => {
-        if (activeRecorder === rec) stopVoice(rec.speechDetected, !isContinuous);
-      }, 18000);
+        if (activeRecorder === rec) stopVoice(isContinuous && rec.speechDetected, !isContinuous);
+      }, 45000);
       activeRecorder = rec;
       setVoiceUi(true);
       return true;
@@ -558,7 +619,9 @@
 
   const toggleVoice = async () => {
     if (listening || continuousVoice) {
-      stopVoice(true, true);
+      // Single-tap mic finishes into input box (never sends blindly without letting user check);
+      // use the "发送" button on the voice banner or press Enter to send!
+      stopVoice(false, true);
       return;
     }
     if (!expanded) await setExpanded(true);
@@ -673,7 +736,7 @@
   });
 
   hideBtn.addEventListener('click', () => {
-    if (listening) stopVoice(false);
+    if (listening || continuousVoice) stopVoice(false, true, true);
     void controlCapsule('hide');
   });
 
@@ -682,8 +745,17 @@
 
   steerForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (listening) stopVoice(false);
-    void submitCommandText(steerInput.value);
+    const typed = steerInput.value.trim();
+    if (listening || continuousVoice) {
+      if (typed) {
+        stopVoice(false, !continuousVoice, true);
+        void submitCommandText(typed);
+      } else {
+        stopVoice(true, !continuousVoice, false);
+      }
+      return;
+    }
+    void submitCommandText(typed);
   });
 
   void controlCapsule('status').then((res) => {

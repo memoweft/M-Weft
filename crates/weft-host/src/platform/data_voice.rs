@@ -7,6 +7,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
+use super::chats_helpers::find_active_model_endpoint;
 use super::edge_tts;
 use super::helpers::*;
 use super::speech_stt;
@@ -135,15 +136,22 @@ pub(super) async fn speech_transcribe(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let language = body.get("language").and_then(|v| v.as_str());
+    let partial = body.get("partial").and_then(|v| v.as_bool()).unwrap_or(false);
+    let llm_polish = body.get("llmPolish").and_then(|v| v.as_bool()).unwrap_or(!partial);
+    let session_id = body.get("sessionId").and_then(|v| v.as_str());
+
     let wav_bytes = match speech_stt::decode_audio_base64(raw_b64) {
         Ok(b) => b,
         Err(_) => return Json(json!({ "ok": true, "text": "", "engine": "empty" })),
     };
 
     // 1. Custom OpenAI-compatible STT API if enabled by user
+    let mut raw_text = String::new();
+    let mut engine = "windows_speech".to_string();
     let cfg = get_kv(&state, &owner, "voice_config").unwrap_or_else(|| json!({}));
     let stt_enabled = cfg.get("sttEnabled").and_then(|v| v.as_bool()).unwrap_or(false);
     let base_url = cfg.get("baseUrl").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let mut used_custom = false;
     if stt_enabled && !base_url.is_empty() {
         let api_key = cfg.get("apiKey").and_then(|v| v.as_str()).unwrap_or("");
         let model = cfg
@@ -155,18 +163,47 @@ pub(super) async fn speech_transcribe(
             speech_stt::transcribe_via_custom_api(base_url, api_key, model, &wav_bytes, language)
                 .await
         {
-            return Json(json!({ "ok": true, "text": text, "engine": "custom_api" }));
+            raw_text = text;
+            engine = "custom_api".to_string();
+            used_custom = true;
         }
     }
 
     // 2. Built-in offline Windows Speech Recognition (zh-CN)
-    match speech_stt::transcribe_windows_offline_wav(wav_bytes).await {
-        Ok(text) => Json(json!({ "ok": true, "text": text, "engine": "windows_speech" })),
-        Err(err) => {
-            tracing::warn!("Windows offline STT failed: {err}");
-            Json(json!({ "ok": true, "text": "", "engine": "windows_speech_error" }))
+    if !used_custom {
+        match speech_stt::transcribe_windows_offline_wav(wav_bytes).await {
+            Ok(text) => raw_text = text,
+            Err(err) => {
+                tracing::warn!("Windows offline STT failed: {err}");
+                return Json(json!({ "ok": true, "text": "", "engine": "windows_speech_error" }));
+            }
         }
     }
+
+    // 3. Fast local LLM homophone & slurred-speech polish on final transcripts
+    if !partial && llm_polish && !raw_text.trim().is_empty() {
+        if let Some(endpoint) = find_active_model_endpoint(&state, &owner, None) {
+            let ctx = speech_stt::load_recent_speech_context(&state, &owner, session_id);
+            if let Ok(polished) =
+                speech_stt::polish_transcript_with_llm(&endpoint, &raw_text, &ctx).await
+            {
+                return Json(json!({
+                    "ok": true,
+                    "text": polished,
+                    "rawText": raw_text,
+                    "polished": true,
+                    "engine": format!("{engine}+llm")
+                }));
+            }
+        }
+    }
+
+    Json(json!({
+        "ok": true,
+        "text": raw_text,
+        "partial": partial,
+        "engine": engine
+    }))
 }
 
 pub(super) async fn memory_command_by_request(Path(req_id): Path<String>) -> Json<Value> {

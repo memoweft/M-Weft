@@ -3,11 +3,14 @@
 //! 2. Built-in offline Windows Speech Recognition (`System.Speech.Recognition`, `zh-CN`)
 //!    with hidden window execution (CREATE_NO_WINDOW) and zero external network calls.
 
+use crate::AppState;
 use anyhow::{anyhow, Result};
 use base64::Engine;
-use serde_json::Value;
+use rusqlite::params;
+use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
+use weft_agent::ModelEndpoint;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -193,4 +196,161 @@ fn normalize_pcm16_wav_in_place(wav: &mut [u8]) {
         chunk[0] = out[0];
         chunk[1] = out[1];
     }
+}
+
+/// Fast non-thinking LLM post-processor that repairs homophone typos, slurred speech
+/// misrecognitions, and missing punctuation using recent conversation context.
+pub async fn polish_transcript_with_llm(
+    endpoint: &ModelEndpoint,
+    raw_text: &str,
+    recent_context: &str,
+) -> Result<String> {
+    let raw = raw_text.trim();
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    let system_prompt = "You are a real-time Chinese/English ASR transcript corrector. \
+Fix homophone misrecognitions, slurred speech typos, common app/software/song/tech names \
+(e.g. 网易云音乐, 微信, 浏览器, 记事本, Mweft, VS Code, Rust, GitHub), and add natural punctuation \
+using the recent conversation context when helpful. \
+Keep the user's exact meaning and tone. NEVER answer the user, NEVER explain, NEVER add prefixes. \
+If the raw text is purely accidental meaningless ambient noise or filler syllables, output EMPTY. \
+Output ONLY the corrected transcript.";
+
+    let user_msg = if recent_context.trim().is_empty() {
+        format!("Raw ASR transcript:\n{raw}")
+    } else {
+        format!("Recent context:\n{recent_context}\n\nRaw ASR transcript:\n{raw}")
+    };
+
+    let cli = reqwest::Client::builder()
+        .timeout(Duration::from_millis(3800))
+        .build()?;
+    let base = endpoint.base_url.trim_end_matches('/');
+
+    let reply = if endpoint.protocol == "anthropic" {
+        let url = format!("{base}/messages");
+        let resp = cli
+            .post(url)
+            .header("x-api-key", &endpoint.api_key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&json!({
+                "model": endpoint.model,
+                "max_tokens": 180,
+                "temperature": 0.1,
+                "system": system_prompt,
+                "messages": [{ "role": "user", "content": user_msg }]
+            }))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("LLM polish HTTP {}", resp.status().as_u16()));
+        }
+        let val: Value = resp.json().await?;
+        val["content"]
+            .as_array()
+            .and_then(|arr| arr.iter().find_map(|b| b.get("text").and_then(Value::as_str)))
+            .unwrap_or("")
+            .to_string()
+    } else {
+        let url = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else {
+            format!("{base}/chat/completions")
+        };
+        let mut req = cli.post(url).json(&json!({
+            "model": endpoint.model,
+            "temperature": 0.1,
+            "max_tokens": 180,
+            "stream": false,
+            "chat_template_kwargs": { "enable_thinking": false },
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                { "role": "user", "content": user_msg }
+            ]
+        }));
+        if !endpoint.api_key.trim().is_empty() {
+            req = req.bearer_auth(endpoint.api_key.trim());
+        }
+        let resp = req.send().await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("LLM polish HTTP {}", resp.status().as_u16()));
+        }
+        let val: Value = resp.json().await?;
+        val["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+
+    let mut cleaned = reply.trim().to_string();
+    if let Some(idx) = cleaned.rfind("</think>") {
+        cleaned = cleaned[idx + 8..].trim().to_string();
+    }
+    cleaned = cleaned
+        .trim_matches(|c| matches!(c, '"' | '\'' | '「' | '」' | '“' | '”'))
+        .trim()
+        .to_string();
+    if cleaned.eq_ignore_ascii_case("EMPTY") || cleaned == "(empty)" {
+        return Ok(String::new());
+    }
+    // Guard against runaway hallucination (should stay roughly proportional to raw input)
+    let raw_len = raw.chars().count().max(4);
+    if cleaned.is_empty() || cleaned.chars().count() > raw_len * 3 + 24 {
+        return Ok(raw.to_string());
+    }
+    Ok(cleaned)
+}
+
+pub fn load_recent_speech_context(state: &AppState, owner: &str, session_id: Option<&str>) -> String {
+    let target_sid: Option<String> = session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            state
+                .db
+                .with_conn(|conn| {
+                    conn.query_row(
+                        "SELECT session_id FROM sessions WHERE owner_id = ?1 AND archived = 0 ORDER BY running DESC, updated_at DESC LIMIT 1",
+                        params![owner],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .map_err(Into::into)
+                })
+                .ok()
+        });
+    let Some(sid) = target_sid else {
+        return String::new();
+    };
+    let lines: Vec<String> = state
+        .db
+        .with_conn(|conn| {
+            let mut st = conn.prepare(
+                "SELECT event_type, data_json FROM session_events
+                 WHERE owner_id = ?1 AND session_id = ?2
+                   AND event_type IN ('user.message', 'assistant.message')
+                 ORDER BY seq DESC LIMIT 4",
+            )?;
+            let rows = st.query_map(params![owner, sid], |r| {
+                let et: String = r.get(0)?;
+                let raw: String = r.get(1)?;
+                let v: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+                let txt = v["text"].as_str().unwrap_or("").trim();
+                let short: String = txt.chars().take(100).collect();
+                let role = if et == "user.message" { "User" } else { "Assistant" };
+                Ok(if short.is_empty() { String::new() } else { format!("{role}: {short}") })
+            })?;
+            let mut out = Vec::new();
+            for item in rows {
+                let s = item?;
+                if !s.is_empty() {
+                    out.push(s);
+                }
+            }
+            out.reverse();
+            Ok(out)
+        })
+        .unwrap_or_default();
+    lines.join("\n")
 }

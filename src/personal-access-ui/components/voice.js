@@ -946,6 +946,8 @@
     function stopCallAudioCapture() {
       if (!callState) return;
       clearTimeout(callState.maxTimer);
+      clearInterval(callState.partialTimer);
+      callState.partialTimer = null;
       callState.liveLevel = 0.08;
       try { callState.recognition?.stop(); } catch { /* ignore */ }
       try { callState.processor?.disconnect(); } catch { /* ignore */ }
@@ -954,6 +956,14 @@
       try { callState.stream?.getTracks().forEach(t => t.stop()); } catch { /* ignore */ }
       try { void callState.audioCtx?.close(); } catch { /* ignore */ }
       callState.processor = callState.sourceNode = callState.sink = callState.stream = callState.audioCtx = callState.recognition = null;
+    }
+
+    function looksIncompleteUtterance(text) {
+      const s = String(text || '').trim();
+      if (!s) return true;
+      if (/[。！？!?]$/.test(s)) return false;
+      if (s.length <= 3) return true;
+      return /(?:那个|这个|就是|然后|但是|不过|因为|所以|如果|或者|还有|而且|帮我|给我|我想|我要|打开|播放|搜索|查找|看看|把|对|嗯|呃|啊|哦|，|、|…|\.\.\.|—)$/.test(s);
     }
 
     async function dispatchCallUtterance(text) {
@@ -1008,7 +1018,7 @@
         const res = await core.accessApi('/speech/transcribe', {
           method: 'POST',
           protectedWrite: true,
-          body: { audioBase64, language: 'auto', continuous: true },
+          body: { audioBase64, language: 'zh', continuous: true, partial: false, llmPolish: true, sessionId: core.state.selectedSessionId || '' },
           timeoutMs: 60000,
         });
         if (!callState?.open) return;
@@ -1112,8 +1122,35 @@
       callState.sampleRate = audioCtx.sampleRate || 48000;
       callState.speechDetected = false;
       callState.voicedFrames = 0;
+      callState.liveTranscript = '';
       let lastVoiceAt = 0;
+      let partialBusy = false;
+      let lastPartialChunks = 0;
       const startedAt = Date.now();
+
+      // Stream live spoken words directly into .inline-voice-whisper every ~950ms
+      callState.partialTimer = setInterval(() => {
+        if (!callState?.open || callState.phase !== 'listening' || partialBusy || !callState.speechDetected) return;
+        if (chunks.length <= lastPartialChunks + 3) return;
+        lastPartialChunks = chunks.length;
+        const b64 = encodeWavBase64(chunks.slice(), callState.sampleRate);
+        if (!b64) return;
+        partialBusy = true;
+        void core.accessApi('/speech/transcribe', {
+          method: 'POST',
+          protectedWrite: true,
+          body: { audioBase64: b64, language: 'zh', partial: true, llmPolish: false },
+          timeoutMs: 10000,
+        }).then((res) => {
+          if (!callState?.open || callState.phase !== 'listening') return;
+          const live = String(res?.text || '').trim();
+          if (live) {
+            callState.liveTranscript = live;
+            const whisper = voiceBar?.querySelector('.inline-voice-whisper');
+            if (whisper) whisper.textContent = `“${live}”`;
+          }
+        }).catch(() => {}).finally(() => { partialBusy = false; });
+      }, 950);
 
       processor.onaudioprocess = (event) => {
         if (!callState?.open || callState.phase !== 'listening') return;
@@ -1130,14 +1167,27 @@
           lastVoiceAt = now;
         } else if (rms > 0.005 && callState.speechDetected) {
           lastVoiceAt = now;
-        } else if (callState.speechDetected && now - lastVoiceAt > 1200 && now - startedAt > 1400) {
-          void finishCallRecording(true);
+        } else if (callState.speechDetected && now - startedAt > 1800) {
+          // Semantic End-of-Turn: never cut the user off while pausing mid-thought!
+          const incomplete = looksIncompleteUtterance(callState.liveTranscript);
+          const silenceLimitMs = incomplete ? 4600 : 2400;
+          const silentFor = now - lastVoiceAt;
+          if (silentFor > silenceLimitMs) {
+            void finishCallRecording(true);
+          } else if (silentFor > 1200 && callState.liveTranscript) {
+            const whisper = voiceBar?.querySelector('.inline-voice-whisper');
+            if (whisper) {
+              whisper.textContent = incomplete
+                ? `“${callState.liveTranscript}”…（继续说或点 ↑ 发送）`
+                : `“${callState.liveTranscript}” · 即将发送（继续说可续接）`;
+            }
+          }
         }
       };
       sourceNode.connect(processor);
       processor.connect(sink);
       sink.connect(audioCtx.destination);
-      setCallPhase('listening', localAsrReady ? '直接开口说话，停顿自动发送 · 轻点波形立即发送' : '正在倾听，说完轻点波形立即发送');
+      setCallPhase('listening', '正在倾听… 说完可点 ↑ 立即发送，思考停顿不会打断');
       callState.maxTimer = setTimeout(() => {
         if (callState?.open && callState.phase === 'listening') void finishCallRecording(true);
       }, 45000);
