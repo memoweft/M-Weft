@@ -29,7 +29,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
         const gen = ++sphereLoadGeneration;
         if (typeof core.loadMemorySphere === 'function') {
             try {
-                const payload = await core.loadMemorySphere({ limit: 400, includeEpisodes: true });
+                const payload = await core.loadMemorySphere({ limit: 2500, includeEpisodes: true });
                 if (gen !== sphereLoadGeneration || !core.memoryViewCurrent(token)) return;
                 if (Array.isArray(payload?.items)) {
                     sphereView.setData({

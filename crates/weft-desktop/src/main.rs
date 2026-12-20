@@ -83,6 +83,25 @@ fn open_data_folder(state: State<'_, DesktopHostState>) -> Result<bool, String> 
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<bool, String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("mailto:"))
+    {
+        return Err("unsupported external URL scheme".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
 async fn pilot_capture_now() -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(|| {
         weft_pilot::enable_dpi_awareness();
@@ -281,11 +300,17 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     takeSendTo: async () => ({{ files: [], folders: [], failed: 0 }}),
     notificationPermission: async () => ({{ permission: 'granted' }}),
     openNotificationSettings: async () => ({{ ok: true }}),
+    openExternal: (url) => invoke('open_external_url', {{ url: String(url || '') }}),
     openLogs: () => invoke('open_data_folder'),
     repairSystem: async () => ({{ ok: true }}),
     exportSystemDiagnostics: async () => ({{ ok: true }}),
     exportRecoveryCode: async () => ({{ ok: false }}),
-    identity: async () => ({{ engine: 'weft-rust-tauri2', version: '{version}' }}),
+    identity: async () => ({{
+      engine: 'weft-rust-tauri2',
+      version: '{version}',
+      localOrigin: window.location.origin,
+      deviceName: 'Windows PC',
+    }}),
     installAccountKey: async () => ({{ ok: true }}),
     credentials: async (key, value, remove) => {{
       if (remove) {{ memCreds.delete(key); return null; }}
@@ -326,12 +351,12 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     droppedProjectFolder: async () => null,
     artifact: async () => ({{ ok: true }}),
     openSessionFile: async () => ({{ ok: true }}),
-    exportMemories: async () => ({{ ok: true }}),
+    exportMemories: undefined,
     previewHistoryImport: async () => ({{ items: [] }}),
-    exportAllData: async () => ({{ ok: true }}),
+    exportAllData: undefined,
     dataOperation: async () => ({{ status: 'done' }}),
     showDataExport: () => invoke('open_data_folder'),
-    exportConversation: async () => ({{ ok: true }}),
+    exportConversation: undefined,
   }};
 }})();
 "#
@@ -554,6 +579,7 @@ fn main() {
             get_host_url,
             get_runtime_info,
             open_data_folder,
+            open_external_url,
             window_minimize,
             window_toggle_maximize,
             window_close,

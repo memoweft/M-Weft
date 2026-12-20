@@ -30,17 +30,31 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/personal/v1/memory/items", get(memory_items_list))
         .route("/personal/v1/memory/manual", post(memory_add_manual))
         .route(
+            "/personal/v1/memory/manual/{id}",
+            patch(memory_patch_manual).delete(memory_delete_manual),
+        )
+        .route(
             "/personal/v1/memory/items/{kind}/{id}",
-            patch(memory_patch_item).delete(memory_delete_item),
+            get(memory_get_item)
+                .patch(memory_patch_item)
+                .delete(memory_delete_item),
         )
         .route(
             "/personal/v1/memory/items/{kind}/{id}/activate",
             post(memory_activate_item),
         )
         .route(
+            "/personal/v1/memory/items/{kind}/{id}/{operation}",
+            post(memory_item_operation),
+        )
+        .route(
             "/personal/v1/memory/items/manual/{id}/restore-revision",
             post(memory_restore_revision),
         )
+        .route("/personal/v1/memory/batch-delete", post(memory_batch_delete))
+        .route("/personal/v1/memory/backfill", get(memory_backfill_get).post(memory_backfill_post))
+        .route("/personal/v1/memory/diagnostics/recover", post(memory_diagnostics_recover))
+        .route("/personal/v1/memory/formation/{id}/retry", post(memory_diagnostics_recover))
         .route("/personal/v1/memory/history", get(memory_history))
         .route("/personal/v1/memory/episodes", post(memory_record_episode))
         .route(
@@ -298,6 +312,130 @@ async fn memory_add_manual(
     }
 }
 
+async fn memory_get_item(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((kind, id)): Path<(String, String)>,
+) -> Response {
+    let owner = owner_from_headers(&state, &headers);
+    let now_ms = Utc::now().timestamp_millis();
+    let list = if kind == "episode" {
+        state.memory.list_episodes(&owner, 1000)
+    } else {
+        state.memory.list_durable_items(&owner, 5000, now_ms)
+    };
+    match list {
+        Ok(items) => match items.into_iter().find(|it| it.id == id) {
+            Some(item) => Json(json!({ "ownerId": owner, "item": item })).into_response(),
+            None => memory_err_response(MemoryError::NotFound),
+        },
+        Err(e) => memory_err_response(e),
+    }
+}
+
+async fn memory_patch_manual(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(patch): Json<PatchMemoryInput>,
+) -> Response {
+    memory_patch_item(State(state), headers, Path(("manual".to_string(), id)), Json(patch)).await
+}
+
+async fn memory_delete_manual(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    memory_delete_item(State(state), headers, Path(("manual".to_string(), id))).await
+}
+
+async fn memory_item_operation(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((kind, id, operation)): Path<(String, String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let owner = owner_from_headers(&state, &headers);
+    if operation == "correct" {
+        let patch = PatchMemoryInput {
+            text: body.get("text").and_then(Value::as_str).map(str::to_string),
+            tags: None,
+            topic: body.get("topic").and_then(Value::as_str).map(str::to_string),
+            pinned: None,
+            muted: None,
+            agent_note: Some("纠正记忆".to_string()),
+        };
+        return match state.memory.patch_item(&owner, &kind, &id, patch) {
+            Ok(item) => Json(json!({ "ownerId": owner, "item": item, "ok": true })).into_response(),
+            Err(e) => memory_err_response(e),
+        };
+    }
+    if operation == "mute" || operation == "unmute" {
+        let patch = PatchMemoryInput {
+            text: None,
+            tags: None,
+            topic: None,
+            pinned: None,
+            muted: Some(operation == "mute"),
+            agent_note: None,
+        };
+        return match state.memory.patch_item(&owner, &kind, &id, patch) {
+            Ok(item) => Json(json!({ "ownerId": owner, "item": item, "ok": true })).into_response(),
+            Err(e) => memory_err_response(e),
+        };
+    }
+    Json(json!({ "ownerId": owner, "ok": true, "operation": operation })).into_response()
+}
+
+async fn memory_batch_delete(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let owner = owner_from_headers(&state, &headers);
+    let mut deleted_ids = Vec::new();
+    if let Some(arr) = body.get("items").and_then(Value::as_array) {
+        for entry in arr {
+            let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("manual");
+            if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                if let Ok(true) = state.memory.delete_item(&owner, kind, id) {
+                    deleted_ids.push(id.to_string());
+                }
+            }
+        }
+    }
+    Json(json!({
+        "ownerId": owner,
+        "ok": true,
+        "deletedCount": deleted_ids.len(),
+        "deleted": deleted_ids,
+    }))
+    .into_response()
+}
+
+async fn memory_backfill_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_from_headers(&state, &headers);
+    let eps = state.memory.list_episodes(&owner, 500).map(|v| v.len()).unwrap_or(0);
+    Json(json!({
+        "ownerId": owner,
+        "ready": true,
+        "eligibleSessions": eps,
+        "estimatedConversations": eps,
+    }))
+}
+
+async fn memory_backfill_post(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let owner = owner_from_headers(&state, &headers);
+    let _ = state.memory.run_consolidation_now(&owner, true);
+    Json(json!({ "ownerId": owner, "ok": true, "processed": 1 })).into_response()
+}
+
+async fn memory_diagnostics_recover(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_from_headers(&state, &headers);
+    Json(json!({ "ownerId": owner, "ok": true, "recovered": 0 }))
+}
+
 async fn memory_patch_item(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -528,14 +666,32 @@ async fn memory_export(
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let owner = owner_from_headers(&state, &headers);
+    let date_tag = Utc::now().format("%Y-%m-%d").to_string();
     if q.get("format").map(String::as_str) == Some("json") {
-        match state.memory.build_sphere(&owner, 1000, true) {
-            Ok(sphere) => Json(sphere).into_response(),
+        match state.memory.build_sphere(&owner, 5000, true) {
+            Ok(sphere) => {
+                let content = serde_json::to_string_pretty(&sphere).unwrap_or_else(|_| "{}".to_string());
+                Json(json!({
+                    "ownerId": owner,
+                    "format": "json",
+                    "filename": format!("m-weft-memories-{date_tag}.json"),
+                    "contentType": "application/json",
+                    "content": content,
+                }))
+                .into_response()
+            }
             Err(e) => memory_err_response(e),
         }
     } else {
         match state.memory.export_markdown(&owner) {
-            Ok(md) => ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], md).into_response(),
+            Ok(md) => Json(json!({
+                "ownerId": owner,
+                "format": "markdown",
+                "filename": format!("m-weft-memories-{date_tag}.md"),
+                "contentType": "text/markdown",
+                "content": md,
+            }))
+            .into_response(),
             Err(e) => memory_err_response(e),
         }
     }

@@ -50,7 +50,7 @@ pub struct ModelEndpoint {
     pub model: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub role: String,
@@ -59,6 +59,8 @@ pub struct ChatMessage {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,6 +207,7 @@ impl AgentRuntime {
                         content: format!("【用户实时插话】{st}"),
                         tool_call_id: None,
                         name: None,
+                        tool_calls: None,
                     });
                 }
 
@@ -227,12 +230,27 @@ impl AgentRuntime {
                     break;
                 }
 
-                // Append assistant intent + execute each requested native tool
+                // Append assistant intent (including OpenAI tool_calls array) + execute each requested native tool
+                let tc_json: Vec<serde_json::Value> = step_out
+                    .tool_calls
+                    .iter()
+                    .map(|tc| {
+                        serde_json::json!({
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": tc.arguments,
+                            }
+                        })
+                    })
+                    .collect();
                 history.push(ChatMessage {
                     role: "assistant".to_string(),
                     content: step_out.text,
                     tool_call_id: None,
                     name: None,
+                    tool_calls: Some(tc_json),
                 });
 
                 for tc in step_out.tool_calls {
@@ -265,6 +283,7 @@ impl AgentRuntime {
                         content: output,
                         tool_call_id: Some(tc.id),
                         name: Some(tc.name),
+                        tool_calls: None,
                     });
                 }
             }

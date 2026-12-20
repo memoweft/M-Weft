@@ -49,10 +49,18 @@ pub async fn stream_completion(
     let msg_json: Vec<Value> = messages
         .iter()
         .map(|m| {
+            let content_val = if m.role == "assistant" && m.tool_calls.is_some() && m.content.is_empty() {
+                Value::Null
+            } else {
+                json!(m.content)
+            };
             let mut obj = json!({
                 "role": m.role,
-                "content": m.content,
+                "content": content_val,
             });
+            if let Some(tcs) = &m.tool_calls {
+                obj["tool_calls"] = json!(tcs);
+            }
             if let Some(tcid) = &m.tool_call_id {
                 obj["tool_call_id"] = json!(tcid);
             }

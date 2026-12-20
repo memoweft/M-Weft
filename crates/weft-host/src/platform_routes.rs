@@ -3,10 +3,11 @@
 
 use crate::phone_bridge::PhoneCommandResult;
 use crate::AppState;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
@@ -38,6 +39,7 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/auth/logout", post(auth_logout))
         .route("/personal/v1/auth/change-password", post(noop_ok))
         .route("/personal/v1/devices/sync", get(devices_sync))
+        .route("/personal/v1/cloud/binding", get(cloud_binding_get))
         .route("/personal/v1/cloud/devices/pending", get(cloud_pending_devices))
         .route("/personal/v1/cloud/devices/{id}/decision", post(noop_ok))
         // Status, System, Updates & Onboarding
@@ -69,6 +71,7 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(account_models_list).post(model_services_create),
         )
         .route("/personal/v1/account/models/check", post(model_services_check))
+        .route("/personal/v1/account/models/by-request/{req_id}", get(command_by_request))
         // Settings
         .route(
             "/personal/v1/settings/models",
@@ -144,6 +147,14 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/sessions/{id}/archive", post(session_archive))
         .route("/personal/v1/sessions/{id}/unarchive", post(session_unarchive))
         .route("/personal/v1/sessions/{id}/fork", post(session_fork))
+        .route(
+            "/personal/v1/sessions/{id}/message-branches",
+            get(session_message_branches_get).post(session_message_branches_post),
+        )
+        .route(
+            "/personal/v1/sessions/{id}/attachments/{attachment_id}",
+            put(session_attachment_put).get(session_attachment_get),
+        )
         .route("/personal/v1/sessions/{id}/export", get(session_export))
         .route("/personal/v1/sessions/{id}/forget-preview", get(session_forget_preview))
         .route("/personal/v1/sessions/{id}/resources", get(session_resources_list))
@@ -184,6 +195,11 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(sync_events_get).post(sync_events_post),
         )
         .route("/personal/v1/sync/capabilities", get(sync_capabilities))
+        .route(
+            "/personal/v1/sync/attachments/{attachment_id}",
+            put(sync_attachment_put).get(sync_attachment_get),
+        )
+        .route("/personal/v1/sync/conversations/{id}/shared", get(session_get))
         // Health Workspace
         .route("/personal/v1/health/overview", get(health_overview))
         .route("/personal/v1/health/metrics/{id}", get(health_metric_series))
@@ -210,15 +226,26 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/backups", get(backups_list))
         .route("/personal/v1/backups/cloud", get(backups_cloud_get))
         .route("/personal/v1/data", get(data_overview))
+        .route("/personal/v1/data/operations", get(data_operations_get))
+        .route("/personal/v1/data/scan", post(data_overview))
+        .route("/personal/v1/data/clean", post(data_clean_post))
+        .route("/personal/v1/data/cancel", post(noop_ok))
+        .route("/personal/v1/data/export", post(data_export_post))
         .route("/personal/v1/voice/config", get(voice_config_get).patch(voice_config_patch))
         .route("/personal/v1/voice/voices", get(voice_voices))
         .route("/personal/v1/voice/discover", get(voice_voices).post(voice_voices))
+        .route("/personal/v1/voice/synthesize", post(noop_ok))
         .route("/personal/v1/speech/status", get(speech_status))
         .route("/personal/v1/speech/prepare", post(speech_status))
+        .route("/personal/v1/speech/transcribe", post(speech_transcribe))
         .route("/personal/v1/downloads/android", get(downloads_android))
         .route("/personal/v1/memory/evidence/{id}/forget-preview", get(forget_preview))
         .route("/personal/v1/memory/items/{kind}/{id}/forget-preview", get(forget_preview))
         .route("/personal/v1/memory/items/{kind}/{id}/sources", get(memory_item_sources))
+        .route(
+            "/personal/v1/memory/commands/by-request/{req_id}",
+            get(memory_command_by_request),
+        )
         .route("/personal/v1/memory/commands/by-request/{req_id}/retry-cleanup", post(noop_ok))
         .route("/personal/v1/sessions/{id}/delete-cleanup", delete(session_delete))
 }
@@ -2260,21 +2287,218 @@ async fn session_chat_resolve(
     Path(id): Path<String>,
 ) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
-    let chat_id = state
+    let (chat_id, kind) = state
         .db
         .with_conn(|conn| {
             conn.query_row(
-                "SELECT chat_id FROM sessions WHERE owner_id = ?1 AND session_id = ?2",
+                "SELECT chat_id, kind FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
                 params![owner, id],
-                |r| r.get::<_, String>(0),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
             )
             .optional()
             .map_err(Into::into)
         })
         .ok()
         .flatten()
-        .unwrap_or_else(|| format!("chat-{id}"));
-    Json(json!({ "sessionId": id, "chatId": chat_id }))
+        .unwrap_or_else(|| (format!("chat-{id}"), "side".to_string()));
+    Json(json!({ "sessionId": id, "chatId": chat_id, "kind": kind }))
+}
+
+async fn session_message_branches_get() -> Json<Value> {
+    Json(json!({ "groups": [] }))
+}
+
+async fn session_message_branches_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    let target_seq = body.get("seq").and_then(|v| v.as_i64()).unwrap_or(i64::MAX);
+    let request_id = body
+        .get("requestId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("branch");
+    let model_profile = body
+        .get("modelProfileId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+
+    let all_events = read_events_for_key(&state, &owner, false, &id, -1, 500);
+    // Find the target user.message at or immediately before target_seq
+    let target_user = all_events
+        .iter()
+        .filter(|ev| ev["type"].as_str() == Some("user.message") && ev["seq"].as_i64().unwrap_or(0) <= target_seq)
+        .last()
+        .cloned();
+    let target_text = target_user
+        .as_ref()
+        .and_then(|ev| ev["data"]["text"].as_str())
+        .unwrap_or("")
+        .to_string();
+    let target_turn = target_user
+        .as_ref()
+        .and_then(|ev| ev["data"]["turn"].as_i64());
+    let cutoff_seq = if let Some(tn) = target_turn {
+        all_events
+            .iter()
+            .find(|ev| ev["data"]["turn"].as_i64() == Some(tn))
+            .and_then(|ev| ev["seq"].as_i64())
+            .unwrap_or(target_seq)
+    } else {
+        target_user
+            .as_ref()
+            .and_then(|ev| ev["seq"].as_i64())
+            .unwrap_or(target_seq)
+    };
+
+    let new_sid = format!("sess-{}", Uuid::new_v4().simple());
+    let new_cid = format!("chat-{}", Uuid::new_v4().simple());
+    let now = Utc::now().to_rfc3339();
+
+    let _ = state.db.with_conn(|conn| {
+        let (orig_title, orig_model): (String, Option<String>) = conn
+            .query_row(
+                "SELECT title, model_profile_id FROM sessions WHERE owner_id = ?1 AND (session_id = ?2 OR chat_id = ?2) LIMIT 1",
+                params![owner, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or_else(|_| ("新对话".to_string(), None));
+        let chosen_model = model_profile.or(orig_model);
+        conn.execute(
+            "INSERT INTO sessions (owner_id, session_id, chat_id, kind, title, model_profile_id, approval_mode, deep_thinking, thinking_effort, pinned, archived, unread, running, revision, content_revision, created_at, updated_at)
+             VALUES (?1,?2,?3,'side',?4,?5,'auto',0,'off',0,0,0,0,1,1,?6,?6)",
+            params![owner, new_sid, new_cid, orig_title, chosen_model, now],
+        )?;
+        for ev in all_events.iter().filter(|e| e["seq"].as_i64().unwrap_or(0) < cutoff_seq) {
+            let et = ev["type"].as_str().unwrap_or("user.message");
+            let data_s = serde_json::to_string(&ev["data"]).unwrap_or_else(|_| "{}".to_string());
+            let eid = format!("ev-{}", Uuid::new_v4().simple());
+            conn.execute(
+                "INSERT INTO session_events (owner_id, session_id, chat_id, event_id, event_type, data_json, created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![owner, new_sid, new_cid, eid, et, data_s, ev["at"].as_str().unwrap_or(&now)],
+            )?;
+        }
+        Ok(())
+    });
+
+    Json(json!({
+        "ok": true,
+        "sessionId": new_sid,
+        "chatId": new_cid,
+        "sendRequestId": format!("{request_id}.send"),
+        "text": target_text,
+    }))
+    .into_response()
+}
+
+fn attachments_dir(state: &AppState) -> PathBuf {
+    let dir = state.data_dir.join("attachments");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn sanitize_attachment_id(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(96)
+        .collect()
+}
+
+async fn store_attachment_blob(
+    state: &AppState,
+    attachment_id: &str,
+    headers: &HeaderMap,
+    q: &HashMap<String, String>,
+    body: Bytes,
+) -> Response {
+    let safe_id = sanitize_attachment_id(attachment_id);
+    if safe_id.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_ATTACHMENT_ID" } })),
+        )
+            .into_response();
+    }
+    let name = q.get("name").cloned().unwrap_or_else(|| safe_id.clone());
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let sha256 = weft_core::crypto::sha256_hex(&body);
+    let size = body.len();
+    let dir = attachments_dir(state);
+    if let Err(e) = std::fs::write(dir.join(format!("{safe_id}.bin")), &body) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": { "code": "WRITE_FAILED", "message": e.to_string() } })),
+        )
+            .into_response();
+    }
+    let meta = json!({
+        "attachmentId": attachment_id,
+        "name": name,
+        "contentType": content_type,
+        "size": size,
+        "sha256": sha256,
+    });
+    let _ = std::fs::write(
+        dir.join(format!("{safe_id}.json")),
+        serde_json::to_vec(&meta).unwrap_or_default(),
+    );
+    Json(json!({ "ok": true, "attachment": meta })).into_response()
+}
+
+async fn read_attachment_blob(state: &AppState, attachment_id: &str) -> Response {
+    let safe_id = sanitize_attachment_id(attachment_id);
+    let dir = attachments_dir(state);
+    let bin_path = dir.join(format!("{safe_id}.bin"));
+    let Ok(bytes) = std::fs::read(&bin_path) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND" } }))).into_response();
+    };
+    let content_type = std::fs::read_to_string(dir.join(format!("{safe_id}.json")))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v["contentType"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+    ([(header::CONTENT_TYPE, content_type)], bytes).into_response()
+}
+
+async fn session_attachment_put(
+    State(state): State<Arc<AppState>>,
+    Path((_sid, attachment_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    store_attachment_blob(&state, &attachment_id, &headers, &q, body).await
+}
+
+async fn session_attachment_get(
+    State(state): State<Arc<AppState>>,
+    Path((_sid, attachment_id)): Path<(String, String)>,
+) -> Response {
+    read_attachment_blob(&state, &attachment_id).await
+}
+
+async fn sync_attachment_put(
+    State(state): State<Arc<AppState>>,
+    Path(attachment_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    store_attachment_blob(&state, &attachment_id, &headers, &q, body).await
+}
+
+async fn sync_attachment_get(
+    State(state): State<Arc<AppState>>,
+    Path(attachment_id): Path<String>,
+) -> Response {
+    read_attachment_blob(&state, &attachment_id).await
 }
 
 async fn session_events(
@@ -2738,20 +2962,28 @@ async fn commands_submit(
                         "commandId": command_id,
                     }),
                 );
+                let mut user_msg_data = json!({
+                    "turn": turn_num,
+                    "taskId": turn_task_id,
+                    "text": text,
+                    "requestId": request_id,
+                    "receiptId": receipt_id,
+                    "commandId": command_id,
+                });
+                if let Some(obj) = user_msg_data.as_object_mut() {
+                    for k in ["attachments", "originalAttachments", "attachmentMessageId", "images"] {
+                        if let Some(v) = body.get(k) {
+                            obj.insert(k.to_string(), v.clone());
+                        }
+                    }
+                }
                 append_session_event(
                     &state,
                     &owner,
                     &session_id,
                     &chat_id,
                     "user.message",
-                    json!({
-                        "turn": turn_num,
-                        "taskId": turn_task_id,
-                        "text": text,
-                        "requestId": request_id,
-                        "receiptId": receipt_id,
-                        "commandId": command_id,
-                    }),
+                    user_msg_data,
                 );
 
                 // Execute real Rust Agent turn asynchronously (streams live chunks + writes durable reply)
@@ -2879,6 +3111,7 @@ async fn run_background_agent_turn(
             content: system_prompt,
             tool_call_id: None,
             name: None,
+            tool_calls: None,
         }];
         let mut dialog: Vec<ChatMessage> = prior_events
             .into_iter()
@@ -2895,12 +3128,14 @@ async fn run_background_agent_turn(
                         content: text.to_string(),
                         tool_call_id: None,
                         name: None,
+                        tool_calls: None,
                     }),
                     "assistant.message" => Some(ChatMessage {
                         role: "assistant".to_string(),
                         content: text.to_string(),
                         tool_call_id: None,
                         name: None,
+                        tool_calls: None,
                     }),
                     _ => None,
                 }
@@ -2921,6 +3156,7 @@ async fn run_background_agent_turn(
                 content: user_text.clone(),
                 tool_call_id: None,
                 name: None,
+                tool_calls: None,
             });
         }
 
@@ -2940,13 +3176,13 @@ async fn run_background_agent_turn(
             let mut active_run_id: Option<String> = None;
             let mut acc_text = String::new();
             let mut acc_thinking = String::new();
-            let mut thinking_active = false;
             let mut last_notify = Instant::now() - Duration::from_secs(1);
             let mut rev = Utc::now().timestamp_millis();
             let mut step_counter = 0usize;
             let mut active_step_id: Option<String> = None;
 
             while let Ok(ev) = agent_rx.recv().await {
+                let thinking_active;
                 match ev {
                     AgentEvent::RunStarted { run_id, conversation_id } => {
                         if conversation_id == sid_stream {
@@ -2959,6 +3195,8 @@ async fn run_background_agent_turn(
                             step_counter += 1;
                             let step_id = format!("step-{turn_num}-{step_counter}");
                             active_step_id = Some(step_id.clone());
+                            let parsed_args = serde_json::from_str::<Value>(&args_summary)
+                                .unwrap_or_else(|_| json!(args_summary));
                             append_session_event(
                                 &state_stream,
                                 &owner_stream,
@@ -2970,7 +3208,11 @@ async fn run_background_agent_turn(
                                     "taskId": full_task_stream,
                                     "turnTaskId": turn_task_stream,
                                     "stepId": step_id,
+                                    "callId": step_id,
                                     "toolName": tool,
+                                    "summary": format!("执行工具 {tool}"),
+                                    "status": "running",
+                                    "arguments": parsed_args,
                                     "argsSummary": args_summary,
                                 }),
                             );
@@ -2993,9 +3235,13 @@ async fn run_background_agent_turn(
                                     "taskId": full_task_stream,
                                     "turnTaskId": turn_task_stream,
                                     "stepId": step_id,
+                                    "callId": step_id,
                                     "toolName": tool,
+                                    "summary": format!("执行工具 {tool}"),
+                                    "status": if ok { "completed" } else { "failed" },
                                     "ok": ok,
                                     "output": preview,
+                                    "preview": preview,
                                 }),
                             );
                         }
@@ -3501,7 +3747,7 @@ async fn health_metric_series(
             Ok(out)
         })
         .unwrap_or_default();
-    Json(json!({ "metric": metric_id, "points": points }))
+    Json(json!({ "id": metric_id, "metric": metric_id, "points": points }))
 }
 
 async fn health_calendar(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
@@ -3601,10 +3847,113 @@ async fn backups_cloud_get() -> Json<Value> {
 
 async fn data_overview(State(state): State<Arc<AppState>>) -> Json<Value> {
     let db_bytes = std::fs::metadata(state.db.path()).map(|m| m.len()).unwrap_or(0);
+    let wal_bytes = std::fs::metadata(state.db.path().with_extension("db-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let att_bytes: u64 = std::fs::read_dir(state.data_dir.join("attachments"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.metadata().ok().map(|m| m.len()))
+        .sum();
+    let total_bytes = db_bytes + wal_bytes + att_bytes;
+    let now = Utc::now().to_rfc3339();
     Json(json!({
+        "desktop": true,
+        "canManage": true,
+        "accountName": "local-owner",
         "storageEngine": "sqlite-wal-fts5",
         "databaseBytes": db_bytes,
         "locked": false,
+        "operation": null,
+        "statistics": {
+            "measuredAt": now,
+            "totalBytes": total_bytes,
+            "accounting": "SQLite WAL + FTS5 单文件本地引擎",
+            "categories": [
+                {
+                    "id": "conversations",
+                    "name": "对话与长期记忆",
+                    "description": "对话历史、2,000+ 记忆索引、画像与时间线（SQLite FTS5）。",
+                    "icon": "chat",
+                    "bytes": db_bytes,
+                    "cleanable": false,
+                    "pureCache": false
+                },
+                {
+                    "id": "attachments",
+                    "name": "图片与文件附件",
+                    "description": "对话中上传或接收的原图与附件文件。",
+                    "icon": "image",
+                    "bytes": att_bytes,
+                    "cleanable": false,
+                    "pureCache": false
+                },
+                {
+                    "id": "cache",
+                    "name": "WAL 临时缓存",
+                    "description": "SQLite 写前日志与运行时缓存，可安全合并清理。",
+                    "icon": "database",
+                    "bytes": wal_bytes,
+                    "cleanable": true,
+                    "pureCache": true
+                }
+            ]
+        }
+    }))
+}
+
+async fn data_operations_get() -> Json<Value> {
+    Json(json!({ "operation": null }))
+}
+
+async fn data_clean_post(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let before = std::fs::metadata(state.db.path().with_extension("db-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let _ = state.db.checkpoint_wal();
+    let after = std::fs::metadata(state.db.path().with_extension("db-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let freed = before.saturating_sub(after);
+    Json(json!({
+        "ok": true,
+        "operation": {
+            "id": format!("op-{}", Uuid::new_v4().simple()),
+            "kind": "clean",
+            "state": "completed",
+            "result": { "freedBytes": freed }
+        }
+    }))
+}
+
+async fn data_export_post(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let export_dir = state.data_dir.join("exports");
+    let _ = std::fs::create_dir_all(&export_dir);
+    if let Ok(md) = state.memory.export_markdown(&owner) {
+        let _ = std::fs::write(export_dir.join("m-weft-memories.md"), md);
+    }
+    Json(json!({
+        "ok": true,
+        "operation": {
+            "id": format!("op-{}", Uuid::new_v4().simple()),
+            "kind": "export",
+            "state": "completed"
+        }
+    }))
+}
+
+async fn speech_transcribe() -> Json<Value> {
+    Json(json!({ "ok": true, "text": "" }))
+}
+
+async fn memory_command_by_request(Path(req_id): Path<String>) -> Json<Value> {
+    Json(json!({
+        "command": {
+            "requestId": req_id,
+            "state": "completed"
+        }
     }))
 }
 
@@ -3648,6 +3997,10 @@ async fn forget_preview() -> Json<Value> {
 
 async fn memory_item_sources() -> Json<Value> {
     Json(json!({ "sources": [] }))
+}
+
+async fn cloud_binding_get() -> Json<Value> {
+    Json(json!({ "status": "unbound", "bound": false }))
 }
 
 async fn noop_ok() -> Json<Value> {
