@@ -3,10 +3,10 @@ use chrono::Utc;
 use rusqlite::params;
 use serde_json::json;
 use std::sync::Arc;
-use weft_agent::ModelEndpoint;
+use weft_agent::{ModelEndpoint, TurnUsage};
 use weft_memory::RecordEpisodeInput;
 
-use super::chats_helpers::{append_session_event, clear_live_stream_for_turn};
+use super::chats_helpers::{append_session_event, clear_live_stream_for_turn, record_session_telemetry};
 use super::turn_start::start_durable_turn_now;
 
 pub(super) struct FinalizeTurnArgs {
@@ -26,6 +26,8 @@ pub(super) struct FinalizeTurnArgs {
     pub stream_seq: i64,
     pub end_reason: &'static str,
     pub endpoint_for_title: Option<ModelEndpoint>,
+    pub turn_steps: usize,
+    pub turn_usage: TurnUsage,
 }
 
 pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
@@ -46,9 +48,14 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         stream_seq,
         end_reason,
         endpoint_for_title,
+        turn_steps,
+        turn_usage,
     } = args;
 
     clear_live_stream_for_turn(&state, &session_id, &chat_id);
+    if turn_usage.total_tokens > 0 {
+        record_session_telemetry(&state, &owner, &session_id, turn_steps, &turn_usage);
+    }
 
     let full_task_id = format!("{session_id}:{turn_task_id}");
     let mut msg_data = json!({
@@ -58,6 +65,9 @@ pub(super) fn finalize_and_drain_turn(args: FinalizeTurnArgs) {
         "text": reply_text,
         "streaming": false,
         "streamSeq": stream_seq,
+        "usageTokens": turn_usage.total_tokens,
+        "promptTokens": turn_usage.prompt_tokens,
+        "completionTokens": turn_usage.completion_tokens,
     });
     if !final_thinking.trim().is_empty() {
         if let Some(obj) = msg_data.as_object_mut() {

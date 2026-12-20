@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 use weft_agent::ModelEndpoint;
+use super::helpers::get_kv;
 use super::models::*;
 
 // ==================== CHATS, SESSIONS, EVENTS & COMMANDS ====================
@@ -28,6 +29,15 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
     let created_at: String = r.get("created_at")?;
     let updated_at: String = r.get("updated_at")?;
 
+    let display_title = if kind == "main" {
+        "Mweft"
+    } else if title.is_empty() {
+        "新对话"
+    } else {
+        &title
+    };
+    let tel = load_session_telemetry(state, &owner_id_from_row(r), &session_id);
+    let ctx_usage = tel.get("contextUsage").cloned().unwrap_or(Value::Null);
     Ok(json!({
         "sessionId": session_id,
         "chatId": chat_id,
@@ -35,8 +45,8 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
         "activeSegmentId": format!("seg-{session_id}"),
         "hostId": state.host_id,
         "kind": kind,
-        "title": if title.is_empty() { "新对话" } else { &title },
-        "displayTitle": if kind == "main" { "Mweft" } else if title.is_empty() { "新对话" } else { &title },
+        "title": display_title,
+        "displayTitle": display_title,
         "projectId": project_id,
         "modelProfileId": model_profile_id,
         "selectedModelProfileId": model_profile_id,
@@ -51,6 +61,8 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
         "taskAvailable": true,
         "attention": null,
         "lastOutcome": null,
+        "contextUsage": ctx_usage,
+        "telemetry": tel,
         "revision": revision,
         "contentRevision": content_revision,
         "logicalHistory": kind == "main",
@@ -58,6 +70,77 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
         "updatedAt": updated_at,
         "lastMessageAt": updated_at,
     }))
+}
+
+fn owner_id_from_row(r: &rusqlite::Row<'_>) -> String {
+    r.get::<_, String>("owner_id")
+        .unwrap_or_else(|_| "owner-local-default".to_string())
+}
+
+pub(super) fn load_session_telemetry(state: &AppState, owner: &str, session_id: &str) -> Value {
+    get_kv(state, owner, &format!("session_telemetry:{session_id}")).unwrap_or_else(|| {
+        json!({
+            "turns": 0,
+            "steps": 0,
+            "totalTokens": 0,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "cacheReadTokens": 0,
+            "tokensPerSecond": null,
+            "cacheHitRate": null,
+            "contextUsage": { "usedTokens": 0, "contextWindow": 131072 }
+        })
+    })
+}
+
+pub(super) fn record_session_telemetry(
+    state: &AppState,
+    owner: &str,
+    session_id: &str,
+    steps_added: usize,
+    usage: &weft_agent::TurnUsage,
+) {
+    let mut cur = load_session_telemetry(state, owner, session_id);
+    let turns = cur["turns"].as_u64().unwrap_or(0) + 1;
+    let steps = cur["steps"].as_u64().unwrap_or(0) + (steps_added.max(1) as u64);
+    let total_tokens = cur["totalTokens"].as_u64().unwrap_or(0) + usage.total_tokens;
+    let prompt_tokens = cur["promptTokens"].as_u64().unwrap_or(0) + usage.prompt_tokens;
+    let completion_tokens = cur["completionTokens"].as_u64().unwrap_or(0) + usage.completion_tokens;
+    let cache_read_tokens = cur["cacheReadTokens"].as_u64().unwrap_or(0) + usage.cached_tokens;
+    let tps = if usage.elapsed_ms > 50 && usage.completion_tokens > 0 {
+        Some(((usage.completion_tokens as f64) * 1000.0 / (usage.elapsed_ms as f64)).round() as u64)
+    } else {
+        cur["tokensPerSecond"].as_u64()
+    };
+    let cache_rate = if prompt_tokens > 0 && cache_read_tokens > 0 {
+        Some(((cache_read_tokens as f64 / prompt_tokens as f64) * 100.0).round() as u64)
+    } else {
+        None
+    };
+    let used_tokens = if usage.last_prompt_tokens > 0 {
+        usage.last_prompt_tokens + usage.completion_tokens
+    } else {
+        usage.total_tokens
+    };
+    let context_window = cur
+        .pointer("/contextUsage/contextWindow")
+        .and_then(Value::as_u64)
+        .unwrap_or(131_072);
+    cur = json!({
+        "turns": turns,
+        "steps": steps,
+        "totalTokens": total_tokens,
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "cacheReadTokens": cache_read_tokens,
+        "tokensPerSecond": tps,
+        "cacheHitRate": cache_rate,
+        "contextUsage": {
+            "usedTokens": used_tokens,
+            "contextWindow": context_window,
+        }
+    });
+    super::helpers::set_kv(state, owner, &format!("session_telemetry:{session_id}"), &cur);
 }
 
 pub(super) fn append_session_event(
@@ -90,6 +173,41 @@ pub(super) fn append_session_event(
     let _ = state.change_tx.send(session_id.to_string());
     let _ = state.change_tx.send(chat_id.to_string());
     seq
+}
+
+pub(super) fn read_recent_dialog_events(
+    state: &AppState,
+    owner: &str,
+    session_id: &str,
+    before_seq: i64,
+    limit: usize,
+) -> Vec<Value> {
+    let mut rows = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT seq, event_type, data_json
+                 FROM session_events
+                 WHERE owner_id = ?1 AND session_id = ?2 AND seq < ?3
+                   AND event_type IN ('user.message', 'assistant.message')
+                 ORDER BY seq DESC LIMIT ?4",
+            )?;
+            let mapped = stmt.query_map(params![owner, session_id, before_seq, limit as i64], |r| {
+                let seq = r.get::<_, i64>(0)?;
+                let et = r.get::<_, String>(1)?;
+                let data_s: String = r.get(2)?;
+                let data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
+                Ok(json!({ "seq": seq, "type": et, "data": data }))
+            })?;
+            let mut out = Vec::new();
+            for row in mapped {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+        .unwrap_or_default();
+    rows.reverse();
+    rows
 }
 
 pub(super) fn read_events_for_key(

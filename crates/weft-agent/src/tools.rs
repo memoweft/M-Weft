@@ -4,6 +4,7 @@ use crate::mcp::McpToolSpec;
 use crate::subagent::{exec_run_subagent, subagent_tool_def};
 use crate::tools_ext::{execute_ext_tool, ext_tool_defs};
 use crate::tools_pilot::{execute_pilot_tool, pilot_and_browser_tool_defs};
+use crate::tools_web::{execute_web_or_utility_tool, web_and_utility_tool_defs};
 use crate::{AgentError, ApprovalDecider, ApprovalMode, ModelEndpoint, PhoneActionHandler};
 use ignore::WalkBuilder;
 use regex::Regex;
@@ -190,6 +191,7 @@ pub fn tool_definitions_json_with_mcp(mcp_tools: &[McpToolSpec]) -> Value {
         }),
     ];
     list.extend(ext_tool_defs());
+    list.extend(web_and_utility_tool_defs());
     list.extend(pilot_and_browser_tool_defs());
     list.push(subagent_tool_def());
     for mt in mcp_tools {
@@ -278,6 +280,9 @@ pub async fn execute_tool_rich(
         return Box::pin(exec_run_subagent(ctx, raw_args, &args)).await;
     }
     if let Some(res) = execute_ext_tool(ctx, name, raw_args, &args).await {
+        return res;
+    }
+    if let Some(res) = execute_web_or_utility_tool(ctx, name, raw_args, &args).await {
         return res;
     }
     if let Some(res) = execute_pilot_tool(ctx, name, raw_args, &args).await {

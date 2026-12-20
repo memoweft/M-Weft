@@ -16,6 +16,11 @@ pub struct StepCompletion {
     pub text: String,
     pub reasoning: String,
     pub tool_calls: Vec<ToolCallRequest>,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+    pub cached_tokens: u64,
+    pub elapsed_ms: u64,
 }
 
 fn build_http_client(base_url: &str, timeout_secs: u64) -> Result<reqwest::Client, AgentError> {
@@ -93,10 +98,18 @@ pub async fn stream_completion(
         })
         .collect();
 
+    let t_req = std::time::Instant::now();
+    let input_chars_est: u64 = messages
+        .iter()
+        .map(|m| m.content.chars().count() as u64 + 12)
+        .sum::<u64>()
+        + tools.to_string().chars().count() as u64 / 2;
+
     let mut body = json!({
         "model": endpoint.model,
         "messages": msg_json,
         "stream": true,
+        "stream_options": { "include_usage": true },
         "chat_template_kwargs": {
             "enable_thinking": endpoint.deep_thinking,
         }
@@ -108,8 +121,9 @@ pub async fn stream_completion(
         let normalized_effort = match endpoint.thinking_effort.as_str() {
             "low" => "low",
             "medium" => "medium",
-            "xhigh" | "high" => "high",
-            _ => "medium",
+            "high" => "high",
+            "xhigh" => "xhigh",
+            _ => "high",
         };
         body["reasoning_effort"] = json!(normalized_effort);
     }
@@ -129,23 +143,31 @@ pub async fn stream_completion(
         _ = cancel_rx.changed() => return Err(AgentError::Cancelled),
         r = req.send() => r.map_err(|e| AgentError::Llm(e.to_string()))?,
     };
-    // Graceful fallback: if a text-only model rejects multimodal image_url, retry stripping images
-    if resp.status().as_u16() == 400 && messages.iter().any(|m| m.images.as_ref().map(|v| !v.is_empty()).unwrap_or(false)) {
-        let fallback_msgs: Vec<Value> = messages
-            .iter()
-            .map(|m| {
-                let mut obj = json!({
-                    "role": m.role,
-                    "content": if m.role == "assistant" && m.tool_calls.is_some() && m.content.is_empty() { Value::Null } else { json!(m.content) },
-                });
-                if let Some(tcs) = &m.tool_calls { obj["tool_calls"] = json!(tcs); }
-                if let Some(tcid) = &m.tool_call_id { obj["tool_call_id"] = json!(tcid); }
-                if let Some(name) = &m.name { obj["name"] = json!(name); }
-                obj
-            })
-            .collect();
+    // Graceful fallback: if a provider rejects stream_options / xhigh / multimodal images with 400, retry cleanly
+    if resp.status().as_u16() == 400 {
         let mut fb_body = body.clone();
-        fb_body["messages"] = Value::Array(fallback_msgs);
+        if let Some(obj) = fb_body.as_object_mut() {
+            obj.remove("stream_options");
+            if obj.get("reasoning_effort").and_then(Value::as_str) == Some("xhigh") {
+                obj.insert("reasoning_effort".to_string(), json!("high"));
+            }
+        }
+        if messages.iter().any(|m| m.images.as_ref().map(|v| !v.is_empty()).unwrap_or(false)) {
+            let fallback_msgs: Vec<Value> = messages
+                .iter()
+                .map(|m| {
+                    let mut obj = json!({
+                        "role": m.role,
+                        "content": if m.role == "assistant" && m.tool_calls.is_some() && m.content.is_empty() { Value::Null } else { json!(m.content) },
+                    });
+                    if let Some(tcs) = &m.tool_calls { obj["tool_calls"] = json!(tcs); }
+                    if let Some(tcid) = &m.tool_call_id { obj["tool_call_id"] = json!(tcid); }
+                    if let Some(name) = &m.name { obj["name"] = json!(name); }
+                    obj
+                })
+                .collect();
+            fb_body["messages"] = Value::Array(fallback_msgs);
+        }
         let mut fb_req = client.post(&url).json(&fb_body);
         if !endpoint.api_key.is_empty() {
             fb_req = fb_req.bearer_auth(&endpoint.api_key);
@@ -193,6 +215,24 @@ pub async fn stream_completion(
                 continue;
             }
             let Ok(v) = serde_json::from_str::<Value>(payload) else { continue };
+            if let Some(usage) = v.get("usage").filter(|u| u.is_object()) {
+                if let Some(pt) = usage.get("prompt_tokens").and_then(Value::as_u64) {
+                    out.prompt_tokens = pt;
+                }
+                if let Some(ct) = usage.get("completion_tokens").and_then(Value::as_u64) {
+                    out.completion_tokens = ct;
+                }
+                if let Some(tt) = usage.get("total_tokens").and_then(Value::as_u64) {
+                    out.total_tokens = tt;
+                }
+                if let Some(cached) = usage
+                    .pointer("/prompt_tokens_details/cached_tokens")
+                    .or_else(|| usage.get("prompt_cache_hit_tokens"))
+                    .and_then(Value::as_u64)
+                {
+                    out.cached_tokens = cached;
+                }
+            }
             if let Some(delta) = v.pointer("/choices/0/delta") {
                 let rc_opt = delta
                     .get("reasoning_content")
@@ -260,6 +300,23 @@ pub async fn stream_completion(
         .into_values()
         .filter(|tc| !tc.name.is_empty())
         .collect();
+    out.elapsed_ms = t_req.elapsed().as_millis() as u64;
+    if out.prompt_tokens == 0 {
+        out.prompt_tokens = (input_chars_est / 3).max(16);
+    }
+    if out.completion_tokens == 0 {
+        let out_chars = out.text.chars().count() as u64
+            + out.reasoning.chars().count() as u64
+            + out
+                .tool_calls
+                .iter()
+                .map(|tc| (tc.name.len() + tc.arguments.len()) as u64)
+                .sum::<u64>();
+        out.completion_tokens = (out_chars / 3).max(1);
+    }
+    if out.total_tokens == 0 {
+        out.total_tokens = out.prompt_tokens + out.completion_tokens;
+    }
     Ok(out)
 }
 
@@ -407,11 +464,11 @@ pub async fn generate_short_title(
         "messages": [
             {
                 "role": "system",
-                "content": "请把下面这段对话概括为一个简短自然的中文标题（4到12个字），不要带引号、句号、前缀或解释，只输出标题本身。"
+                "content": "Summarize the conversation into a concise, natural title in the user's language (4 to 14 characters for Chinese, or 3 to 6 words for English). Output ONLY the title text without quotes, punctuation, prefixes, or explanation."
             },
             {
                 "role": "user",
-                "content": format!("用户：{user_snip}\n助理：{asst_snip}")
+                "content": format!("User: {user_snip}\nAssistant: {asst_snip}")
             }
         ]
     });

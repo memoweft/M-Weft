@@ -1113,7 +1113,7 @@ globalThis.WeftUiCore.sessionTelemetryView = (telemetry, events = []) => {
         let stepCount = 0;
         for (const ev of events) {
             if (ev?.type === 'turn.started') turns++;
-            else if (ev?.type === 'step.started' || ev?.type === 'question.asked') stepCount++;
+            else if ((ev?.type === 'step.started' && ev?.data?.toolName !== '__thinking') || ev?.type === 'question.asked') stepCount++;
             else if (ev?.type === 'assistant.message' && !ev.data?.live) {
                 stepCount++;
                 if (Number.isFinite(ev.data?.usageTokens) && ev.data.usageTokens > 0) totalTokens += ev.data.usageTokens;

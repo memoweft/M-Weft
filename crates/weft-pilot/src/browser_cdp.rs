@@ -125,26 +125,29 @@ async fn ensure_tab(data_dir: Option<&Path>, open_url: Option<&str>) -> Result<B
     let st = status(data_dir).await;
     let client = cdp_http_client(4000)?;
     if let Some(port) = st.active_port {
-        if let Some(u) = open_url {
-            if st.tabs.is_empty() {
-                let target = format!("http://127.0.0.1:{port}/json/new?{}", urlencoding_minimal(u));
-                if let Ok(resp) = client.put(&target).send().await {
-                    if let Ok(v) = resp.json::<Value>().await {
-                        if let Some(ws) = v.get("webSocketDebuggerUrl").and_then(Value::as_str) {
-                            return Ok(BrowserTabInfo {
-                                id: v.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
-                                title: v.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
-                                url: u.to_string(),
-                                port,
-                                ws_url: ws.to_string(),
-                            });
-                        }
+        if let Some(first) = st
+            .tabs
+            .into_iter()
+            .find(|t| !t.url.starts_with("devtools://") && !t.url.starts_with("chrome-extension://"))
+        {
+            return Ok(first);
+        }
+        let u = open_url.unwrap_or("about:blank");
+        let target = format!("http://127.0.0.1:{port}/json/new?{}", urlencoding_minimal(u));
+        for req in [client.put(&target), client.get(&target)] {
+            if let Ok(resp) = req.send().await {
+                if let Ok(v) = resp.json::<Value>().await {
+                    if let Some(ws) = v.get("webSocketDebuggerUrl").and_then(Value::as_str) {
+                        return Ok(BrowserTabInfo {
+                            id: v.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+                            title: v.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                            url: u.to_string(),
+                            port,
+                            ws_url: ws.to_string(),
+                        });
                     }
                 }
             }
-        }
-        if let Some(first) = st.tabs.into_iter().find(|t| !t.url.starts_with("devtools://")) {
-            return Ok(first);
         }
     }
 

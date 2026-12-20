@@ -35,17 +35,18 @@ pub(super) async fn task_get(
     if let Some(cmd) = found {
         let sid = cmd["sessionId"].as_str().unwrap_or("");
         let txt = cmd["text"].as_str().unwrap_or("");
+        let real_state = cmd["state"].as_str().unwrap_or("completed");
         return Json(json!({
             "taskId": id,
             "sessionId": sid,
-            "state": "running",
+            "state": real_state,
             "sourceText": txt,
             "source": cmd,
             "supplements": [],
             "resumes": [],
             "artifacts": [],
             "sources": [],
-            "task": { "taskId": id, "sessionId": sid, "state": "completed" }
+            "task": { "taskId": id, "sessionId": sid, "state": real_state }
         }));
     }
     Json(json!({
@@ -259,8 +260,61 @@ pub(super) async fn empty_questions() -> Json<Value> {
     Json(json!({ "questions": [], "nextBefore": null, "hasMore": false }))
 }
 
-pub(super) async fn empty_tasks() -> Json<Value> {
-    Json(json!({ "tasks": [], "nextBefore": null, "hasMore": false }))
+pub(super) async fn session_tasks_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let mut tasks: Vec<Value> = Vec::new();
+    {
+        let q_guard = match state.queued_turns.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if let Some(list) = q_guard.get(&id) {
+            for q in list {
+                tasks.push(json!({
+                    "taskId": q.command_id,
+                    "commandId": q.command_id,
+                    "receiptId": q.receipt_id,
+                    "requestId": q.request_id,
+                    "sessionId": q.session_id,
+                    "state": "queued",
+                    "text": q.text,
+                }));
+            }
+        }
+    }
+    let db_cmds = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at
+                 FROM commands WHERE owner_id = ?1 AND session_id = ?2 AND state IN ('running', 'queued') ORDER BY created_at DESC LIMIT 20",
+            )?;
+            let rows = stmt.query_map(params![owner, id], command_row_to_json)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+        .unwrap_or_default();
+    for cmd in db_cmds {
+        let cid = cmd["commandId"].as_str().unwrap_or("").to_string();
+        if !cid.is_empty() && !tasks.iter().any(|t| t["taskId"].as_str() == Some(cid.as_str())) {
+            tasks.push(json!({
+                "taskId": cid,
+                "commandId": cmd["commandId"],
+                "requestId": cmd["requestId"],
+                "sessionId": cmd["sessionId"],
+                "state": cmd["state"],
+                "text": cmd["text"],
+            }));
+        }
+    }
+    Json(json!({ "tasks": tasks, "nextBefore": null, "hasMore": false }))
 }
 
 pub(super) async fn slash_commands_list() -> Json<Value> {
@@ -273,9 +327,52 @@ pub(super) async fn slash_commands_list() -> Json<Value> {
     }))
 }
 
-pub(super) async fn slash_commands_exec(Json(body): Json<Value>) -> Json<Value> {
-    let line = body.get("line").and_then(|v| v.as_str()).unwrap_or("");
-    Json(json!({ "ok": true, "output": format!("已执行斜杠指令：{line}") }))
+pub(super) async fn slash_commands_exec(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let line = body.get("line").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let stripped = line.strip_prefix('/').unwrap_or(line).trim();
+    let (cmd_name, arg) = match stripped.split_once(char::is_whitespace) {
+        Some((c, rest)) => (c.to_lowercase(), rest.trim()),
+        None => (stripped.to_lowercase(), ""),
+    };
+    let output = match cmd_name.as_str() {
+        "status" => {
+            let mem_count = state
+                .memory
+                .list_durable_items(&owner, 5000, Utc::now().timestamp_millis())
+                .map(|v| v.len())
+                .unwrap_or(0);
+            let uptime_s = state.started_at.elapsed().as_secs();
+            format!(
+                "Mweft 纯 Rust 宿主运行正常（v{}，PID {}，已运行 {} 秒，长期记忆 {} 条）",
+                env!("CARGO_PKG_VERSION"),
+                std::process::id(),
+                uptime_s,
+                mem_count
+            )
+        }
+        "memory" => match state.memory.search_memories(&owner, arg, 8) {
+            Ok(items) if !items.is_empty() => {
+                let mut lines = vec![format!("找到 {} 条相关长期记忆：", items.len())];
+                for it in items {
+                    lines.push(format!("- [{}] {}", it.topic, it.text));
+                }
+                lines.join("\n")
+            }
+            Ok(_) => "未匹配到相关长期记忆。".to_string(),
+            Err(e) => format!("记忆查询失败：{e}"),
+        },
+        "clean" => match state.memory.run_consolidation_now(&owner, true) {
+            Ok(res) => format!("已完成记忆智能整理：{}", res.report.summary),
+            Err(e) => format!("记忆整理失败：{e}"),
+        },
+        _ => format!("未知斜杠指令：{line}（支持 /status、/memory [关键词]、/clean）"),
+    };
+    Json(json!({ "ok": true, "output": output }))
 }
 
 pub(super) async fn session_question_answer(

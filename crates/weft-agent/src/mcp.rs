@@ -2,14 +2,12 @@
 //! Reads `<data_dir>/mcp.json` and `<workspace_root>/.mweft/mcp.json` (Cursor/Claude-compatible schema)
 //! so external tools (Playwright, PDF, GitHub, SQLite, etc.) plug in without editing Rust code.
 
+use crate::mcp_pool::{cached_tools_get, cached_tools_put, spec_fingerprint, stdio_pool_request};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -104,110 +102,6 @@ pub fn encode_tool_name(server: &str, tool: &str) -> String {
     format!("mcp__{}__{}", sanitize_ident(server), sanitize_ident(tool))
 }
 
-async fn stdio_rpc_session(
-    spec: &McpServerSpec,
-    requests: Vec<(&str, Value, bool)>,
-) -> Result<Vec<Value>, String> {
-    let cmd_str = spec
-        .command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "MCP server missing command".to_string())?;
-
-    let mut cmd = Command::new(cmd_str);
-    cmd.args(&spec.args)
-        .envs(&spec.env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to start MCP server `{cmd_str}`: {e}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "failed to open MCP stdin".to_string())?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "failed to open MCP stdout".to_string())?;
-    let mut reader = BufReader::new(stdout).lines();
-
-    let mut results = Vec::new();
-    let mut id_counter = 1u64;
-
-    let fut = async {
-        for (method, params, is_notification) in requests {
-            let msg = if is_notification {
-                json!({
-                    "jsonrpc": "2.0",
-                    "method": method,
-                    "params": params,
-                })
-            } else {
-                let id = id_counter;
-                id_counter += 1;
-                let req = json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": method,
-                    "params": params,
-                });
-                let line = format!("{req}\n");
-                stdin
-                    .write_all(line.as_bytes())
-                    .await
-                    .map_err(|e| format!("MCP stdin write failed: {e}"))?;
-                stdin
-                    .flush()
-                    .await
-                    .map_err(|e| format!("MCP stdin flush failed: {e}"))?;
-
-                loop {
-                    let Some(raw_line) = reader
-                        .next_line()
-                        .await
-                        .map_err(|e| format!("MCP stdout read failed: {e}"))?
-                    else {
-                        return Err(format!("MCP server EOF waiting for {method}"));
-                    };
-                    let trimmed = raw_line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-                        continue;
-                    };
-                    if val.get("id").and_then(Value::as_u64) == Some(id) {
-                        if let Some(err) = val.get("error") {
-                            return Err(format!("MCP {method} error: {err}"));
-                        }
-                        results.push(val.get("result").cloned().unwrap_or_else(|| json!({})));
-                        break;
-                    }
-                }
-                continue;
-            };
-            let line = format!("{msg}\n");
-            let _ = stdin.write_all(line.as_bytes()).await;
-            let _ = stdin.flush().await;
-        }
-        Ok::<Vec<Value>, String>(results)
-    };
-
-    let out = tokio::time::timeout(Duration::from_secs(20), fut)
-        .await
-        .map_err(|_| "MCP stdio call timed out (20s)".to_string())?;
-    let _ = child.kill().await;
-    out
-}
-
 async fn http_rpc_call(spec: &McpServerSpec, method: &str, params: Value) -> Result<Value, String> {
     let url = spec
         .url
@@ -268,16 +162,7 @@ pub async fn list_server_tools(
         "clientInfo": { "name": "Mweft", "version": env!("CARGO_PKG_VERSION") }
     });
     let res = if spec.command.is_some() {
-        let replies = stdio_rpc_session(
-            spec,
-            vec![
-                ("initialize", init_params, false),
-                ("notifications/initialized", json!({}), true),
-                ("tools/list", json!({}), false),
-            ],
-        )
-        .await?;
-        replies.into_iter().last().unwrap_or_else(|| json!({}))
+        stdio_pool_request(server_name, spec, "tools/list", json!({})).await?
     } else {
         let _ = http_rpc_call(spec, "initialize", init_params).await;
         http_rpc_call(spec, "tools/list", json!({})).await?
@@ -314,30 +199,17 @@ pub async fn list_server_tools(
 }
 
 pub async fn call_server_tool(
+    server_name: &str,
     spec: &McpServerSpec,
     tool_name: &str,
     arguments: Value,
 ) -> Result<String, String> {
-    let init_params = json!({
-        "protocolVersion": "2024-11-05",
-        "capabilities": {},
-        "clientInfo": { "name": "Mweft", "version": env!("CARGO_PKG_VERSION") }
-    });
     let call_params = json!({
         "name": tool_name,
         "arguments": arguments,
     });
     let res = if spec.command.is_some() {
-        let replies = stdio_rpc_session(
-            spec,
-            vec![
-                ("initialize", init_params, false),
-                ("notifications/initialized", json!({}), true),
-                ("tools/call", call_params, false),
-            ],
-        )
-        .await?;
-        replies.into_iter().last().unwrap_or_else(|| json!({}))
+        stdio_pool_request(server_name, spec, "tools/call", call_params).await?
     } else {
         http_rpc_call(spec, "tools/call", call_params).await?
     };
@@ -366,7 +238,13 @@ pub async fn discover_all_tools(
     let servers = load_merged_servers(data_dir, workspace_root);
     let mut all = Vec::new();
     for (name, spec) in servers {
+        let fp = spec_fingerprint(&spec);
+        if let Some(cached) = cached_tools_get(&name, &fp).await {
+            all.extend(cached);
+            continue;
+        }
         if let Ok(tools) = list_server_tools(&name, &spec).await {
+            cached_tools_put(name, fp, tools.clone()).await;
             all.extend(tools);
         }
     }

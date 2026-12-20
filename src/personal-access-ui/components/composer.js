@@ -236,20 +236,26 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
     }
     function renderContextUsage() {
         const session = core.state.sessions.find(row => row.sessionId === core.state.selectedSessionId);
-        const value = globalThis.WeftUiCore.contextUsageView(session?.contextUsage);
+        const events = core.timelineEventsForContext?.() || [];
+        const rawTelemetry = !core.state.newConversation
+            ? (core.inLogicalTimeline?.() ? core.state.chatWindow?.telemetry : core.state.sessionTelemetry?.[core.state.selectedSessionId]) || null
+            : null;
+        const effectiveContext = rawTelemetry?.contextUsage?.usedTokens > 0
+            ? rawTelemetry.contextUsage
+            : (session?.contextUsage?.usedTokens > 0 ? session.contextUsage : (rawTelemetry?.contextUsage || session?.contextUsage));
+        const value = globalThis.WeftUiCore.contextUsageView(effectiveContext);
         const button = ui.byId('context-usage');
         button.setAttribute('aria-label', value.label); button.classList.toggle('is-warning', value.warning);
         button.classList.toggle('is-indeterminate', value.ratio === null);
         const fill = button.querySelector('.context-fill');
         if (fill) fill.style.strokeDasharray = `${Math.min(1, Math.max(0, value.ratio || 0)) * 100} 100`;
         const pct = ui.byId('context-usage-percent');
-        if (pct) pct.textContent = value.percent !== null ? `${value.percent}%` : '0%';
+        if (pct) {
+            const hasUsed = Number.isSafeInteger(effectiveContext?.usedTokens) && effectiveContext.usedTokens > 0;
+            pct.textContent = value.percent !== null ? (value.percent === 0 && hasUsed ? '<1%' : `${value.percent}%`) : '0%';
+        }
         ui.byId('context-tooltip-label').textContent = value.label;
         ui.byId('context-tooltip-detail').textContent = value.detail;
-        const events = core.timelineEventsForContext?.() || [];
-        const rawTelemetry = !core.state.newConversation
-            ? (core.inLogicalTimeline?.() ? core.state.chatWindow?.telemetry : core.state.sessionTelemetry?.[core.state.selectedSessionId]) || null
-            : null;
         const metrics = globalThis.WeftUiCore.sessionTelemetryView
             ? globalThis.WeftUiCore.sessionTelemetryView(rawTelemetry, core.state.newConversation ? [] : events)
             : { hasActivity: false, paceText: '', tokensText: '' };

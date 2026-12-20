@@ -5,140 +5,25 @@
 pub mod compaction;
 pub mod llm;
 pub mod mcp;
+mod mcp_pool;
+pub mod prompt;
 pub mod skills;
 pub mod subagent;
 pub mod tools;
 mod tools_browser_phone;
 mod tools_ext;
 mod tools_pilot;
+mod tools_web;
+pub mod types;
 
-use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
+pub use types::*;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use thiserror::Error;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 use weft_core::{TurnCoordinator, TurnPhase};
 use weft_memory::MemoryService;
-use weft_storage::WeftDb;
-
-#[derive(Debug, Error)]
-pub enum AgentError {
-    #[error("llm error: {0}")]
-    Llm(String),
-    #[error("tool error: {0}")]
-    Tool(String),
-    #[error("run cancelled")]
-    Cancelled,
-    #[error("approval denied for tool: {0}")]
-    ApprovalDenied(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalMode {
-    AllowAll,
-    AskDestructive,
-    AskAlways,
-    PlanOnly,
-    DenyAll,
-}
-
-impl Default for ApprovalMode {
-    fn default() -> Self {
-        Self::AskDestructive
-    }
-}
-
-pub type ApprovalDecider =
-    Arc<dyn Fn(String, String) -> BoxFuture<'static, bool> + Send + Sync>;
-
-pub type PhoneActionHandler =
-    Arc<dyn Fn(String, serde_json::Value) -> BoxFuture<'static, Result<serde_json::Value, String>> + Send + Sync>;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelEndpoint {
-    pub protocol: String, // "openai" | "anthropic"
-    pub base_url: String,
-    pub api_key: String,
-    pub model: String,
-    #[serde(default)]
-    pub deep_thinking: bool,
-    #[serde(default)]
-    pub thinking_effort: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatMessage {
-    pub role: String,
-    pub content: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool_call_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool_calls: Option<Vec<serde_json::Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub images: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AgentEvent {
-    RunStarted {
-        run_id: String,
-        conversation_id: String,
-    },
-    ThinkingDelta {
-        run_id: String,
-        delta: String,
-    },
-    TextDelta {
-        run_id: String,
-        delta: String,
-    },
-    ToolStarted {
-        run_id: String,
-        tool: String,
-        args_summary: String,
-    },
-    ToolFinished {
-        run_id: String,
-        tool: String,
-        ok: bool,
-        preview: String,
-        file_path: Option<String>,
-        image_path: Option<String>,
-        is_output_artifact: bool,
-    },
-    Steered {
-        run_id: String,
-        text: String,
-    },
-    RunFinished {
-        run_id: String,
-        final_text: String,
-        steps: usize,
-    },
-    RunCancelled {
-        run_id: String,
-    },
-    RunError {
-        run_id: String,
-        message: String,
-    },
-}
-
-#[derive(Default)]
-pub struct TurnRunExtras {
-    pub db: Option<WeftDb>,
-    pub data_dir: Option<PathBuf>,
-    pub approval_decider: Option<ApprovalDecider>,
-    pub phone_handler: Option<PhoneActionHandler>,
-}
 
 pub struct AgentRuntime {
     memory: MemoryService,
@@ -225,9 +110,31 @@ impl AgentRuntime {
         .await
     }
 
-    /// Execute a multi-step streaming agent turn with deep-thinking control, native tool calling,
-    /// multimodal vision feedback, interactive approvals, instant cancellation, and mid-run steer.
     pub async fn run_turn_with_extras(
+        &self,
+        owner_id: String,
+        conversation_id: String,
+        workspace_root: PathBuf,
+        endpoint: ModelEndpoint,
+        history: Vec<ChatMessage>,
+        approval_mode: ApprovalMode,
+        extras: TurnRunExtras,
+    ) -> Result<String, AgentError> {
+        self.run_turn_with_metrics(
+            owner_id,
+            conversation_id,
+            workspace_root,
+            endpoint,
+            history,
+            approval_mode,
+            extras,
+        )
+        .await
+        .map(|r| r.final_text)
+    }
+
+    /// Execute a multi-step streaming agent turn returning final text, step count, and real token usage.
+    pub async fn run_turn_with_metrics(
         &self,
         owner_id: String,
         conversation_id: String,
@@ -236,7 +143,7 @@ impl AgentRuntime {
         mut history: Vec<ChatMessage>,
         approval_mode: ApprovalMode,
         extras: TurnRunExtras,
-    ) -> Result<String, AgentError> {
+    ) -> Result<TurnResult, AgentError> {
         let run_id = format!("run-{}", Uuid::new_v4().simple());
         {
             let mut coord = self
@@ -268,7 +175,9 @@ impl AgentRuntime {
         );
         if !skill_prompt.is_empty() {
             if let Some(sys) = history.first_mut().filter(|m| m.role == "system") {
-                sys.content.push_str(&skill_prompt);
+                if !sys.content.contains("## Available Local Skills") {
+                    sys.content.push_str(&skill_prompt);
+                }
             }
         }
         let mcp_tools = mcp::discover_all_tools(
@@ -298,6 +207,7 @@ impl AgentRuntime {
         let mut steps = 0usize;
         let mut max_steps = 36usize;
         let mut cancelled = false;
+        let mut usage = TurnUsage::default();
 
         let take_pending_steer = || {
             self.coordinator.lock().ok().and_then(|mut c| {
@@ -309,7 +219,7 @@ impl AgentRuntime {
             })
         };
 
-        let result: Result<String, AgentError> = async {
+        let result: Result<TurnResult, AgentError> = async {
             while steps < max_steps {
                 if *cancel_rx.borrow() {
                     cancelled = true;
@@ -324,7 +234,7 @@ impl AgentRuntime {
                     });
                     history.push(ChatMessage {
                         role: "user".to_string(),
-                        content: format!("【用户实时插话】{st}"),
+                        content: format!("[User mid-run steer]: {st}"),
                         ..Default::default()
                     });
                 }
@@ -340,6 +250,12 @@ impl AgentRuntime {
                     &mut cancel_rx,
                 )
                 .await?;
+                usage.prompt_tokens += step_out.prompt_tokens;
+                usage.completion_tokens += step_out.completion_tokens;
+                usage.total_tokens += step_out.total_tokens;
+                usage.cached_tokens += step_out.cached_tokens;
+                usage.last_prompt_tokens = step_out.prompt_tokens;
+                usage.elapsed_ms += step_out.elapsed_ms;
 
                 if !step_out.text.is_empty() {
                     fallback_text = step_out.text.clone();
@@ -364,7 +280,7 @@ impl AgentRuntime {
                         });
                         history.push(ChatMessage {
                             role: "user".to_string(),
-                            content: format!("【用户实时插话】{st}"),
+                            content: format!("[User mid-run steer]: {st}"),
                             ..Default::default()
                         });
                         let _ = self.events_tx.send(AgentEvent::TextDelta {
@@ -455,11 +371,11 @@ impl AgentRuntime {
                     });
                 }
 
-                // If desktop_capture produced a screenshot, attach it as multimodal vision context for the next LLM step
+                // If a tool returned a visual screenshot/image, attach it as multimodal context for the next LLM step
                 if !captured_vision_images.is_empty() {
                     history.push(ChatMessage {
                         role: "user".to_string(),
-                        content: "【系统附加实时桌面截图，请结合画面继续执行或回答】".to_string(),
+                        content: "[System: attached image/screenshot from the tool call above. Inspect it carefully and continue.]".to_string(),
                         images: Some(captured_vision_images),
                         ..Default::default()
                     });
@@ -468,7 +384,7 @@ impl AgentRuntime {
             if !completed_cleanly {
                 history.push(ChatMessage {
                     role: "user".to_string(),
-                    content: "已达到本轮最大工具步数上限，请勿再调用工具。请根据已经执行的结果与最新画面，简洁如实地总结当前完成了什么、卡在何处以及建议下一步做法。".to_string(),
+                    content: "[System: maximum tool step budget reached for this turn. Do not call more tools. Concisely and truthfully summarize what was completed, where it blocked, and the recommended next step in the user's language.]".to_string(),
                     ..Default::default()
                 });
                 compaction::prune_old_images(&mut history, 1);
@@ -482,6 +398,12 @@ impl AgentRuntime {
                 )
                 .await
                 {
+                    usage.prompt_tokens += wrap.prompt_tokens;
+                    usage.completion_tokens += wrap.completion_tokens;
+                    usage.total_tokens += wrap.total_tokens;
+                    usage.cached_tokens += wrap.cached_tokens;
+                    usage.last_prompt_tokens = wrap.prompt_tokens;
+                    usage.elapsed_ms += wrap.elapsed_ms;
                     if !wrap.text.trim().is_empty() {
                         final_text = wrap.text;
                     }
@@ -490,7 +412,11 @@ impl AgentRuntime {
             if final_text.is_empty() {
                 final_text = fallback_text;
             }
-            Ok(final_text.clone())
+            Ok(TurnResult {
+                final_text: final_text.clone(),
+                steps,
+                usage: usage.clone(),
+            })
         }
         .await;
 
@@ -502,11 +428,11 @@ impl AgentRuntime {
         }
 
         match &result {
-            Ok(txt) => {
+            Ok(tr) => {
                 let _ = self.events_tx.send(AgentEvent::RunFinished {
                     run_id,
-                    final_text: txt.clone(),
-                    steps,
+                    final_text: tr.final_text.clone(),
+                    steps: tr.steps,
                 });
             }
             Err(AgentError::Cancelled) => {

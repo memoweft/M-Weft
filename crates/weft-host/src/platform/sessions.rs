@@ -3,9 +3,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use rusqlite::params;
+use chrono::FixedOffset;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use super::helpers::*;
@@ -124,29 +124,6 @@ pub(super) async fn chat_resources_list(
 
 pub(super) async fn session_groups_list() -> Json<Value> {
     Json(json!({ "groups": [] }))
-}
-
-pub(super) async fn project_sessions_list(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(proj_id): Path<String>,
-) -> Json<Value> {
-    let owner = owner_id_of(&state, &headers);
-    let sessions = state
-        .db
-        .with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT * FROM sessions WHERE owner_id = ?1 AND project_id = ?2 ORDER BY updated_at DESC",
-            )?;
-            let rows = stmt.query_map(params![owner, proj_id], |r| session_row_to_json(&state, r))?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r?);
-            }
-            Ok(out)
-        })
-        .unwrap_or_default();
-    Json(json!({ "sessions": sessions }))
 }
 
 pub(super) async fn session_event_detail(
@@ -286,6 +263,12 @@ pub(super) async fn chat_events(
         .clamp(1, 500);
     let events = read_events_for_key(&state, &owner, true, &id, after_seq, limit);
     let (live_events, live_rev) = read_live_stream_for_key(&state, &id);
+    let sid_for_tel = events
+        .last()
+        .and_then(|e| e["sessionId"].as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| id.replace("chat-", "sess-"));
+    let telemetry = load_session_telemetry(&state, &owner, &sid_for_tel);
     let next_cursor = events
         .last()
         .and_then(|e| e["seq"].as_i64())
@@ -295,6 +278,7 @@ pub(super) async fn chat_events(
         "events": events,
         "liveEvents": live_events,
         "liveRevision": live_rev,
+        "telemetry": telemetry,
         "syncCursor": next_cursor.to_string(),
         "nextCursor": next_cursor.to_string(),
         "cursor": next_cursor.to_string(),
@@ -355,12 +339,20 @@ pub(super) async fn chat_changes(
         .unwrap_or(cursor);
     let changed = !upserts.is_empty() || (live_rev > client_live_rev && live_rev > 0);
 
+    let sid_for_tel = upserts
+        .last()
+        .and_then(|e| e["sessionId"].as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| id.replace("chat-", "sess-"));
+    let telemetry = load_session_telemetry(&state, &owner, &sid_for_tel);
+
     Json(json!({
         "upserts": upserts,
         "events": upserts,
         "removals": [],
         "liveEvents": live_events,
         "liveRevision": live_rev,
+        "telemetry": telemetry,
         "nextCursor": next_cursor.to_string(),
         "cursor": next_cursor.to_string(),
         "contentRevision": 1,
@@ -369,8 +361,59 @@ pub(super) async fn chat_changes(
     }))
 }
 
-pub(super) async fn chat_dates() -> Json<Value> {
-    Json(json!({ "dates": [] }))
+fn local_day_shanghai(iso: &str) -> String {
+    let tz = FixedOffset::east_opt(8 * 3600).unwrap();
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(iso) {
+        dt.with_timezone(&tz).format("%Y-%m-%d").to_string()
+    } else {
+        iso.chars().take(10).collect()
+    }
+}
+
+pub(super) async fn chat_dates(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let events = read_events_for_key(&state, &owner, true, &id, -1, 500);
+    if let Some(target_date) = q.get("date").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let hit = events
+            .iter()
+            .find(|ev| local_day_shanghai(ev["at"].as_str().unwrap_or("")) == target_date);
+        return Json(json!({
+            "date": target_date,
+            "eventId": hit.and_then(|e| e["eventId"].as_str()),
+            "indexState": "ready",
+            "contentRevision": 1,
+            "timeZone": "Asia/Shanghai",
+        }));
+    }
+    let from = q.get("from").map(String::as_str).unwrap_or("");
+    let to = q.get("to").map(String::as_str).unwrap_or("9999-12-31");
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for ev in &events {
+        let et = ev["type"].as_str().unwrap_or("");
+        if !matches!(et, "user.message" | "assistant.message") {
+            continue;
+        }
+        let day = local_day_shanghai(ev["at"].as_str().unwrap_or(""));
+        if day.as_str() >= from && day.as_str() <= to {
+            *counts.entry(day).or_insert(0) += 1;
+        }
+    }
+    let dates: Vec<Value> = counts
+        .into_iter()
+        .map(|(date, count)| json!({ "date": date, "count": count }))
+        .collect();
+    Json(json!({
+        "dates": dates,
+        "days": dates,
+        "contentRevision": 1,
+        "indexState": "ready",
+        "timeZone": "Asia/Shanghai",
+    }))
 }
 
 pub(super) async fn chat_search(

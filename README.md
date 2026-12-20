@@ -2,17 +2,17 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/icons/app/color-dark.svg" width="96" height="96">
-  <img src="design/icons/app/color-light.svg" width="96" height="96" alt="M-Weft">
+  <img src="design/icons/app/color-light.svg" width="96" height="96" alt="Mweft">
 </picture>
 
-# M-Weft（织忆）
+# Mweft（织忆）
 
 > 全称 **MemoWeft**
 
 **本地优先的个人桌面助手。**  
 在你的电脑上直接处理本地文件与任务，保留可查看、可更正的跨对话长期记忆，并支持多设备协同。
 
-[![Windows 2.0.0](https://img.shields.io/badge/Windows-v2.0.0%20正式版-2563EB?style=flat-square&logo=windows)](https://github.com/memoweft/M-Weft/releases/tag/v2.0.0)
+[![Windows 2.0.0](https://img.shields.io/badge/Windows-v2.0.0%20正式版-2563EB?style=flat-square&logo=windows)](https://github.com/memoweft/weftmate/releases/tag/v2.0.0)
 [![Android 1.7.0](https://img.shields.io/badge/Android-v1.7.0%20预览版-0EA5E9?style=flat-square&logo=android)](https://weftmate.com/downloads/?platform=android)
 [![Official Site](https://img.shields.io/badge/官网-weftmate.com-1F2937?style=flat-square)](https://weftmate.com/)
 [![Downloads](https://img.shields.io/badge/下载页-全平台安装包-10B981?style=flat-square)](https://weftmate.com/downloads/?platform=windows)

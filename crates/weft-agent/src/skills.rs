@@ -188,7 +188,7 @@ pub fn catalog_prompt_section(
     if skills.is_empty() {
         return String::new();
     }
-    let mut out = String::from("\n\n【可用本地 Skills（需要处理对应场景时先调用 load_skill 读取指南）】\n");
+    let mut out = String::from("\n\n## Available Local Skills (Call `load_skill` before using specialized workflows)\n");
     for s in skills.into_iter().take(24) {
         out.push_str(&format!("- {}: {}\n", s.name, s.description));
     }

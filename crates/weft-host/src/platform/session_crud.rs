@@ -373,11 +373,13 @@ pub(super) async fn session_events(
         .and_then(|e| e["seq"].as_i64())
         .unwrap_or(after_seq.max(0))
         .max(after_seq);
+    let telemetry = load_session_telemetry(&state, &owner, &id);
     Json(json!({
         "events": events,
         "nextSeq": next_seq,
         "liveSeq": live_rev,
         "liveEvents": live_events,
+        "telemetry": telemetry,
         "nextBeforeSeq": null,
         "hasOlder": false,
         "hasMore": false,

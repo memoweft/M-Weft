@@ -1,10 +1,11 @@
 use crate::{AppState, ApprovalRecord, PendingApprovalEntry};
-use chrono::Utc;
+use chrono::{FixedOffset, Utc};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
-use weft_agent::{ApprovalDecider, ChatMessage, PhoneActionHandler, TurnRunExtras};
+use weft_agent::prompt::{build_agent_system_prompt, PromptContext};
+use weft_agent::{ApprovalDecider, ChatMessage, PhoneActionHandler, TurnRunExtras, TurnUsage};
 use super::chats_helpers::*;
 use super::turn_finalize::finalize_and_drain_turn;
 use super::turn_start::*;
@@ -44,33 +45,56 @@ pub(super) fn run_background_agent_turn(
 
     let endpoint_for_title = maybe_model.clone();
 
-    let (reply_text, final_thinking, final_thinking_ms, end_reason) = if let Some(endpoint) = maybe_model {
-        // Sub-millisecond FTS5 recall from local SQLite memory store
-        let recalled = state
+    let (reply_text, final_thinking, final_thinking_ms, end_reason, turn_steps, turn_usage) = if let Some(endpoint) = maybe_model {
+        // Sub-millisecond FTS5 + semantic vector recall from local SQLite memory store
+        let recalled: Vec<String> = state
             .memory
             .search_memories(&owner, &user_text, 6)
-            .unwrap_or_default();
-        let mut system_prompt =
-            "你是 Mweft（织忆）纯 Rust 本地个人助理，回复简洁自然、如实说明执行结果。你拥有完整的本地文件读写（list_files/read_file/write_file/edit_file/search_files/run_command）、长期记忆（memory_search/memory_remember/memory_forget）、跨对话读取（read_conversation）、外部扩展协议（mcp_call/load_skill）、本机 Edge/Chrome 浏览器控制（browser_*）、手机协同（phone）以及原生 Windows 桌面控机能力（open_app/desktop_list_windows/desktop_focus_window/desktop_capture/desktop_observe/desktop_click/desktop_type/desktop_hotkey/desktop_scroll）。".to_string();
-        if !recalled.is_empty() {
-            system_prompt.push_str("\n\n【相关本地记忆参考】\n");
-            for item in recalled.iter().take(6) {
-                system_prompt.push_str("- ");
-                system_prompt.push_str(&item.text);
-                system_prompt.push('\n');
-            }
-        }
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| format!("[{}] {}", item.topic, item.text))
+            .collect();
 
-        // Load recent multi-turn history from session_events (last 20 user/assistant turns before this turn)
-        let prior_events = read_events_for_key(&state, &owner, false, &session_id, -1, 120);
+        weft_agent::mcp::ensure_default_mcp_file(&state.data_dir);
+        weft_agent::skills::ensure_starter_skills(&state.data_dir);
+        let skill_catalog = weft_agent::skills::catalog_prompt_section(
+            Some(&state.data_dir),
+            Some(&workspace),
+        );
+        let mcp_servers: Vec<String> = weft_agent::mcp::load_merged_servers(
+            Some(&state.data_dir),
+            Some(&workspace),
+        )
+        .into_keys()
+        .collect();
+        let phone_connected = state
+            .phone_bridge
+            .status(&owner)
+            .get("connected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let tz = FixedOffset::east_opt(8 * 3600).unwrap();
+        let local_time = Utc::now().with_timezone(&tz).format("%Y-%m-%d %H:%M:%S (UTC+8)").to_string();
+
+        let system_prompt = build_agent_system_prompt(&PromptContext {
+            workspace_root: &workspace,
+            approval_mode,
+            local_time: &local_time,
+            recalled_memories: &recalled,
+            skill_catalog: &skill_catalog,
+            mcp_servers: &mcp_servers,
+            phone_connected,
+        });
+
+        // Load latest multi-turn history (newest 24 messages BEFORE this turn — never drops recent turns!)
+        let prior_events = read_recent_dialog_events(&state, &owner, &session_id, turn_started_seq, 24);
         let mut history = vec![ChatMessage {
             role: "system".to_string(),
             content: system_prompt,
             ..Default::default()
         }];
-        let mut dialog: Vec<ChatMessage> = prior_events
+        let dialog: Vec<ChatMessage> = prior_events
             .into_iter()
-            .filter(|ev| ev["seq"].as_i64().unwrap_or(0) < turn_started_seq)
             .filter_map(|ev| {
                 let kind = ev["type"].as_str()?;
                 let text = ev["data"]["text"].as_str()?.trim();
@@ -92,16 +116,13 @@ pub(super) fn run_background_agent_turn(
                 }
             })
             .collect();
-        if dialog.len() > 20 {
-            dialog = dialog.split_off(dialog.len() - 20);
-        }
         history.extend(dialog);
 
         let attached_images = load_attachment_image_data_urls(&state, &raw_body);
         history.push(ChatMessage {
             role: "user".to_string(),
             content: if user_text.is_empty() && attached_images.is_some() {
-                "请查看并分析这张图片。".to_string()
+                "Please inspect and analyze the attached image.".to_string()
             } else {
                 user_text.clone()
             },
@@ -212,7 +233,7 @@ pub(super) fn run_background_agent_turn(
 
         let turn_res = state
             .agent
-            .run_turn_with_extras(
+            .run_turn_with_metrics(
                 owner.clone(),
                 session_id.clone(),
                 workspace,
@@ -234,15 +255,17 @@ pub(super) fn run_background_agent_turn(
             .map(|g| g.clone())
             .unwrap_or_default();
         match turn_res {
-            Ok(out) => (out, thinking_text, thinking_ms, "completed"),
+            Ok(tr) => (tr.final_text, thinking_text, thinking_ms, "completed", tr.steps, tr.usage),
             Err(weft_agent::AgentError::Cancelled) => {
-                ("已停止本次回复。".to_string(), thinking_text, thinking_ms, "aborted")
+                ("已停止本次回复。".to_string(), thinking_text, thinking_ms, "aborted", 1, TurnUsage::default())
             }
             Err(err) => (
                 format!("模型调用未完成：{err}"),
                 thinking_text,
                 thinking_ms,
                 "error",
+                1,
+                TurnUsage::default(),
             ),
         }
     } else {
@@ -255,6 +278,8 @@ pub(super) fn run_background_agent_turn(
             String::new(),
             0,
             "completed",
+            1,
+            TurnUsage::default(),
         )
     };
 
@@ -275,6 +300,8 @@ pub(super) fn run_background_agent_turn(
         stream_seq,
         end_reason,
         endpoint_for_title,
+        turn_steps,
+        turn_usage,
     });
     })
 }

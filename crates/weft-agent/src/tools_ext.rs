@@ -31,6 +31,27 @@ pub fn ext_tool_defs() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "pty_terminal",
+                "description": "Manage persistent interactive ConPTY terminal sessions across turns (start, write, read, list, close). Ideal for dev servers, interactive CLIs, or long-running tasks.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": { "type": "string", "enum": ["start", "write", "read", "list", "close"] },
+                        "sessionId": { "type": "string" },
+                        "program": { "type": "string" },
+                        "args": { "type": "array", "items": { "type": "string" } },
+                        "input": { "type": "string" },
+                        "appendNewline": { "type": "boolean" },
+                        "waitMs": { "type": "integer" },
+                        "fullBuffer": { "type": "boolean" }
+                    },
+                    "required": ["action"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "load_skill",
                 "description": "Load full instructions from an available local Skill (`SKILL.md`) for specialized workflows like PDF/Office document parsing, Edge/Chrome browser automation, or MCP extensions.",
                 "parameters": {
@@ -75,6 +96,7 @@ pub async fn execute_ext_tool(
 ) -> Option<Result<ToolOutput, AgentError>> {
     match name {
         "run_command" => Some(exec_run_command(ctx, raw_args, args).await),
+        "pty_terminal" => Some(exec_pty_terminal(ctx, raw_args, args).await),
         "load_skill" => Some(exec_load_skill(ctx, args).await),
         "mcp_list_servers" => Some(exec_mcp_list(ctx).await),
         "mcp_call" => Some(exec_mcp_call(ctx, raw_args, args).await),
@@ -170,6 +192,83 @@ async fn exec_run_command(
     Ok(ToolOutput::plain(combined))
 }
 
+async fn exec_pty_terminal(
+    ctx: &ToolContext,
+    raw_args: &str,
+    args: &Value,
+) -> Result<ToolOutput, AgentError> {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AgentError::Tool("missing pty_terminal action".into()))?;
+    let is_mut = !matches!(action, "list" | "read");
+    check_approval(ctx, "pty_terminal", raw_args, is_mut).await?;
+
+    let ws_str = ctx.workspace_root.to_string_lossy().to_string();
+    let args_owned = args.clone();
+    let act = action.to_string();
+    let val = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        match act.as_str() {
+            "start" => {
+                let prog = args_owned.get("program").and_then(Value::as_str);
+                let argv: Vec<String> = args_owned
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_default();
+                let info = weft_pilot::pty::pty_start(prog, &argv, Some(&ws_str), None, None)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::to_value(info).unwrap_or_else(|_| json!({})))
+            }
+            "write" => {
+                let sid = args_owned
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "missing sessionId".to_string())?;
+                let input = args_owned.get("input").and_then(Value::as_str).unwrap_or("");
+                let nl = args_owned
+                    .get("appendNewline")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let written = weft_pilot::pty::pty_write(sid, input, nl)
+                    .map_err(|e| e.to_string())?;
+                let wait_ms = args_owned.get("waitMs").and_then(Value::as_u64).unwrap_or(250);
+                let read = weft_pilot::pty::pty_read(sid, wait_ms, false)
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "writtenBytes": written, "alive": read.alive, "output": read.output }))
+            }
+            "read" => {
+                let sid = args_owned
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "missing sessionId".to_string())?;
+                let wait_ms = args_owned.get("waitMs").and_then(Value::as_u64).unwrap_or(200);
+                let full = args_owned.get("fullBuffer").and_then(Value::as_bool).unwrap_or(false);
+                let read = weft_pilot::pty::pty_read(sid, wait_ms, full)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::to_value(read).unwrap_or_else(|_| json!({})))
+            }
+            "list" => Ok(json!({ "sessions": weft_pilot::pty::pty_list() })),
+            "close" => {
+                let sid = args_owned
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "missing sessionId".to_string())?;
+                let closed = weft_pilot::pty::pty_close(sid).map_err(|e| e.to_string())?;
+                Ok(json!({ "closed": closed, "sessionId": sid }))
+            }
+            other => Err(format!("unsupported pty_terminal action: {other}")),
+        }
+    })
+    .await
+    .map_err(|e| AgentError::Tool(e.to_string()))?
+    .map_err(AgentError::Tool)?;
+
+    Ok(ToolOutput::plain(
+        serde_json::to_string_pretty(&val).unwrap_or_default(),
+    ))
+}
+
 async fn exec_load_skill(ctx: &ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
     let skill_name = args
         .get("name")
@@ -217,7 +316,7 @@ async fn exec_mcp_call(
     let spec = servers
         .get(server)
         .ok_or_else(|| AgentError::Tool(format!("MCP server `{server}` not configured")))?;
-    let text = mcp::call_server_tool(spec, tool, tool_args)
+    let text = mcp::call_server_tool(server, spec, tool, tool_args)
         .await
         .map_err(AgentError::Tool)?;
     Ok(ToolOutput::plain(text))
@@ -240,7 +339,7 @@ async fn exec_direct_mcp(
     let server_spec = servers
         .get(&spec_ref.server)
         .ok_or_else(|| AgentError::Tool(format!("MCP server `{}` not found", spec_ref.server)))?;
-    let text = mcp::call_server_tool(server_spec, &spec_ref.tool_name, args.clone())
+    let text = mcp::call_server_tool(&spec_ref.server, server_spec, &spec_ref.tool_name, args.clone())
         .await
         .map_err(AgentError::Tool)?;
     Ok(ToolOutput::plain(text))

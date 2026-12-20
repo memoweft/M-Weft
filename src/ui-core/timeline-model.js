@@ -2,7 +2,7 @@
 (() => {
     const toolLabels = { __proto__: null,
         open_settings:'系统设置', open_app:'打开应用', list_launchable_apps:'应用列表',
-        read:'读取文件', read_file:'读取文件', read_image:'查看图片', list_files:'查看文件列表', pwsh:'运行命令', powershell:'运行命令', shell:'运行命令', bash:'运行命令', exec_command:'运行命令', run_command:'运行命令',
+        read:'读取文件', read_file:'读取文件', read_image:'查看图片', list_files:'查看文件列表', glob_files:'查找文件', search_files:'搜索文件内容', pwsh:'运行命令', powershell:'运行命令', shell:'运行命令', bash:'运行命令', exec_command:'运行命令', run_command:'运行命令', pty_terminal:'交互终端', health_query:'查询健康数据', run_subagent:'执行子任务',
         search:'搜索内容', grep:'搜索内容', glob:'查找文件', write:'写入文件', write_file:'写入文件', create_file:'写入文件', edit:'修改文件', apply_patch:'修改文件', str_replace_editor:'修改文件',
         ask_user_question:'请求补充信息', load_tools:'准备可用工具', skill:'加载技能', web_fetch:'读取网页', web_search:'搜索网页',
         create_goal:'建立任务目标', get_goal:'查看任务目标', update_goal:'更新任务目标', todo:'整理执行计划', todo_write:'整理执行计划',

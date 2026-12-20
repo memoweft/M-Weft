@@ -180,14 +180,34 @@ pub(super) async fn usage_get(
         })
         .collect();
 
+    let (total_in_tok, total_out_tok): (i64, i64) = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT data_json FROM session_events
+                 WHERE owner_id = ?1 AND event_type = 'assistant.message' AND created_at LIKE ?2",
+            )?;
+            let mut tin = 0i64;
+            let mut tout = 0i64;
+            let rows = stmt.query_map(params![owner, format!("{month}%")], |r| r.get::<_, String>(0))?;
+            for raw in rows.flatten() {
+                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                    tin += v.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
+                    tout += v.get("completionTokens").and_then(Value::as_i64).unwrap_or(0);
+                }
+            }
+            Ok((tin, tout))
+        })
+        .unwrap_or((0, 0));
+
     Json(json!({
         "month": month,
         "timeZone": tz,
         "total": {
             "cost": 0.0,
             "requests": reqs,
-            "inputTokens": 0,
-            "outputTokens": 0,
+            "inputTokens": total_in_tok,
+            "outputTokens": total_out_tok,
             "cachedInputTokens": 0,
             "unknownRequests": reqs,
             "unpricedRequests": reqs
@@ -200,7 +220,7 @@ pub(super) async fn usage_get(
         "days": days,
         "sessions": session_rows,
         "models": model_rows,
-        "tokens": 0,
+        "tokens": total_in_tok + total_out_tok,
         "costCny": 0.0,
         "limitCny": limit
     }))
@@ -238,6 +258,9 @@ pub(super) async fn execution_records(
                     } else {
                         "tool"
                     });
+                if tool == "__thinking" {
+                    return Ok(Value::Null);
+                }
                 let outcome = data["outcome"]
                     .as_str()
                     .or_else(|| data["decision"].as_str())
@@ -265,10 +288,21 @@ pub(super) async fn execution_records(
                 };
                 let kind_tag = if ev_type == "approval.resolved" {
                     "approval"
-                } else if tool.starts_with("desktop") {
+                } else if tool.starts_with("desktop") || tool == "open_app" {
                     "desktop"
                 } else if tool.starts_with("browser") {
                     "browser"
+                } else if matches!(
+                    tool,
+                    "read_file" | "read_image" | "list_files" | "glob_files" | "search_files"
+                        | "read_conversation" | "memory_search" | "health_query" | "load_skill"
+                        | "mcp_list_servers" | "todo_write"
+                ) {
+                    "read"
+                } else if matches!(tool, "write_file" | "edit_file" | "memory_remember" | "memory_forget") {
+                    "write"
+                } else if matches!(tool, "web_search" | "web_fetch" | "phone" | "mcp_call") || tool.starts_with("mcp__") {
+                    "network"
                 } else {
                     "exec"
                 };
@@ -291,7 +325,7 @@ pub(super) async fn execution_records(
                     "at": created_at,
                 }))
             })?;
-            Ok(rows.filter_map(Result::ok).collect())
+            Ok(rows.filter_map(Result::ok).filter(|v| !v.is_null()).collect())
         })
         .unwrap_or_default();
     Json(json!({
@@ -301,6 +335,31 @@ pub(super) async fn execution_records(
         "hasMore": false,
         "nextBefore": null
     }))
+}
+
+fn extract_json_string_field(raw: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":\"");
+    let start = raw.find(&needle)? + needle.len();
+    let rest = &raw[start..];
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in rest.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            break;
+        }
+        out.push(ch);
+    }
+    let clean = out.trim().to_string();
+    if clean.is_empty() { None } else { Some(clean) }
 }
 
 fn humanize_tool_preview(tool: &str, raw: &str) -> String {
@@ -315,6 +374,15 @@ fn humanize_tool_preview(tool: &str, raw: &str) -> String {
                     _ => "截取桌面区域".to_string(),
                 };
             }
+            if let Some(title) = v.pointer("/window/title").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                let nodes = v.get("nodes").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+                let short: String = title.chars().take(48).collect();
+                return if nodes > 0 {
+                    format!("窗口「{short}」({nodes} 个元素)")
+                } else {
+                    format!("窗口「{short}」")
+                };
+            }
             if let Some(url) = v.get("url").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 return url.chars().take(68).collect();
             }
@@ -323,6 +391,16 @@ fn humanize_tool_preview(tool: &str, raw: &str) -> String {
                     return s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(68).collect();
                 }
             }
+        }
+        // Fallback for truncated JSON previews (e.g. desktop_observe > 220 chars)
+        for key in ["title", "url", "path", "summary", "message", "error", "app"] {
+            if let Some(val) = extract_json_string_field(trimmed, key) {
+                let short: String = val.chars().take(52).collect();
+                return if key == "title" { format!("窗口「{short}」") } else { short };
+            }
+        }
+        if tool == "desktop_observe" {
+            return "识别当前窗口控件与文字".to_string();
         }
     }
     trimmed

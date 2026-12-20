@@ -96,6 +96,31 @@ pub(super) fn spawn_agent_stream_bridge(
                             if let Ok(mut g) = thinking_out.lock() {
                                 *g = (String::new(), 0);
                             }
+                            let clear_live = json!({
+                                "seq": stream_seq,
+                                "orderKey": live_order_key,
+                                "revision": 1,
+                                "sessionId": session_id,
+                                "chatId": chat_id,
+                                "sourceRef": { "sessionId": session_id },
+                                "eventId": format!("live-{stream_seq}"),
+                                "type": "assistant.message",
+                                "at": Utc::now().to_rfc3339(),
+                                "data": {
+                                    "turn": turn_num,
+                                    "taskId": turn_task_id,
+                                    "turnTaskId": full_task_id,
+                                    "text": acc_text,
+                                    "modelThinking": "",
+                                    "thinking": "",
+                                    "thinkingMs": 0,
+                                    "thinkingActive": false,
+                                    "streaming": true,
+                                    "live": true,
+                                    "streamSeq": stream_seq,
+                                }
+                            });
+                            let _ = set_live_stream_for_turn(&state, &session_id, &chat_id, clear_live);
                         }
                         step_counter += 1;
                         let step_id = format!("step-{turn_num}-{step_counter}");

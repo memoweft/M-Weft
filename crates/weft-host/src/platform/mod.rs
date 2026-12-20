@@ -131,7 +131,10 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/personal/v1/projects/{id}/revoke", post(projects_delete))
         .route("/personal/v1/projects/{id}/files", get(project_files_list))
-        .route("/personal/v1/projects/{id}/sessions", get(project_sessions_list))
+        .route(
+            "/personal/v1/projects/{id}/sessions",
+            get(project_sessions_list).post(project_sessions_create),
+        )
         .route("/personal/v1/workspaces/browser", get(browser_workspace_get))
         .route("/personal/v1/workspaces/browser/sessions", post(browser_session_create))
         .route(
@@ -189,7 +192,7 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/sessions/{id}/approvals/{approval_id}", post(session_approval_decide))
         .route("/personal/v1/sessions/{id}/questions", get(empty_questions))
         .route("/personal/v1/sessions/{id}/questions/{question_id}", post(session_question_answer))
-        .route("/personal/v1/sessions/{id}/tasks", get(empty_tasks))
+        .route("/personal/v1/sessions/{id}/tasks", get(session_tasks_list))
         .route(
             "/personal/v1/sessions/{id}/suggestions",
             get(empty_suggestions).post(empty_suggestions),

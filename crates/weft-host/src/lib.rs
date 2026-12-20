@@ -4,9 +4,9 @@
 
 pub mod phone_bridge;
 pub mod platform;
-pub mod platform_routes;
 pub mod routes;
 
+use axum::middleware;
 use axum::Router;
 use phone_bridge::PhoneBridge;
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use uuid::Uuid;
 use weft_agent::AgentRuntime;
 use weft_memory::MemoryService;
@@ -169,12 +169,18 @@ impl RunningHost {
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
-    routes::create_router(state).layer(
-        CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods(Any)
-            .allow_headers(Any),
-    )
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            origin
+                .to_str()
+                .map(routes::is_allowed_local_origin)
+                .unwrap_or(false)
+        }))
+        .allow_methods(Any)
+        .allow_headers(Any);
+    routes::create_router(state)
+        .layer(middleware::from_fn(routes::origin_guard_middleware))
+        .layer(cors)
 }
 
 fn load_or_create_vault_key(data_dir: &std::path::Path) -> [u8; 32] {
@@ -481,6 +487,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(health_ov["capabilities"]["record"], 3);
+
+        // Cross-origin browser mutations from untrusted public origins must be blocked with 403
+        let blocked = client
+            .post(format!("{base}/personal/v1/desktop/action"))
+            .header("Origin", "https://evil.example")
+            .json(&serde_json::json!({ "cmd": "open_data_folder", "args": {} }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), axum::http::StatusCode::FORBIDDEN);
 
         host.shutdown();
         let _ = std::fs::remove_dir_all(&dir);

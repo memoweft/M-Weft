@@ -12,6 +12,7 @@ use uuid::Uuid;
 use weft_agent::{
     mcp, skills,
 };
+use super::chats_helpers::session_row_to_json;
 use super::helpers::*;
 
 // ==================== PROJECTS & WORKSPACES ====================
@@ -25,10 +26,19 @@ pub(super) fn ensure_default_project_row(state: &AppState, owner: &str) -> Value
                  FROM projects WHERE owner_id = ?1 AND is_default = 1 AND revoked = 0 LIMIT 1",
                 params![owner],
                 |r| {
+                    let path_val: String = r.get(2)?;
+                    let hint = std::path::Path::new(&path_val)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path_val.clone());
                     Ok(json!({
                         "projectId": r.get::<_, String>(0)?,
                         "name": r.get::<_, String>(1)?,
-                        "path": r.get::<_, String>(2)?,
+                        "path": path_val,
+                        "rootPath": path_val,
+                        "pathHint": hint,
+                        "permission": "read-write",
+                        "hostId": state.host_id,
                         "isDefault": r.get::<_, i64>(3)? != 0,
                         "revoked": r.get::<_, i64>(4)? != 0,
                         "revision": r.get::<_, i64>(5)?,
@@ -61,6 +71,10 @@ pub(super) fn ensure_default_project_row(state: &AppState, owner: &str) -> Value
         "projectId": id,
         "name": "默认工作区",
         "path": path_s,
+        "rootPath": path_s,
+        "pathHint": "Workspace",
+        "permission": "read-write",
+        "hostId": state.host_id,
         "isDefault": true,
         "revoked": false,
         "revision": 1,
@@ -80,10 +94,19 @@ pub(super) async fn projects_list(State(state): State<Arc<AppState>>, headers: H
                  FROM projects WHERE owner_id = ?1 AND revoked = 0 ORDER BY is_default DESC, updated_at DESC",
             )?;
             let rows = stmt.query_map(params![owner], |r| {
+                let path_val: String = r.get(2)?;
+                let hint = std::path::Path::new(&path_val)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path_val.clone());
                 Ok(json!({
                     "projectId": r.get::<_, String>(0)?,
                     "name": r.get::<_, String>(1)?,
-                    "path": r.get::<_, String>(2)?,
+                    "path": path_val,
+                    "rootPath": path_val,
+                    "pathHint": hint,
+                    "permission": "read-write",
+                    "hostId": state.host_id,
                     "isDefault": r.get::<_, i64>(3)? != 0,
                     "revoked": r.get::<_, i64>(4)? != 0,
                     "revision": r.get::<_, i64>(5)?,
@@ -121,10 +144,17 @@ pub(super) async fn projects_create(
         .trim()
         .to_string();
     let path = body
-        .get("path")
+        .get("rootPath")
+        .or_else(|| body.get("path"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| pick_default_workspace_dir(&state.data_dir).to_string_lossy().to_string());
+    let hint = std::path::Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.clone());
     let now = Utc::now().to_rfc3339();
     let res = state.db.with_conn(|conn| {
         conn.execute(
@@ -142,6 +172,10 @@ pub(super) async fn projects_create(
                     "projectId": id,
                     "name": name,
                     "path": path,
+                    "rootPath": path,
+                    "pathHint": hint,
+                    "permission": "read-write",
+                    "hostId": state.host_id,
                     "isDefault": false,
                     "revoked": false,
                     "revision": 1,
@@ -170,7 +204,12 @@ pub(super) async fn projects_patch(
                 params![owner, id, name.trim(), now],
             )?;
         }
-        if let Some(path) = body.get("path").and_then(|v| v.as_str()) {
+        if let Some(path) = body
+            .get("rootPath")
+            .or_else(|| body.get("path"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
             conn.execute(
                 "UPDATE projects SET path = ?3, revision = revision + 1, updated_at = ?4 WHERE owner_id = ?1 AND project_id = ?2",
                 params![owner, id, path.trim(), now],
@@ -231,6 +270,144 @@ pub(super) async fn project_files_list(
         }
     }
     Json(json!({ "root": root_str, "entries": entries })).into_response()
+}
+
+pub(super) async fn project_sessions_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(proj_id): Path<String>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let sessions = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM sessions WHERE owner_id = ?1 AND project_id = ?2 ORDER BY updated_at DESC",
+            )?;
+            let rows = stmt.query_map(params![owner, proj_id], |r| session_row_to_json(&state, r))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r?);
+            }
+            Ok(out)
+        })
+        .unwrap_or_default();
+    Json(json!({ "sessions": sessions }))
+}
+
+pub(super) async fn project_sessions_create(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(proj_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let owner = owner_id_of(&state, &headers);
+    ensure_owner_bootstrap(&state, &owner);
+    let request_id = body
+        .get("requestId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+    let existing = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT command_id, session_id FROM commands WHERE owner_id = ?1 AND request_id = ?2 LIMIT 1",
+                params![owner, request_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+        .ok()
+        .flatten();
+    if let Some((cmd_id, Some(sid))) = existing {
+        return Json(json!({
+            "command": {
+                "commandId": cmd_id,
+                "requestId": request_id,
+                "kind": "session.create",
+                "sessionId": sid,
+                "state": "accepted_by_dsh",
+            }
+        }))
+        .into_response();
+    }
+
+    let proj_exists: bool = state
+        .db
+        .with_conn(|conn| {
+            let n: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM projects WHERE owner_id = ?1 AND project_id = ?2 AND revoked = 0",
+                params![owner, proj_id],
+                |r| r.get(0),
+            )?;
+            Ok(n > 0)
+        })
+        .unwrap_or(false);
+    if !proj_exists {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "PROJECT_REVOKED", "message": "project not found" } })),
+        )
+            .into_response();
+    }
+
+    let sid = format!("sess-{}", Uuid::new_v4().simple());
+    let cid = format!("chat-{}", Uuid::new_v4().simple());
+    let cmd_id = format!("cmd-{}", Uuid::new_v4().simple());
+    let title = body
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("新对话");
+    let model_profile = body
+        .get("modelProfileId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let (def_deep, def_effort) = default_thinking_for_owner(&state, &owner);
+    let now = Utc::now().to_rfc3339();
+    let payload_s = serde_json::to_string(&body).unwrap_or_else(|_| "{}".to_string());
+    let res_s = json!({ "sessionId": sid, "chatId": cid, "projectId": proj_id }).to_string();
+
+    let insert_res = state.db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO sessions (owner_id, session_id, chat_id, kind, title, project_id, model_profile_id, approval_mode, deep_thinking, thinking_effort, pinned, archived, unread, running, revision, content_revision, created_at, updated_at)
+             VALUES (?1,?2,?3,'side',?4,?5,?6,'auto',?7,?8,0,0,0,0,1,1,?9,?9)",
+            params![owner, sid, cid, title, proj_id, model_profile, i32::from(def_deep), def_effort, now],
+        )?;
+        conn.execute(
+            "INSERT INTO commands (owner_id, command_id, request_id, kind, session_id, state, payload_json, result_json, created_at, updated_at)
+             VALUES (?1,?2,?3,'session.create',?4,'accepted_by_dsh',?5,?6,?7,?7)",
+            params![owner, cmd_id, request_id, sid, payload_s, res_s, now],
+        )?;
+        Ok(())
+    });
+    match insert_res {
+        Ok(()) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "command": {
+                    "commandId": cmd_id,
+                    "requestId": request_id,
+                    "kind": "session.create",
+                    "sessionId": sid,
+                    "chatId": cid,
+                    "projectId": proj_id,
+                    "state": "accepted_by_dsh",
+                }
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": { "code": "REQUEST_FAILED", "message": e.to_string() } })),
+        )
+            .into_response(),
+    }
 }
 
 pub(super) async fn browser_workspace_get(State(state): State<Arc<AppState>>) -> Json<Value> {

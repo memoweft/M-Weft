@@ -77,6 +77,10 @@ pub(super) fn ensure_owner_bootstrap(state: &AppState, owner: &str) {
              VALUES (?1, ?2, ?3, 'main', 'Mweft', 'auto', ?4, ?5, 1, 0, 0, 0, 1, 1, ?6, ?6)",
             params![owner, main_session, main_chat, deep_i, default_effort, now],
         )?;
+        let _ = conn.execute(
+            "UPDATE sessions SET title = 'Mweft' WHERE owner_id = ?1 AND kind = 'main' AND title IN ('M-Weft', 'WeftMate', '')",
+            params![owner],
+        );
         if default_deep {
             let has_events: i64 = conn
                 .query_row(
