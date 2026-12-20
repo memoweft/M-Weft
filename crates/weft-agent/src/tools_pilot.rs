@@ -2,6 +2,7 @@
 //! and Android Phone Bridge tool executors.
 
 use crate::tools::{check_approval, ToolContext, ToolOutput};
+use crate::tools_browser_phone::{browser_and_phone_tool_defs, exec_browser, exec_phone};
 use crate::AgentError;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -9,7 +10,7 @@ use uuid::Uuid;
 use weft_pilot::ScreenRect;
 
 pub fn pilot_and_browser_tool_defs() -> Vec<Value> {
-    vec![
+    let mut defs = vec![
         json!({
             "type": "function",
             "function": {
@@ -34,7 +35,7 @@ pub fn pilot_and_browser_tool_defs() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "desktop_focus_window",
-                "description": "Restore and forcefully bring a Windows desktop window to the foreground by title substring.",
+                "description": "Restore and forcefully bring a Windows desktop window to the foreground by window title, process executable name (e.g. 'cloudmusic', 'msedge', 'wechat'), or window class substring.",
                 "parameters": {
                     "type": "object",
                     "properties": { "titleHint": { "type": "string" } },
@@ -94,10 +95,13 @@ pub fn pilot_and_browser_tool_defs() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "desktop_type",
-                "description": "Type Unicode text (Chinese or English) into the focused Windows control.",
+                "description": "Type Unicode text (Chinese or English) into the focused Windows control. Set clear=true when replacing existing text or search-box placeholders.",
                 "parameters": {
                     "type": "object",
-                    "properties": { "text": { "type": "string" } },
+                    "properties": {
+                        "text": { "type": "string" },
+                        "clear": { "type": "boolean", "description": "Send Ctrl+A and Backspace before typing (recommended for search bars)." }
+                    },
                     "required": ["text"]
                 }
             }
@@ -130,64 +134,12 @@ pub fn pilot_and_browser_tool_defs() -> Vec<Value> {
                 }
             }
         }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser",
-                "description": "Control the user's Microsoft Edge or Google Chrome directly via CDP (Chrome DevTools Protocol). Automatically attaches to debug ports (9222..9229) or opens a persistent browser window with preserved login cookies. Use for web navigation, interactive DOM clicking/typing, reading pages, and screenshots.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "action": {
-                            "type": "string",
-                            "enum": ["status", "open", "snapshot", "click", "type", "press", "scroll", "read", "screenshot"]
-                        },
-                        "url": { "type": "string" },
-                        "ref": { "type": "string", "description": "Element ref from open/snapshot (e.g. 'e1', 'e4')." },
-                        "selector": { "type": "string" },
-                        "text": { "type": "string" },
-                        "clear": { "type": "boolean" },
-                        "pressEnter": { "type": "boolean" },
-                        "key": { "type": "string" },
-                        "direction": { "type": "string", "enum": ["up", "down", "top", "bottom"] },
-                        "amount": { "type": "integer" }
-                    },
-                    "required": ["action"]
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "phone",
-                "description": "Control or query the user's paired Android phone via Phone Bridge (status, list_apps, launch_app, observe_screen, tap, long_press, swipe, type_text, press_key, read_notifications, get_verification_code, get_location, get_health_summary, run).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "action": {
-                            "type": "string",
-                            "enum": ["status", "run", "list_apps", "launch_app", "observe_screen", "tap", "long_press", "swipe", "type_text", "press_key", "wait", "read_notifications", "get_verification_code", "get_location", "get_health_summary"]
-                        },
-                        "goal": { "type": "string" },
-                        "appName": { "type": "string" },
-                        "packageName": { "type": "string" },
-                        "ref": { "type": "integer" },
-                        "x": { "type": "integer" },
-                        "y": { "type": "integer" },
-                        "text": { "type": "string" },
-                        "key": { "type": "string" },
-                        "category": { "type": "string" },
-                        "limit": { "type": "integer" },
-                        "days": { "type": "integer" }
-                    },
-                    "required": ["action"]
-                }
-            }
-        }),
-    ]
+    ];
+    defs.extend(browser_and_phone_tool_defs());
+    defs
 }
 
-fn save_step_image(ctx: &ToolContext, prefix: &str, bytes: &[u8]) -> Option<String> {
+pub(crate) fn save_step_image(ctx: &ToolContext, prefix: &str, bytes: &[u8]) -> Option<String> {
     let base_dir = ctx.data_dir.as_ref()?;
     let img_dir = base_dir.join("step_images");
     let _ = std::fs::create_dir_all(&img_dir);
@@ -377,11 +329,20 @@ async fn exec_click(ctx: &ToolContext, raw_args: &str, args: &Value) -> Result<T
 async fn exec_type(ctx: &ToolContext, raw_args: &str, args: &Value) -> Result<ToolOutput, AgentError> {
     check_approval(ctx, "desktop_type", raw_args, true).await?;
     let text = args.get("text").and_then(Value::as_str).ok_or_else(|| AgentError::Tool("missing text".into()))?.to_string();
+    let clear = args.get("clear").and_then(Value::as_bool).unwrap_or(false);
     let count = text.chars().count();
-    tokio::task::spawn_blocking(move || weft_pilot::type_unicode_text(&text))
-        .await
-        .map_err(|e| AgentError::Tool(e.to_string()))?
-        .map_err(|e| AgentError::Tool(e.to_string()))?;
+    tokio::task::spawn_blocking(move || {
+        if clear {
+            let _ = weft_pilot::send_hotkey(&["ctrl".to_string(), "a".to_string()]);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let _ = weft_pilot::send_hotkey(&["backspace".to_string()]);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        weft_pilot::type_unicode_text(&text)
+    })
+    .await
+    .map_err(|e| AgentError::Tool(e.to_string()))?
+    .map_err(|e| AgentError::Tool(e.to_string()))?;
     Ok(ToolOutput::plain(format!("typed {count} chars")))
 }
 
@@ -413,122 +374,4 @@ async fn exec_scroll(ctx: &ToolContext, raw_args: &str, args: &Value) -> Result<
         .map_err(|e| AgentError::Tool(e.to_string()))?
         .map_err(|e| AgentError::Tool(e.to_string()))?;
     Ok(ToolOutput::plain(format!("scrolled delta={delta} at ({x}, {y})")))
-}
-
-async fn exec_browser(ctx: &ToolContext, raw_args: &str, args: &Value) -> Result<ToolOutput, AgentError> {
-    let action = args
-        .get("action")
-        .and_then(Value::as_str)
-        .ok_or_else(|| AgentError::Tool("missing browser action".into()))?;
-    let is_mut = !matches!(action, "status" | "snapshot" | "read" | "screenshot");
-    check_approval(ctx, "browser", raw_args, is_mut).await?;
-    let dd = ctx.data_dir.as_deref();
-
-    match action {
-        "status" => {
-            let st = weft_pilot::browser_cdp::status(dd).await;
-            Ok(ToolOutput::plain(serde_json::to_string_pretty(&st).unwrap_or_default()))
-        }
-        "open" => {
-            let url = args.get("url").and_then(Value::as_str).ok_or_else(|| AgentError::Tool("missing url".into()))?;
-            let res = weft_pilot::browser_cdp::open_and_snapshot(dd, url)
-                .await
-                .map_err(|e| AgentError::Tool(e.to_string()))?;
-            Ok(ToolOutput::plain(serde_json::to_string_pretty(&res).unwrap_or_default()))
-        }
-        "snapshot" => {
-            let res = weft_pilot::browser_cdp::snapshot(dd)
-                .await
-                .map_err(|e| AgentError::Tool(e.to_string()))?;
-            Ok(ToolOutput::plain(serde_json::to_string_pretty(&res).unwrap_or_default()))
-        }
-        "click" => {
-            let res = weft_pilot::browser_cdp::click(
-                dd,
-                args.get("ref").and_then(Value::as_str),
-                args.get("selector").and_then(Value::as_str),
-                args.get("text").and_then(Value::as_str),
-            )
-            .await
-            .map_err(|e| AgentError::Tool(e.to_string()))?;
-            Ok(ToolOutput::plain(serde_json::to_string(&res).unwrap_or_default()))
-        }
-        "type" => {
-            let text = args.get("text").and_then(Value::as_str).ok_or_else(|| AgentError::Tool("missing text".into()))?;
-            let clear = args.get("clear").and_then(Value::as_bool).unwrap_or(true);
-            let press_enter = args.get("pressEnter").and_then(Value::as_bool).unwrap_or(false);
-            let res = weft_pilot::browser_cdp::type_text(
-                dd,
-                args.get("ref").and_then(Value::as_str),
-                args.get("selector").and_then(Value::as_str),
-                text,
-                clear,
-                press_enter,
-            )
-            .await
-            .map_err(|e| AgentError::Tool(e.to_string()))?;
-            Ok(ToolOutput::plain(serde_json::to_string(&res).unwrap_or_default()))
-        }
-        "press" => {
-            let key = args.get("key").and_then(Value::as_str).unwrap_or("Enter");
-            let res = weft_pilot::browser_cdp::press_key(dd, key)
-                .await
-                .map_err(|e| AgentError::Tool(e.to_string()))?;
-            Ok(ToolOutput::plain(serde_json::to_string(&res).unwrap_or_default()))
-        }
-        "scroll" => {
-            let dir = args.get("direction").and_then(Value::as_str).unwrap_or("down");
-            let amt = args.get("amount").and_then(Value::as_i64).unwrap_or(600) as i32;
-            let res = weft_pilot::browser_cdp::scroll(dd, dir, amt)
-                .await
-                .map_err(|e| AgentError::Tool(e.to_string()))?;
-            Ok(ToolOutput::plain(serde_json::to_string(&res).unwrap_or_default()))
-        }
-        "read" => {
-            let res = weft_pilot::browser_cdp::read_text(dd)
-                .await
-                .map_err(|e| AgentError::Tool(e.to_string()))?;
-            Ok(ToolOutput::plain(serde_json::to_string_pretty(&res).unwrap_or_default()))
-        }
-        "screenshot" => {
-            let bytes = weft_pilot::browser_cdp::screenshot_jpeg(dd)
-                .await
-                .map_err(|e| AgentError::Tool(e.to_string()))?;
-            let saved = save_step_image(ctx, "web", &bytes);
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            Ok(ToolOutput {
-                text: json!({ "captured": true, "bytes": bytes.len() }).to_string(),
-                file_path: saved.clone(),
-                image_path: saved,
-                image_data_url: Some(format!("data:image/jpeg;base64,{b64}")),
-                is_output_artifact: false,
-            })
-        }
-        other => Err(AgentError::Tool(format!("unsupported browser action: {other}"))),
-    }
-}
-
-async fn exec_phone(ctx: &ToolContext, raw_args: &str, args: &Value) -> Result<ToolOutput, AgentError> {
-    let action = args
-        .get("action")
-        .and_then(Value::as_str)
-        .ok_or_else(|| AgentError::Tool("missing phone action".into()))?
-        .to_string();
-    let is_mut = !matches!(
-        action.as_str(),
-        "status" | "list_apps" | "observe_screen" | "read_notifications" | "get_verification_code" | "get_location" | "get_health_summary"
-    );
-    check_approval(ctx, "phone", raw_args, is_mut).await?;
-    let handler = ctx
-        .phone_handler
-        .as_ref()
-        .ok_or_else(|| AgentError::Tool("phone bridge unavailable in current runtime".into()))?;
-    let mut fwd = args.as_object().cloned().unwrap_or_default();
-    fwd.remove("action");
-    let res = handler(action, Value::Object(fwd))
-        .await
-        .map_err(AgentError::Tool)?;
-    Ok(ToolOutput::plain(
-        serde_json::to_string_pretty(&res).unwrap_or_else(|_| res.to_string()),
-    ))
 }

@@ -8,6 +8,7 @@ pub mod mcp;
 pub mod skills;
 pub mod subagent;
 pub mod tools;
+mod tools_browser_phone;
 mod tools_ext;
 mod tools_pilot;
 

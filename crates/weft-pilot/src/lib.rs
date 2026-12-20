@@ -10,7 +10,11 @@ mod ocr_winrt;
 pub mod pty;
 pub mod visual_grid;
 #[cfg(windows)]
+mod win32_capture;
+#[cfg(windows)]
 mod win32_impl;
+#[cfg(windows)]
+mod win32_input;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -42,6 +46,7 @@ pub struct WindowInfo {
     pub hwnd: isize,
     pub title: String,
     pub class_name: String,
+    pub process_name: String,
     pub pid: u32,
     pub rect: ScreenRect,
 }
@@ -120,7 +125,7 @@ pub fn list_visible_windows() -> Result<Vec<WindowInfo>, PilotError> {
 pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> Result<CaptureResult, PilotError> {
     #[cfg(windows)]
     {
-        win32_impl::capture_screen(region, jpeg_quality)
+        win32_capture::capture_screen(region, jpeg_quality)
     }
     #[cfg(not(windows))]
     {
@@ -137,7 +142,7 @@ pub fn capture_screen_annotated(
 ) -> Result<(CaptureResult, ScreenRect, f64, f64), PilotError> {
     #[cfg(windows)]
     {
-        win32_impl::capture_screen_annotated(region, elements, draw_grid, jpeg_quality)
+        win32_capture::capture_screen_annotated(region, elements, draw_grid, jpeg_quality)
     }
     #[cfg(not(windows))]
     {
@@ -161,7 +166,7 @@ pub fn observe_ui_tree(max_nodes: usize) -> Result<UiTreeSnapshot, PilotError> {
 pub fn click_at(x: i32, y: i32, right_button: bool, double_click: bool) -> Result<(), PilotError> {
     #[cfg(windows)]
     {
-        win32_impl::click_at(x, y, right_button, double_click)
+        win32_input::click_at(x, y, right_button, double_click)
     }
     #[cfg(not(windows))]
     {
@@ -173,7 +178,7 @@ pub fn click_at(x: i32, y: i32, right_button: bool, double_click: bool) -> Resul
 pub fn scroll_at(x: i32, y: i32, delta: i32) -> Result<(), PilotError> {
     #[cfg(windows)]
     {
-        win32_impl::scroll_at(x, y, delta)
+        win32_input::scroll_at(x, y, delta)
     }
     #[cfg(not(windows))]
     {
@@ -185,7 +190,7 @@ pub fn scroll_at(x: i32, y: i32, delta: i32) -> Result<(), PilotError> {
 pub fn type_unicode_text(text: &str) -> Result<(), PilotError> {
     #[cfg(windows)]
     {
-        win32_impl::type_unicode_text(text)
+        win32_input::type_unicode_text(text)
     }
     #[cfg(not(windows))]
     {
@@ -197,7 +202,7 @@ pub fn type_unicode_text(text: &str) -> Result<(), PilotError> {
 pub fn send_hotkey(keys: &[String]) -> Result<(), PilotError> {
     #[cfg(windows)]
     {
-        win32_impl::send_hotkey(keys)
+        win32_input::send_hotkey(keys)
     }
     #[cfg(not(windows))]
     {
