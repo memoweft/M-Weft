@@ -90,13 +90,68 @@
   "web": "<circle cx=\"12\" cy=\"12\" r=\"8.4\"/><path d=\"M3.8 12h16.4\"/><path d=\"M12 3.6c2.3 2.3 3.5 5.1 3.5 8.4s-1.2 6.1-3.5 8.4c-2.3-2.3-3.5-5.1-3.5-8.4S9.7 5.9 12 3.6z\"/>",
   "wifi": "<path d=\"M3.8 8.6a13.2 13.2 0 0 1 16.4 0M6.8 12.2a8.4 8.4 0 0 1 10.4 0M9.8 15.8a3.8 3.8 0 0 1 4.4 0\"/><circle fill=\"currentColor\" stroke=\"none\" cx=\"12\" cy=\"19.2\" r=\"1.2\"/>"
 };
-  globalThis.WeftIcons = { create(id, size = 20) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
-    svg.setAttribute('class', 'wm-icon'); svg.setAttribute('width', size); svg.setAttribute('height', size);
-    svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', size <= 16 ? '1.5' : '1.75');
-    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
-    svg.innerHTML = shapes[id] || shapes.file; return svg;
-  } };
+  const FILE_BADGE_MAP = {
+    js: ['JS', '#e5a00d'], mjs: ['JS', '#e5a00d'], cjs: ['JS', '#e5a00d'],
+    jsx: ['JSX', '#00a8cc'], ts: ['TS', '#3178c6'], mts: ['TS', '#3178c6'], cts: ['TS', '#3178c6'],
+    tsx: ['TSX', '#3178c6'], rs: ['RS', '#d96b38'], py: ['PY', '#3776ab'], pyw: ['PY', '#3776ab'],
+    css: ['CSS', '#2965f1'], scss: ['SCSS', '#cd6799'], less: ['LESS', '#2b5797'],
+    html: ['HTML', '#e34f26'], htm: ['HTML', '#e34f26'], vue: ['VUE', '#41b883'], svelte: ['SVL', '#ff3e00'],
+    json: ['{}', '#d49b1a'], jsonc: ['{}', '#d49b1a'], toml: ['TML', '#9c4221'],
+    yml: ['YML', '#cb4b8a'], yaml: ['YML', '#cb4b8a'], xml: ['XML', '#e07a24'], svg: ['SVG', '#e5921a'],
+    md: ['MD', '#5b7fa6'], mdx: ['MDX', '#5b7fa6'], markdown: ['MD', '#5b7fa6'],
+    sql: ['SQL', '#0891b2'], db: ['DB', '#0891b2'], sqlite: ['DB', '#0891b2'],
+    sh: ['SH', '#2ea043'], bash: ['SH', '#2ea043'], zsh: ['SH', '#2ea043'],
+    ps1: ['PS', '#2563eb'], psm1: ['PS', '#2563eb'], bat: ['BAT', '#4d7c0f'], cmd: ['CMD', '#4d7c0f'],
+    kt: ['KT', '#7f52ff'], kts: ['KT', '#7f52ff'], swift: ['SW', '#f05138'], go: ['GO', '#00add8'],
+    java: ['JV', '#ea580c'], c: ['C', '#5c6bc0'], h: ['H', '#5c6bc0'],
+    cpp: ['C++', '#0284c7'], cc: ['C++', '#0284c7'], cxx: ['C++', '#0284c7'], hpp: ['H++', '#0284c7'],
+    cs: ['C#', '#7e22ce'], rb: ['RB', '#cc342d'], php: ['PHP', '#777bb4'], dart: ['DRT', '#0175c2'],
+    pdf: ['PDF', '#dc2626'], doc: ['DOC', '#2563eb'], docx: ['DOC', '#2563eb'],
+    xls: ['XLS', '#16a34a'], xlsx: ['XLS', '#16a34a'], csv: ['CSV', '#16a34a'],
+    ppt: ['PPT', '#ea580c'], pptx: ['PPT', '#ea580c'],
+    png: ['IMG', '#14b8a6'], jpg: ['IMG', '#14b8a6'], jpeg: ['IMG', '#14b8a6'], webp: ['IMG', '#14b8a6'], gif: ['GIF', '#14b8a6'], ico: ['ICO', '#14b8a6'],
+    mp3: ['AUD', '#a855f7'], wav: ['AUD', '#a855f7'], ogg: ['AUD', '#a855f7'], m4a: ['AUD', '#a855f7'],
+    mp4: ['VID', '#ec4899'], mov: ['VID', '#ec4899'], webm: ['VID', '#ec4899'],
+    zip: ['ZIP', '#78716c'], tar: ['TAR', '#78716c'], gz: ['GZ', '#78716c'], '7z': ['7Z', '#78716c'],
+    txt: ['TXT', '#64748b'], log: ['LOG', '#64748b'], env: ['ENV', '#eab308'], ini: ['INI', '#64748b'], lock: ['LCK', '#64748b'],
+  };
+  function fileBadgeMeta(pathOrName) {
+    if (typeof pathOrName !== 'string') return null;
+    const cleaned = pathOrName.trim().replace(/#L\d+(?:-L?\d+)?$/i, '').replace(/[?#].*$/, '');
+    const base = cleaned.split(/[\\/]/).at(-1) || '';
+    if (!base) return null;
+    const lower = base.toLowerCase();
+    if (lower === 'dockerfile' || lower.startsWith('dockerfile.')) return { label: 'DKR', color: '#0db7ed', ext: 'dockerfile' };
+    if (lower === 'makefile') return { label: 'MK', color: '#64748b', ext: 'makefile' };
+    if (lower === '.env' || lower.startsWith('.env.')) return { label: 'ENV', color: '#eab308', ext: 'env' };
+    const dot = lower.lastIndexOf('.');
+    if (dot <= 0 || dot === lower.length - 1) return null;
+    const ext = lower.slice(dot + 1);
+    const hit = FILE_BADGE_MAP[ext];
+    return hit ? { label: hit[0], color: hit[1], ext } : null;
+  }
+  function createFileBadge(pathOrName) {
+    const meta = fileBadgeMeta(pathOrName);
+    if (!meta) return null;
+    const badge = document.createElement('span');
+    badge.className = 'wm-file-badge';
+    badge.dataset.ext = meta.ext;
+    badge.style.setProperty('--wm-fb-color', meta.color);
+    badge.setAttribute('aria-hidden', 'true');
+    badge.textContent = meta.label;
+    return badge;
+  }
+  globalThis.WeftIcons = {
+    create(id, size = 20) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('class', 'wm-icon'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+      svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', size <= 16 ? '1.5' : '1.75');
+      svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+      svg.innerHTML = shapes[id] || shapes.file; return svg;
+    },
+    fileBadgeMeta,
+    fileBadge: createFileBadge,
+  };
 })();

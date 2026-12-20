@@ -26,7 +26,7 @@
 .execution-records > [role=status] button { margin: var(--wm-space-12) var(--wm-space-8); }
 .record-skeleton { min-height: var(--wm-space-48); margin-block: var(--wm-space-8); background: var(--surface-soft,var(--soft)); border-radius: var(--wm-radius-8); }
 
-.permission-select-menu::before { content: attr(data-field-label); display: block; padding: var(--wm-space-12); font-size: var(--wm-font-size-14); font-weight: 600; color: var(--ink); text-align: start; }
+.permission-select-menu::before { content: attr(data-field-label); display: block; padding: 4px 10px 6px; margin-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); font-size: 11px; font-weight: 500; letter-spacing: 0.02em; color: var(--ink-muted, var(--ink-secondary)); text-align: start; }
 .permission-select-menu input { box-sizing: border-box; width: calc(100% - var(--wm-space-24)); margin: 0 var(--wm-space-12) var(--wm-space-8); padding: var(--wm-space-10) var(--wm-space-12); border: var(--wm-space-1) solid var(--line); border-radius: var(--wm-radius-8); background: var(--surface,var(--canvas)); color: var(--ink); font: inherit; }
 .permission-select-menu input:focus { outline: none; box-shadow: none; }
 .permission-select-menu input:focus-visible { outline: var(--wm-space-2) solid var(--accent); outline-offset: var(--wm-space-2); }

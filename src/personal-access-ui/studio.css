@@ -1,4 +1,4 @@
-/* M-Weft Desktop Studio Visual System — unified palette, layout, responsive composer, Bento panels, Settings & Voice Call Studio. */
+/* Mweft Desktop Studio Visual System — unified palette, layout, responsive composer, Bento panels, Settings & Voice Call Studio. */
 
 /* ==========================================================================
    1. Refined Light & Dark Surface Harmony (respects user custom overrides)
@@ -585,33 +585,32 @@
   color: var(--ink);
 }
 .assistant-topbar #conversation-resources {
-  min-height: 30px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  color: var(--ink-secondary);
-  transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
+  display: none !important;
 }
-.assistant-topbar #conversation-resources:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-  color: var(--ink);
-}
-@media (max-width: 1100px) {
-  .assistant-topbar #conversation-resources {
-    font-size: 0;
-    width: 32px;
-    min-width: 32px;
-    padding: 6px;
-  }
-}
-/* Pinned right-panel toggle: exact mirror of left #rail-open, never jumps! */
+/* Pinned right-panel & capsule toggles: identical 30x30 geometry on the 44px caption centerline */
+.assistant-topbar #capsule-toggle,
 .assistant-topbar #workspace-panels {
   width: 30px;
   height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  margin: 0;
   border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
   color: var(--ink-secondary);
   transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
 }
+.assistant-topbar #capsule-toggle .wm-icon,
+.assistant-topbar #workspace-panels .wm-icon {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.assistant-topbar #capsule-toggle:hover,
 .assistant-topbar #workspace-panels:hover {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
@@ -1043,7 +1042,7 @@ body.preview-open .welcome-cards {
 .composer-actions .model-picker {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 280px;
+  max-width: 320px;
   margin-right: 0;
   overflow: visible;
 }
@@ -1095,7 +1094,7 @@ body.preview-open .welcome-cards {
 }
 
 /* ==========================================================================
-   5b. Unified M-Weft Floating Popover System
+   5b. Unified Mweft Floating Popover System
        Outer radius 14px + padding 6px + inner item radius 8px (nested geometry)
    ========================================================================== */
 :root {
@@ -1549,6 +1548,10 @@ body.preview-open .welcome-cards {
   padding: 0 4px;
   font-size: 11px;
   line-height: 1.4;
+  min-height: 1.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink-muted);
 }
 
@@ -2075,7 +2078,7 @@ body.preview-open .welcome-cards {
 /* ==========================================================================
    8b. Popovers & Right Panel Craft (Account Menu, Resource Picker, Panel Tabs)
    ========================================================================== */
-/* Account Menu — unified 14px/6px/8px M-Weft popover language */
+/* Account Menu — unified 14px/6px/8px Mweft popover language */
 #account-menu.account-menu {
   width: 228px !important;
   min-width: 220px !important;
@@ -2618,12 +2621,12 @@ body.preview-open .welcome-cards {
   grid-template-columns: 224px minmax(0, 1fr);
 }
 #settings-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(7px);
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: none;
 }
 :root[data-theme="dark"] #settings-dialog::backdrop {
-  background: rgba(4, 6, 10, 0.66);
-  backdrop-filter: blur(10px);
+  background: rgba(4, 6, 10, 0.68);
+  backdrop-filter: none;
 }
 /* Enforce bright high-contrast setting titles across BOTH light and dark modes */
 .settings-dialog .settings-row :is(label, .wm-row-title) {
@@ -2751,9 +2754,15 @@ body.preview-open .welcome-cards {
 }
 
 /* Dark Mode Chat Typography, Bubbles, Code & Composer Clarity */
-:root[data-theme="dark"] .message.user {
+:root[data-theme="dark"] #conversation-pane.chat-workspace .message.user {
+  background: transparent !important;
+  border: 0 !important;
+}
+:root[data-theme="dark"] .message-user-bubble,
+:root[data-theme="dark"] .message.user > .message-text {
   background: color-mix(in srgb, var(--accent) 15%, #1a2030) !important;
-  border-color: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.08)) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, rgba(255, 255, 255, 0.08)) !important;
+  border-radius: 14px !important;
   color: #f4f6fb !important;
 }
 :root[data-theme="dark"] .markdown-body {
@@ -3589,10 +3598,10 @@ body.preview-open .welcome-cards {
   color: var(--ink);
 }
 .record-summary {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  display: block;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--wm-font-family-mono-desktop, var(--wm-font-family-mono, monospace));
   font-size: 12px !important;
   line-height: 1.5;
@@ -3708,7 +3717,7 @@ body.preview-open .welcome-cards {
 
 /* ==========================================================================
    11. Seamless Stage-2 Opening — 「织忆 · 纬光虫洞 / WeftWarp Portal」
-       Zero-flash Frame-0 sync + 920ms expanding Portal-Iris breach into M-Weft
+       Zero-flash Frame-0 sync + 920ms expanding Portal-Iris breach into Mweft
    ========================================================================== */
 html:has(#loading-view:not([hidden])),
 body:has(#loading-view:not([hidden])) {
@@ -3860,7 +3869,7 @@ body:has(#loading-view:not([hidden])) {
   100% { transform: translateX(220%); }
 }
 
-/* Portal-Iris Arrival -> GPU-only smooth glide forward into M-Weft (zero blur jank, zero white bleed) */
+/* Portal-Iris Arrival -> GPU-only smooth glide forward into Mweft (zero blur jank, zero white bleed) */
 .wm-wormhole-arrival .wm-editorial-sig {
   animation: wm-sig-exit 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
@@ -5121,4 +5130,299 @@ body.devices-open :is(.main-chat-tools, #conversation-resources, .usage-title-bu
 .devices-empty, .devices-status-msg {
   margin: 4px 0;
   font-size: 13px;
+}
+.execution-step-group-list {
+  margin-left: 16px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.turn-todo-card {
+  margin: 8px 0 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-subtle, rgba(127, 127, 127, 0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.turn-todo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.turn-todo-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.turn-todo-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.turn-todo-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.turn-todo-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #2563eb);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.turn-todo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.turn-todo-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.turn-todo-mark {
+  flex: 0 0 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.turn-todo-item.is-completed {
+  color: var(--ink-muted);
+}
+.turn-todo-item.is-completed .turn-todo-mark {
+  color: var(--ok, #16a34a);
+  font-weight: 700;
+}
+.turn-todo-item.is-completed .turn-todo-text {
+  text-decoration: line-through;
+}
+.turn-todo-item.is-in_progress {
+  font-weight: 500;
+  color: var(--ink);
+}
+.turn-todo-item.is-in_progress .turn-todo-mark {
+  color: var(--accent, #2563eb);
+  animation: weft-todo-pulse 1.4s ease-in-out infinite;
+}
+.turn-todo-item.is-cancelled {
+  color: var(--ink-muted);
+  opacity: 0.7;
+}
+@keyframes weft-todo-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.step-command pre, .step-command code {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+.telemetry-popover {
+  position: fixed;
+  z-index: 1200;
+  width: 318px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface, #ffffff) 94%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.telemetry-popover[hidden] { display: none; }
+.tele-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.tele-pop-model {
+  font-size: 11px;
+  color: var(--ink-muted);
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tele-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.tele-pop-cell {
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle, rgba(127, 127, 127, 0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tele-pop-cell.is-accent {
+  border-color: color-mix(in srgb, var(--accent, #2563eb) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent, #2563eb) 7%, transparent);
+}
+.tele-pop-k {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.tele-pop-v {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.tele-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.tele-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tele-pop-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.tele-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+.telemetry-pace {
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 999px;
+  transition: background-color 140ms ease;
+}
+.telemetry-pace:hover,
+.telemetry-pace[aria-expanded="true"] {
+  background: var(--surface-hover, rgba(15, 23, 42, 0.06));
+}
+#capsule-toggle.is-active {
+  color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 11%, transparent);
+}
+
+/* ==========================================================================
+   14. High-Contrast ::selection (Literal hex — immune to Chromium Highlight Inheritance)
+   ========================================================================== */
+::selection {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  text-shadow: none !important;
+}
+:root[data-accent="purple"] ::selection {
+  background-color: #7c3aed !important;
+  color: #ffffff !important;
+}
+:root[data-accent="green"] ::selection {
+  background-color: #15803d !important;
+  color: #ffffff !important;
+}
+:root[data-accent="blue"] ::selection {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"] ::selection {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"][data-accent="purple"] ::selection {
+  background-color: #7c3aed !important;
+  color: #ffffff !important;
+}
+:root[data-theme="dark"][data-accent="green"] ::selection {
+  background-color: #15803d !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   15. Clear Reading Hierarchy: Main Reply Body vs Process/Thinking/UI Chrome
+   ========================================================================== */
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) {
+  padding-top: 10px;
+}
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) :is(.markdown-body, .markdown, .message-text),
+#conversation-pane.chat-workspace .message.user > .message-text,
+#conversation-pane.chat-workspace .message.user .message-user-bubble {
+  font-size: calc(var(--text-size, 14px) + 1px) !important;
+  line-height: 1.78;
+  font-weight: 420;
+  color: var(--ink);
+  letter-spacing: 0.005em;
+}
+:root:not([data-theme="dark"]):not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) :is(.markdown-body, .markdown, .message-text),
+:root:not([data-theme="dark"]):not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.user > .message-text {
+  color: #0f172a;
+}
+:root[data-theme="dark"]:not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) :is(.markdown-body, .markdown, .message-text),
+:root[data-theme="dark"]:not([style*="--appearance-foreground"]) #conversation-pane.chat-workspace .message.user > .message-text {
+  color: #f4f7fc;
+}
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) .markdown-body :is(h1, h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: inherit;
+}
+#conversation-pane.chat-workspace .message.assistant:not(.is-interim-reply) .markdown-body strong {
+  font-weight: 640;
+  color: inherit;
+}
+/* Quieter, clearly subordinate process / tool / thinking / interim layers */
+#conversation-pane.chat-workspace .message.assistant.is-interim-reply :is(.markdown-body, .markdown, .message-text) {
+  font-size: calc(var(--text-size, 14px) - 1px) !important;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+#conversation-pane.chat-workspace .execution-block > .inline-progress-summary {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+#conversation-pane.chat-workspace .execution-records .execution-step > summary,
+#conversation-pane.chat-workspace .execution-records .execution-step-group > summary {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+#conversation-pane.chat-workspace .execution-step .step-title {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+#conversation-pane.chat-workspace .model-thinking .thinking-body p {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-muted);
+}
+.session-rail .session-list .session-row > button:first-child {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.session-rail .session-list .session-row.is-current > button:first-child {
+  color: var(--ink);
+  font-weight: 560;
 }

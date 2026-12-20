@@ -10,7 +10,7 @@ async fn main() -> anyhow::Result<()> {
     let bind_addr = std::env::var("WEFT_BIND").unwrap_or_else(|_| "127.0.0.1:38420".to_string());
     let data_dir = std::env::var("WEFT_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("m-weft-rust-host"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("mweft-host"));
     let ui_root = std::env::var("WEFT_UI_ROOT").ok().map(PathBuf::from);
     let ui_core_root = std::env::var("WEFT_UI_CORE_ROOT").ok().map(PathBuf::from);
 

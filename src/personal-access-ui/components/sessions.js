@@ -726,11 +726,32 @@ globalThis.WeftUiComponents.factories.sessions = (core, ui) => {
             sidebarRows.set(row, { key, signature });
             return row;
         });
+        const prevTops = new Map();
+        const reducedMotion = matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (!reducedMotion && container.isConnected) {
+            for (const existingRow of container.children) {
+                const rid = existingRow.dataset?.sessionId || existingRow.dataset?.phoneId;
+                if (rid) prevTops.set(rid, existingRow.getBoundingClientRect().top);
+            }
+        }
         const retained = new Set(resolved);
         for (const row of [...container.children]) if (!retained.has(row)) row.remove();
         resolved.forEach((row, index) => {
             if (container.children[index] !== row) container.insertBefore(row, container.children[index] || null);
         });
+        if (prevTops.size && !reducedMotion && container.isConnected) {
+            for (const row of resolved) {
+                const rid = row.dataset?.sessionId || row.dataset?.phoneId;
+                if (!rid || !prevTops.has(rid)) continue;
+                const delta = prevTops.get(rid) - row.getBoundingClientRect().top;
+                if (Math.abs(delta) > 1 && Math.abs(delta) < 600 && row.animate) {
+                    row.animate(
+                        [{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0)' }],
+                        { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                    );
+                }
+            }
+        }
     }
     function renderSessions(animateFold = false) {
         acknowledgeVisibleConversation();

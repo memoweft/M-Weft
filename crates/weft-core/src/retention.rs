@@ -11,7 +11,7 @@ const DAY_MS: f64 = 86_400_000.0;
 static DOMAIN_RULES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     vec![
         ("称呼与风格", Regex::new(r"(?i)(?:称呼|叫我|喊我|昵称|名字|写作|文风|语气|表达风格|回复风格|审美|纯白|深空|风格|习惯.*回答|直给|偏好)").unwrap()),
-        ("工作与项目", Regex::new(r"(?i)(?:m-weft|weftmate|织忆|记忆|悬浮|胶囊|项目|代码|仓库|分支|发布|打包|测试|工作区|排障|架构|开发|构建|接口|模型|配额|rust|tauri|antigravity|gemini|claude|qwen)").unwrap()),
+        ("工作与项目", Regex::new(r"(?i)(?:mweft|m-weft|weftmate|织忆|记忆|悬浮|胶囊|项目|代码|仓库|分支|发布|打包|测试|工作区|排障|架构|开发|构建|接口|模型|配额|rust|tauri|antigravity|gemini|claude|qwen)").unwrap()),
         ("设备与网络", Regex::new(r"(?i)(?:设备|电脑|手机|平板|手表|iphone|android|windows|mac|oppo|coloros|root|服务器|香港|代理|flclash|sing-box|住宅ip|vps|域名|ssh|wifi|密码|密钥|token|api)").unwrap()),
         ("生活与习惯", Regex::new(r"(?i)(?:过敏|爱吃|不吃|喜欢喝|饮食|咖啡|茶|外卖|蜜雪|睡眠|健康|运动|作息|提醒|天气|音乐|网易云|购物|出行)").unwrap()),
         ("重要人物", Regex::new(r"(?i)(?:爸爸|妈妈|爸|妈|老婆|老公|妻子|丈夫|对象|女朋友|男朋友|儿子|女儿|同事|老板|朋友|家人|宠物)").unwrap()),
@@ -21,7 +21,7 @@ static DOMAIN_RULES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 static GENERIC_TOPICS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     [
         "个人情况", "任务上下文", "对话记录", "称呼与身份", "写作与沟通偏好",
-        "个人设备链", "服务器与网络环境", "模型与配额环境", "M-Weft 项目", "生活与饮食习惯", "重要人物与关系",
+        "个人设备链", "服务器与网络环境", "模型与配额环境", "Mweft 项目", "生活与饮食习惯", "重要人物与关系",
     ]
     .into_iter()
     .collect()

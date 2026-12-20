@@ -2,8 +2,10 @@
 //! Designed for zero-overhead native usage and UniFFI cross-language bindings.
 
 pub mod crypto;
+pub mod dpapi;
 pub mod memory_types;
 pub mod quality;
+mod quality_rules;
 pub mod retention;
 pub mod secrets;
 pub mod turn_state;

@@ -52,7 +52,7 @@
             const attachmentTextTypes = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json', 'application/x-ndjson']);
             const attachmentTypePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,62}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,62}$/;
             const approvalModes = [
-                ['auto', '自动（推荐）', '由 M-Weft 判断，有风险才问你'],
+                ['auto', '自动（推荐）', '由 Mweft 判断，有风险才问你'],
                 ['ask', '每次询问', '执行和修改前都先问'],
                 ['accept-edits', '自动接受文件修改', '改文件直接做，其他风险照常询问'],
                 ['plan', '先出计划', '先给计划，你确认后再做'],

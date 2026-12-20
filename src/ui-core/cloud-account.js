@@ -22,7 +22,7 @@ globalThis.WeftUiCore.factories.cloudAccount = (core, effects, environment) => {
       CLOUD_DEVICE_VERIFICATION_REQUIRED: '请重新登录并确认邮箱。', CLOUD_TOKEN_INVALID: '需要重新登录，电脑上的内容仍可继续使用。', UNAUTHORIZED: '登录已失效，请重新登录。', DEVICE_NOT_TRUSTED: '这台设备已下线，请联系账户所有者。',
       CLOUD_BINDING_CONFLICT: '这个云账号已绑定其他本地账户，请使用原账号或先解绑。',
       CLOUD_CREDENTIAL_CLEANUP_REQUIRED: '暂时无法清理保存的登录信息，请恢复云服务后重试退出或切换。当前账户仍可使用。',
-      NATIVE_CREDENTIAL_CHECK_REQUIRED: '请更新电脑上的 M-Weft 后再退出或切换账户。当前账户仍可使用。',
+      NATIVE_CREDENTIAL_CHECK_REQUIRED: '请更新电脑上的 Mweft 后再退出或切换账户。当前账户仍可使用。',
       NETWORK: '网络不通，请检查连接后重试。', STORAGE_UNAVAILABLE: '无法安全记住本设备，请检查设备存储后重试。',
       CLOUD_RESPONSE_INVALID: '电脑连接暂时没有返回有效结果，请稍后重试。',
       CLOUD_REQUEST_INVALID: '连接电脑时未能完成请求，请稍后重试。',
@@ -31,7 +31,7 @@ globalThis.WeftUiCore.factories.cloudAccount = (core, effects, environment) => {
       CLOUD_TRANSPORT_UNAVAILABLE: '电脑暂时连不上，账号仍已登录，请稍后重试。',
       PAIRING_INVALID: '电脑已取消配对，或配对码已失效。请重新扫码。', PAIRING_REQUIRED: '请扫描电脑上的二维码，核对六位数字后在电脑上确认。',
       PAIRING_EXPIRED: '配对码已过期，请在电脑上重新添加设备，再重新扫码。',
-      PAIRING_UPGRADE_REQUIRED: '请更新手机上的 M-Weft 后重新扫码。',
+      PAIRING_UPGRADE_REQUIRED: '请更新手机上的 Mweft 后重新扫码。',
       PAIRING_CONFLICT: '这个配对码已被另一台设备使用，请在电脑上重新添加设备，再重新扫码。',
       ACCOUNT_KEY_CONFLICT: '账号钥匙指纹不同。请扫描原持钥设备的入组码，已有钥匙会保留。',
       ACCOUNT_KEY_REGISTRY_UNAVAILABLE: '暂时无法向账号服务核对钥匙指纹，请确认服务已更新并重试。',
@@ -41,8 +41,8 @@ globalThis.WeftUiCore.factories.cloudAccount = (core, effects, environment) => {
       PAIRING_CONFIRMATION_REQUIRED: '请在电脑上核对这六位数字并确认。', PAIRING_STOPPED: '已停止配对，请重新扫码。',
       HOST_TRUST_INVALID: '无法确认电脑身份，请检查连接后重试。',
       INVALID_DEVICE: '设备名称须为 1–128 个字符。',
-      UPDATE_REQUIRED: '请更新电脑上的 M-Weft 后重新登录。',
-      COMPUTER_UPDATE_REQUIRED: '这台电脑的 M-Weft 需要更新，连接后仍可继续聊天。',
+      UPDATE_REQUIRED: '请更新电脑上的 Mweft 后重新登录。',
+      COMPUTER_UPDATE_REQUIRED: '这台电脑的 Mweft 需要更新，连接后仍可继续聊天。',
       NATIVE_LOGIN_UPGRADE_REQUIRED: '请更新手机程序后使用这个登录入口。现在可以使用密码登录并确认邮箱。',
       CLOUD_LOGIN_REQUIRED: '请更新客户端并使用邮箱登录，远程访问需要云账号。',
       LOCAL_KEY_REQUIRED:'请在已有账号钥匙的电脑上启用密码解锁。',
@@ -221,7 +221,7 @@ globalThis.WeftUiCore.factories.cloudAccount = (core, effects, environment) => {
       await client.forget();
       auth.mode = 'offline'; paint();
       await core.enterAssistant(); core.openAccount();
-      effects.toast('已绑定 M-Weft 账号。');
+      effects.toast('已绑定 Mweft 账号。');
       return;
     }
     const pairing = environment.initialPairing ? client.parsePairing(environment.initialPairing) : null;
@@ -645,7 +645,7 @@ globalThis.WeftUiCore.factories.cloudAccount = (core, effects, environment) => {
         } catch (error) { auth.error = cloudError(error); core.show('owner'); paint(); return; }
       }
       try { await client.configure(); } catch (error) {
-        if (error.status === 404 || error.status === 401) {
+        if (error.status === 404 || error.status === 401 || error.localOnly || error.code === 'CLOUD_LOCAL_ONLY') {
           auth.localOnly = true;
           if (environment.desktop && await effects.startOnboarding?.(await core.api('/state'))) return;
           if (core.state.setupGrant) return localLoad();

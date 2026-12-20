@@ -4,11 +4,13 @@
 
   const STORAGE_KEY = 'weftmate.desktop.voice.v1';
   const VOICES = [
-    { id: 'hsiaochen-warm', label: '晓臻 · 治愈温柔', tag: '推荐女声', description: '语气柔和自然、亲切温暖，听感轻柔细腻', sample: '你好呀，我是晓臻。今天过得怎么样？有什么想和我聊聊，或者交给我去办的吗？' },
-    { id: 'xiaoxiao-warm', label: '晓晓 · 温暖陪伴', tag: '温暖细腻', description: '标准普通话温暖细腻女声，适合日常倾听与对话', sample: '我在这里安静听你说，不用着急，我们可以一步一步慢慢聊。' },
-    { id: 'xiaoyi-lively', label: '晓伊 · 灵动少女', tag: '轻快口语', description: '明亮轻快、口语呼吸感自然，适合日常实时语音对话', sample: '嗨！我是晓伊，随时都在，直接开口跟我说就好啦。' },
-    { id: 'hsiaoyu-calm', label: '晓雨 · 轻柔舒缓', tag: '温润舒缓', description: '清澈温润、语调舒缓，适合晚间与轻松闲聊', sample: '放轻松就好啦，不管什么事我都可以陪着你一起想办法。' },
-    { id: 'xiaoxiao-calm', label: '晓晓 · 深夜静谧', tag: '低柔沉稳', description: '放缓语速、安静从容，适合晚间阅读与长文收听', sample: '夜深了，重要的事情我已经帮你整理好了，早点休息吧。' },
+    {
+      id: 'xiaoxiao-natural',
+      label: '晓晓 · 自然女声',
+      tag: '内置神经语音',
+      description: '自然温和的普通话女声，语气流畅亲切，适合日常对话与朗读。',
+      sample: '你好呀，我是织忆。很高兴认识你，有什么想聊的或者需要我帮你处理的，随时告诉我。',
+    },
   ];
   const SPEEDS = [
     { value: 0.9, label: '舒缓 · 0.9x' },
@@ -20,13 +22,25 @@
   function loadPrefs() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      const mappedId = ['xiaoyi-soft', 'xiaochen-warm', 'xiaoshuang-sweet'].includes(raw.voiceId) ? 'hsiaochen-warm' : raw.voiceId;
-      const voiceId = VOICES.some(v => v.id === mappedId) ? mappedId : VOICES[0].id;
+      const voiceId = VOICES.some(v => v.id === raw.voiceId) ? raw.voiceId : VOICES[0].id;
       const speed = SPEEDS.some(s => s.value === Number(raw.speed)) ? Number(raw.speed) : 1.0;
-      return { voiceId, speed, autoRead: raw.autoRead === true };
+      const inputDeviceId = typeof raw.inputDeviceId === 'string' ? raw.inputDeviceId : '';
+      const outputDeviceId = typeof raw.outputDeviceId === 'string' ? raw.outputDeviceId : '';
+      return { voiceId, speed, autoRead: raw.autoRead === true, inputDeviceId, outputDeviceId };
     } catch {
-      return { voiceId: VOICES[0].id, speed: 1.0, autoRead: false };
+      return { voiceId: VOICES[0].id, speed: 1.0, autoRead: false, inputDeviceId: '', outputDeviceId: '' };
     }
+  }
+
+  function getAudioInputConstraints() {
+    const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    if (prefs.inputDeviceId) base.deviceId = { ideal: prefs.inputDeviceId };
+    return base;
+  }
+
+  async function applyOutputDevice(audio) {
+    if (!audio || !prefs.outputDeviceId || typeof audio.setSinkId !== 'function') return;
+    try { await audio.setSinkId(prefs.outputDeviceId); } catch { /* fall back to system default */ }
   }
 
   function savePrefs(prefs) {
@@ -173,9 +187,11 @@
         utter.lang = 'zh-CN';
         utter.rate = prefs.speed || 1.0;
         const voices = globalThis.speechSynthesis.getVoices?.() || [];
-        const female = voices.find(v => /zh/i.test(v.lang) && /xiaoxiao|xiaoyi|huihui|yaoyao|tingting|female/i.test(v.name))
+        const natural = voices.find(v => /zh/i.test(v.lang) && /natural|online/i.test(v.name) && /xiaoxiao|xiaoyi|yunxi/i.test(v.name))
+          || voices.find(v => /zh/i.test(v.lang) && /natural|online/i.test(v.name))
+          || voices.find(v => /zh/i.test(v.lang) && /xiaoxiao|xiaoyi|tingting/i.test(v.name))
           || voices.find(v => /zh/i.test(v.lang));
-        if (female) utter.voice = female;
+        if (natural) utter.voice = natural;
         utter.onend = () => resolve(true);
         utter.onerror = () => resolve(false);
         globalThis.speechSynthesis.speak(utter);
@@ -220,6 +236,7 @@
         state.objectUrl = url;
         const audio = new Audio(url);
         state.audio = audio;
+        await applyOutputDevice(audio);
         await new Promise((resolve) => {
           state.resolveAudio = resolve;
           audio.onended = resolve;
@@ -274,8 +291,196 @@
 
   function mountVoiceSettings(target, ui) {
     target.replaceChildren();
-    const intro = ui.element('p', 'muted voice-settings-intro', '支持配置自定义语音识别 / 语音合成 API 模型，也内置多款高表现力拟人女声。');
+    const intro = ui.element('p', 'muted voice-settings-intro', '内置自然拟人女声（晓晓），可自由选择麦克风与扬声器设备，也支持接入自定义 OpenAI 兼容语音 API。');
     target.append(intro);
+
+    // Audio Input / Output Device Selection
+    const deviceGroup = ui.element('section', 'settings-group');
+    deviceGroup.append(ui.element('h3', 'settings-group-title', '音频设备（麦克风与扬声器）'));
+    const deviceCard = ui.element('div', 'settings-group-card');
+
+    const micSelect = ui.element('select');
+    micSelect.setAttribute('aria-label', '麦克风输入设备');
+    micSelect.append(new Option('默认系统麦克风', ''));
+    micSelect.addEventListener('change', () => {
+      prefs = { ...prefs, inputDeviceId: micSelect.value || '' };
+      savePrefs(prefs);
+      ui.toast('已更新麦克风输入设备');
+    });
+    const micRow = globalThis.WeftSettingsControls.row('麦克风（输入设备）', '选择用于语音输入、实时通话和悬浮胶囊监听的麦克风或蓝牙耳机。', micSelect);
+
+    const spkSelect = ui.element('select');
+    spkSelect.setAttribute('aria-label', '扬声器输出设备');
+    spkSelect.append(new Option('默认系统扬声器', ''));
+    spkSelect.addEventListener('change', () => {
+      prefs = { ...prefs, outputDeviceId: spkSelect.value || '' };
+      savePrefs(prefs);
+      ui.toast('已更新扬声器输出设备');
+    });
+    const spkRow = globalThis.WeftSettingsControls.row('扬声器 / 耳机（输出设备）', '选择朗读回复与试听时使用的音频播放设备。', spkSelect);
+
+    const refreshDevRow = ui.element('div', 'voice-api-actions');
+    const refreshDevBtn = ui.element('button', 'button secondary small', '刷新设备列表');
+    refreshDevBtn.type = 'button';
+    const testMicBtn = ui.element('button', 'button secondary small', '测试麦克风');
+    testMicBtn.type = 'button';
+    const testSpkBtn = ui.element('button', 'button secondary small', '测试扬声器');
+    testSpkBtn.type = 'button';
+    const devStatusEl = ui.element('span', 'muted voice-api-status', '');
+    refreshDevRow.append(refreshDevBtn, testMicBtn, testSpkBtn, devStatusEl);
+
+    const micMeterWrap = ui.element('div', 'voice-mic-meter');
+    micMeterWrap.hidden = true;
+    const micMeterTrack = ui.element('div', 'voice-mic-meter-track');
+    const micMeterFill = ui.element('div', 'voice-mic-meter-fill');
+    micMeterTrack.append(micMeterFill);
+    const micMeterText = ui.element('span', 'muted voice-mic-meter-label', '请对着麦克风说话…');
+    micMeterWrap.append(micMeterTrack, micMeterText);
+
+    let micTestState = null;
+    const stopMicTest = () => {
+      if (!micTestState) return;
+      const st = micTestState;
+      micTestState = null;
+      if (st.raf) cancelAnimationFrame(st.raf);
+      try { st.stream?.getTracks().forEach(t => t.stop()); } catch {}
+      try { void st.audioCtx?.close(); } catch {}
+      micMeterFill.style.width = '0%';
+      micMeterWrap.hidden = true;
+      if (testMicBtn.isConnected) testMicBtn.textContent = '测试麦克风';
+    };
+
+    testMicBtn.addEventListener('click', async () => {
+      if (micTestState) { stopMicTest(); return; }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        ui.toast('当前环境不支持麦克风检测');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: getAudioInputConstraints() });
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+        const src = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const buf = new Float32Array(analyser.fftSize);
+        const st = { stream, audioCtx, raf: 0, heard: false };
+        micTestState = st;
+        micMeterWrap.hidden = false;
+        testMicBtn.textContent = '停止测试';
+        const tick = () => {
+          if (micTestState !== st || !deviceCard.isConnected) { stopMicTest(); return; }
+          analyser.getFloatTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+          const rms = Math.sqrt(sum / buf.length);
+          const pct = Math.min(100, Math.round(rms * 420));
+          micMeterFill.style.width = `${pct}%`;
+          if (rms >= 0.005) st.heard = true;
+          micMeterText.textContent = rms >= 0.005
+            ? `已检测到声音（音量 ${pct}%）`
+            : (st.heard ? '收音正常，继续说话可观察音量波动' : '未收到声音 · 请对着耳机说话或切换上方麦克风');
+          st.raf = requestAnimationFrame(tick);
+        };
+        st.raf = requestAnimationFrame(tick);
+      } catch {
+        ui.toast('无法打开所选麦克风，请检查系统麦克风权限');
+      }
+    });
+
+    testSpkBtn.addEventListener('click', async () => {
+      testSpkBtn.disabled = true;
+      try {
+        // Generate a pleasant dual-tone chime WAV and play it through the chosen output device
+        const sr = 24000;
+        const total = Math.floor(sr * 0.48);
+        const samples = new Float32Array(total);
+        for (let i = 0; i < total; i++) {
+          const t = i / sr;
+          const env = t < 0.015 ? t / 0.015 : Math.exp(-t * 6.5);
+          const freq = t < 0.16 ? 587.33 : 880.0;
+          samples[i] = Math.sin(2 * Math.PI * freq * t) * 0.35 * env;
+        }
+        const wavB64 = encodeWavBase64([samples], sr);
+        const bin = atob(wavB64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+        const audio = new Audio(url);
+        await applyOutputDevice(audio);
+        await new Promise((resolve) => {
+          audio.onended = audio.onerror = resolve;
+          audio.play().catch(resolve);
+        });
+        URL.revokeObjectURL(url);
+        ui.toast('已向所选扬声器发送提示音');
+      } catch {
+        ui.toast('扬声器测试播放失败，请切换输出设备后重试');
+      } finally {
+        if (testSpkBtn.isConnected) testSpkBtn.disabled = false;
+      }
+    });
+
+    const populateAudioDevices = async ({ requestPermission = false } = {}) => {
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        devStatusEl.textContent = '当前环境由系统自动管理音频设备';
+        return;
+      }
+      if (requestPermission && navigator.mediaDevices.getUserMedia) {
+        try {
+          const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          tempStream.getTracks().forEach(t => t.stop());
+        } catch {
+          devStatusEl.textContent = '未获得麦克风权限，暂无法读取设备名称';
+        }
+      }
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const inputs = devices.filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+        const outputs = devices.filter(d => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+        const fillSelect = (sel, items, defaultLabel, currentVal, kindLabel) => {
+          sel.replaceChildren();
+          sel.append(new Option(defaultLabel, ''));
+          items.forEach((d, idx) => {
+            const label = (d.label || '').trim() || `${kindLabel} ${idx + 1}`;
+            sel.append(new Option(label, d.deviceId));
+          });
+          if (currentVal && items.some(d => d.deviceId === currentVal)) sel.value = currentVal;
+          else sel.value = '';
+          sel.dispatchEvent(new Event('weft:sync'));
+        };
+        fillSelect(micSelect, inputs, '默认系统麦克风', prefs.inputDeviceId, '麦克风');
+        fillSelect(spkSelect, outputs, '默认系统扬声器', prefs.outputDeviceId, '扬声器');
+        const hasLabels = [...inputs, ...outputs].some(d => (d.label || '').trim().length > 0);
+        devStatusEl.textContent = hasLabels
+          ? `检测到 ${inputs.length} 个麦克风 · ${outputs.length} 个扬声器`
+          : (inputs.length || outputs.length ? '点击「刷新设备列表」授权后显示蓝牙耳机与设备名称' : '未检测到外接音频设备，将使用系统默认设备');
+      } catch {
+        devStatusEl.textContent = '读取音频设备列表失败';
+      }
+    };
+
+    refreshDevBtn.addEventListener('click', () => void populateAudioDevices({ requestPermission: true }));
+    deviceCard.append(micRow, spkRow, refreshDevRow, micMeterWrap);
+    deviceGroup.append(deviceCard);
+    target.append(deviceGroup);
+    if (globalThis.WeftPopover?.bindSettingsSelect) {
+      globalThis.WeftPopover.bindSettingsSelect(micSelect);
+      globalThis.WeftPopover.bindSettingsSelect(spkSelect);
+    }
+    void populateAudioDevices({ requestPermission: false });
+    if (navigator.mediaDevices?.addEventListener) {
+      const onChange = () => {
+        if (!deviceCard.isConnected) {
+          navigator.mediaDevices.removeEventListener('devicechange', onChange);
+          return;
+        }
+        void populateAudioDevices({ requestPermission: false });
+      };
+      navigator.mediaDevices.addEventListener('devicechange', onChange);
+    }
 
     // Custom Voice API Model Configuration (OpenAI-compatible /v1)
     const apiGroup = ui.element('section', 'settings-group');
@@ -505,7 +710,7 @@
     }
 
     const presetGroup = ui.element('section', 'settings-group');
-    presetGroup.append(ui.element('h3', 'settings-group-title', '内置高表现力女声（免费在线 / 兜底）'));
+    presetGroup.append(ui.element('h3', 'settings-group-title', '内置自然语音（免费在线神经语音）'));
     const grid = ui.element('div', 'voice-preset-grid');
     const renderCards = () => {
       grid.replaceChildren();
@@ -617,6 +822,8 @@
     createSpeakAction,
     speakText,
     stopPlayback,
+    getAudioInputConstraints,
+    applyOutputDevice,
     getPrefs: () => ({ ...prefs }),
   };
 
@@ -739,6 +946,8 @@
     function stopCallAudioCapture() {
       if (!callState) return;
       clearTimeout(callState.maxTimer);
+      clearInterval(callState.partialTimer);
+      callState.partialTimer = null;
       callState.liveLevel = 0.08;
       try { callState.recognition?.stop(); } catch { /* ignore */ }
       try { callState.processor?.disconnect(); } catch { /* ignore */ }
@@ -747,6 +956,14 @@
       try { callState.stream?.getTracks().forEach(t => t.stop()); } catch { /* ignore */ }
       try { void callState.audioCtx?.close(); } catch { /* ignore */ }
       callState.processor = callState.sourceNode = callState.sink = callState.stream = callState.audioCtx = callState.recognition = null;
+    }
+
+    function looksIncompleteUtterance(text) {
+      const s = String(text || '').trim();
+      if (!s) return true;
+      if (/[。！？!?]$/.test(s)) return false;
+      if (s.length <= 3) return true;
+      return /(?:那个|这个|就是|然后|但是|不过|因为|所以|如果|或者|还有|而且|帮我|给我|我想|我要|打开|播放|搜索|查找|看看|把|对|嗯|呃|啊|哦|，|、|…|\.\.\.|—)$/.test(s);
     }
 
     async function dispatchCallUtterance(text) {
@@ -801,7 +1018,7 @@
         const res = await core.accessApi('/speech/transcribe', {
           method: 'POST',
           protectedWrite: true,
-          body: { audioBase64, language: 'auto', continuous: true },
+          body: { audioBase64, language: 'zh', continuous: true, partial: false, llmPolish: true, sessionId: core.state.selectedSessionId || '' },
           timeoutMs: 60000,
         });
         if (!callState?.open) return;
@@ -877,7 +1094,7 @@
       }
       let stream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: getAudioInputConstraints() });
       } catch {
         if (callState?.open) setCallPhase('muted', '未获得麦克风权限，请在系统设置中允许访问');
         return;
@@ -888,6 +1105,9 @@
       }
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch { /* ignore */ }
+      }
       const sourceNode = audioCtx.createMediaStreamSource(stream);
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       const sink = audioCtx.createGain();
@@ -902,8 +1122,35 @@
       callState.sampleRate = audioCtx.sampleRate || 48000;
       callState.speechDetected = false;
       callState.voicedFrames = 0;
+      callState.liveTranscript = '';
       let lastVoiceAt = 0;
+      let partialBusy = false;
+      let lastPartialChunks = 0;
       const startedAt = Date.now();
+
+      // Stream live spoken words directly into .inline-voice-whisper every ~950ms
+      callState.partialTimer = setInterval(() => {
+        if (!callState?.open || callState.phase !== 'listening' || partialBusy || !callState.speechDetected) return;
+        if (chunks.length <= lastPartialChunks + 3) return;
+        lastPartialChunks = chunks.length;
+        const b64 = encodeWavBase64(chunks.slice(), callState.sampleRate);
+        if (!b64) return;
+        partialBusy = true;
+        void core.accessApi('/speech/transcribe', {
+          method: 'POST',
+          protectedWrite: true,
+          body: { audioBase64: b64, language: 'zh', partial: true, llmPolish: false },
+          timeoutMs: 10000,
+        }).then((res) => {
+          if (!callState?.open || callState.phase !== 'listening') return;
+          const live = String(res?.text || '').trim();
+          if (live) {
+            callState.liveTranscript = live;
+            const whisper = voiceBar?.querySelector('.inline-voice-whisper');
+            if (whisper) whisper.textContent = `“${live}”`;
+          }
+        }).catch(() => {}).finally(() => { partialBusy = false; });
+      }, 950);
 
       processor.onaudioprocess = (event) => {
         if (!callState?.open || callState.phase !== 'listening') return;
@@ -912,22 +1159,35 @@
         let sum = 0;
         for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / (data.length / 4));
-        callState.liveLevel = Math.min(1, Math.max(0.09, rms * 10));
+        callState.liveLevel = Math.min(1, Math.max(0.09, rms * 14));
         const now = Date.now();
-        if (rms > 0.024) {
+        if (rms > 0.007) {
           callState.voicedFrames = (callState.voicedFrames || 0) + 1;
-          if (callState.voicedFrames >= 3) callState.speechDetected = true;
+          if (callState.voicedFrames >= 2) callState.speechDetected = true;
           lastVoiceAt = now;
-        } else if (rms > 0.020 && callState.speechDetected) {
+        } else if (rms > 0.005 && callState.speechDetected) {
           lastVoiceAt = now;
-        } else if (callState.speechDetected && now - lastVoiceAt > 1150 && now - startedAt > 1400) {
-          void finishCallRecording(true);
+        } else if (callState.speechDetected && now - startedAt > 1800) {
+          // Semantic End-of-Turn: never cut the user off while pausing mid-thought!
+          const incomplete = looksIncompleteUtterance(callState.liveTranscript);
+          const silenceLimitMs = incomplete ? 4600 : 2400;
+          const silentFor = now - lastVoiceAt;
+          if (silentFor > silenceLimitMs) {
+            void finishCallRecording(true);
+          } else if (silentFor > 1200 && callState.liveTranscript) {
+            const whisper = voiceBar?.querySelector('.inline-voice-whisper');
+            if (whisper) {
+              whisper.textContent = incomplete
+                ? `“${callState.liveTranscript}”…（继续说或点 ↑ 发送）`
+                : `“${callState.liveTranscript}” · 即将发送（继续说可续接）`;
+            }
+          }
         }
       };
       sourceNode.connect(processor);
       processor.connect(sink);
       sink.connect(audioCtx.destination);
-      setCallPhase('listening', localAsrReady ? '直接开口说话，停顿自动发送 · 轻点波形立即发送' : '正在倾听，说完轻点波形立即发送');
+      setCallPhase('listening', '正在倾听… 说完可点 ↑ 立即发送，思考停顿不会打断');
       callState.maxTimer = setTimeout(() => {
         if (callState?.open && callState.phase === 'listening') void finishCallRecording(true);
       }, 45000);

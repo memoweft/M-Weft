@@ -110,7 +110,7 @@
       if (!taskId && resolvedTaskId) taskId = resolvedTaskId;
       const scoped = activeTurn || !!inferredTurn || !!event.data?.turnTaskId;
       const completed=tail.some(item=>item.type==='turn.ended' && item.data?.reason==='completed');
-      const data = event.data || {}, anchor = event.progressSeq ?? data.streamSeq ?? event.seq;
+      const data = event.data || {}, anchor = event.progressSeq ?? (data.live ? data.streamSeq : event.seq) ?? event.seq;
       const interim = data.interim === true || (scoped && (
         tail.some(item=>item.type==='assistant.message' && (item.data?.text || item.data?.images?.length)) ||
         tail.some(item=>item.type==='step.started' && item.data?.toolName!=='__thinking') ||
@@ -125,6 +125,18 @@
         summary: language==='en' ? 'Thinking' : '思考过程',
       } };
       if(data.modelThinking && display!=='hidden') result.push(thought);
+      if (data.live && data.activeToolStepId && data.activeToolLiveLine) {
+        result.push({
+          ...event,
+          seq: anchor - 0.005,
+          type: 'step.progress',
+          data: {
+            taskId: data.turnTaskId || resolvedTaskId,
+            stepId: data.activeToolStepId,
+            liveOutputLine: data.activeToolLiveLine,
+          },
+        });
+      }
       if (data.text || data.images?.length) {
         // Keep mid-turn assistant replies on the main conversation canvas rather than inside the execution drawer.
         const nextData = interim
@@ -175,7 +187,7 @@
       const s = event.sourceRef?.sessionId || event.sessionId || '';
       return !processSession || !s || s === processSession;
     };
-    const boundSeq = msg => msg.progressSeq ?? msg.data?.streamSeq ?? msg.seq;
+    const boundSeq = msg => msg.progressSeq ?? (msg.data?.live ? msg.data?.streamSeq : msg.seq) ?? msg.seq;
     const factMinSeq = facts[0]?.seq ?? process.position ?? Infinity;
     const turnMatch = isRealTurnTask(process.taskId) ? eventsList.findLast(e => sameSession(e) && e.type === 'turn.started' && bareTask(`turn-${e.data?.turn}`) === bareTask(process.taskId)) : null;
     const prevBoundary = eventsList.findLast(e => sameSession(e) && ['user.message', 'turn.ended'].includes(e.type) && e.seq < factMinSeq);
@@ -589,11 +601,13 @@
           view.text = block.language==='en' ? 'Thinking…' : '正在思考…'; view.running = true
         } else if (!tools.length && thought) {
           if (thought.thinkingActive === false) { view.text = block.language==='en' ? 'Answering…' : '正在回复…'; view.running = true }
-          else { view.text = block.language==='en' ? 'Thinking' : '思考过程'; view.running = false }
-        } else if (waiting && !stopView && !view.running && !view.failed &&
-            block === lastStarted && started && block.seq >= started.seq &&
+          else { view.text = block.language==='en' ? 'Thinking…' : '正在思考…'; view.running = true }
+        } else if (!stopView && !view.running && !view.failed && !block.interimSegment &&
             visibleSteps.every(step => globalThis.WeftUiCore.executionState(step) === 'completed')) {
-          view.text = WeftUiCore.progressWaitingText(waiting, block.language); view.running = true
+          const fallbackWait = thought?.thinkingActive
+            ? (block.language === 'en' ? 'Thinking…' : '正在思考…')
+            : (waiting || (block.language === 'en' ? 'Thinking…' : '正在思考…'));
+          view.text = WeftUiCore.progressWaitingText(fallbackWait, block.language); view.running = true
         }
         if (stopView && !stopView.terminal) {
           view.text = `${view.text} · ${WeftUiCore.progressWaitingText(stopView.text, block.language)}`; view.running = true
@@ -623,7 +637,33 @@
       const queueKey = block.queuedBehind && !visibleSteps.length ? (block.queueTaskId || block.receiptId || block.requestId || null) : null;
       const queueBusy = !!(queueKey && options.isQueuedTaskBusy?.(queueKey));
       const procSig = block.nativeStarted === false || !options.processing ? null : [options.processing.phase || '', options.processing.ahead ?? null, options.processing.modelName || ''];
-      const signature = JSON.stringify([block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy, procSig, options.thinkingOff === true])
+      const liveTailText = running && current?.liveOutputLine ? String(current.liveOutputLine).trim() : '';
+      const syncLiveTail = (hostRow, anchorDetails, tailText) => {
+        const existingTail = hostRow.querySelector(':scope > .execution-live-tail');
+        if (!tailText) {
+          existingTail?.remove();
+          return;
+        }
+        let tail = existingTail;
+        let code;
+        if (!tail) {
+          tail = node('div', 'execution-live-tail');
+          tail.setAttribute('aria-live', 'off');
+          const prefix = node('span', 'execution-live-tail-prefix', '↳');
+          prefix.setAttribute('aria-hidden', 'true');
+          code = node('code', 'execution-live-tail-text');
+          tail.append(prefix, code);
+        } else {
+          code = tail.querySelector('.execution-live-tail-text');
+        }
+        if (code && code.textContent !== tailText) code.textContent = tailText;
+        if (tail.title !== tailText) tail.title = tailText;
+        if (anchorDetails && tail.previousElementSibling !== anchorDetails) anchorDetails.after(tail);
+      };
+      const signature = JSON.stringify(
+        [block, outcome, stopView, options.thinkingDisplay, queueKey, queueBusy, procSig, options.thinkingOff === true],
+        (k, v) => (k === 'liveOutputLine' ? undefined : v),
+      )
       row.dataset.running = String(running)
       if (running && Number.isFinite(startedAt)) {
         row.dataset.startedAt = String(startedAt);
@@ -647,6 +687,7 @@
         const timer = previous?.querySelector('.progress-elapsed'); if(timer)timer.textContent=elapsed
         const liveStatusNode = previous?.querySelector('.execution-live-status');
         if (liveStatusNode && liveWaitingText && liveStatusNode.textContent !== liveWaitingText) liveStatusNode.textContent = liveWaitingText;
+        syncLiveTail(row, previous, liveTailText);
         if(previous?.querySelector('summary'))previous.querySelector('summary').title=[view.text,countBadgeText,elapsed].filter(Boolean).join(' · ');
         const indicator = previous?.querySelector('.progress-indicator'); if(indicator)indicator.hidden=!running
         previous?.querySelector('summary')?.setAttribute('aria-label', `${view.text}${english ? previous.open ? ', expanded' : ', collapsed' : previous.open ? '，已展开' : '，已收起'}`)
@@ -816,7 +857,64 @@
       // reader opens it instead of mounting an entire hidden tool history.
       if (details.open) {
       const savedNotes = new Map([...records.querySelectorAll('[data-progress-note]')].map(detail => [detail.dataset.progressNote,detail]))
-      const recordNodes=visibleSteps.map(step => {
+      const savedGroups = new Map([...records.querySelectorAll('details[data-step-group]')].map(detail => [detail.dataset.stepGroup, detail]))
+      const groupBucketFor = step => {
+        if (!step || ['__thinking','__progress','todo_write','write_file','edit_file','write','edit','create_file','apply_patch'].includes(step.toolName)) return null;
+        if (WeftUiCore.executionState(step) !== 'completed') return null;
+        const name = String(step.toolName || '').toLowerCase();
+        if (/^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(name)) return 'command';
+        if (/^(read|read_file)$/.test(name)) return 'read';
+        if (/^(list_files|glob_files|search_files)$/.test(name)) return 'search';
+        if (name.startsWith('desktop_')) return 'desktop';
+        if (/^(web_fetch|web_search|browser)$/.test(name)) return 'web';
+        return null;
+      };
+      const buildStepCard = step => {
+        const card = WeftTimelineCards.step(WeftUiCore.stepPresentation(step,{...displayOutcome,language:block.language,humanCopy:true}),savedSteps.get(String(step.stepId)),running,options);
+        if (newFailure && card.dataset.state === 'failed') { card.open = true; void card.loadDetail?.(); }
+        return card;
+      };
+      const buildGroupCard = (bucket, items) => {
+        const groupId = `${bucket}:${items[0].stepId}:${items.at(-1).stepId}`;
+        const prevGroup = savedGroups.get(groupId) || [...savedGroups.values()].find(g => g.dataset.stepGroup?.startsWith(`${bucket}:${items[0].stepId}:`));
+        const grp = prevGroup || node('details', 'execution-step execution-step-group');
+        grp.dataset.stepGroup = groupId;
+        grp.dataset.state = 'completed';
+        grp.dataset.motion = 'unfold';
+        const iconMap = { command: 'terminal', read: 'file', search: 'search', desktop: 'tool', web: 'web' };
+        const labelMap = english
+          ? { command: n => `Ran ${n} commands`, read: n => `Read ${n} files`, search: n => `Searched ${n} times`, desktop: n => `${n} desktop actions`, web: n => `${n} web requests` }
+          : { command: n => `已运行 ${n} 个命令`, read: n => `已读取 ${n} 个文件`, search: n => `已检索 ${n} 次文件`, desktop: n => `已执行 ${n} 次桌面操作`, web: n => `已访问 ${n} 次网页` };
+        const totalMs = items.reduce((sum, s) => {
+          const d = Date.parse(s.endAt) - Date.parse(s.at);
+          return sum + (Number.isFinite(d) && d > 0 ? d : 0);
+        }, 0);
+        const durLabel = totalMs > 0 ? (totalMs < 60000 ? `${Math.round(totalMs / 100) / 10} ${english ? 's' : '秒'}` : `${Math.floor(totalMs / 60000)}${english ? 'm ' : ' 分 '}${Math.floor((totalMs % 60000) / 1000)}${english ? 's' : ' 秒'}`) : '';
+        let sumEl = grp.querySelector(':scope > summary');
+        let bodyEl = grp.querySelector(':scope > .execution-step-group-list');
+        if (!sumEl) {
+          sumEl = node('summary', 'execution-step-group-summary');
+          const ic = node('span', 'step-type-icon'); ic.setAttribute('aria-hidden', 'true');
+          if (window.WeftIcons) ic.append(WeftIcons.create(iconMap[bucket] || 'tool', 16));
+          const titleEl = node('span', 'step-title', '');
+          const timeEl = node('time', 'step-time', '');
+          const ch = node('span', 'progress-chevron'); ch.setAttribute('aria-hidden', 'true');
+          if (window.WeftIcons) ch.append(WeftIcons.create('chevron', 16));
+          sumEl.append(ic, titleEl, timeEl, ch);
+          bodyEl = node('div', 'execution-step-group-list');
+          grp.append(sumEl, bodyEl);
+        }
+        const titleText = labelMap[bucket](items.length);
+        const titleNode = sumEl.querySelector('.step-title');
+        if (titleNode && titleNode.textContent !== titleText) titleNode.textContent = titleText;
+        const timeNode = sumEl.querySelector('.step-time');
+        if (timeNode && timeNode.textContent !== durLabel) timeNode.textContent = durLabel;
+        reconcile(bodyEl, items.map(buildStepCard));
+        return grp;
+      };
+      const recordNodes = [];
+      for (let i = 0; i < visibleSteps.length; i++) {
+        const step = visibleSteps[i];
         if(step.toolName==='__thinking') {
           const card=thinkingCard(step,savedSteps.get(String(step.stepId)),options);
           if(thinkingOnly){
@@ -833,16 +931,26 @@
               if(card.dataset.userToggled!=='open') card.open=(options.thinkingDisplay === 'expanded');
             }
           }
-          return card;
+          recordNodes.push(card);
+          continue;
         }
         if(step.toolName==='__progress') {
           const note=savedNotes.get(String(step.stepId)) || WeftContent.create('','execution-note markdown-body');
-          note.dataset.progressNote=String(step.stepId);WeftContent.update(note,step.progressText);return note;
+          note.dataset.progressNote=String(step.stepId);WeftContent.update(note,step.progressText);recordNodes.push(note);
+          continue;
         }
-        const card = WeftTimelineCards.step(WeftUiCore.stepPresentation(step,{...displayOutcome,language:block.language,humanCopy:true}),savedSteps.get(String(step.stepId)),running,options);
-        if (newFailure && card.dataset.state === 'failed') { card.open = true; void card.loadDetail?.(); }
-        return card;
-      });
+        const bucket = groupBucketFor(step);
+        if (bucket) {
+          let j = i + 1;
+          while (j < visibleSteps.length && groupBucketFor(visibleSteps[j]) === bucket) j++;
+          if (j - i >= 3) {
+            recordNodes.push(buildGroupCard(bucket, visibleSteps.slice(i, j)));
+            i = j - 1;
+            continue;
+          }
+        }
+        recordNodes.push(buildStepCard(step));
+      }
       if(!recordNodes.length && block.submission) {
         const empty=records.querySelector('.execution-empty') || node('p','execution-empty');
         const text=sendFailure(block, 1)
@@ -860,6 +968,60 @@
       }
       reconcile(records,recordNodes);
       }
+      const extractTodoItems = () => {
+        const todoStep = visibleSteps.filter(s => s.toolName === 'todo_write').at(-1);
+        if (!todoStep) return null;
+        const parsedArgs = WeftUiCore.toolArguments(todoStep.arguments);
+        if (Array.isArray(parsedArgs?.items) && parsedArgs.items.length) {
+          return parsedArgs.items.map(it => ({
+            content: String(it?.content || '').trim(),
+            status: String(it?.status || 'pending').toLowerCase(),
+          })).filter(it => it.content);
+        }
+        const rawOut = String(todoStep.output || todoStep.preview || '');
+        const parsed = [];
+        for (const line of rawOut.split(/\r?\n/)) {
+          const m = /^\s*\d+\.\s*\[(x|~|-|\s)\]\s*(.+)$/.exec(line);
+          if (!m) continue;
+          const status = m[1] === 'x' ? 'completed' : m[1] === '~' ? 'in_progress' : m[1] === '-' ? 'cancelled' : 'pending';
+          parsed.push({ content: m[2].trim(), status });
+        }
+        return parsed.length ? parsed : null;
+      };
+      const todoItems = extractTodoItems();
+      const existingTodo = row.querySelector(':scope > .turn-todo-card');
+      let todoCard = null;
+      if (todoItems && todoItems.length) {
+        const sig = JSON.stringify(todoItems);
+        todoCard = existingTodo || node('section', 'turn-todo-card');
+        if (todoCard.dataset.todoSig !== sig) {
+          todoCard.dataset.todoSig = sig;
+          const doneCount = todoItems.filter(i => i.status === 'completed').length;
+          const pct = Math.round((doneCount / todoItems.length) * 100);
+          const head = node('div', 'turn-todo-head');
+          const headLeft = node('span', 'turn-todo-title');
+          if (window.WeftIcons) headLeft.append(WeftIcons.create('check', 14));
+          headLeft.append(node('span', '', english ? 'Task Checklist' : '任务清单'));
+          const badge = node('span', 'turn-todo-count', `${doneCount} / ${todoItems.length}`);
+          head.append(headLeft, badge);
+          const bar = node('div', 'turn-todo-bar');
+          const fill = node('span', 'turn-todo-bar-fill');
+          fill.style.width = `${pct}%`;
+          bar.append(fill);
+          const ul = node('ul', 'turn-todo-list');
+          for (const item of todoItems) {
+            const li = node('li', `turn-todo-item is-${item.status}`);
+            const mark = node('span', 'turn-todo-mark');
+            mark.setAttribute('aria-hidden', 'true');
+            mark.textContent = item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '●' : item.status === 'cancelled' ? '–' : '○';
+            li.append(mark, node('span', 'turn-todo-text', item.content));
+            ul.append(li);
+          }
+          todoCard.replaceChildren(head, bar, ul);
+        }
+      } else {
+        existingTodo?.remove();
+      }
       const existingHead = row.querySelector(':scope > .turn-round-head');
       if (block.continuation) {
         const labelText = english
@@ -875,12 +1037,19 @@
           const labelNode = roundHead.querySelector('.turn-round-label');
           if (labelNode && labelNode.textContent !== labelText) labelNode.textContent = labelText;
         }
-        if (!previous) row.replaceChildren(roundHead, details);
-        else if (!existingHead) row.prepend(roundHead);
+        const children = todoCard ? [roundHead, details, todoCard] : [roundHead, details];
+        if (!previous) row.replaceChildren(...children);
+        else {
+          if (!existingHead) row.prepend(roundHead);
+          if (todoCard && !todoCard.parentNode) row.append(todoCard);
+        }
       } else {
         existingHead?.remove();
-        if (!previous) row.replaceChildren(details);
+        const children = todoCard ? [details, todoCard] : [details];
+        if (!previous) row.replaceChildren(...children);
+        else if (todoCard && !todoCard.parentNode) row.append(todoCard);
       }
+      syncLiveTail(row, details, liveTailText);
       if(globalThis.WeftMotion?.visibility)WeftMotion.details(details,()=>{delete row.dataset.signature;renderCurrent()});
       if (!previous) requestAnimationFrame(()=>globalThis.WeftReplyMotion?.reveal(summary,'status'))
       if (hadFocus && (!row.contains(focused) || closing)) summary.focus({ preventScroll: true })

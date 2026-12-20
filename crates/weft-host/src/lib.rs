@@ -3,19 +3,21 @@
 //! plus zero-Node static asset hosting for `/personal/v1/ui/*`.
 
 pub mod phone_bridge;
-pub mod platform_routes;
+pub mod platform;
 pub mod routes;
 
+use axum::middleware;
 use axum::Router;
 use phone_bridge::PhoneBridge;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use uuid::Uuid;
 use weft_agent::AgentRuntime;
 use weft_memory::MemoryService;
@@ -34,7 +36,7 @@ impl Default for HostConfig {
     fn default() -> Self {
         Self {
             bind_addr: "127.0.0.1:0".to_string(),
-            data_dir: std::env::temp_dir().join("m-weft-rust-data"),
+            data_dir: std::env::temp_dir().join("mweft-data"),
             ui_root: None,
             ui_core_root: None,
             default_owner_id: "owner-local-default".to_string(),
@@ -122,6 +124,9 @@ pub struct QueuedSessionTurn {
     pub body: serde_json::Value,
 }
 
+pub type DesktopActionHandler =
+    Arc<dyn Fn(&str, &serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+
 pub struct AppState {
     pub db: WeftDb,
     pub memory: MemoryService,
@@ -137,8 +142,11 @@ pub struct AppState {
     pub vault_key: [u8; 32],
     pub change_tx: broadcast::Sender<String>,
     pub live_streams: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    pub live_revisions: Arc<Mutex<HashMap<String, i64>>>,
+    pub live_rev_seq: Arc<AtomicI64>,
     pub pending_approvals: Arc<Mutex<HashMap<String, PendingApprovalEntry>>>,
     pub queued_turns: Arc<Mutex<HashMap<String, Vec<QueuedSessionTurn>>>>,
+    pub desktop_action_handler: Arc<Mutex<Option<DesktopActionHandler>>>,
     pub started_at: Instant,
 }
 
@@ -161,17 +169,36 @@ impl RunningHost {
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
-    routes::create_router(state).layer(
-        CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods(Any)
-            .allow_headers(Any),
-    )
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            origin
+                .to_str()
+                .map(routes::is_allowed_local_origin)
+                .unwrap_or(false)
+        }))
+        .allow_methods(Any)
+        .allow_headers(Any);
+    routes::create_router(state)
+        .layer(middleware::from_fn(routes::origin_guard_middleware))
+        .layer(cors)
 }
 
 fn load_or_create_vault_key(data_dir: &std::path::Path) -> [u8; 32] {
-    let key_path = data_dir.join(".weft-vault.key");
-    if let Ok(bytes) = std::fs::read(&key_path) {
+    use base64::Engine;
+    let dpapi_path = data_dir.join(".weft-vault.dpapi");
+    if let Ok(sealed) = std::fs::read_to_string(&dpapi_path) {
+        if let Ok(b64) = weft_core::dpapi::unprotect_secret(sealed.trim()) {
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                if bytes.len() == 32 {
+                    let mut key = [0u8; 32];
+                    key.copy_from_slice(&bytes);
+                    return key;
+                }
+            }
+        }
+    }
+    let legacy_path = data_dir.join(".weft-vault.key");
+    if let Ok(bytes) = std::fs::read(&legacy_path) {
         if bytes.len() == 32 {
             let mut key = [0u8; 32];
             key.copy_from_slice(&bytes);
@@ -179,14 +206,30 @@ fn load_or_create_vault_key(data_dir: &std::path::Path) -> [u8; 32] {
         }
     }
     let key = weft_core::crypto::generate_key_32();
-    let _ = std::fs::write(&key_path, key);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(key);
+    if let Ok(sealed) = weft_core::dpapi::protect_secret(&b64) {
+        let _ = std::fs::write(&dpapi_path, sealed);
+    } else {
+        let _ = std::fs::write(&legacy_path, key);
+    }
     key
 }
 
 pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
     std::fs::create_dir_all(&config.data_dir)?;
-    let db_path = config.data_dir.join("weftmate.db");
+    let preferred_db = config.data_dir.join("mweft.db");
+    let legacy_db = config.data_dir.join("weftmate.db");
+    let db_path = if preferred_db.exists() || !legacy_db.exists() {
+        preferred_db
+    } else {
+        legacy_db
+    };
     let db = WeftDb::open(&db_path)?;
+    // Clear any stale `running = 1` markers left behind by a prior unclean exit/restart.
+    let _ = db.with_conn(|conn| {
+        conn.execute("UPDATE sessions SET running = 0 WHERE running != 0", [])?;
+        Ok(())
+    });
     let memory = MemoryService::new(db.clone());
     let agent = Arc::new(AgentRuntime::new(memory.clone()));
     let phone_bridge = PhoneBridge::new();
@@ -211,8 +254,11 @@ pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
         vault_key,
         change_tx,
         live_streams: Arc::new(Mutex::new(HashMap::new())),
+        live_revisions: Arc::new(Mutex::new(HashMap::new())),
+        live_rev_seq: Arc::new(AtomicI64::new(chrono::Utc::now().timestamp_millis())),
         pending_approvals: Arc::new(Mutex::new(HashMap::new())),
         queued_turns: Arc::new(Mutex::new(HashMap::new())),
+        desktop_action_handler: Arc::new(Mutex::new(None)),
         started_at: Instant::now(),
     });
 
@@ -415,32 +461,46 @@ mod tests {
             .unwrap();
         let ev_arr = evs["events"].as_array().unwrap();
         assert!(ev_arr.iter().any(|e| e["type"] == "user.message"));
-        assert!(ev_arr.iter().any(|e| e["type"] == "assistant.message"));
+        let assistant_ev = ev_arr
+            .iter()
+            .find(|e| e["type"] == "assistant.message")
+            .expect("assistant.message persisted");
+        assert!(assistant_ev["data"]["streamSeq"].as_i64().is_some());
+        assert_eq!(assistant_ev["data"]["streaming"], serde_json::json!(false));
         assert!(ev_arr.iter().any(|e| e["type"] == "turn.ended"));
 
         let pb_status: serde_json::Value = client
             .get(format!("{base}/personal/v1/phone-bridge/status"))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
         assert_eq!(pb_status["connected"], false);
 
         let health_ov: serde_json::Value = client
             .get(format!("{base}/personal/v1/health/overview"))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
         assert_eq!(health_ov["capabilities"]["record"], 3);
+
+        // Regression test: main chat + sessions list + chat dates must never deadlock SQLite mutex
+        let main_chat: serde_json::Value = client
+            .get(format!("{base}/personal/v1/chats/main"))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(main_chat["chat"]["title"], "Mweft");
+        let mcid = main_chat["chat"]["chatId"].as_str().unwrap();
+        let dates: serde_json::Value = client
+            .get(format!("{base}/personal/v1/chats/{mcid}/dates?from=2026-01-01&to=2026-12-31"))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(dates["contentRevision"], 1);
+        let sess_list: serde_json::Value = client
+            .get(format!("{base}/personal/v1/sessions"))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert!(!sess_list["sessions"].as_array().unwrap().is_empty());
+
+        // Cross-origin browser mutations from untrusted public origins must be blocked with 403
+        let blocked = client
+            .post(format!("{base}/personal/v1/desktop/action"))
+            .header("Origin", "https://evil.example")
+            .json(&serde_json::json!({ "cmd": "open_data_folder", "args": {} }))
+            .send().await.unwrap();
+        assert_eq!(blocked.status(), axum::http::StatusCode::FORBIDDEN);
 
         host.shutdown();
         let _ = std::fs::remove_dir_all(&dir);

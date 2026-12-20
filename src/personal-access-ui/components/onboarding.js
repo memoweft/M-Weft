@@ -54,7 +54,7 @@ globalThis.WeftUiComponents.factories.onboarding = (core, ui) => {
     progress.setAttribute('aria-label', copy.progress(index, steps.length)); progress.replaceChildren();
     copy.steps.forEach((label, i) => { const dot = node('li', i === index ? 'is-current' : i < index ? 'is-done' : '', label); if (i === index) dot.setAttribute('aria-current', 'step'); progress.append(dot); });
     back.disabled = index === 0; next.textContent = index === 6 ? copy.start : copy.next; next.disabled = false;
-    if (index === 0) content.append(node('span', 'wm-brand onboarding-brand'), node('p', 'onboarding-welcome', 'M-Weft'));
+    if (index === 0) content.append(node('span', 'wm-brand onboarding-brand'), node('p', 'onboarding-welcome', 'Mweft'));
     if (index === 1) account(token);
     if (index >= 2 && !core.state.account) { content.append(node('p', '', copy.accountNeeded), button(copy.accountCloud, () => void move(1))); next.disabled = index === 6; }
     else if (index === 2) models(token);
@@ -130,7 +130,7 @@ globalThis.WeftUiComponents.factories.onboarding = (core, ui) => {
     void core.accessApi('/memory/backfill').then(value => { if (current(token) && value.turnCount > 0) content.append(node('p', 'muted', copy.backfillHint), button(copy.backfill, () => { conceal(); ui.openSettings('memory'); })); }).catch(() => {});
   }
   function phone() {
-    content.append(node('p', 'muted', '在手机或其他电脑上打开 M-Weft，使用同一邮箱登录即可。电脑需要保持运行。'));
+    content.append(node('p', 'muted', '在手机或其他电脑上打开 Mweft，使用同一邮箱登录即可。电脑需要保持运行。'));
     if (core.state.cloudAuth.mode !== 'authenticated') content.append(
       node('p', 'muted', '远程访问需要登录。也可以先跳过，继续在这台电脑上使用。'),
       button('登录以使用远程访问', () => core.startCloudJourney(), 'primary'));

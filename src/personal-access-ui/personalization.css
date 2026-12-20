@@ -1,4 +1,22 @@
-.personalization-form { min-width: 0; }
+.personalization-form { min-width: 0; position: relative; }
+.personalization-form .settings-save-notice {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  z-index: 6;
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-soft, var(--surface)) 92%, var(--surface));
+  border: 1px solid var(--line);
+  color: var(--ink-secondary, var(--muted));
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  box-shadow: var(--shadow-soft, 0 2px 8px rgba(0, 0, 0, 0.08));
+}
+.personalization-form .settings-save-notice:empty,
+.personalization-form .settings-save-notice[hidden] { display: none !important; }
 .personalization-form .settings-row { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-24); padding: var(--wm-space-20) 0; border-bottom: var(--wm-space-1) solid var(--line); }
 .personalization-form .settings-row > div:first-child { flex: 1; min-width: 0; }
 .personalization-form label { display: block; color: var(--ink); font-weight: 500; margin-bottom: var(--wm-space-4); }

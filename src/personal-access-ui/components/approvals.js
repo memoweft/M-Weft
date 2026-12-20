@@ -64,8 +64,8 @@ globalThis.WeftUiComponents.factories.approvals = (core, ui) => {
             block.append(ui.element('div', 'approval-mode-section', '对话转工作方式'));
             const segRow = ui.element('div', 'approval-work-switch-seg');
             const options = [
-                ['seamless', '无感切换', '需要操作电脑时自动使用默认工作目录并直接执行，无需手动选文件夹'],
-                ['ask', '选择切换', '需要操作电脑时先弹窗确认，选文件夹并交接到工作'],
+                ['seamless', '无感切换', '自动用默认工作目录直接执行，无需选文件夹'],
+                ['ask', '选择切换', '操作电脑前先弹窗确认，选好文件夹再交接'],
             ];
             const desc = ui.element('p', 'approval-work-switch-desc muted', options.find(row => row[0] === switchMode)?.[2] || '');
             for (const [mode, label, description] of options) {

@@ -34,15 +34,21 @@ globalThis.WeftUiCore.mergeHistoryMessage = (prior, event) => {
         const ordered = () => {
             const events = [...state.events.values()];
             const completed = new Set(events.filter(e => Number.isSafeInteger(e.data?.streamSeq)).map(e => `${e.sourceRef?.sessionId}:${e.data.streamSeq}`));
-            for (const event of state.liveEvents || []) if (!completed.has(`${event.sourceRef?.sessionId}:${event.seq}`))
-                events.push({ ...event, type: 'assistant.message', data: { ...event.data, streamSeq: event.seq, live: true } });
+            const completedTurns = new Set(events.filter(e => e.type === 'assistant.message' && !e.data?.live && !e.data?.interim && e.data?.turnTaskId)
+                .map(e => `${e.sourceRef?.sessionId}:${e.data.turnTaskId}`));
+            for (const event of state.liveEvents || []) {
+                const sid = event.sourceRef?.sessionId || event.sessionId;
+                if (!completed.has(`${sid}:${event.seq}`) && !(event.data?.turnTaskId && completedTurns.has(`${sid}:${event.data.turnTaskId}`)))
+                    events.push({ ...event, type: 'assistant.message', data: { ...event.data, streamSeq: event.seq, live: true } });
+            }
             return events.map(event => ({ ...event, ...(Number.isSafeInteger(event.data?.streamSeq) ?
                 { presentationKey: `stream:${event.sourceRef?.sessionId}:${event.data.streamSeq}` } : {}) })).sort((a, b) => a.orderKey.localeCompare(b.orderKey));
         };
         function merge(page, direction = 'tail') {
             if (state.contentRevision !== null && page.contentRevision !== undefined && state.contentRevision !== page.contentRevision) reset();
             state.contentRevision = page.contentRevision ?? state.contentRevision;
-            if (page.liveEvents !== undefined && (page.liveRevision ?? 0) >= (state.liveRevision ?? -1)) {
+            if (page.liveEvents !== undefined && ((page.liveRevision ?? 0) >= (state.liveRevision ?? -1) ||
+                (direction !== 'changes' && Array.isArray(page.liveEvents) && page.liveEvents.length === 0 && (page.liveRevision ?? 0) === 0))) {
                 state.liveEvents = page.liveEvents; state.liveRevision = page.liveRevision ?? 0;
             }
             state.timeZone = page.timeZone || state.timeZone; state.indexState = page.indexState || state.indexState;

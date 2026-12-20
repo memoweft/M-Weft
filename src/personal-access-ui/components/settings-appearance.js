@@ -28,12 +28,12 @@
         if (foreground) root.style.setProperty('--ink', foreground);
         if (foreground || value.contrast !== '60') {
             const contrast = Number(value.contrast ?? 60);
-            const secPct = theme === 'dark' ? (72 + contrast * 0.16) : (64 + contrast * 0.22);
-            const mutPct = theme === 'dark' ? (54 + contrast * 0.18) : (48 + contrast * 0.22);
-            const linePct = theme === 'dark' ? (9 + contrast * 0.08) : (8 + contrast * 0.14);
-            root.style.setProperty('--ink-secondary', `color-mix(in srgb, var(--ink) ${secPct}%, var(--canvas))`);
-            root.style.setProperty('--ink-muted', `color-mix(in srgb, var(--ink) ${mutPct}%, var(--canvas))`);
-            root.style.setProperty('--line', `color-mix(in srgb, var(--ink) ${linePct}%, transparent)`);
+            const secPct = theme === 'dark' ? (52 + contrast * 0.34) : (42 + contrast * 0.42);
+            const mutPct = theme === 'dark' ? (36 + contrast * 0.32) : (30 + contrast * 0.36);
+            const linePct = theme === 'dark' ? (8 + contrast * 0.09) : (7 + contrast * 0.14);
+            root.style.setProperty('--ink-secondary', `color-mix(in srgb, var(--ink) ${secPct.toFixed(1)}%, var(--canvas))`);
+            root.style.setProperty('--ink-muted', `color-mix(in srgb, var(--ink) ${mutPct.toFixed(1)}%, var(--canvas))`);
+            root.style.setProperty('--line', `color-mix(in srgb, var(--ink) ${linePct.toFixed(1)}%, transparent)`);
             for (const [alias,key] of [['secondary','ink-secondary'],['muted','ink-muted'],['line','line']]) root.style.setProperty('--appearance-'+alias,root.style.getPropertyValue('--'+key));
         }
         root.toggleAttribute('data-translucent-sidebar', value.translucentSidebar === true);
@@ -143,7 +143,7 @@
                 void save(patch);
             }); WeftSettingsControls.select(control);
         }
-        select(palette, 'themePreset', '主题', '', [['default','M-Weft'],['paper','纸张']], true);
+        select(palette, 'themePreset', '主题', '', [['default','Mweft'],['paper','纸张']], true);
         select(palette, 'accent', '强调色', '', colors, true);
         function color(key, label, token) {
             const wrap = node('div', 'appearance-color'), swatch = node('input'), field = node('input');
@@ -197,10 +197,39 @@
         const behavior = group(advanced, '显示偏好');
         function toggle(key,label,help) { const input=node('input');input.type='checkbox';input.id='appearance-'+key;input.setAttribute('aria-label',label);WeftSettingsControls.toggle(input);controls.set(key,input);input.onchange=()=>void save({[key]:input.checked});behavior.append(WeftSettingsControls.row(label,help,input)); }
         toggle('separateModes','分别设置浅色和深色','分别保留各自的强调色、背景、前景与字体。');
-        const wrap = node('div','appearance-range'), range=node('input'), output=node('output'); range.type='range';range.min='0';range.max='100';range.setAttribute('aria-label','对比度'); controls.set('contrast',range); range.addEventListener('weft:sync',()=>output.value=range.value);range.oninput=()=>{output.value=range.value;void save({contrast:range.value});};wrap.append(range,output);behavior.append(WeftSettingsControls.row('对比度','调整说明文字和分隔线的清晰度。',wrap));
+        const wrap = node('div','appearance-range'), range=node('input'), output=node('output');
+        range.type='range';range.min='0';range.max='100';range.setAttribute('aria-label','对比度');
+        controls.set('contrast',range);
+        range.addEventListener('weft:sync',()=>output.value=range.value);
+        let contrastRaf = 0, contrastCommitTimer = 0;
+        const previewContrast = rawVal => {
+            const root = document.documentElement;
+            const theme = root.dataset.theme === 'dark' ? 'dark' : 'light';
+            const c = Number(rawVal ?? 60);
+            const secPct = theme === 'dark' ? (52 + c * 0.34) : (42 + c * 0.42);
+            const mutPct = theme === 'dark' ? (36 + c * 0.32) : (30 + c * 0.36);
+            const linePct = theme === 'dark' ? (8 + c * 0.09) : (7 + c * 0.14);
+            root.style.setProperty('--ink-secondary', `color-mix(in srgb, var(--ink) ${secPct.toFixed(1)}%, var(--canvas))`);
+            root.style.setProperty('--ink-muted', `color-mix(in srgb, var(--ink) ${mutPct.toFixed(1)}%, var(--canvas))`);
+            root.style.setProperty('--line', `color-mix(in srgb, var(--ink) ${linePct.toFixed(1)}%, transparent)`);
+        };
+        range.oninput = () => {
+            output.value = range.value;
+            if (!contrastRaf) {
+                contrastRaf = requestAnimationFrame(() => { contrastRaf = 0; previewContrast(range.value); });
+            }
+            clearTimeout(contrastCommitTimer);
+            contrastCommitTimer = setTimeout(() => { void save({contrast: range.value}); }, 220);
+        };
+        range.onchange = () => {
+            clearTimeout(contrastCommitTimer);
+            output.value = range.value;
+            void save({contrast: range.value});
+        };
+        wrap.append(range,output);behavior.append(WeftSettingsControls.row('对比度','调整说明文字和分隔线的清晰度。',wrap));
         toggle('translucentSidebar','半透明侧边栏','让侧边栏透出一层柔和的背景。');
         toggle('fullWidth','页面全宽显示','让对话内容使用可用的页面宽度。');
-        const preview=node('div','appearance-code-preview markdown-body');preview.setAttribute('aria-label','代码字号预览');preview.innerHTML='<p>正文与代码分别设置，行内代码 <code>theme.mode</code>。</p><div class="render-code"><pre><code>const greeting = "你好，M-Weft";</code></pre></div>';advanced.append(preview);
+        const preview=node('div','appearance-code-preview markdown-body');preview.setAttribute('aria-label','代码字号预览');preview.innerHTML='<p>正文与代码分别设置，行内代码 <code>theme.mode</code>。</p><div class="render-code"><pre><code>const greeting = "你好，Mweft";</code></pre></div>';advanced.append(preview);
         sync(); mounted.add({target,sync});
     }
     globalThis.addEventListener('weft-reply-motion-change', () => { for (const entry of mounted) { if (entry.target.isConnected) entry.sync(); else mounted.delete(entry); } });

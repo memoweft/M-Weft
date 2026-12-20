@@ -211,8 +211,11 @@
   }
   function menu(element,opening=true) {
     if(!element)return;
-    if(!opening){element.inert=true;return play(element,[{opacity:1,transform:'translateY(0) scale(1)'},{opacity:0,transform:'translateY(3px) scale(.985)'}],'dur-3',0);}
-    element.inert=false;return play(element,[{opacity:.35,transform:'translateY(4px) scale(.985)'},{opacity:1,transform:'translateY(0) scale(1)'}],'dur-3',0);
+    const fromTop = element.dataset?.popoverSide === 'top';
+    const dy = fromTop ? 8 : -8;
+    element.style.transformOrigin = fromTop ? 'bottom left' : 'top center';
+    if(!opening){element.inert=true;return play(element,[{opacity:1,transform:'translateY(0) scale(1)'},{opacity:0,transform:`translateY(${Math.round(dy * 0.6)}px) scale(.965)`}],'dur-1',0);}
+    element.inert=false;return play(element,[{opacity:0,transform:`translateY(${dy}px) scale(.955)`},{opacity:1,transform:'translateY(0) scale(1)'}],'dur-2',0);
   }
   function dialog(element) {
     if(!element||boundDialogs.has(element))return;boundDialogs.add(element);

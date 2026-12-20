@@ -163,7 +163,16 @@
       }
     }
     for(const paragraph of content.querySelectorAll(':scope > p'))if(/^(来源|Source)[:：]/i.test(paragraph.textContent.trim()) && paragraph.querySelector('a'))paragraph.classList.add('render-source-line');
-    for(const link of content.querySelectorAll('a'))if(/^\[?\d+\]?$/.test(link.textContent.trim()))link.classList.add('render-citation');
+    for(const link of content.querySelectorAll('a')){
+      const txt=link.textContent.trim();
+      if(/^\[?\d+\]?$/.test(txt)){link.classList.add('render-citation');continue;}
+      if(!link.querySelector('.wm-file-badge') && globalThis.WeftIcons?.fileBadge){
+        const href=link.getAttribute('href')||'';
+        const candidate=/^file:/i.test(href)?href:(/^[A-Za-z0-9_./\\-]+\.[A-Za-z0-9]{1,8}(?:\s*#L\d+(?:-L?\d+)?)?$/i.test(txt)?txt:'');
+        const badge=candidate?globalThis.WeftIcons.fileBadge(candidate):null;
+        if(badge){link.classList.add('render-file-link');link.prepend(badge);}
+      }
+    }
   }
   function create(text, cls = 'markdown-body', options = {}) {
     const content = node('div', cls); content._renderId = `wm-${++id}`; update(content,text,options); return content;
@@ -775,10 +784,13 @@
     close.focus();return dialog;
   }
   function fileCard(file, open) {
-    const ext=(file.fileName||file.name).split('.').pop().toLowerCase(),icon=/^(png|jpg|jpeg|webp|gif)$/.test(ext)?'image':/^(xlsx|xls|csv)$/.test(ext)?'chart':/^(js|ts|py|rs|go|swift|kt|ps1|json|html|css)$/.test(ext)?'code':ext==='pdf'?'book':'file';
-    const button=action('',()=>open(button),icon);button.classList.add('render-file-card');button.setAttribute('aria-label',`预览文件 ${file.fileName || file.name}`);
+    const fileName = file.fileName || file.name || '';
+    const ext=fileName.split('.').pop().toLowerCase(),icon=/^(png|jpg|jpeg|webp|gif)$/.test(ext)?'image':/^(xlsx|xls|csv)$/.test(ext)?'chart':/^(js|ts|py|rs|go|swift|kt|ps1|json|html|css)$/.test(ext)?'code':ext==='pdf'?'book':'file';
+    const button=action('',()=>open(button),icon);button.classList.add('render-file-card');button.setAttribute('aria-label',`预览文件 ${fileName}`);
+    const badge=globalThis.WeftIcons?.fileBadge?.(fileName);
+    if(badge){const firstSvg=button.querySelector('svg');if(firstSvg)firstSvg.replaceWith(badge);}
     const size=Number.isFinite(file.size)&&file.size>=0?(file.size<1024?file.size+' B':file.size<1048576?(file.size/1024).toFixed(1)+' KB':(file.size/1048576).toFixed(1)+' MB'):'大小未记录';
-    const text=node('span');text.append(node('strong','',file.fileName || file.name),node('small','',`${ext.toUpperCase()} · ${size}`));button.append(text);return button;
+    const text=node('span');text.append(node('strong','',fileName),node('small','',`${ext.toUpperCase()} · ${size}`));button.append(text);return button;
   }
   function artifactSummary(files, options = {}, saved = {}) {
     const families = globalThis.WeftUiCore.artifactFamilies(files), final = families.flat(), root = node('section','artifact-summary');

@@ -1691,7 +1691,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -3143,7 +3143,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams 0.4.2",
  "web-sys",
- "webpki-roots",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -4258,8 +4258,12 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
+ "rustls",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls",
  "tungstenite",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -4482,6 +4486,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
 ]
@@ -4821,6 +4827,15 @@ dependencies = [
 
 [[package]]
 name = "webpki-roots"
+version = "0.26.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
+dependencies = [
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "webpki-roots"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
@@ -4935,8 +4950,10 @@ dependencies = [
  "rand 0.8.8",
  "regex",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "windows 0.58.0",
 ]
 
 [[package]]
@@ -4944,6 +4961,7 @@ name = "weft-desktop"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -4952,6 +4970,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "weft-agent",
  "weft-core",
  "weft-host",
  "weft-pilot",
@@ -4967,11 +4986,14 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "hex",
+ "rand 0.8.8",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "tower-http",
  "tracing",
@@ -5016,10 +5038,15 @@ name = "weft-pilot"
 version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
+ "futures-util",
  "image",
  "portable-pty",
+ "reqwest 0.12.28",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
  "weft-core",
  "windows 0.58.0",
 ]

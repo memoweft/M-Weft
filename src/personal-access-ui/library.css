@@ -15,7 +15,6 @@
 .library-select.settings-select { display:inline-flex; align-items:center; justify-content:space-between; gap:var(--wm-space-8); min-width:0; min-height:var(--wm-space-40); font:inherit; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:var(--wm-radius-8); padding:var(--wm-space-8) var(--wm-space-12); }
 .library-select.settings-select span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .library-page select[hidden] { display:none; }
-.library-page .settings-select-menu [aria-selected=true]::after { content:'✓'; float:right; padding-left:var(--wm-space-12); }
 .library-views { display:flex; padding:var(--wm-space-2); gap:var(--wm-space-2); border-radius:var(--wm-radius-8); background:var(--surface-soft,var(--soft)); justify-self:end; }
 .library-views [aria-pressed=true] { background:var(--surface); color:var(--ink); box-shadow:var(--shadow-soft); }
 .library-icon { display:inline-flex; flex:none; align-items:center; justify-content:center; width:var(--wm-space-36); min-height:var(--wm-space-36); padding:var(--wm-space-8); border:0; border-radius:var(--wm-radius-8); background:transparent; color:var(--ink-secondary,var(--secondary)); cursor:pointer; }

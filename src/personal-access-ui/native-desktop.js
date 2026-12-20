@@ -34,7 +34,7 @@ function toHexColor(value, fallback = '#1f2328') {
   document.documentElement.classList.add('weftmate-desktop');
   document.documentElement.dataset.nativePlatform = native.platform;
   const bar = document.createElement('div');
-  bar.className = 'desktop-titlebar'; bar.textContent = 'M-Weft';
+  bar.className = 'desktop-titlebar'; bar.textContent = 'Mweft';
   const mark = document.createElement('span'); mark.className = 'wm-brand'; bar.prepend(mark);
   const toggle = document.getElementById('rail-open'); toggle.classList.add('titlebar-rail-toggle'); toggle.title = '切换会话侧栏 · Ctrl B'; toggle.setAttribute('aria-label', '切换会话侧栏'); bar.append(toggle);
   document.body.prepend(bar);
@@ -92,8 +92,13 @@ function toHexColor(value, fallback = '#1f2328') {
     const key = JSON.stringify(palette);
     if (key !== lastPalette) { lastPalette = key; void native.setTheme(palette).catch(() => { lastPalette = ''; }); }
   };
-  new MutationObserver(updateTheme).observe(document.documentElement, { attributes: true });
-  new MutationObserver(updateTheme).observe(document.body, { attributes: true });
+  let themeRaf = 0;
+  const scheduleThemeUpdate = () => {
+    if (themeRaf) return;
+    themeRaf = requestAnimationFrame(() => { themeRaf = 0; updateTheme(); });
+  };
+  new MutationObserver(scheduleThemeUpdate).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent', 'class'] });
+  new MutationObserver(scheduleThemeUpdate).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-memory-look'] });
   if (native.platform === 'win32') {
     // Track modal opening order rather than DOM order, including dynamically
     // created confirmations, Esc/form closes, removal and close/reopen cycles.
@@ -111,10 +116,10 @@ function toHexColor(value, fallback = '#1f2328') {
         }
       }
       for (const dialog of document.querySelectorAll('dialog:modal')) if (!modals.includes(dialog)) modals.push(dialog);
-      updateTheme();
-    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['open', 'class', 'style', 'hidden'] });
+      scheduleThemeUpdate();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['open', 'class', 'hidden'] });
   }
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateTheme);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', scheduleThemeUpdate);
   updateTheme();
   globalThis.WeftDesktopUI = {
     init({ openConversation, error, readyForFiles, receiveFiles }) {
@@ -150,7 +155,7 @@ function toHexColor(value, fallback = '#1f2328') {
       if (native.platform === 'win32' && native.setSendToEnabled) {
         const sendTo = document.createElement('input'); sendTo.type = 'checkbox'; sendTo.className = 'settings-switch'; sendTo.id = 'desktop-send-to';
         WeftSettingsControls.toggle(sendTo);
-        section.append(WeftSettingsControls.row('资源管理器右键', '显示“发送到 M-Weft”；Windows 11 中位于“显示更多选项”。', sendTo));
+        section.append(WeftSettingsControls.row('资源管理器右键', '显示“发送到 Mweft”；Windows 11 中位于“显示更多选项”。', sendTo));
         void native.settings().then(value => { sendTo.checked = value.sendToEnabled; }).catch(() => error('右键菜单状态暂时无法读取，请重新打开设置。'));
         sendTo.addEventListener('change', async () => {
           const enabled = sendTo.checked; sendTo.disabled = true;

@@ -75,6 +75,7 @@
         const head = node('div', 'render-code-head step-diff-head');
         const titleWrap = node('div', 'step-diff-meta');
         const name = typeof filePath === 'string' && filePath ? filePath : (english ? 'File diff' : '文件修改');
+        const diffBadge = globalThis.WeftIcons?.fileBadge?.(filePath);
         const pathEl = node('span', 'render-language step-diff-path', name);
         pathEl.title = name;
         const added = rows.filter(r => r.kind === 'add').length;
@@ -82,6 +83,7 @@
         const stats = node('span', 'step-diff-stats');
         if (added) stats.append(node('span', 'change-added', `+${added}`));
         if (removed) stats.append(node('span', 'change-removed', `-${removed}`));
+        if (diffBadge) titleWrap.append(diffBadge);
         titleWrap.append(pathEl, stats);
         const controls = node('div', 'render-code-actions');
         if (typeof copyContent === 'string' && copyContent.length) {
@@ -137,10 +139,12 @@
         const detail = saved || node('details', 'execution-step');
         detail.stepModel = step; detail.stepOptions = options;
         if (!saved) {
-            const label=node('summary'), icon=node('span','step-type-icon'), status=node('span','step-status'), title=node('span','step-title'), counts=node('span','step-file-counts'), time=node('time','step-time');
+            const label=node('summary'), icon=node('span','step-type-icon'), status=node('span','step-status'), fileBadgeSlot=node('span','step-file-badge-slot'), title=node('span','step-title'), counts=node('span','step-file-counts'), time=node('time','step-time');
             icon.setAttribute('aria-hidden','true');
+            fileBadgeSlot.setAttribute('aria-hidden','true');
+            fileBadgeSlot.hidden=true;
             const arrow=node('span','progress-chevron');arrow.setAttribute('aria-hidden','true');arrow.append(WeftIcons.create('chevron',16));
-            label.append(icon,status,title,counts,time,arrow);
+            label.append(icon,status,fileBadgeSlot,title,counts,time,arrow);
             const body=node('div','execution-step-body'), output=node('div','step-detail-content'), actions=node('div','progress-detail-actions');
             const copy=progress.detailAction(english?'Copy step details':'复制步骤详情','copy',()=>void progress.copyFeedback(copy,()=>
                 (detail.stepOptions.copyText || (text=>navigator.clipboard.writeText(text)))(WeftUiCore.executionDetailText(detail.rawText || '',detail.stepModel.language))));
@@ -169,8 +173,8 @@
                 const args={...WeftUiCore.toolArguments(step.arguments),...WeftUiCore.toolArguments(data)},command=result.command || args.command || args.cmd || args.script;
                 const filePath=args.file_path || args.filePath || args.path || step.fileChanges?.[0]?.path || '';
                 const isShell=typeof command==='string' && /^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
-                const isEditDiff=(step.toolName==='edit' || (step.toolName==='str_replace_editor' && args.command==='str_replace')) &&
-                    (typeof (args.old_string ?? args.old_str) === 'string' || typeof (args.new_string ?? args.new_str) === 'string');
+                const isEditDiff=(/^(edit|edit_file)$/.test(step.toolName) || (step.toolName==='str_replace_editor' && args.command==='str_replace')) &&
+                    (typeof (args.old_string ?? args.old_str ?? args.target) === 'string' || typeof (args.new_string ?? args.new_str ?? args.replacement) === 'string');
                 const isInsertDiff=step.toolName==='str_replace_editor' && args.command==='insert' && typeof args.new_str==='string';
                 const isApplyPatch=step.toolName==='apply_patch' && typeof (args.patch ?? args.input)==='string';
                 const writeContent=args.content ?? args.file_text;
@@ -246,8 +250,8 @@
                         ? parsePatchDiff(args.patch ?? args.input)
                         : isInsertDiff
                             ? buildLineDiff('', args.new_str)
-                            : buildLineDiff(args.old_string ?? args.old_str ?? '', args.new_string ?? args.new_str ?? '');
-                    const copyCode = isApplyPatch ? (args.patch ?? args.input) : (args.new_string ?? args.new_str ?? '');
+                            : buildLineDiff(args.old_string ?? args.old_str ?? args.target ?? '', args.new_string ?? args.new_str ?? args.replacement ?? '');
+                    const copyCode = isApplyPatch ? (args.patch ?? args.input) : (args.new_string ?? args.new_str ?? args.replacement ?? '');
                     const frame = renderDiffCard(diffRows, filePath, copyCode, actions, progress, english, detail.stepOptions);
                     const outText = extractOutput();
                     if (outText && (detail.dataset.state === 'failed' || /error|failed|not found|失败|错误/i.test(outText))) {
@@ -264,7 +268,13 @@
                             const lines = writeContent ? writeContent.replace(/\r\n/g, '\n').split('\n').length : 0;
                             const labelText = filePath ? `${filePath.split(/[\\/]/).at(-1)} · ${lines} ${english ? 'lines' : '行'}` : `${language} · ${lines} ${english ? 'lines' : '行'}`;
                             const langEl = frame.querySelector('.render-language');
-                            if (langEl) { langEl.textContent = labelText; langEl.title = filePath || labelText; }
+                            if (langEl) {
+                                langEl.replaceChildren();
+                                const wb = globalThis.WeftIcons?.fileBadge?.(filePath);
+                                if (wb) langEl.append(wb);
+                                langEl.append(document.createTextNode(labelText));
+                                langEl.title = filePath || labelText;
+                            }
                             const codeCopy = progress.detailAction(english ? 'Copy file content' : '复制文件内容', 'copy', () => void progress.copyFeedback(codeCopy, () =>
                                 (detail.stepOptions.copyText || (text => navigator.clipboard.writeText(text)))(writeContent)));
                             const header = frame.querySelector('.render-code-actions');
@@ -328,12 +338,16 @@
                         detail.dataset.loaded = 'inline';
                         return;
                     }
-                    const inlinePayload = step.arguments && typeof step.arguments === 'object' ? { arguments: step.arguments }
-                        : typeof step.arguments === 'string' && step.arguments.trim() ? { arguments: step.arguments }
-                        : { summary: step.summary };
+                    const inlineOut = step.output || step.preview || step.statusText || '';
+                    const inlinePayload = {
+                        ...(step.arguments && typeof step.arguments === 'object' && Object.keys(step.arguments).length ? { arguments: step.arguments }
+                            : typeof step.arguments === 'string' && step.arguments.trim() ? { arguments: step.arguments }
+                            : { summary: step.summary }),
+                        ...(inlineOut ? { output: inlineOut } : {}),
+                    };
                     const inlineRaw = JSON.stringify(inlinePayload, null, 2);
                     detail.rawText = inlineRaw;
-                    detail.paintDetail(inlineRaw, false, { output: step.statusText || '' });
+                    detail.paintDetail(inlineRaw, false, { ...(inlineOut ? { output: String(inlineOut) } : {}) });
                     copy.hidden = false;
                     detail.dataset.loaded = 'inline';
                     return;
@@ -365,7 +379,7 @@
         detail.dataset.step=String(step.stepId);detail.dataset.state=state;detail.dataset.detailSeq=seq;detail.dataset.motion='unfold';
         const args={...WeftUiCore.toolArguments(step.arguments),...detail.detailMetadata},editor=step.toolName==='str_replace_editor',viewing=editor && args.command==='view';
         const command=/^(shell|bash|pwsh|powershell|exec_command|run_command)$/.test(step.toolName);
-        const editing=/^(edit|write|write_file|create_file|apply_patch)$/.test(step.toolName) || editor && ['create','str_replace','insert'].includes(args.command);
+        const editing=/^(edit|edit_file|write|write_file|create_file|apply_patch)$/.test(step.toolName) || editor && ['create','str_replace','insert'].includes(args.command);
         const iconName=command?'terminal':editing?'edit':step.toolName==='compaction'?'collapse':step.toolName==='read_image'?'image':viewing || /read|file/.test(step.toolName)?'file':/search|grep|glob/.test(step.toolName)?'search':/web|browser|fetch/.test(step.toolName)?'web':'tool';
         const icon=detail.querySelector('.step-type-icon');
         if(icon.dataset.icon!==iconName){icon.replaceChildren(WeftIcons.create(iconName,16));icon.dataset.icon=iconName;}
@@ -386,15 +400,49 @@
         }
         const description=args.description;
         const path=args.file_path || args.filePath || args.path || step.fileChanges?.[0]?.path;
-        const summary=typeof description==='string' && description.trim() ? description.trim().slice(0,180) : viewing ? `${english?'View':'查看'} ${typeof path==='string'?path.split(/[\\/]/).at(-1):english?'file':'文件'}` : editing && typeof path==='string' ? path.split(/[\\/]/).at(-1) : command ? step.summary?.replace(/^(?:运行命令|执行命令|Run command)[：:]\s*/i,'') : step.summary;
-        const title=`${summary || (english?'Tool execution':'工具执行')}${command || editing?'':step.statusText?` · ${step.statusText}`:state==='failed'?english?' · Encountered an issue':' · 遇到问题':state==='cancelled'?english?' · Stopped':' · 已停止':state==='running'?english?' · Running':' · 运行中':''}${step.approvalText && step.approvalStatus!=='pending'?` · ${step.approvalText}`:''}`;
+        const readingFile = viewing || /^(read|read_file|view|view_file|read_image)$/.test(step.toolName);
+        const startLine = Number(args.start_line ?? args.StartLine ?? args.offset ?? args.view_range?.[0]);
+        const endLine = Number(args.end_line ?? args.EndLine ?? args.view_range?.[1] ?? (Number.isFinite(startLine) && Number.isFinite(Number(args.limit)) ? startLine + Number(args.limit) - 1 : NaN));
+        const lineSuffix = readingFile && Number.isFinite(startLine) && startLine > 0
+            ? (Number.isFinite(endLine) && endLine >= startLine ? ` #L${startLine}-${endLine}` : ` #L${startLine}`)
+            : '';
+        const inferredFile = typeof path === 'string' && path
+            ? path
+            : (typeof step.summary === 'string' ? (step.summary.match(/([A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8})(?=$|[\s:#,，。)])/)?.[1] || '') : '');
+        const badgeMeta = !command && inferredFile ? globalThis.WeftIcons?.fileBadgeMeta?.(inferredFile) : null;
+        const badgeSlot = detail.querySelector('.step-file-badge-slot');
+        if (badgeSlot) {
+            if (badgeMeta) {
+                if (badgeSlot.dataset.ext !== badgeMeta.ext) {
+                    const b = globalThis.WeftIcons.fileBadge(inferredFile);
+                    badgeSlot.replaceChildren(b);
+                    badgeSlot.dataset.ext = badgeMeta.ext;
+                }
+                badgeSlot.hidden = false;
+            } else {
+                badgeSlot.hidden = true;
+                delete badgeSlot.dataset.ext;
+                badgeSlot.replaceChildren();
+            }
+        }
+        if (readingFile && typeof path === 'string' && !command && !editing) {
+            status.hidden = false;
+            status.textContent = state === 'running' ? (english ? 'Reading' : '正在读取') : (english ? 'Read' : '已读取');
+        }
+        const baseName = typeof path === 'string' && path ? path.split(/[\\/]/).at(-1) : '';
+        const summary=typeof description==='string' && description.trim() ? description.trim().slice(0,180) : (readingFile && baseName) ? `${baseName}${lineSuffix}` : editing && baseName ? baseName : command ? step.summary?.replace(/^(?:运行命令|执行命令|Run command)[：:]\s*/i,'') : step.summary;
+        const title=`${summary || (english?'Tool execution':'工具执行')}${command || editing || (readingFile && baseName)?'':step.statusText?` · ${step.statusText}`:state==='failed'?english?' · Encountered an issue':' · 遇到问题':state==='cancelled'?english?' · Stopped':' · 已停止':state==='running'?english?' · Running':' · 运行中':''}${step.approvalText && step.approvalStatus!=='pending'?` · ${step.approvalText}`:''}`;
         const titleNode=detail.querySelector('.step-title');if(titleNode.textContent!==title)titleNode.textContent=title;
         titleNode.title=title;
-        const at=new Date(step.at),ms=Date.parse(step.endAt)-Date.parse(step.at),time=detail.querySelector('time');
+        const at=new Date(step.at),endMs=Date.parse(step.endAt),startMs=Date.parse(step.at);
+        const ms=Number.isFinite(endMs)?endMs-startMs:(state==='running'&&Number.isFinite(startMs)?Math.max(0,Date.now()-startMs):NaN);
+        const time=detail.querySelector('time');
         const recorded=Number.isFinite(at.getTime());
         const stamp=recorded?new Intl.DateTimeFormat(english?'en-GB':'zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(at):english?'Time unavailable':'时间未记录';
         const duration = step.startRecorded!==false&&Number.isFinite(ms)&&ms>=0
-            ? (ms < 60000 ? `${Math.round(ms/100)/10} ${english?'s':'秒'}`
+            ? (state==='running'
+                ? `${Math.floor(ms/1000)} ${english?'s':'秒'}`
+                : ms < 60000 ? `${Math.round(ms/100)/10} ${english?'s':'秒'}`
                 : `${Math.floor(ms/60000)}${english?'m ':' 分 '}${Math.floor((ms%60000)/1000)}${english?'s':' 秒'}`)
             : '';
         time.textContent=duration || (recorded?new Intl.DateTimeFormat(english?'en-GB':'zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(at):'');

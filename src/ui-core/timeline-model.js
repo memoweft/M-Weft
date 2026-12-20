@@ -2,13 +2,16 @@
 (() => {
     const toolLabels = { __proto__: null,
         open_settings:'系统设置', open_app:'打开应用', list_launchable_apps:'应用列表',
-        read:'读取文件', read_file:'读取文件', read_image:'查看图片', list_files:'查看文件列表', pwsh:'运行命令', powershell:'运行命令', shell:'运行命令', bash:'运行命令', exec_command:'运行命令', run_command:'运行命令',
+        read:'读取文件', read_file:'读取文件', read_image:'查看图片', list_files:'查看文件列表', glob_files:'查找文件', search_files:'搜索文件内容', pwsh:'运行命令', powershell:'运行命令', shell:'运行命令', bash:'运行命令', exec_command:'运行命令', run_command:'运行命令', pty_terminal:'交互终端', health_query:'查询健康数据', run_subagent:'执行子任务',
         search:'搜索内容', grep:'搜索内容', glob:'查找文件', write:'写入文件', write_file:'写入文件', create_file:'写入文件', edit:'修改文件', apply_patch:'修改文件', str_replace_editor:'修改文件',
         ask_user_question:'请求补充信息', load_tools:'准备可用工具', skill:'加载技能', web_fetch:'读取网页', web_search:'搜索网页',
         create_goal:'建立任务目标', get_goal:'查看任务目标', update_goal:'更新任务目标', todo:'整理执行计划', todo_write:'整理执行计划',
         run_code:'运行脚本', run_workflow:'运行工作流', workflow:'运行工作流', present:'交付文件',
         office_render:'处理文档', office_convert:'转换文档', office_recalculate:'重算表格', get_current_time:'查看当前时间', read_local_time:'查看当前时间',
         working_directory:'查看工作目录', agent_instructions:'读取项目说明',
+        load_skill:'加载技能', mcp_list_servers:'查看扩展服务', mcp_call:'调用扩展工具',
+        desktop_capture:'截取桌面画面', desktop_observe:'识别界面与文字', desktop_click:'点击界面控件', desktop_type:'输入文本', desktop_hotkey:'发送快捷键', desktop_scroll:'滚动页面', desktop_focus_window:'切换应用窗口', desktop_list_windows:'查看窗口列表', request_user_takeover:'移交用户接管', browser:'控制浏览器', phone:'协同手机',
+        memory_search:'查询记忆', memory_remember:'记录记忆', memory_forget:'清理记忆', read_conversation:'读取历史对话',
         weftmod:'操作电脑应用', weftmod_script:'运行脚本', job_output:'读取后台输出', job_list:'查看后台任务', job_kill:'停止后台任务',
         spawn_agent:'启动子任务', subagent:'处理子任务', subagent_fork:'分支子任务', wait_agent:'协同子任务', list_agents:'查看子任务', close_agent:'结束子任务', send_message:'发送协同消息', enter_plan_mode:'开始制定计划', exit_plan_mode:'提交执行计划',
         memory:'查询记忆', recall:'查询记忆', remember:'记录记忆', delete:'删除文件', remove:'删除文件', compaction:'压缩对话上下文',
@@ -71,7 +74,39 @@
             return label + (typeof object === 'string' && object ? `: ${object.replace(/\s+/g, ' ').trim().slice(0, 180)}` : '');
         }
         const short = value => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
-        const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, args.target]
+        if (name === 'desktop_capture') return '截取桌面画面';
+        if (name === 'desktop_observe') return args.app ? `识别「${short(args.app)}」界面控件` : '识别界面控件与文字';
+        if (name === 'desktop_list_windows') return '查看可见窗口列表';
+        if (name === 'desktop_focus_window') return `切换窗口${args.titleHint ? `：${short(args.titleHint)}` : ''}`;
+        if (name === 'desktop_click') {
+          const target = args.elementIndex != null ? `元素 #${args.elementIndex}` : `(${args.x ?? '?'}, ${args.y ?? '?'})`;
+          return `点击 ${target}${args.doubleClick ? ' 双击' : args.right ? ' 右键' : ''}`;
+        }
+        if (name === 'desktop_type') return `输入文本：${short(args.text || '')}`;
+        if (name === 'desktop_hotkey') return `快捷键：${[].concat(args.keys || []).map(short).join(' + ')}`;
+        if (name === 'desktop_scroll') return `滚动页面（${args.direction === 'up' || Number(args.delta) > 0 ? '向上' : '向下'}）`;
+        if (name === 'request_user_takeover') return `移交用户接管${args.reason ? `：${short(args.reason)}` : ''}`;
+        if (name === 'browser') {
+            const actMap = { status:'查看状态', open:'打开网页', snapshot:'读取页面结构', click:'点击元素', type:'输入文本', press:'按键', scroll:'滚动', read:'读取正文', screenshot:'网页截图' };
+            const actLabel = actMap[args.action] || short(args.action || '操作');
+            return `浏览器 · ${actLabel}${args.url ? ` ${short(args.url)}` : args.text ? ` ${short(args.text)}` : ''}`;
+        }
+        if (name === 'load_skill') return `加载技能：${short(args.name || '')}`;
+        if (name === 'mcp_list_servers') return '查看已配置扩展服务';
+        if (name === 'mcp_call') return `扩展调用：${[args.server, args.tool].filter(Boolean).map(short).join(' / ')}`;
+        if (name === 'memory_search') return `检索记忆${args.query ? `：${short(args.query)}` : ''}`;
+        if (name === 'memory_remember') return `写入记忆${args.content || args.text ? `：${short(args.content || args.text)}` : ''}`;
+        if (name === 'memory_forget') return '遗忘指定记忆';
+        if (name === 'read_conversation') return '读取关联对话';
+        if (name === 'phone') return `手机协同 · ${short(args.action || '操作')}`;
+        if (name === 'list_files') return `列出文件${args.path && args.path !== '.' ? `：${short(args.path)}` : '列表'}`;
+        if (name === 'read_image') return `查看图片${args.path ? `：${short(args.path)}` : ''}`;
+        if (name === 'pty_terminal') return `交互终端 · ${short(args.action || '操作')}`;
+        if (name === 'todo_write') return '更新任务清单';
+        if (name === 'health_query') return `查询健康数据${args.metric ? `（${short(args.metric)}）` : ''}`;
+        if (name === 'web_search') return `联网搜索${Array.isArray(args.queries) && args.queries.length ? `：${args.queries.map(short).join('、')}` : ''}`;
+        const targetPath = name === 'edit_file' || args.path || args.file_path || args.filePath ? undefined : args.target;
+        const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, targetPath]
             .flat().filter(value => typeof value === 'string' && value))];
         const files = paths.slice(0, 3).map(value => value.split(/[\\/]/).at(-1)).join('、');
         const suffix = paths.length ? ` ${paths.length} 个文件：${files}${paths.length > 3 ? '…' : ''}` : '';
@@ -331,7 +366,9 @@
                 : /write|save|create_file|edit|patch|replace|modify/.test(name) || /^写入|^修改/.test(summary) ? 'write'
                 : /web|browser|fetch|navigate/.test(name) ? 'web'
                 : /subagent|spawn_agent|delegate|task/.test(name) ? 'subagent' : 'extension');
-            const args = toolArguments(step.arguments), paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, args.target].flat().filter(value => typeof value === 'string'))];
+            const args = toolArguments(step.arguments);
+            const targetPath = name === 'edit_file' || args.path || args.file_path || args.filePath ? undefined : args.target;
+            const paths = [...new Set([args.paths, args.files, args.file_path, args.filePath, args.path, targetPath].flat().filter(value => typeof value === 'string'))];
             const amount = ['read','write','delete'].includes(kind) ? paths.length || Number(/(\d+) 个文件/.exec(summary)?.[1]) || 1 : 1;
             counts.set(kind, (counts.get(kind) || 0) + amount);
         }
@@ -479,6 +516,14 @@
                 const taskId = `${event.sourceRef?.sessionId ? event.sourceRef.sessionId + ':' : ''}turn-${event.data?.turn}`;
                 group = {seq:event.seq, taskId, sessionId, turnStart:true, pendingRequestId:event.data?.pendingRequestId, steps:[]};
                 groups.push(group);
+            }
+            if (event.type === 'step.progress') {
+                const data = event.data || {}, key = `${data.taskId}/${data.stepId}`;
+                const step = steps.get(key);
+                if (step && step.state === 'running' && data.liveOutputLine) {
+                    step.liveOutputLine = data.liveOutputLine;
+                }
+                continue;
             }
             if (event.type.startsWith('step.')) {
                 const data = event.data || {}, key = `${data.taskId}/${data.stepId}`;

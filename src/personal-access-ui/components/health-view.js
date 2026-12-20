@@ -225,7 +225,7 @@ globalThis.WeftHealthView={mount({target,core,mobile=false,toast,openDevices,ope
           const res=await core.invokePhoneBridge('get_health_summary',{days:7});
           if(!res?.ok){toast?.(res?.error||res?.message||res?.summary||'手机暂未连接或未授权健康数据，可先在设备页查看手机状态');}
           else if(Number(res.syncedDays||0)>0){toast?.(`已从手机同步 ${res.syncedDays} 天健康记录`);await core.readHealth();}
-          else{toast?.(res.summary||'手机暂未返回可用健康记录，请在手机 M-Weft 授权 Health Connect');}
+          else{toast?.(res.summary||'手机暂未返回可用健康记录，请在手机 Mweft 授权 Health Connect');}
         }catch(cause){toast?.(core.failureMessage?.(cause)||'未能联系到手机，请确认手机端保持在线');}
         finally{syncingPhone=false;render();}
       },'health-control health-control-primary');
@@ -305,9 +305,9 @@ globalThis.WeftHealthView={mount({target,core,mobile=false,toast,openDevices,ope
     const lastUsedText=usage.lastUsedAt?timeLabel(usage.lastUsedAt):'暂无记录';
     const lateMinsText=H.finite(usage.lateNightMinutes)?`${H.value(usage.lateNightMinutes)} 分钟`:'0 分钟';
     const activeMinsText=H.finite(usage.activeMinutes)?H.duration(usage.activeMinutes):'—';
-    const s1=el('div','health-fw-subbox');s1.append(el('span','health-muted','昨晚最晚使用电脑'),el('strong','health-medium',lastUsedText));
-    const s2=el('div','health-fw-subbox');s2.append(el('span','health-muted','凌晨 1–5 点使用'),el('strong','health-medium',lateMinsText));
-    const s3=el('div','health-fw-subbox');s3.append(el('span','health-muted','今日电脑活跃'),el('strong','health-medium',activeMinsText));
+    const s1=el('div','health-fw-subbox');s1.append(el('span','health-muted','最晚使用'),el('strong','health-medium health-fw-pc-val',lastUsedText));
+    const s2=el('div','health-fw-subbox');s2.append(el('span','health-muted','夜间 1–5 点'),el('strong','health-medium health-fw-pc-val',lateMinsText));
+    const s3=el('div','health-fw-subbox');s3.append(el('span','health-muted','今日活跃'),el('strong','health-medium health-fw-pc-val',activeMinsText));
     pcStats.append(s1,s2,s3);
 
     const rhythm=el('div','health-fw-rhythm');

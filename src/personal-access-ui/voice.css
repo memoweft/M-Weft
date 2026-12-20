@@ -20,6 +20,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.voice-preset-grid:has(> :only-child) {
+  grid-template-columns: 1fr;
+}
 @media (max-width: 640px) {
   .voice-preset-grid { grid-template-columns: 1fr; }
 }
@@ -59,6 +62,11 @@
 }
 .voice-preset-desc { margin: 0; font-size: 12.5px; line-height: 1.5; }
 .voice-preview-btn { flex-shrink: 0; }
+.voice-mic-meter { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 12px; }
+.voice-mic-meter[hidden] { display: none !important; }
+.voice-mic-meter-track { width: 100%; height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
+.voice-mic-meter-fill { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #10b981, var(--accent)); transition: width 70ms linear; }
+.voice-mic-meter-label { font-size: 12px; }
 
 /* ==========================================================================
    Inline Animated Weft Silk Ribbon Voice Composer (Morphs #message-form in-place!)

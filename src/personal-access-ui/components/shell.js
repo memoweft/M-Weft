@@ -149,10 +149,15 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         if (phase === 'loading' || phase === 'waking') return '正在加载本地语音引擎…';
         return '正在准备本地语音模型…';
     }
+    function setVoiceRecordingIndicator(level = 0) {
+        const btn = ui.byId('voice-input');
+        if (btn) btn.style.setProperty('--voice-level', String(Math.min(1, Math.max(0, level)).toFixed(2)));
+    }
     function resetVoiceButton() {
         const btn = ui.byId('voice-input');
         if (!btn) return;
         btn.classList.remove('is-recording', 'is-preparing');
+        btn.style.removeProperty('--voice-level');
         btn.setAttribute('aria-pressed', 'false');
         btn.setAttribute('aria-label', '语音输入');
         btn.title = '语音输入';
@@ -187,6 +192,8 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         }
         if (input.kind === 'sensevoice-recording') {
             clearTimeout(input.maxTimer);
+            clearInterval(input.partialTimer);
+            input.stopped = true;
             try { input.processor?.disconnect(); } catch { /* ignore */ }
             try { input.sourceNode?.disconnect(); } catch { /* ignore */ }
             try { input.sink?.disconnect(); } catch { /* ignore */ }
@@ -199,31 +206,41 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
                     let sumSq = 0;
                     for (let i = 0; i < chunk.length; i += 1) sumSq += chunk[i] * chunk[i];
                     const rms = chunk.length ? Math.sqrt(sumSq / chunk.length) : 0;
-                    if (rms >= 0.012) voicedChunks += 1;
+                    if (rms >= 0.004) voicedChunks += 1;
                 }
-                if (voicedChunks < 2) { ui.toast('没有录到清晰语音，请再试一次'); return; }
+                if (voicedChunks < 1) { ui.toast('没有录到声音，请检查「设置 → 语音与朗读」中的麦克风设备'); return; }
                 const audioBase64 = encodePcm16MonoWavBase64(input.chunks, input.sampleRate);
                 if (!audioBase64) { ui.toast('没有录到声音，请再试一次'); return; }
                 const transcribing = { kind: 'sensevoice-transcribing', aborted: false };
                 ui.voiceInput = transcribing;
                 const btn = ui.byId('voice-input');
                 btn.classList.add('is-preparing');
-                btn.setAttribute('aria-label', '正在识别语音');
-                btn.title = '正在本地识别语音…';
+                btn.setAttribute('aria-label', '正在润色识别文字');
+                btn.title = '正在由模型校对识别文字…';
+                const applyDraft = (finalText) => {
+                    if (!finalText || input.scope.generation !== core.state.identityGeneration || input.scope.session !== core.state.selectedSessionId ||
+                        input.scope.source !== core.state.activeChatSource || input.scope.conversation !== core.state.selectedPhoneConversationId) return;
+                    const field = ui.byId('message-text');
+                    const base = input.baseDraft || '';
+                    const join = base && !/\s$/.test(base) ? ' ' : '';
+                    field.value = `${base}${join}${finalText}`;
+                    ui.updateAvailability();
+                    field.focus();
+                };
                 void core.accessApi('/speech/transcribe', {
                     method: 'POST',
                     protectedWrite: true,
-                    body: { audioBase64, language: 'auto' },
+                    body: { audioBase64, language: 'zh', partial: false, llmPolish: true, sessionId: core.state.selectedSessionId || '' },
                     timeoutMs: 130000,
                 }).then((result) => {
                     if (ui.voiceInput === transcribing) { ui.voiceInput = null; resetVoiceButton(); }
                     if (transcribing.aborted) return;
                     const text = String(result?.text || '').trim();
-                    if (text) insertVoiceTranscript(text, input.scope);
-                    else ui.toast('没有识别到语音内容，请再试一次');
+                    if (text) applyDraft(text);
+                    else if (!input.lastPartialText) ui.toast('未识别出清晰文字，请靠近麦克风再试一次');
                 }).catch((error) => {
                     if (ui.voiceInput === transcribing) { ui.voiceInput = null; resetVoiceButton(); }
-                    if (!transcribing.aborted) ui.toast(core.failureMessage?.(error) || '本地语音识别未完成，请重试');
+                    if (!transcribing.aborted) ui.toast(core.failureMessage?.(error) || '语音识别未完成，请重试');
                 });
             }
             return;
@@ -276,10 +293,12 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         }
         let stream;
         try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+            const audioConstraints = globalThis.WeftVoice?.getAudioInputConstraints?.()
+                || { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+            stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
         } catch (error) {
             if (startSeq === voiceInputStartSeq) {
-                ui.toast(error?.name === 'NotAllowedError' ? '请允许应用使用麦克风后重试' : '无法打开麦克风，请检查系统录音设备');
+                ui.toast(error?.name === 'NotAllowedError' ? '请允许应用使用麦克风后重试' : '无法打开麦克风，请在「设置 → 语音与朗读」选择麦克风设备');
             }
             return;
         }
@@ -296,18 +315,21 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             return;
         }
         const audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+            try { await audioCtx.resume(); } catch { /* ignore */ }
+        }
         const sourceNode = audioCtx.createMediaStreamSource(stream);
         const processor = audioCtx.createScriptProcessor(4096, 1, 1);
         const sink = audioCtx.createGain();
         sink.gain.value = 0;
         const chunks = [];
-        processor.onaudioprocess = (event) => {
-            const channel = event.inputBuffer.getChannelData(0);
-            chunks.push(new Float32Array(channel));
-        };
-        sourceNode.connect(processor);
-        processor.connect(sink);
-        sink.connect(audioCtx.destination);
+        const field = ui.byId('message-text');
+        const baseDraft = field.value;
+        const joinPrefix = baseDraft && !/\s$/.test(baseDraft) ? ' ' : '';
+        let speechDetected = false;
+        let lastUiTick = 0;
+        let partialBusy = false;
+        let lastPartialChunkCount = 0;
         const limitSec = Math.max(10, Math.min(118, (maxDurationSeconds || 120) - 2));
         const recording = {
             kind: 'sensevoice-recording',
@@ -319,16 +341,66 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             chunks,
             sampleRate: audioCtx.sampleRate || 48000,
             scope,
+            baseDraft,
+            lastPartialText: '',
+            stopped: false,
+            partialTimer: null,
             maxTimer: setTimeout(() => {
                 if (ui.voiceInput === recording) stopVoiceInput({ transcribe: true });
             }, limitSec * 1000),
         };
+        // Stream live spoken words directly into #message-text while speaking;
+        // never auto-cut off mid-thought — click mic again when ready to finish & LLM-polish!
+        recording.partialTimer = setInterval(() => {
+            if (recording.stopped || ui.voiceInput !== recording || partialBusy || !speechDetected) return;
+            if (chunks.length <= lastPartialChunkCount + 3) return;
+            lastPartialChunkCount = chunks.length;
+            const snapshot = chunks.slice();
+            const audioBase64 = encodePcm16MonoWavBase64(snapshot, recording.sampleRate);
+            if (!audioBase64) return;
+            partialBusy = true;
+            void core.accessApi('/speech/transcribe', {
+                method: 'POST',
+                protectedWrite: true,
+                body: { audioBase64, language: 'zh', partial: true, llmPolish: false },
+                timeoutMs: 12000,
+            }).then((res) => {
+                if (recording.stopped || ui.voiceInput !== recording) return;
+                const liveText = String(res?.text || '').trim();
+                if (liveText && scope.generation === core.state.identityGeneration && scope.session === core.state.selectedSessionId &&
+                    scope.source === core.state.activeChatSource && scope.conversation === core.state.selectedPhoneConversationId) {
+                    recording.lastPartialText = liveText;
+                    field.value = `${baseDraft}${joinPrefix}${liveText}`;
+                    ui.updateAvailability();
+                }
+            }).catch(() => { /* ignore transient partial tick */ }).finally(() => { partialBusy = false; });
+        }, 950);
+        processor.onaudioprocess = (event) => {
+            if (ui.voiceInput !== recording) return;
+            const channel = event.inputBuffer.getChannelData(0);
+            const copy = new Float32Array(channel);
+            chunks.push(copy);
+            let sumSq = 0;
+            for (let i = 0; i < copy.length; i += 2) sumSq += copy[i] * copy[i];
+            const rms = Math.sqrt(sumSq / (copy.length / 2));
+            const now = Date.now();
+            const level = Math.min(1, rms * 14);
+            if (rms >= 0.0055) speechDetected = true;
+            if (now - lastUiTick >= 90) {
+                lastUiTick = now;
+                setVoiceRecordingIndicator(level);
+            }
+        };
+        sourceNode.connect(processor);
+        processor.connect(sink);
+        sink.connect(audioCtx.destination);
         ui.voiceInput = recording;
         const btn = ui.byId('voice-input');
         btn.classList.add('is-recording');
         btn.setAttribute('aria-pressed', 'true');
-        btn.setAttribute('aria-label', '停止语音输入');
-        btn.title = '正在本地录音，再次点击结束并识别';
+        btn.setAttribute('aria-label', '完成语音输入');
+        btn.title = '正在实时听写（思考停顿不会中断），说完再点一次即可校对定稿';
+        setVoiceRecordingIndicator(0.18);
     }
     let voiceInputStarting = false;
     async function startVoiceInput() {
@@ -352,6 +424,7 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         const stillCurrent = () => startSeq === voiceInputStartSeq && !ui.voiceInput && core.state.currentView === 'assistant' &&
             scope.generation === core.state.identityGeneration && scope.session === core.state.selectedSessionId &&
             scope.source === core.state.activeChatSource && scope.conversation === core.state.selectedPhoneConversationId;
+        let input = null;
         try {
             if (core.state.activeChatSource !== 'phone') {
                 try {
@@ -383,38 +456,66 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
                 ui.toast('当前环境暂不支持语音输入');
                 return;
             }
-            const input = new Recognition();
+            input = new Recognition();
             ui.voiceInput = input;
             input.lang = 'zh-CN';
+            input.continuous = false;
+            input.interimResults = true;
+            input.maxAlternatives = 1;
         } finally {
             voiceInputStarting = false;
         }
-        input.interimResults = false;
+        if (!input) return;
+        const field = ui.byId('message-text');
+        const baseDraft = field.value;
+        const joinPrefix = baseDraft && !/\s$/.test(baseDraft) ? ' ' : '';
+        let latestTranscript = '';
         input.onresult = (event) => {
             if (ui.voiceInput !== input) return;
-            const text = [...event.results].map((result) => result[0]?.transcript || '').join('');
-            if (text) insertVoiceTranscript(text, scope);
+            let text = '';
+            for (let i = 0; i < event.results.length; i += 1) {
+                text += event.results[i]?.[0]?.transcript || '';
+            }
+            latestTranscript = text.trim();
+            if (latestTranscript && scope.generation === core.state.identityGeneration && scope.session === core.state.selectedSessionId &&
+                scope.source === core.state.activeChatSource && scope.conversation === core.state.selectedPhoneConversationId) {
+                field.value = `${baseDraft}${joinPrefix}${latestTranscript}`;
+                ui.updateAvailability();
+            }
         };
         input.onerror = (event) => {
-            if (ui.voiceInput === input && event.error !== 'aborted')
-                ui.toast(event.error === 'not-allowed' ? '请允许浏览器使用麦克风后重试' : '语音输入未完成，请重试');
+            if (ui.voiceInput !== input) return;
+            ui.voiceInput = null;
+            resetVoiceButton();
+            const code = event?.error || '';
+            if (code === 'aborted') return;
+            if (code === 'not-allowed' || code === 'service-not-allowed') ui.toast('请允许应用使用麦克风后重试');
+            else if (code === 'audio-capture') ui.toast('未检测到可用麦克风，请检查蓝牙耳机连接');
+            else if (code === 'no-speech') ui.toast('未检测到人声，请对着麦克风再试一次');
+            else if (code === 'network') ui.toast('语音识别网络不可达，请检查网络连接');
+            else ui.toast('语音输入未完成，请重试');
         };
         input.onend = () => {
             if (ui.voiceInput === input) {
                 ui.voiceInput = null;
-                ui.stopVoiceInput();
-                ui.byId('message-text').focus();
+                resetVoiceButton();
+                if (latestTranscript && field.value === baseDraft) {
+                    insertVoiceTranscript(latestTranscript, scope);
+                }
+                field.focus();
             }
         };
-        ui.byId('voice-input').classList.add('is-recording');
-        ui.byId('voice-input').setAttribute('aria-pressed', 'true');
-        ui.byId('voice-input').setAttribute('aria-label', '停止语音输入');
+        const btn = ui.byId('voice-input');
+        btn.classList.add('is-recording');
+        btn.setAttribute('aria-pressed', 'true');
+        btn.setAttribute('aria-label', '停止语音输入');
+        btn.title = '正在聆听，再次点击结束';
         try {
             input.start();
-        }
-        catch {
-            ui.stopVoiceInput();
-            ui.toast('无法开始语音输入，请重试');
+        } catch {
+            ui.voiceInput = null;
+            resetVoiceButton();
+            ui.toast('无法开始语音输入，请检查麦克风权限或蓝牙耳机');
         }
     }
     function takeSetupGrant() {
@@ -439,19 +540,32 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
             feedback.onclick = () => ui.messageActions.openFeedback(feedback); element.append(feedback);
         }
     }
+    function hideToastElement(element) {
+        try { if (element.matches?.(':popover-open')) element.hidePopover(); } catch { /* ignore */ }
+        element.hidden = true;
+        element.textContent = '';
+    }
     function toast(message, undo) {
         const element = ui.byId('toast');
         element.textContent = message;
         element.hidden = false;
         if (undo) {
             const button = ui.element('button', 'toast-undo', '撤销归档'); button.type = 'button';
-            button.onclick = async () => { button.disabled = true; try { await undo(); element.hidden = true; }
+            button.onclick = async () => { button.disabled = true; try { await undo(); hideToastElement(element); }
                 catch (error) { ui.toast(core.failureMessage(error)); } };
             element.append(button);
         }
+        // Promote to browser Top Layer so toast always renders above open modal <dialog>s (e.g. Settings).
+        if (typeof element.showPopover === 'function') {
+            try {
+                if (element.getAttribute('popover') !== 'manual') element.setAttribute('popover', 'manual');
+                if (element.matches(':popover-open')) element.hidePopover();
+                element.showPopover();
+            } catch { /* fallback to fixed z-index */ }
+        }
         if (core.state.toastTimer)
             clearTimeout(core.state.toastTimer);
-        core.state.toastTimer = setTimeout(() => { element.hidden = true; element.textContent = ''; }, undo ? 10000 : 5000);
+        core.state.toastTimer = setTimeout(() => hideToastElement(element), undo ? 10000 : 5000);
     }
     function clearPasswords(...ids) {
         for (const id of ids) {
@@ -782,6 +896,29 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         });
 
         ui.byId('rail-backdrop').addEventListener('click', ui.closeRail);
+        const capsuleToggle = ui.byId('capsule-toggle');
+        if (capsuleToggle) {
+            capsuleToggle.addEventListener('click', async () => {
+                try {
+                    const res = typeof globalThis.weftmateDesktop?.capsule === 'function'
+                        ? await globalThis.weftmateDesktop.capsule('toggle')
+                        : await fetch('/personal/v1/capsule/control', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'toggle' }),
+                        }).then(r => r.json().catch(() => null)).then(d => d?.result || d);
+                    if (res?.headless) {
+                        window.open('/personal/v1/ui/capsule.html', 'mweft_capsule', 'width=440,height=340,noopener');
+                        return;
+                    }
+                    const vis = Boolean(res?.visible);
+                    capsuleToggle.setAttribute('aria-pressed', String(vis));
+                    capsuleToggle.classList.toggle('is-active', vis);
+                } catch {
+                    ui.toast('悬浮胶囊暂不可用');
+                }
+            });
+        }
         window.WeftDesktop?.init({ renderSessions: ui.renderSessions, openAccount: core.openAccount, sendDraft: core.sendDraft, addFiles: core.addAttachmentFiles, toast: ui.toast,
             stop: core.stopCurrentTurn, isAssistant: () => core.state.currentView === 'assistant', openSearch: () => ui.openSearch?.(), openShortcuts: () => ui.openShortcuts?.(), resources: core.loadConversationResources, openResource: ui.openConversationResource });
         if (window.WeftDesktop)

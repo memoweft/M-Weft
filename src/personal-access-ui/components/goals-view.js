@@ -52,7 +52,7 @@ globalThis.WeftGoalsView={mount({target,core,openSource,toast}){
         const field=(label,type,value)=>{const wrap=el('label','goals-field'),input=el(type==='select'?'select':type==='textarea'?'textarea':'input');if(input.tagName==='INPUT')input.type=type;input.setAttribute('aria-label',label);input.value=value??'';wrap.append(el('span','',label),input);form.append(wrap);return input;};
         const name=field(kind==='schedule'?'要做什么':'目标标题',kind==='schedule'?'textarea':'text',row?.text??row?.title);name.required=true;name.maxLength=kind==='schedule'?32000:160;
         const session=field('所属对话','select');
-        for(const item of core.goalsPage.sessions.filter(s=>s.taskAvailable!==false)){const opt=el('option','',item.kind==='main'?'M-Weft 主对话':item.temporary||item.hasTemporaryContent?'临时对话':item.title||'旁聊');opt.value=item.sessionId;session.append(opt);}
+        for(const item of core.goalsPage.sessions.filter(s=>s.taskAvailable!==false)){const opt=el('option','',item.kind==='main'?'Mweft 主对话':item.temporary||item.hasTemporaryContent?'临时对话':item.title||'旁聊');opt.value=item.sessionId;session.append(opt);}
         session.value=row?.sessionId??row?.source?.sessionId??core.state.selectedSessionId??session.options[0]?.value??'';session.required=true;session.disabled=!!row;
         if(!session.options.length)form.append(el('p','muted','先开始一个对话，再来关联安排或目标。'));
         let description,mode,repeat,date,time,weekday,monthday,interval;
@@ -120,7 +120,7 @@ globalThis.WeftGoalsView={mount({target,core,openSource,toast}){
         if(unsupported)kind='unavailable';
         const block=el('div',`goals-state goals-state-${kind}`);block.setAttribute('role',kind==='error'?'alert':'status');
         if(kind==='loading')block.append(WeftControls.skeleton({rows:2}));
-        else{block.append(WeftIcons.create(kind==='error'?'warn':{tasks:'allow',schedules:'clock',goals:'chart'}[key],20),el('strong','',unsupported?`${{tasks:'任务进展',schedules:'定时任务',goals:'长期目标'}[key]}尚未接入`:kind==='error'?'暂时无法读取':{tasks:'现在没有进行中的任务',schedules:'安排下一件事',goals:'持续推进想完成的事'}[key]),el('p','goals-meta',unsupported?`更新电脑上的 M-Weft 后，就能在这里${{tasks:'查看正在做的事',schedules:'安排之后要做的事',goals:'接着推进长期计划'}[key]}。`:message));if(kind==='error')block.append(button('重试',()=>core.readGoals()));}
+        else{block.append(WeftIcons.create(kind==='error'?'warn':{tasks:'allow',schedules:'clock',goals:'chart'}[key],20),el('strong','',unsupported?`${{tasks:'任务进展',schedules:'定时任务',goals:'长期目标'}[key]}尚未接入`:kind==='error'?'暂时无法读取':{tasks:'现在没有进行中的任务',schedules:'安排下一件事',goals:'持续推进想完成的事'}[key]),el('p','goals-meta',unsupported?`更新电脑上的 Mweft 后，就能在这里${{tasks:'查看正在做的事',schedules:'安排之后要做的事',goals:'接着推进长期计划'}[key]}。`:message));if(kind==='error')block.append(button('重试',()=>core.readGoals()));}
         return block;
     }
     function render(){

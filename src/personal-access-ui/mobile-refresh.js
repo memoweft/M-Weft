@@ -6,7 +6,7 @@ globalThis.WeftUiComponents.factories.mobileRefresh=(core,ui)=>({mountMobileRefr
     rail.querySelector('.rail-footer').before(footer);if(search)footer.append(search);if(creation)footer.append(creation);
     const create=ui.byId('new-session');create.setAttribute('aria-label','新建旁聊');create.replaceChildren(WeftIcons.create('compose',20));
     const versionRow=ui.byId('settings-host-version')?.closest('.settings-row');
-    if(versionRow){const label=versionRow.querySelector('label'),help=versionRow.querySelector('p');if(label)label.textContent='电脑上的版本';if(help)help.textContent='当前连接电脑上的 M-Weft。';}
+    if(versionRow){const label=versionRow.querySelector('label'),help=versionRow.querySelector('p');if(label)label.textContent='电脑上的版本';if(help)help.textContent='当前连接电脑上的 Mweft。';}
     const status=ui.element('small','remote-connection-copy');ui.byId('assistant-title').after(status);
     const paintConnection=ui.paintConnection;
     ui.paintConnection=(...args)=>{const result=paintConnection(...args);const view=core.connectionView();status.dataset.connectionKind=view.kind;status.textContent=view.kind==='online'?'已连接':view.label;return result;};

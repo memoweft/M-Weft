@@ -1,18 +1,12 @@
-use crate::{CaptureResult, PilotError, ScreenRect, UiElementNode, UiTreeSnapshot, WindowInfo};
-use image::codecs::jpeg::JpegEncoder;
-use image::codecs::png::PngEncoder;
-use image::{ColorType, ImageEncoder};
-use std::io::Cursor;
-use std::mem::size_of;
+use crate::{PilotError, ScreenRect, UiElementNode, UiTreeSnapshot, WindowInfo};
 use std::time::Instant;
-use weft_core::crypto::sha256_hex;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
-use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
-};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, TreeScope,
@@ -26,38 +20,42 @@ use windows::Win32::UI::Accessibility::{
     UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
     UIA_TreeItemControlTypeId,
 };
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
-    VK_ESCAPE, VK_HOME, VK_LEFT, VK_LMENU, VK_LWIN, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
-    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetForegroundWindow, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SW_RESTORE,
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+    ShowWindow, SW_RESTORE,
 };
+use windows::core::PWSTR;
 
-pub fn enable_dpi_awareness() {
-    unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+pub use crate::win32_input::{enable_dpi_awareness, get_virtual_screen_bounds};
+use crate::win32_capture::capture_raw_bgra;
+
+fn read_process_basename(pid: u32) -> String {
+    if pid == 0 {
+        return String::new();
     }
-}
-
-pub fn get_virtual_screen_bounds() -> ScreenRect {
     unsafe {
-        ScreenRect {
-            left: GetSystemMetrics(SM_XVIRTUALSCREEN),
-            top: GetSystemMetrics(SM_YVIRTUALSCREEN),
-            width: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
-            height: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = vec![0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        if !ok || len == 0 {
+            return String::new();
         }
+        let full = String::from_utf16_lossy(&buf[..(len as usize)]);
+        std::path::Path::new(&full)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
     }
 }
 
@@ -77,6 +75,7 @@ fn read_window_info(hwnd: HWND) -> Option<WindowInfo> {
 
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let process_name = read_process_basename(pid);
 
         let mut r = RECT::default();
         if GetWindowRect(hwnd, &mut r).is_err() {
@@ -86,6 +85,7 @@ fn read_window_info(hwnd: HWND) -> Option<WindowInfo> {
             hwnd: hwnd.0 as isize,
             title,
             class_name,
+            process_name,
             pid,
             rect: ScreenRect {
                 left: r.left,
@@ -132,109 +132,32 @@ pub fn focus_window_by_hint(hint: &str) -> Result<Option<WindowInfo>, PilotError
     }
     let wins = list_visible_windows()?;
     let target = wins.into_iter().find(|w| {
-        w.title.to_lowercase().contains(&needle) || w.class_name.to_lowercase().contains(&needle)
+        let proc_stem = w.process_name.trim_end_matches(".exe").to_lowercase();
+        w.title.to_lowercase().contains(&needle)
+            || w.class_name.to_lowercase().contains(&needle)
+            || (!proc_stem.is_empty() && (proc_stem.contains(&needle) || needle.contains(&proc_stem)))
     });
     if let Some(win) = &target {
         let hwnd = HWND(win.hwnd as *mut core::ffi::c_void);
         unsafe {
+            let fg = GetForegroundWindow();
+            let fg_tid = if !fg.0.is_null() {
+                GetWindowThreadProcessId(fg, None)
+            } else {
+                0
+            };
+            let cur_tid = GetCurrentThreadId();
+            let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
             let _ = SetForegroundWindow(hwnd);
+            if attached {
+                let _ = AttachThreadInput(cur_tid, fg_tid, false);
+            }
         }
     }
     Ok(target)
-}
-
-pub fn capture_screen(region: Option<ScreenRect>, jpeg_quality: Option<u8>) -> Result<CaptureResult, PilotError> {
-    enable_dpi_awareness();
-    let t0 = Instant::now();
-    let rect = region.unwrap_or_else(get_virtual_screen_bounds);
-    let w = rect.width.clamp(1, 8192);
-    let h = rect.height.clamp(1, 8192);
-
-    let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
-    unsafe {
-        let screen_dc = GetDC(HWND(std::ptr::null_mut()));
-        if screen_dc.is_invalid() {
-            return Err(PilotError::Win32("GetDC returned null".to_string()));
-        }
-        let mem_dc = CreateCompatibleDC(screen_dc);
-        if mem_dc.is_invalid() {
-            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
-            return Err(PilotError::Win32("CreateCompatibleDC returned null".to_string()));
-        }
-        let bmp = CreateCompatibleBitmap(screen_dc, w, h);
-        if bmp.is_invalid() {
-            let _ = DeleteDC(mem_dc);
-            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
-            return Err(PilotError::Win32("CreateCompatibleBitmap returned null".to_string()));
-        }
-        let old = SelectObject(mem_dc, bmp);
-
-        let blit_res = BitBlt(mem_dc, 0, 0, w, h, screen_dc, rect.left, rect.top, SRCCOPY);
-        let mut bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h, // top-down DIB
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        if blit_res.is_ok() {
-            GetDIBits(
-                mem_dc,
-                bmp,
-                0,
-                h as u32,
-                Some(bgra.as_mut_ptr() as *mut core::ffi::c_void),
-                &mut bmi,
-                DIB_RGB_COLORS,
-            );
-        }
-
-        SelectObject(mem_dc, old);
-        let _ = DeleteObject(bmp);
-        let _ = DeleteDC(mem_dc);
-        ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
-        blit_res.map_err(|e| PilotError::Win32(format!("BitBlt failed: {e}")))?;
-    }
-
-    // Fast tight-loop BGRA -> RGB conversion
-    let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
-    for px in bgra.chunks_exact(4) {
-        rgb.push(px[2]);
-        rgb.push(px[1]);
-        rgb.push(px[0]);
-    }
-
-    let mut out = Vec::with_capacity(64 * 1024);
-    let format = if let Some(q) = jpeg_quality {
-        let mut enc = JpegEncoder::new_with_quality(&mut out, q.clamp(30, 95));
-        enc.encode(&rgb, w as u32, h as u32, ColorType::Rgb8.into())?;
-        "jpeg".to_string()
-    } else {
-        let enc = PngEncoder::new(Cursor::new(&mut out));
-        enc.write_image(&rgb, w as u32, h as u32, ColorType::Rgb8.into())?;
-        "png".to_string()
-    };
-
-    let sha256 = sha256_hex(&out);
-    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let bytes_len = out.len();
-    Ok(CaptureResult {
-        width: w as u32,
-        height: h as u32,
-        format,
-        sha256,
-        elapsed_ms,
-        bytes_len,
-        bytes: out,
-    })
 }
 
 fn control_type_label(id: i32) -> Option<&'static str> {
@@ -332,6 +255,42 @@ pub fn observe_ui_tree(max_nodes: usize) -> Result<UiTreeSnapshot, PilotError> {
         }
     }
 
+    // Hybrid WinRT OCR merge when UIA returns few elements or misses text/Edit inputs (CEF/Electron apps)
+    let needs_ocr = nodes.len() < 28 || !nodes.iter().any(|n| n.control_type == "Edit");
+    if needs_ocr && nodes.len() < cap {
+        let ocr_rect = window
+            .as_ref()
+            .filter(|w| w.rect.width > 40 && w.rect.height > 40)
+            .map(|w| w.rect)
+            .unwrap_or_else(get_virtual_screen_bounds);
+        if let Ok((w, h, bgra)) = capture_raw_bgra(ocr_rect) {
+            if let Ok(ocr_nodes) = crate::ocr_winrt::recognize_bgra_region(
+                ocr_rect.left,
+                ocr_rect.top,
+                w,
+                h,
+                &bgra,
+                nodes.len() + 1,
+            ) {
+                for cand in ocr_nodes {
+                    if nodes.len() >= cap {
+                        break;
+                    }
+                    let dup = nodes.iter().any(|existing| {
+                        (existing.center_x - cand.center_x).abs() < 18
+                            && (existing.center_y - cand.center_y).abs() < 14
+                            && existing.name == cand.name
+                    });
+                    if !dup {
+                        let mut item = cand;
+                        item.index = nodes.len() + 1;
+                        nodes.push(item);
+                    }
+                }
+            }
+        }
+    }
+
     Ok(UiTreeSnapshot {
         window,
         nodes,
@@ -411,7 +370,7 @@ unsafe fn collect_uia_cached_bfs(
             };
             if let Ok(parent) = expanded {
                 if let Ok(children) = parent.GetCachedChildren() {
-                    let len = children.Length().unwrap_or(0).min(48);
+                    let len = children.Length().unwrap_or(0).min(96);
                     for i in 0..len {
                         if let Ok(child) = children.GetElement(i) {
                             queue.push_back((child, depth + 1, false));
@@ -421,172 +380,4 @@ unsafe fn collect_uia_cached_bfs(
             }
         }
     }
-}
-
-fn pixel_to_abs(px: i32, py: i32) -> (i32, i32) {
-    let v = get_virtual_screen_bounds();
-    let dx = (((px - v.left) as f64) * 65535.0 / (v.width.max(2) - 1) as f64).round() as i32;
-    let dy = (((py - v.top) as f64) * 65535.0 / (v.height.max(2) - 1) as f64).round() as i32;
-    (dx.clamp(0, 65535), dy.clamp(0, 65535))
-}
-
-fn mouse_input(dx: i32, dy: i32, flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS, data: u32) -> INPUT {
-    INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx,
-                dy,
-                mouseData: data,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
-pub fn click_at(x: i32, y: i32, right_button: bool, double_click: bool) -> Result<(), PilotError> {
-    enable_dpi_awareness();
-    let (ax, ay) = pixel_to_abs(x, y);
-    let move_flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-    let (down, up) = if right_button {
-        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
-    } else {
-        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
-    };
-    let mut seq = vec![
-        mouse_input(ax, ay, move_flags, 0),
-        mouse_input(ax, ay, down, 0),
-        mouse_input(ax, ay, up, 0),
-    ];
-    if double_click {
-        seq.push(mouse_input(ax, ay, down, 0));
-        seq.push(mouse_input(ax, ay, up, 0));
-    }
-    unsafe {
-        SendInput(&seq, size_of::<INPUT>() as i32);
-    }
-    Ok(())
-}
-
-pub fn scroll_at(x: i32, y: i32, delta: i32) -> Result<(), PilotError> {
-    enable_dpi_awareness();
-    let (ax, ay) = pixel_to_abs(x, y);
-    let seq = [
-        mouse_input(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0),
-        mouse_input(0, 0, MOUSEEVENTF_WHEEL, delta as u32),
-    ];
-    unsafe {
-        SendInput(&seq, size_of::<INPUT>() as i32);
-    }
-    Ok(())
-}
-
-pub fn type_unicode_text(text: &str) -> Result<(), PilotError> {
-    let mut seq = Vec::with_capacity(text.len() * 2);
-    for unit in text.encode_utf16() {
-        seq.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0),
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        });
-        seq.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0),
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        });
-    }
-    if !seq.is_empty() {
-        unsafe {
-            SendInput(&seq, size_of::<INPUT>() as i32);
-        }
-    }
-    Ok(())
-}
-
-fn map_virtual_key(name: &str) -> Option<VIRTUAL_KEY> {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "ctrl" | "control" => Some(VK_CONTROL),
-        "alt" => Some(VK_LMENU),
-        "shift" => Some(VK_SHIFT),
-        "win" | "meta" | "super" => Some(VK_LWIN),
-        "enter" | "return" => Some(VK_RETURN),
-        "esc" | "escape" => Some(VK_ESCAPE),
-        "tab" => Some(VK_TAB),
-        "space" => Some(VK_SPACE),
-        "backspace" | "back" => Some(VK_BACK),
-        "delete" | "del" => Some(VK_DELETE),
-        "home" => Some(VK_HOME),
-        "end" => Some(VK_END),
-        "pageup" | "pgup" => Some(VK_PRIOR),
-        "pagedown" | "pgdn" => Some(VK_NEXT),
-        "up" => Some(VK_UP),
-        "down" => Some(VK_DOWN),
-        "left" => Some(VK_LEFT),
-        "right" => Some(VK_RIGHT),
-        s if s.len() == 1 => {
-            let b = s.as_bytes()[0].to_ascii_uppercase();
-            if b.is_ascii_alphanumeric() {
-                Some(VIRTUAL_KEY(b as u16))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-pub fn send_hotkey(keys: &[String]) -> Result<(), PilotError> {
-    let vks: Vec<VIRTUAL_KEY> = keys.iter().filter_map(|k| map_virtual_key(k)).collect();
-    if vks.is_empty() {
-        return Err(PilotError::Win32("no valid keys provided".to_string()));
-    }
-    let mut seq = Vec::with_capacity(vks.len() * 2);
-    for &vk in &vks {
-        seq.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    wScan: 0,
-                    dwFlags: Default::default(),
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        });
-    }
-    for &vk in vks.iter().rev() {
-        seq.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    wScan: 0,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        });
-    }
-    unsafe {
-        SendInput(&seq, size_of::<INPUT>() as i32);
-    }
-    Ok(())
 }

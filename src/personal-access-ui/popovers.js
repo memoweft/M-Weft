@@ -47,9 +47,13 @@
     const maxAllowedHeight = Number.isFinite(customMaxHeight) && customMaxHeight > 0
       ? Math.min(Math.max(0, bottom - top), customMaxHeight)
       : Math.max(0, bottom - top);
+    const customMinWidth = Number(menu.dataset?.minWidth);
+    const maxAllowedWidth = Math.max(0, right - left);
+    const resolvedMinWidth = Number.isFinite(customMinWidth) && customMinWidth > 0
+      ? `${Math.min(customMinWidth, maxAllowedWidth)}px` : '0';
     Object.assign(menu.style, { position: 'fixed', inset: 'auto', margin: '0',
-      boxSizing: 'border-box', minWidth: '0', minHeight: '0',
-      maxWidth: `${Math.max(0, right - left)}px`, maxHeight: `${maxAllowedHeight}px`,
+      boxSizing: 'border-box', minWidth: resolvedMinWidth, minHeight: '0',
+      maxWidth: `${maxAllowedWidth}px`, maxHeight: `${maxAllowedHeight}px`,
       overflow: 'auto', overscrollBehavior: 'contain' });
     const anchor = trigger.getBoundingClientRect();
     const width = menu.offsetWidth, naturalHeight = Math.max(menu.offsetHeight, menu.scrollHeight);
@@ -220,9 +224,11 @@
       list.replaceChildren();
       for (const option of select.options) {
         if (option.hidden || !option.textContent.toLocaleLowerCase().includes(query.toLocaleLowerCase())) continue;
-        const button = document.createElement('button'); button.type = 'button'; button.textContent = option.textContent;
+        const button = document.createElement('button'); button.type = 'button';
+        const labelSpan = document.createElement('span'); labelSpan.textContent = option.textContent;
+        button.append(labelSpan);
         button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(option.selected));
-        if ((goalsControl||select.dataset.checkSelection==='true') && option.selected && globalThis.WeftIcons) button.append(WeftIcons.create('allow',16));
+        if (option.selected && globalThis.WeftIcons) button.append(WeftIcons.create('allow', 15));
         button.disabled = option.disabled || option.parentElement?.disabled;
         button.onclick = () => { select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })); sync(); close(true); };
         list.append(button);
@@ -233,6 +239,8 @@
     function open(last = false) {
       if (trigger.disabled) return;
       menu.replaceChildren(); search = null;
+      const triggerWidth = Math.round(trigger.getBoundingClientRect().width || 0);
+      menu.dataset.minWidth = String(Math.max(triggerWidth, 180));
       if (select.options.length > 8 || select.dataset.searchable === 'true') {
         search = document.createElement('input'); search.type = 'search'; search.placeholder = select.dataset.customYear === 'true' ? '输入或搜索年份' : '搜索选项'; search.setAttribute('aria-label', `搜索${label}`);
         search.oninput = () => render(search.value); menu.append(search);

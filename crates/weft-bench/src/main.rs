@@ -69,7 +69,7 @@ async fn main() -> anyhow::Result<()> {
     let owner = "bench-owner";
 
     // 1. 300 durable manual memory writes (SQLite WAL + FTS5) — matches v1.3.1 baseline exactly
-    let db_path = temp_dir.join("weftmate.db");
+    let db_path = temp_dir.join("mweft.db");
     let db = WeftDb::open(&db_path)?;
     let mem = MemoryService::new(db);
 

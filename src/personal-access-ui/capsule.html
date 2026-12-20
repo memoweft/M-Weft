@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mweft 悬浮胶囊</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%230d0f14'/%3E%3Ccircle cx='12' cy='12' r='4' fill='%2360a5fa'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/personal/v1/ui/capsule.css">
+</head>
+<body>
+  <main id="capsule-root" class="capsule-shell" data-phase="idle" data-expanded="false" data-listening="false">
+    <div class="cap-aurora" aria-hidden="true"></div>
+
+    <!-- Unified Top Bar (Compact Pill <-> Expanded Header) -->
+    <header id="capsule-pill" class="capsule-pill" role="region" aria-label="Mweft 悬浮胶囊">
+      <div id="cap-drag-area" class="cap-main-hit" title="点击展开或收起 · 按住拖动位置 · 双击居中">
+        <span class="cap-orb" aria-hidden="true">
+          <span class="cap-orb-ring"></span>
+          <span class="cap-orb-core"></span>
+        </span>
+        <div class="cap-title-stack">
+          <span id="cap-status-text" class="cap-status-text">Mweft 待命</span>
+          <span id="cap-mini-sub" class="cap-mini-sub" hidden></span>
+        </div>
+      </div>
+
+      <div class="cap-pill-actions">
+        <button type="button" id="cap-stop-pill" class="cap-ghost-btn is-stop" title="停止当前任务" aria-label="停止当前任务" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>
+        </button>
+        <button type="button" id="cap-voice-pill" class="cap-ghost-btn cap-voice-btn" title="单次语音插话" aria-label="单次语音插话" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a2.75 2.75 0 0 0-2.75 2.75v5.5a2.75 2.75 0 0 0 5.5 0v-5.5A2.75 2.75 0 0 0 12 3.5z" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M18 11.25a6 6 0 0 1-12 0M12 17.5v3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" id="cap-live-voice-btn" class="cap-ghost-btn cap-live-btn" title="实时语音常开监听（随时说话插话，说“停止”秒停）" aria-label="实时语音常开监听" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 10.5v3M8.25 7.5v9M12 4.5v15M15.75 7.5v9M19.5 10.5v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" id="cap-tts-btn" class="cap-ghost-btn cap-exp-only" title="语音播报回复" aria-label="语音播报回复" aria-pressed="false" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9.5h3.5l4.5-4v13l-4.5-4H5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M16 9.2a4 4 0 0 1 0 5.6M18.5 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" id="cap-pin-btn" class="cap-ghost-btn cap-exp-only" title="固定显示（完成后不自动隐藏）" aria-label="固定显示" aria-pressed="false" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5l5 5-1.5 1.5-1.5-.5-3.5 3.5.5 2.5-1.5 1.5-3-3-4 4-1-1 4-4-3-3 1.5-1.5 2.5.5 3.5-3.5-.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" id="cap-focus-pill" class="cap-ghost-btn" title="回到 Mweft 主窗口" aria-label="回到主窗口">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5h4v4M18.5 5.5l-6.5 6.5M10.5 6.5H7.5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" id="cap-expand-pill" class="cap-ghost-btn" title="展开" aria-label="展开或收起" aria-expanded="false">
+          <svg class="cap-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" id="cap-hide-btn" class="cap-ghost-btn cap-exp-only" title="隐藏悬浮胶囊" aria-label="隐藏悬浮胶囊" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Expanded Dynamic Sheet -->
+    <section id="capsule-body" class="capsule-body" hidden>
+      <div class="cap-context-row">
+        <span id="cap-session-title" class="cap-session-title">新对话</span>
+        <span class="cap-dot-sep" aria-hidden="true">·</span>
+        <span id="cap-phase-badge" class="cap-phase-badge">已就绪</span>
+      </div>
+
+      <div id="cap-approval-box" class="cap-approval-box" hidden>
+        <p id="cap-approval-reason" class="cap-approval-reason"></p>
+        <div class="cap-approval-actions">
+          <button type="button" id="cap-approve-allow" class="cap-btn is-allow">允许一次</button>
+          <button type="button" id="cap-approve-deny" class="cap-btn is-deny">拒绝</button>
+        </div>
+      </div>
+
+      <div id="cap-live-card" class="cap-live-card">
+        <div id="cap-user-line" class="cap-user-line" hidden></div>
+        <div id="cap-detail-line" class="cap-detail-line">随时语音或文字交办任务</div>
+        <div id="cap-reply-preview" class="cap-reply-preview" hidden></div>
+      </div>
+
+      <div id="cap-voice-banner" class="cap-voice-banner" hidden>
+        <span class="cap-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span id="cap-voice-transcript" class="cap-voice-transcript">正在聆听你的语音指令…</span>
+        <button type="button" id="cap-voice-send" class="cap-voice-send-btn">发送</button>
+      </div>
+
+      <form id="cap-steer-form" class="cap-steer-form">
+        <input id="cap-steer-input" class="cap-steer-input" type="text" autocomplete="off" placeholder="直接发消息，或实时插话引导…" maxlength="2000">
+        <button type="button" id="cap-voice-dock" class="cap-input-icon cap-voice-btn" title="语音输入并发送" aria-label="语音输入" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a2.75 2.75 0 0 0-2.75 2.75v5.5a2.75 2.75 0 0 0 5.5 0v-5.5A2.75 2.75 0 0 0 12 3.5z" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M18 11.25a6 6 0 0 1-12 0M12 17.5v3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+        </button>
+        <button type="submit" id="cap-send-btn" class="cap-send-circle" title="发送" aria-label="发送">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6.5 10.5L12 5l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </form>
+      <div id="cap-toast" class="cap-toast" role="status" aria-live="polite" hidden></div>
+    </section>
+  </main>
+  <script src="/personal/v1/ui/capsule.js"></script>
+</body>
+</html>

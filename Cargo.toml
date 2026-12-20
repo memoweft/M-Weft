@@ -59,7 +59,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 portable-pty = "0.8"
 
 # Desktop Shell (Tauri 2)
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-build = { version = "2", features = [] }
 
 # Internal workspace crates

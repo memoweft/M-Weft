@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "M-Weft",
+  "productName": "Mweft",
   "version": "2.0.0",
-  "identifier": "com.memoweft.weftmate.rust",
+  "identifier": "com.memoweft.mweft",
   "build": {
     "frontendDist": "dist"
   },

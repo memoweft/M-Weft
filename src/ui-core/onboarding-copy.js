@@ -2,11 +2,11 @@
 globalThis.WeftOnboardingCopy = Object.freeze({
   mobileConnect: '连接你的电脑', mobileHelp: '在电脑上添加设备；扫描二维码或粘贴配对码，登录同一账号，核对两边的六位数字后在电脑上确认。', mobileWaiting: '请在电脑上核对这六位数字并确认',
   steps: ['欢迎', '账户', '选模型', '记忆', '导入历史', '连手机', '第一句话'],
-  titles: ['你好，我是 M-Weft', '从这台电脑开始', '选一个一起工作的模型', '越聊，越了解你', '把过去带过来', '手机上，随时接着聊', '现在，说出第一句话'],
+  titles: ['你好，我是 Mweft', '从这台电脑开始', '选一个一起工作的模型', '越聊，越了解你', '把过去带过来', '手机上，随时接着聊', '现在，说出第一句话'],
   descriptions: ['本地优先的个人助手：记得你，能在电脑上办事，手机上也能随时找到它。', '云账号让你的设备连在一起；也可以先把账户与资料留在这台电脑。', '模型由你自带。密钥保存在这台电脑的安全凭证中；使用云模型时，对话会发给所选提供方。', '对话和记忆是两回事。你可以查看、纠正，也可以让它忘掉。', '可以导入 ChatGPT、Claude 的聊天记录，或本机 Codex、Claude Code 会话。先看看要读哪些内容与用量，再由你决定开始；也可以跳过。', '用手机扫描二维码，或在手机的连接页面粘贴配对码。新设备需要你在这台电脑上批准。', '从一个真实的小任务开始。点示例会填入输入框，由你发送。'],
   back: '返回', skip: '跳过这步', next: '继续', start: '开始聊天', later: '稍后设置', replay: '重新查看引导',
   progress: (index, total) => `首次使用引导，第 ${index + 1} 步，共 ${total} 步`,
-  accountCloud: '注册 / 登录 M-Weft 云账号', accountLocal: '先离线使用这台电脑', accountDone: '账户已准备好，可以继续。', accountNeeded: '请先创建或登录账户，才能保存模型或连接手机。',
+  accountCloud: '注册 / 登录 Mweft 云账号', accountLocal: '先离线使用这台电脑', accountDone: '账户已准备好，可以继续。', accountNeeded: '请先创建或登录账户，才能保存模型或连接手机。',
   preferredName: '怎么称呼你', nameHint: '可选，以后也可以在设置 → 个性化修改。', nameUnavailable: '个性化设置尚未就绪，可以稍后在设置里填写。',
   modelProvider: '模型提供方', modelAddress: '服务地址', modelId: '模型名称', modelKey: '粘贴密钥', modelName: '显示名称',
   advanced: '调整地址与模型', testMessage: '发送一条短消息验证（会使用模型额度）',

@@ -291,6 +291,7 @@
     }
     async configure() {
       this.config = await this.json('/cloud/config');
+      if (!this.config || this.config.enabled === false || this.config.localOnly) throw new Error('CLOUD_LOCAL_ONLY');
       if (this.clientId) this.config.clientId = this.clientId;
       const origin = secureOrigin(this.config.issuer);
       if (this.config.issuer !== origin + '/personal/v1/cloud/oidc' || !this.config.clientId || !this.config.hostId) throw new Error('INVALID_CONFIGURATION');

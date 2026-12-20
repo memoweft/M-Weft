@@ -122,7 +122,7 @@
           const row = element('article', '', `offline-message ${message.role}`);
           const body = globalThis.WeftContent ? WeftContent.create(message.text, 'offline-message-body markdown-body') : element('div', message.text, 'offline-message-body');
           if (!globalThis.WeftContent && message.role === 'assistant' && globalThis.WeftFormat?.render) body.innerHTML = globalThis.WeftFormat.render(message.text);
-          row.append(element('span', message.role === 'user' ? '我' : 'M-Weft'), body);
+          row.append(element('span', message.role === 'user' ? '我' : 'Mweft'), body);
           const task=message.offlineTaskId&&view?.tasks?.find(t=>t.id===message.offlineTaskId);if(task){renderedTasks.add(task.id);row.append(element('p',taskNames[task.state]||'正在确认','offline-task-state'));cancellation(row,task);}
           messages.append(row);
         }
