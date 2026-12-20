@@ -153,6 +153,9 @@
         config = await this.credentials('offline-config:' + this.host);
         if (!config) throw error;
       }
+      if (config?.enabled === false || config?.localOnly) {
+        throw { code: 'CLOUD_LOCAL_ONLY', localOnly: true };
+      }
       if (this.clientId) config.clientId = this.clientId;
       const cloudOrigin = origin(config.issuer);
       if (config.issuer !== cloudOrigin + '/personal/v1/cloud/oidc' || !config.clientId || !config.hostId) fail('INVALID_CONFIGURATION');

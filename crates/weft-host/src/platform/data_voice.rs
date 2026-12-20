@@ -345,9 +345,7 @@ pub(super) async fn cloud_config_get() -> Json<Value> {
     Json(json!({
         "available": false,
         "enabled": false,
-        "issuer": "https://www.weftmate.com/personal/v1/cloud/oidc",
-        "clientId": "mweft-local",
-        "hostId": "local-rust-host"
+        "localOnly": true
     }))
 }
 

@@ -645,7 +645,7 @@ globalThis.WeftUiCore.factories.cloudAccount = (core, effects, environment) => {
         } catch (error) { auth.error = cloudError(error); core.show('owner'); paint(); return; }
       }
       try { await client.configure(); } catch (error) {
-        if (error.status === 404 || error.status === 401) {
+        if (error.status === 404 || error.status === 401 || error.localOnly || error.code === 'CLOUD_LOCAL_ONLY') {
           auth.localOnly = true;
           if (environment.desktop && await effects.startOnboarding?.(await core.api('/state'))) return;
           if (core.state.setupGrant) return localLoad();
