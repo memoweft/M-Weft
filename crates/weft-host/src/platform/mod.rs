@@ -17,6 +17,7 @@ mod records;
 mod session_crud;
 mod sessions;
 mod settings;
+mod speech_stt;
 mod telemetry;
 mod turn_finalize;
 mod turn_runner;

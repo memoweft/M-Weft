@@ -8,7 +8,7 @@
       id: 'xiaoxiao-natural',
       label: '晓晓 · 自然女声',
       tag: '内置神经语音',
-      description: '自然拟人普通话女声（Microsoft Xiaoxiao Neural），语气温和流畅，告别机械电音。',
+      description: '自然温和的普通话女声，语气流畅亲切，适合日常对话与朗读。',
       sample: '你好呀，我是织忆。很高兴认识你，有什么想聊的或者需要我帮你处理的，随时告诉我。',
     },
   ];
@@ -24,10 +24,23 @@
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
       const voiceId = VOICES.some(v => v.id === raw.voiceId) ? raw.voiceId : VOICES[0].id;
       const speed = SPEEDS.some(s => s.value === Number(raw.speed)) ? Number(raw.speed) : 1.0;
-      return { voiceId, speed, autoRead: raw.autoRead === true };
+      const inputDeviceId = typeof raw.inputDeviceId === 'string' ? raw.inputDeviceId : '';
+      const outputDeviceId = typeof raw.outputDeviceId === 'string' ? raw.outputDeviceId : '';
+      return { voiceId, speed, autoRead: raw.autoRead === true, inputDeviceId, outputDeviceId };
     } catch {
-      return { voiceId: VOICES[0].id, speed: 1.0, autoRead: false };
+      return { voiceId: VOICES[0].id, speed: 1.0, autoRead: false, inputDeviceId: '', outputDeviceId: '' };
     }
+  }
+
+  function getAudioInputConstraints() {
+    const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    if (prefs.inputDeviceId) base.deviceId = { ideal: prefs.inputDeviceId };
+    return base;
+  }
+
+  async function applyOutputDevice(audio) {
+    if (!audio || !prefs.outputDeviceId || typeof audio.setSinkId !== 'function') return;
+    try { await audio.setSinkId(prefs.outputDeviceId); } catch { /* fall back to system default */ }
   }
 
   function savePrefs(prefs) {
@@ -223,6 +236,7 @@
         state.objectUrl = url;
         const audio = new Audio(url);
         state.audio = audio;
+        await applyOutputDevice(audio);
         await new Promise((resolve) => {
           state.resolveAudio = resolve;
           audio.onended = resolve;
@@ -277,8 +291,98 @@
 
   function mountVoiceSettings(target, ui) {
     target.replaceChildren();
-    const intro = ui.element('p', 'muted voice-settings-intro', '内置自然拟人女声（晓晓），也支持配置自定义 OpenAI 兼容语音识别 / 语音合成 API 模型。');
+    const intro = ui.element('p', 'muted voice-settings-intro', '内置自然拟人女声（晓晓），可自由选择麦克风与扬声器设备，也支持接入自定义 OpenAI 兼容语音 API。');
     target.append(intro);
+
+    // Audio Input / Output Device Selection
+    const deviceGroup = ui.element('section', 'settings-group');
+    deviceGroup.append(ui.element('h3', 'settings-group-title', '音频设备（麦克风与扬声器）'));
+    const deviceCard = ui.element('div', 'settings-group-card');
+
+    const micSelect = ui.element('select');
+    micSelect.setAttribute('aria-label', '麦克风输入设备');
+    micSelect.append(new Option('默认系统麦克风', ''));
+    micSelect.addEventListener('change', () => {
+      prefs = { ...prefs, inputDeviceId: micSelect.value || '' };
+      savePrefs(prefs);
+      ui.toast('已更新麦克风输入设备');
+    });
+    const micRow = globalThis.WeftSettingsControls.row('麦克风（输入设备）', '选择用于语音输入、实时通话和悬浮胶囊监听的麦克风或蓝牙耳机。', micSelect);
+
+    const spkSelect = ui.element('select');
+    spkSelect.setAttribute('aria-label', '扬声器输出设备');
+    spkSelect.append(new Option('默认系统扬声器', ''));
+    spkSelect.addEventListener('change', () => {
+      prefs = { ...prefs, outputDeviceId: spkSelect.value || '' };
+      savePrefs(prefs);
+      ui.toast('已更新扬声器输出设备');
+    });
+    const spkRow = globalThis.WeftSettingsControls.row('扬声器 / 耳机（输出设备）', '选择朗读回复与试听时使用的音频播放设备。', spkSelect);
+
+    const refreshDevRow = ui.element('div', 'voice-api-actions');
+    const refreshDevBtn = ui.element('button', 'button secondary small', '刷新设备列表');
+    refreshDevBtn.type = 'button';
+    const devStatusEl = ui.element('span', 'muted voice-api-status', '');
+    refreshDevRow.append(refreshDevBtn, devStatusEl);
+
+    const populateAudioDevices = async ({ requestPermission = false } = {}) => {
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        devStatusEl.textContent = '当前环境由系统自动管理音频设备';
+        return;
+      }
+      if (requestPermission && navigator.mediaDevices.getUserMedia) {
+        try {
+          const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          tempStream.getTracks().forEach(t => t.stop());
+        } catch {
+          devStatusEl.textContent = '未获得麦克风权限，暂无法读取设备名称';
+        }
+      }
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const inputs = devices.filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+        const outputs = devices.filter(d => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+        const fillSelect = (sel, items, defaultLabel, currentVal, kindLabel) => {
+          sel.replaceChildren();
+          sel.append(new Option(defaultLabel, ''));
+          items.forEach((d, idx) => {
+            const label = (d.label || '').trim() || `${kindLabel} ${idx + 1}`;
+            sel.append(new Option(label, d.deviceId));
+          });
+          if (currentVal && items.some(d => d.deviceId === currentVal)) sel.value = currentVal;
+          else sel.value = '';
+          sel.dispatchEvent(new Event('weft:sync'));
+        };
+        fillSelect(micSelect, inputs, '默认系统麦克风', prefs.inputDeviceId, '麦克风');
+        fillSelect(spkSelect, outputs, '默认系统扬声器', prefs.outputDeviceId, '扬声器');
+        const hasLabels = [...inputs, ...outputs].some(d => (d.label || '').trim().length > 0);
+        devStatusEl.textContent = hasLabels
+          ? `检测到 ${inputs.length} 个麦克风 · ${outputs.length} 个扬声器`
+          : (inputs.length || outputs.length ? '点击「刷新设备列表」授权后显示蓝牙耳机与设备名称' : '未检测到外接音频设备，将使用系统默认设备');
+      } catch {
+        devStatusEl.textContent = '读取音频设备列表失败';
+      }
+    };
+
+    refreshDevBtn.addEventListener('click', () => void populateAudioDevices({ requestPermission: true }));
+    deviceCard.append(micRow, spkRow, refreshDevRow);
+    deviceGroup.append(deviceCard);
+    target.append(deviceGroup);
+    if (globalThis.WeftPopover?.bindSettingsSelect) {
+      globalThis.WeftPopover.bindSettingsSelect(micSelect);
+      globalThis.WeftPopover.bindSettingsSelect(spkSelect);
+    }
+    void populateAudioDevices({ requestPermission: false });
+    if (navigator.mediaDevices?.addEventListener) {
+      const onChange = () => {
+        if (!deviceCard.isConnected) {
+          navigator.mediaDevices.removeEventListener('devicechange', onChange);
+          return;
+        }
+        void populateAudioDevices({ requestPermission: false });
+      };
+      navigator.mediaDevices.addEventListener('devicechange', onChange);
+    }
 
     // Custom Voice API Model Configuration (OpenAI-compatible /v1)
     const apiGroup = ui.element('section', 'settings-group');
@@ -620,6 +724,8 @@
     createSpeakAction,
     speakText,
     stopPlayback,
+    getAudioInputConstraints,
+    applyOutputDevice,
     getPrefs: () => ({ ...prefs }),
   };
 
@@ -880,7 +986,7 @@
       }
       let stream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: getAudioInputConstraints() });
       } catch {
         if (callState?.open) setCallPhase('muted', '未获得麦克风权限，请在系统设置中允许访问');
         return;

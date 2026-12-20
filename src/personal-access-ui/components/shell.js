@@ -276,10 +276,12 @@ globalThis.WeftUiComponents.factories.shell = (core, ui) => {
         }
         let stream;
         try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+            const audioConstraints = globalThis.WeftVoice?.getAudioInputConstraints?.()
+                || { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+            stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
         } catch (error) {
             if (startSeq === voiceInputStartSeq) {
-                ui.toast(error?.name === 'NotAllowedError' ? '请允许应用使用麦克风后重试' : '无法打开麦克风，请检查系统录音设备');
+                ui.toast(error?.name === 'NotAllowedError' ? '请允许应用使用麦克风后重试' : '无法打开麦克风，请在「设置 → 语音与朗读」选择麦克风设备');
             }
             return;
         }

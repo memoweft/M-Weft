@@ -9,6 +9,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 use super::edge_tts;
 use super::helpers::*;
+use super::speech_stt;
 use base64::Engine;
 use std::time::Duration;
 
@@ -123,8 +124,49 @@ pub(super) async fn data_export_post(State(state): State<Arc<AppState>>, headers
     }))
 }
 
-pub(super) async fn speech_transcribe() -> Json<Value> {
-    Json(json!({ "ok": true, "text": "" }))
+pub(super) async fn speech_transcribe(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    let raw_b64 = body
+        .get("audioBase64")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let language = body.get("language").and_then(|v| v.as_str());
+    let wav_bytes = match speech_stt::decode_audio_base64(raw_b64) {
+        Ok(b) => b,
+        Err(_) => return Json(json!({ "ok": true, "text": "", "engine": "empty" })),
+    };
+
+    // 1. Custom OpenAI-compatible STT API if enabled by user
+    let cfg = get_kv(&state, &owner, "voice_config").unwrap_or_else(|| json!({}));
+    let stt_enabled = cfg.get("sttEnabled").and_then(|v| v.as_bool()).unwrap_or(false);
+    let base_url = cfg.get("baseUrl").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if stt_enabled && !base_url.is_empty() {
+        let api_key = cfg.get("apiKey").and_then(|v| v.as_str()).unwrap_or("");
+        let model = cfg
+            .get("sttModel")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("whisper-1");
+        if let Ok(text) =
+            speech_stt::transcribe_via_custom_api(base_url, api_key, model, &wav_bytes, language)
+                .await
+        {
+            return Json(json!({ "ok": true, "text": text, "engine": "custom_api" }));
+        }
+    }
+
+    // 2. Built-in offline Windows Speech Recognition (zh-CN)
+    match speech_stt::transcribe_windows_offline_wav(wav_bytes).await {
+        Ok(text) => Json(json!({ "ok": true, "text": text, "engine": "windows_speech" })),
+        Err(err) => {
+            tracing::warn!("Windows offline STT failed: {err}");
+            Json(json!({ "ok": true, "text": "", "engine": "windows_speech_error" }))
+        }
+    }
 }
 
 pub(super) async fn memory_command_by_request(Path(req_id): Path<String>) -> Json<Value> {
@@ -255,7 +297,13 @@ pub(super) async fn voice_discover(
 }
 
 pub(super) async fn speech_status() -> Json<Value> {
-    Json(json!({ "ready": true, "engine": "native" }))
+    Json(json!({
+        "available": true,
+        "ready": true,
+        "phase": "ready",
+        "engine": "windows_speech",
+        "maxDurationSeconds": 120
+    }))
 }
 
 pub(super) async fn downloads_android() -> Response {

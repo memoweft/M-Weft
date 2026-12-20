@@ -251,8 +251,60 @@
     void pollState();
   };
 
+  const loadVoiceDevicePrefs = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('weftmate.desktop.voice.v1') || '{}');
+      return {
+        inputDeviceId: typeof raw.inputDeviceId === 'string' ? raw.inputDeviceId : '',
+        outputDeviceId: typeof raw.outputDeviceId === 'string' ? raw.outputDeviceId : '',
+      };
+    } catch {
+      return { inputDeviceId: '', outputDeviceId: '' };
+    }
+  };
+
+  const encodeWavBase64 = (chunks, sampleRate) => {
+    const total = chunks.reduce((acc, item) => acc + item.length, 0);
+    if (!total) return '';
+    const targetRate = 16000;
+    const ratio = sampleRate > targetRate ? sampleRate / targetRate : 1;
+    const outSamples = Math.max(1, Math.floor(total / ratio));
+    const buffer = new ArrayBuffer(44 + outSamples * 2);
+    const view = new DataView(buffer);
+    const writeAscii = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+    const finalRate = ratio > 1 ? targetRate : sampleRate;
+    writeAscii(0, 'RIFF');
+    view.setUint32(4, 36 + outSamples * 2, true);
+    writeAscii(8, 'WAVE');
+    writeAscii(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, finalRate, true);
+    view.setUint32(28, finalRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeAscii(36, 'data');
+    view.setUint32(40, outSamples * 2, true);
+    const flat = new Float32Array(total);
+    let pos = 0;
+    for (const c of chunks) { flat.set(c, pos); pos += c.length; }
+    for (let i = 0; i < outSamples; i++) {
+      const idx = Math.min(total - 1, Math.floor(i * ratio));
+      const s = Math.max(-1, Math.min(1, flat[idx]));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  };
+
   let activeTtsAudio = null;
   let activeTtsUrl = null;
+  let activeRecorder = null;
   const stopCapsuleTts = () => {
     try {
       if (activeTtsAudio) {
@@ -277,7 +329,7 @@
     if (!short) return;
     stopCapsuleTts();
     speakingTts = true;
-    if (recognition) { try { recognition.abort(); } catch {} }
+    if (activeRecorder) stopVoice(false, false);
     const finishSpeak = () => {
       speakingTts = false;
       if (continuousVoice) scheduleContinuousRestart(320);
@@ -298,6 +350,10 @@
         activeTtsUrl = url;
         const audio = new Audio(url);
         activeTtsAudio = audio;
+        const devPrefs = loadVoiceDevicePrefs();
+        if (devPrefs.outputDeviceId && typeof audio.setSinkId === 'function') {
+          try { await audio.setSinkId(devPrefs.outputDeviceId); } catch {}
+        }
         audio.onended = audio.onerror = () => {
           if (activeTtsUrl === url) { URL.revokeObjectURL(url); activeTtsUrl = null; }
           if (activeTtsAudio === audio) activeTtsAudio = null;
@@ -337,110 +393,153 @@
     clearTimeout(restartTimer);
     if (!continuousVoice || speakingTts) return;
     restartTimer = setTimeout(() => {
-      if (continuousVoice && !recognition && !speakingTts) {
+      if (continuousVoice && !activeRecorder && !speakingTts) {
         void startRecognitionSession(true);
       }
     }, delayMs);
   };
 
-  const stopVoice = (autoSend = false, stopContinuous = true) => {
-    clearTimeout(restartTimer);
-    if (stopContinuous) continuousVoice = false;
-    const captured = voiceDraft.trim();
-    if (recognition) {
-      try { recognition.onend = null; recognition.stop(); } catch {}
-      recognition = null;
-    }
-    setVoiceUi(false);
-    if (autoSend && captured) {
-      if (state.running && isStopVoiceCommand(captured)) void cancelActiveRun();
-      else void submitCommandText(captured);
+  const transcribeCapturedChunks = async (chunks, sampleRate, wasContinuous) => {
+    const audioBase64 = encodeWavBase64(chunks, sampleRate);
+    if (!audioBase64) return;
+    voiceTranscriptEl.textContent = '正在本地识别语音…';
+    try {
+      const res = await fetch('/personal/v1/speech/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioBase64, language: 'zh', continuous: wasContinuous }),
+      });
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      const text = String(data?.text || '').trim();
+      if (text) {
+        voiceTranscriptEl.textContent = `「${text}」`;
+        steerInput.value = text;
+        if (state.running && isStopVoiceCommand(text)) {
+          steerInput.value = '';
+          await cancelActiveRun();
+        } else {
+          await submitCommandText(text);
+        }
+      } else if (!wasContinuous) {
+        showToast('未识别到清晰人声，请靠近麦克风再试一次');
+      }
+    } catch {
+      if (!wasContinuous) showToast('语音识别未完成，请重试');
     }
   };
 
+  const stopVoice = (autoSend = false, stopContinuous = true) => {
+    clearTimeout(restartTimer);
+    if (stopContinuous) continuousVoice = false;
+    const rec = activeRecorder;
+    activeRecorder = null;
+    if (rec) {
+      clearTimeout(rec.maxTimer);
+      try { rec.processor?.disconnect(); } catch {}
+      try { rec.sourceNode?.disconnect(); } catch {}
+      try { rec.sink?.disconnect(); } catch {}
+      try { rec.stream?.getTracks().forEach((t) => t.stop()); } catch {}
+      try { void rec.audioCtx?.close(); } catch {}
+      const chunks = rec.chunks || [];
+      const sampleRate = rec.sampleRate || 48000;
+      const hadSpeech = rec.speechDetected;
+      const wasContinuous = rec.isContinuous;
+      setVoiceUi(false);
+      if (autoSend && hadSpeech && chunks.length) {
+        void transcribeCapturedChunks(chunks, sampleRate, wasContinuous).finally(() => {
+          if (continuousVoice && !speakingTts) {
+            setVoiceUi(true);
+            scheduleContinuousRestart(300);
+          }
+        });
+      } else if (continuousVoice && !speakingTts) {
+        setVoiceUi(true);
+        scheduleContinuousRestart(300);
+      }
+      return;
+    }
+    setVoiceUi(false);
+  };
+
   const startRecognitionSession = async (isContinuous) => {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
+    if (!navigator.mediaDevices?.getUserMedia) {
       continuousVoice = false;
       setVoiceUi(false);
       if (!expanded) await setExpanded(true);
       steerInput.focus();
-      showToast('当前环境不支持内置语音听写，可直接文字输入');
+      showToast('当前环境无法访问麦克风，请直接文字输入');
       return false;
     }
     voiceDraft = '';
     voiceTranscriptEl.textContent = isContinuous
-      ? '实时常开监听中 · 随时说话即可插话（说“停止”秒停）'
-      : '正在聆听你的语音指令…';
+      ? '实时常开监听中 · 随时说话自动识别（说“停止”秒停）'
+      : '正在录音 · 说完停顿或点右侧发送即可识别';
     try {
-      const rec = new SpeechRec();
-      rec.lang = 'zh-CN';
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      rec.onresult = (event) => {
-        let interim = '';
-        let finalText = '';
-        for (let i = 0; i < event.results.length; i++) {
-          const item = event.results[i];
-          const text = item?.[0]?.transcript || '';
-          if (item.isFinal) finalText += text;
-          else interim += text;
-        }
-        voiceDraft = (finalText + interim).trim();
-        if (voiceDraft) {
-          voiceTranscriptEl.textContent = `「${voiceDraft}」`;
-          steerInput.value = voiceDraft;
-          if (isContinuous && state.running && isStopVoiceCommand(voiceDraft)) {
-            voiceDraft = '';
-            steerInput.value = '';
-            void cancelActiveRun();
-            try { rec.stop(); } catch {}
+      const devPrefs = loadVoiceDevicePrefs();
+      const audioConstraints = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        ...(devPrefs.inputDeviceId ? { deviceId: { ideal: devPrefs.inputDeviceId } } : {}),
+      };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      const sourceNode = audioCtx.createMediaStreamSource(stream);
+      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+      const sink = audioCtx.createGain();
+      sink.gain.value = 0;
+      const rec = {
+        isContinuous,
+        stream,
+        audioCtx,
+        sourceNode,
+        processor,
+        sink,
+        chunks: [],
+        sampleRate: audioCtx.sampleRate || 48000,
+        speechDetected: false,
+        lastSpeechAt: 0,
+        startedAt: Date.now(),
+        maxTimer: null,
+      };
+      processor.onaudioprocess = (ev) => {
+        if (activeRecorder !== rec) return;
+        const ch = ev.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(ch);
+        rec.chunks.push(copy);
+        let sumSq = 0;
+        for (let i = 0; i < copy.length; i++) sumSq += copy[i] * copy[i];
+        const rms = Math.sqrt(sumSq / copy.length);
+        const now = Date.now();
+        if (rms >= 0.016) {
+          if (!rec.speechDetected) {
+            rec.speechDetected = true;
+            voiceTranscriptEl.textContent = isContinuous ? '正在聆听你的指令…' : '正在录音，说完停顿自动发送…';
           }
+          rec.lastSpeechAt = now;
+        } else if (rec.speechDetected && now - rec.lastSpeechAt >= 1150) {
+          stopVoice(true, !isContinuous);
+        } else if (!rec.speechDetected && rec.chunks.length > 80) {
+          // Keep rolling pre-speech buffer small while idle in continuous listening
+          rec.chunks.splice(0, rec.chunks.length - 16);
         }
       };
-      rec.onerror = (ev) => {
-        const code = ev?.error || '';
-        recognition = null;
-        if (code === 'no-speech' && continuousVoice) {
-          scheduleContinuousRestart(240);
-          return;
-        }
-        if (code === 'aborted' && speakingTts) return;
-        continuousVoice = false;
-        setVoiceUi(false);
-        if (code === 'not-allowed' || code === 'service-not-allowed') showToast('请允许麦克风权限后再使用语音');
-        else if (code === 'audio-capture') showToast('未检测到可用麦克风，请检查蓝牙耳机');
-        else if (code === 'no-speech') showToast('未检测到人声，可再点一次麦克风');
-        else showToast('语音识别暂不可用，请直接输入文字');
-        steerInput.focus();
-      };
-      rec.onend = () => {
-        const finalCaptured = voiceDraft.trim();
-        recognition = null;
-        if (finalCaptured) {
-          voiceDraft = '';
-          if (state.running && isStopVoiceCommand(finalCaptured)) {
-            void cancelActiveRun();
-          } else {
-            void submitCommandText(finalCaptured);
-          }
-        }
-        if (continuousVoice) {
-          setVoiceUi(true);
-          scheduleContinuousRestart(320);
-        } else {
-          setVoiceUi(false);
-        }
-      };
-      recognition = rec;
+      sourceNode.connect(processor);
+      processor.connect(sink);
+      sink.connect(audioCtx.destination);
+      rec.maxTimer = setTimeout(() => {
+        if (activeRecorder === rec) stopVoice(rec.speechDetected, !isContinuous);
+      }, 18000);
+      activeRecorder = rec;
       setVoiceUi(true);
-      rec.start();
       return true;
-    } catch {
+    } catch (err) {
       continuousVoice = false;
       setVoiceUi(false);
-      showToast('无法启动麦克风，请检查蓝牙耳机连接');
+      if (err?.name === 'NotAllowedError') showToast('请允许麦克风权限后再使用语音');
+      else showToast('无法打开麦克风，请在「设置 → 语音与朗读」选择蓝牙耳机');
       steerInput.focus();
       return false;
     }
