@@ -587,14 +587,30 @@
 .assistant-topbar #conversation-resources {
   display: none !important;
 }
-/* Pinned right-panel toggle: exact mirror of left #rail-open, never jumps! */
+/* Pinned right-panel & capsule toggles: identical 30x30 geometry on the 44px caption centerline */
+.assistant-topbar #capsule-toggle,
 .assistant-topbar #workspace-panels {
   width: 30px;
   height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  margin: 0;
   border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
   color: var(--ink-secondary);
   transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
 }
+.assistant-topbar #capsule-toggle .wm-icon,
+.assistant-topbar #workspace-panels .wm-icon {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.assistant-topbar #capsule-toggle:hover,
 .assistant-topbar #workspace-panels:hover {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);

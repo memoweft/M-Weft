@@ -101,14 +101,9 @@
   }
   function indicator(content, running) {
     if (!content) return;
-    let dot = content.querySelector(':scope > .reply-indicator');
-    if (!running || reduced()) {
-      if (dot) { dot.remove(); if (!reduced() && !paused()) { const copy = dot.cloneNode(); copy.classList.add('reply-indicator-exit'); content.append(copy); play(copy,[{opacity:.6},{opacity:0}], 'replyFragment',()=>copy.remove()); } }
-      content.classList.remove('reply-streaming'); return;
-    }
-    content.classList.add('reply-streaming');
-    if (!dot) { dot = document.createElement('span'); dot.className = 'reply-indicator'; dot.setAttribute('aria-hidden','true'); content.append(dot); visible?.observe(dot); }
-    requestAnimationFrame(() => { if (!dot.isConnected) return; const tail = node => { if(node.nodeType===3)return node.data.trim()?node:null;if(node.matches?.('.reply-indicator,.render-code-head,.render-code-fold,.render-table-actions,.render-status,.reply-sheen'))return null;for(let index=node.childNodes.length-1;index>=0;index--){const found=tail(node.childNodes[index]);if(found)return found;}return null; }; const last=tail(content); if(!last)return; const range=document.createRange();range.setStart(last,last.length);range.collapse(true);const end=range.getBoundingClientRect(),box=content.getBoundingClientRect();const left=`${end.left-box.left}px`,top=`${end.bottom-box.top-4}px`;if(dot.style.left!==left)dot.style.left=left;if(dot.style.top!==top)dot.style.top=top; });
+    const dot = content.querySelector(':scope > .reply-indicator');
+    if (dot) dot.remove();
+    content.classList.toggle('reply-streaming', Boolean(running && !reduced()));
   }
   function sync() {
     root.toggleAttribute('data-reduced-motion', !!reduced()); root.toggleAttribute('data-motion-full', preference === 'full'); root.toggleAttribute('data-motion-paused', paused());
