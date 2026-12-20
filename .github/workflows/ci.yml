@@ -34,6 +34,21 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+  rust-check:
+    name: Pure-Rust workspace check and tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust check and workspace tests
+        run: |
+          cargo check --workspace
+          cargo test --workspace
+
   ui-motion-2-windows:
     name: Windows motion and page states
     if: github.event_name == 'workflow_dispatch'

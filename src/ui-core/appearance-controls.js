@@ -76,7 +76,7 @@
         select('fontSize', '字号', '调整阅读与输入的文字大小。', [['14','小 · 14'],['15','标准 · 15'],['17','大 · 17'],['19','特大 · 19']]);
         select('codeFontSize', '代码字号', '只改变代码块与行内代码，不改变正文。', [['12','小 · 12'],['13','标准 · 13'],['15','大 · 15'],['17','特大 · 17']]);
         const preview = node('div', 'appearance-code-preview markdown-body'); preview.setAttribute('aria-label', '代码字号预览');
-        preview.innerHTML = '<p>正文保持原字号，行内代码 <code>theme.mode</code> 单独调整。</p><div class="render-code"><pre><code>const greeting = "你好，M-Weft";\nconsole.log(greeting);</code></pre></div>';
+        preview.innerHTML = '<p>正文保持原字号，行内代码 <code>theme.mode</code> 单独调整。</p><div class="render-code"><pre><code>const greeting = "你好，Mweft";\nconsole.log(greeting);</code></pre></div>';
         target.append(preview); sync(); mounted.add({target, sync, connected:target.isConnected});
     }
     globalThis.addEventListener('weft-reply-motion-change', () => { for (const entry of mounted) {

@@ -24,7 +24,7 @@ globalThis.WeftUiCore.factories.goals = (core,effects,environment) => {
                     delete model.errors[key];
                 }catch(error){if(!current())return;const unavailable=error?.code==='CAPABILITY_UNAVAILABLE';
                     if(unavailable){model[key]=[];delete model.loaded[key];if(key==='tasks')model.recent=[];}
-                    model.errors[key]=unavailable?'更新电脑上的 M-Weft 后可使用这项功能。':core.failureMessage(error);
+                    model.errors[key]=unavailable?'更新电脑上的 Mweft 后可使用这项功能。':core.failureMessage(error);
                 }finally{if(current()){model.pending[key]=false;effects.renderGoals?.();}}
             })]);
             if(!current())return;

@@ -257,7 +257,8 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
 fn owner_id_of(state: &AppState, headers: &HeaderMap) -> String {
     headers
-        .get("x-weftmate-owner")
+        .get("x-mweft-owner")
+        .or_else(|| headers.get("x-weftmate-owner"))
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -313,7 +314,7 @@ fn ensure_owner_bootstrap(state: &AppState, owner: &str) {
         let main_chat = format!("chat-main-{owner}");
         conn.execute(
             "INSERT OR IGNORE INTO sessions (owner_id, session_id, chat_id, kind, title, approval_mode, deep_thinking, thinking_effort, pinned, archived, unread, running, revision, content_revision, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'main', 'M-Weft', 'auto', 0, 'off', 1, 0, 0, 0, 1, 1, ?4, ?4)",
+             VALUES (?1, ?2, ?3, 'main', 'Mweft', 'auto', 0, 'off', 1, 0, 0, 0, 1, 1, ?4, ?4)",
             params![owner, main_session, main_chat, now],
         )?;
         Ok(())
@@ -323,7 +324,7 @@ fn ensure_owner_bootstrap(state: &AppState, owner: &str) {
 fn hostname_label() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "M-Weft-Desktop".to_string())
+        .unwrap_or_else(|_| "Mweft-Desktop".to_string())
 }
 
 fn pick_default_workspace_dir(data_dir: &std::path::Path) -> PathBuf {
@@ -667,7 +668,7 @@ async fn onboarding_post(
 
 async fn app_manifest() -> Json<Value> {
     Json(json!({
-        "name": "M-Weft",
+        "name": "Mweft",
         "version": env!("CARGO_PKG_VERSION"),
         "engine": "weft-rust-tauri2",
         "protocolVersion": 2
@@ -800,7 +801,7 @@ fn load_visible_models(state: &AppState, owner: &str) -> Vec<Value> {
             "id": "rust-local-echo",
             "modelId": "rust-local-echo",
             "serviceId": "local",
-            "serviceName": "M-Weft 本地就绪",
+            "serviceName": "Mweft 本地就绪",
             "name": "未配置云端模型（点击设置添加 API）",
             "configured": true,
             "supportsThinking": false,
@@ -1481,7 +1482,7 @@ fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> rusqlite::Res
         "hostId": state.host_id,
         "kind": kind,
         "title": if title.is_empty() { "新对话" } else { &title },
-        "displayTitle": if kind == "main" { "M-Weft" } else if title.is_empty() { "新对话" } else { &title },
+        "displayTitle": if kind == "main" { "Mweft" } else if title.is_empty() { "新对话" } else { &title },
         "projectId": project_id,
         "modelProfileId": model_profile_id,
         "selectedModelProfileId": model_profile_id,
@@ -1705,7 +1706,7 @@ async fn chats_main(State(state): State<Arc<AppState>>, headers: HeaderMap) -> J
             )
             .map_err(Into::into)
         })
-        .unwrap_or_else(|_| json!({ "chatId": format!("chat-main-{owner}"), "kind": "main", "title": "M-Weft" }));
+        .unwrap_or_else(|_| json!({ "chatId": format!("chat-main-{owner}"), "kind": "main", "title": "Mweft" }));
     Json(json!({ "chat": chat }))
 }
 
@@ -2044,7 +2045,7 @@ async fn session_export(
             md.push_str(text);
             md.push_str("\n\n");
         } else if et == "assistant.message" {
-            md.push_str("## M-Weft\n\n");
+            md.push_str("## Mweft\n\n");
             md.push_str(text);
             md.push_str("\n\n");
         }
@@ -3559,7 +3560,7 @@ fn run_background_agent_turn(
             .search_memories(&owner, &user_text, 6)
             .unwrap_or_default();
         let mut system_prompt =
-            "你是 M-Weft（织忆）纯 Rust 本地个人助理，回复简洁自然、如实说明执行结果。你拥有完整的本地文件读写（list_files/read_file/write_file/edit_file/search_files/run_command）、长期记忆（memory_search/memory_remember/memory_forget）、跨对话读取（read_conversation）以及原生 Windows 桌面控机能力（open_app/desktop_list_windows/desktop_focus_window/desktop_capture/desktop_observe/desktop_click/desktop_type/desktop_hotkey/desktop_scroll）。".to_string();
+            "你是 Mweft（织忆）纯 Rust 本地个人助理，回复简洁自然、如实说明执行结果。你拥有完整的本地文件读写（list_files/read_file/write_file/edit_file/search_files/run_command）、长期记忆（memory_search/memory_remember/memory_forget）、跨对话读取（read_conversation）、外部扩展协议（mcp_call/load_skill）、本机 Edge/Chrome 浏览器控制（browser_*）、手机协同（phone）以及原生 Windows 桌面控机能力（open_app/desktop_list_windows/desktop_focus_window/desktop_capture/desktop_observe/desktop_click/desktop_type/desktop_hotkey/desktop_scroll）。".to_string();
         if !recalled.is_empty() {
             system_prompt.push_str("\n\n【相关本地记忆参考】\n");
             for item in recalled.iter().take(6) {
@@ -3947,7 +3948,7 @@ fn run_background_agent_turn(
     } else {
         (
             format!(
-                "已收到你的消息：「{}」。\n\n当前运行在 **M-Weft 纯 Rust 引擎 v{}**（SQLite WAL + FTS5，0 Node.js / 0 Python）。你尚未配置外部模型 API Key，请到「设置 → 模型服务」填入 OpenAI / Anthropic 兼容接口，即可启用完整流式对话与原生桌面控机工具。",
+                "已收到你的消息：「{}」。\n\n当前运行在 **Mweft 纯 Rust 引擎 v{}**（SQLite WAL + FTS5，0 Node.js / 0 Python）。你尚未配置外部模型 API Key，请到「设置 → 模型服务」填入 OpenAI / Anthropic 兼容接口，即可启用完整流式对话与原生桌面控机工具。",
                 user_text,
                 env!("CARGO_PKG_VERSION")
             ),
@@ -5026,7 +5027,7 @@ async fn data_export_post(State(state): State<Arc<AppState>>, headers: HeaderMap
     let export_dir = state.data_dir.join("exports");
     let _ = std::fs::create_dir_all(&export_dir);
     if let Ok(md) = state.memory.export_markdown(&owner) {
-        let _ = std::fs::write(export_dir.join("m-weft-memories.md"), md);
+        let _ = std::fs::write(export_dir.join("mweft-memories.md"), md);
     }
     Json(json!({
         "ok": true,

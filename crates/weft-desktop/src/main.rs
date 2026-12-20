@@ -116,7 +116,7 @@ async fn pick_project_folder() -> Result<Option<String>, String> {
                     "-NoProfile",
                     "-Sta",
                     "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 M-Weft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
+                    "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 Mweft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
                 ])
                 .output()
         })
@@ -227,7 +227,7 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     format!(
         r#"
 (function () {{
-  if (window.weftmateDesktop) return;
+  if (window.weftmateDesktop && window.mweftDesktop) return;
   const invoke = async (cmd, args) => {{
     const payloadArgs = args || {{}};
     try {{
@@ -403,7 +403,7 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     mountSeamlessWindowChrome();
   }}
 
-  window.weftmateDesktop = {{
+  const bridgeApi = {{
     platform: 'win32',
     engine: 'weft-rust-tauri2',
     version: '{version}',
@@ -520,7 +520,8 @@ fn desktop_preload_bridge_script(version: &str) -> String {
     dataOperation: async () => ({{ status: 'done' }}),
     showDataExport: () => invoke('open_data_folder'),
     exportConversation: undefined,
-  }};
+  window.mweftDesktop = bridgeApi;
+  window.weftmateDesktop = bridgeApi;
 }})();
 "#
     )
@@ -547,9 +548,17 @@ fn find_asset_dir(relative: &str) -> Option<PathBuf> {
 
 fn default_data_dir() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        return Path::new(&local).join("M-Weft-Rust");
+        let preferred = Path::new(&local).join("Mweft");
+        if preferred.exists() {
+            return preferred;
+        }
+        let legacy = Path::new(&local).join("M-Weft-Rust");
+        if legacy.exists() {
+            return legacy;
+        }
+        return preferred;
     }
-    std::env::temp_dir().join("m-weft-rust-data")
+    std::env::temp_dir().join("mweft-data")
 }
 
 struct CliOpts {
@@ -679,7 +688,12 @@ fn run_headless_check(opts: &CliOpts) -> anyhow::Result<()> {
             .await?;
         let ui_html_ok = if has_ui {
             let resp = client.get(format!("{base_url}/personal/v1/ui/")).send().await?;
-            resp.status().is_success() && resp.text().await?.contains("M-Weft")
+            if resp.status().is_success() {
+                let html = resp.text().await?;
+                html.contains("Mweft") || html.contains("M-Weft")
+            } else {
+                false
+            }
         } else {
             false
         };
@@ -721,7 +735,7 @@ fn main() {
     let opts = parse_cli();
     if opts.headless_check {
         if let Err(err) = run_headless_check(&opts) {
-            eprintln!("weft-desktop headless-check failed: {err:#}");
+            eprintln!("mweft headless-check failed: {err:#}");
             std::process::exit(1);
         }
         return;
@@ -778,7 +792,7 @@ fn main() {
 
             let preload = desktop_preload_bridge_script(env!("CARGO_PKG_VERSION"));
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("M-Weft · 织忆 (Rust)")
+                .title("Mweft · 织忆")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(920.0, 620.0)
                 .decorations(false)
@@ -860,7 +874,7 @@ fn main() {
                                         "-NoProfile",
                                         "-Sta",
                                         "-Command",
-                                        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 M-Weft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
+                                        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 Mweft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
                                     ])
                                     .output()
                                     .map_err(|e| e.to_string())?;
@@ -918,5 +932,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("failed to run M-Weft Rust desktop shell");
+        .expect("failed to run Mweft Rust desktop shell");
 }

@@ -34,7 +34,7 @@ impl Default for HostConfig {
     fn default() -> Self {
         Self {
             bind_addr: "127.0.0.1:0".to_string(),
-            data_dir: std::env::temp_dir().join("m-weft-rust-data"),
+            data_dir: std::env::temp_dir().join("mweft-data"),
             ui_root: None,
             ui_core_root: None,
             default_owner_id: "owner-local-default".to_string(),
@@ -189,7 +189,13 @@ fn load_or_create_vault_key(data_dir: &std::path::Path) -> [u8; 32] {
 
 pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
     std::fs::create_dir_all(&config.data_dir)?;
-    let db_path = config.data_dir.join("weftmate.db");
+    let preferred_db = config.data_dir.join("mweft.db");
+    let legacy_db = config.data_dir.join("weftmate.db");
+    let db_path = if preferred_db.exists() || !legacy_db.exists() {
+        preferred_db
+    } else {
+        legacy_db
+    };
     let db = WeftDb::open(&db_path)?;
     let memory = MemoryService::new(db.clone());
     let agent = Arc::new(AgentRuntime::new(memory.clone()));

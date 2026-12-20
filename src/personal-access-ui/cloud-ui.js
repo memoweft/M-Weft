@@ -86,7 +86,7 @@
           const result = await accessApi('/cloud/binding');
           if (ticket !== generation) return;
           $('cloud-account').hidden = false;
-          $('cloud-binding-status').textContent = result.status === 'active' ? '已绑定 M-Weft 账号' : result.status === 'pending' ? '绑定未完成，请继续' : '未绑定';
+          $('cloud-binding-status').textContent = result.status === 'active' ? '已绑定 Mweft 账号' : result.status === 'pending' ? '绑定未完成，请继续' : '未绑定';
           $('cloud-bind').hidden = !result.canManage || result.status === 'active';
           $('cloud-unbind').hidden = !result.canManage || result.status === 'unbound';
           $('pairing-open').hidden = !result.canManage || result.status !== 'active';
@@ -200,7 +200,7 @@
         show('cloud-wait'); $('cloud-wait-title').textContent = '正在登录'; $('cloud-wait-status').textContent = '正在完成登录…';
         try {
           const result = await client.complete(callback);
-          if (result.binding) { acceptSession(await client.json('/auth/me')); openAccount(); toast('已绑定 M-Weft 账号。'); }
+          if (result.binding) { acceptSession(await client.json('/auth/me')); openAccount(); toast('已绑定 Mweft 账号。'); }
           else await session(result, ticket);
         } catch (error) { failure(error); }
         return true;

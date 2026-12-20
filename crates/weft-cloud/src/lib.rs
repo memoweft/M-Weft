@@ -280,7 +280,7 @@ async fn account_register(
     let display_name = body
         .get("displayName")
         .and_then(|v| v.as_str())
-        .unwrap_or("M-Weft User")
+        .unwrap_or("Mweft User")
         .trim()
         .to_string();
     let pub_pem = body
@@ -387,7 +387,7 @@ async fn host_register(State(state): State<Arc<CloudState>>, Json(body): Json<Va
     let host_name = body
         .get("hostName")
         .and_then(|v| v.as_str())
-        .unwrap_or("M-Weft Host")
+        .unwrap_or("Mweft Host")
         .to_string();
     let platform = body
         .get("platform")

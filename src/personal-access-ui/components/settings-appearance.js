@@ -143,7 +143,7 @@
                 void save(patch);
             }); WeftSettingsControls.select(control);
         }
-        select(palette, 'themePreset', '主题', '', [['default','M-Weft'],['paper','纸张']], true);
+        select(palette, 'themePreset', '主题', '', [['default','Mweft'],['paper','纸张']], true);
         select(palette, 'accent', '强调色', '', colors, true);
         function color(key, label, token) {
             const wrap = node('div', 'appearance-color'), swatch = node('input'), field = node('input');
@@ -200,7 +200,7 @@
         const wrap = node('div','appearance-range'), range=node('input'), output=node('output'); range.type='range';range.min='0';range.max='100';range.setAttribute('aria-label','对比度'); controls.set('contrast',range); range.addEventListener('weft:sync',()=>output.value=range.value);range.oninput=()=>{output.value=range.value;void save({contrast:range.value});};wrap.append(range,output);behavior.append(WeftSettingsControls.row('对比度','调整说明文字和分隔线的清晰度。',wrap));
         toggle('translucentSidebar','半透明侧边栏','让侧边栏透出一层柔和的背景。');
         toggle('fullWidth','页面全宽显示','让对话内容使用可用的页面宽度。');
-        const preview=node('div','appearance-code-preview markdown-body');preview.setAttribute('aria-label','代码字号预览');preview.innerHTML='<p>正文与代码分别设置，行内代码 <code>theme.mode</code>。</p><div class="render-code"><pre><code>const greeting = "你好，M-Weft";</code></pre></div>';advanced.append(preview);
+        const preview=node('div','appearance-code-preview markdown-body');preview.setAttribute('aria-label','代码字号预览');preview.innerHTML='<p>正文与代码分别设置，行内代码 <code>theme.mode</code>。</p><div class="render-code"><pre><code>const greeting = "你好，Mweft";</code></pre></div>';advanced.append(preview);
         sync(); mounted.add({target,sync});
     }
     globalThis.addEventListener('weft-reply-motion-change', () => { for (const entry of mounted) { if (entry.target.isConnected) entry.sync(); else mounted.delete(entry); } });

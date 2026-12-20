@@ -4,7 +4,7 @@
   const auth=c=>c.accountCore.cloudAuthView();
   n.register('login',{
     async read(c){if(!['login','registration','recovery','code-login','confirm'].includes(auth(c).mode))c.accountCore.startCloudJourney('login');const s=auth(c);const code=s.step==='code',password=s.step==='password',other=['registration','recovery','code-login'].includes(s.mode);
-      const title={registration:'注册 M-Weft',recovery:'找回密码',confirm:'确认是你在登录'}[s.mode]||'登录 M-Weft';
+      const title={registration:'注册 Mweft',recovery:'找回密码',confirm:'确认是你在登录'}[s.mode]||'登录 Mweft';
       return view(title,[
         section('',[text('登录同一个账号，让手机和电脑接着聊。'),s.error?text(s.error):null,
           code?text(s.email,'请输入邮箱收到的验证码。'):null,
@@ -35,7 +35,7 @@
   });
   n.register('connect',{
     async read(c){const boot=await c.call('app.bootstrap');return view('电脑账户与连接',[
-      section('M-Weft 账号',[text(boot.loggedIn?'账号已登录':'还没有登录账号'),navigate('邮箱登录','login')]),
+      section('Mweft 账号',[text(boot.loggedIn?'账号已登录':'还没有登录账号'),navigate('邮箱登录','login')]),
       boot.loggedIn?section('连接电脑',[input('pairing','配对码'),action('连接并入组','pairing',{}, {primary:true}),action('拍摄或选择电脑二维码','scanPairing'),action('检查账户连接','check')]):null,
       section('个人服务',[input('origin','个人服务地址',boot.origin||'https://home.weftmate.top:8443'),input('username','账户名'),input('password','密码','',{secret:true}),input('deviceName','设备名称','这台手机'),input('displayName','昵称'),action('检查服务连接','probe'),action('登录个人服务','personalLogin'),action('注册个人服务账户','personalRegister')])]);},
     async act(c,id,p,v){

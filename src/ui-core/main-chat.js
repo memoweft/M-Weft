@@ -52,7 +52,7 @@ globalThis.WeftUiCore.factories.mainChat = (core, effects, environment) => {
         core.state.mainChat = chat;
         core.state.sessions = core.state.sessions.filter(row => row.kind !== 'main');
         if (chat.activeSessionId) core.state.sessions.push({ ...chat, kind: 'main', sessionId: chat.activeSessionId,
-            title: core.supportsWorkModes?.() ? chat.displayTitle || '小纬' : 'M-Weft', pinned: !core.supportsWorkModes?.(), taskAvailable: true });
+            title: core.supportsWorkModes?.() ? chat.displayTitle || '小纬' : 'Mweft', pinned: !core.supportsWorkModes?.(), taskAvailable: true });
         if (inHome()) core.state.selectedSessionId = chat.activeSessionId;
     }
     let readingLatest = false;

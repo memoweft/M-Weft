@@ -612,7 +612,7 @@ globalThis.WeftUiComponents.factories.memory = (core, ui) => {
             const download = ui.element('a', '', '下载并安装最新版');
             download.href = 'https://weftmate.com/downloads/';
             download.target = '_blank'; download.rel = 'noopener noreferrer';
-            node.append(download, ' M-Weft，然后重新打开应用。聊天仍可使用。');
+            node.append(download, ' Mweft，然后重新打开应用。聊天仍可使用。');
             node.classList.toggle('is-error', false);
             return;
         }

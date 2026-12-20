@@ -121,7 +121,8 @@ async fn root_entry(State(state): State<Arc<AppState>>) -> Response {
 
 fn owner_from_headers(state: &AppState, headers: &HeaderMap) -> String {
     headers
-        .get("x-weftmate-owner")
+        .get("x-mweft-owner")
+        .or_else(|| headers.get("x-weftmate-owner"))
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -161,7 +162,7 @@ async fn landing_page(State(state): State<Arc<AppState>>) -> Html<String> {
 <html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <title>M-Weft · Rust Native Architecture</title>
+  <title>Mweft · Rust Native Architecture</title>
   <link rel="stylesheet" href="/personal/v1/ui/tokens.css">
   <link rel="stylesheet" href="/personal/v1/ui/styles.css">
   <link rel="stylesheet" href="/personal/v1/ui/pages.css">
@@ -175,7 +176,7 @@ async fn landing_page(State(state): State<Arc<AppState>>) -> Html<String> {
 <body>
   <div id="toast" class="toast" hidden></div>
   <section id="memory-view" class="auxiliary-memory-page is-sphere-mode"></section>
-  <div class="rust-badge" id="rust-telemetry">M-Weft Rust Core · 启动中…</div>
+  <div class="rust-badge" id="rust-telemetry">Mweft Rust Core · 启动中…</div>
   <script>window.WeftUiCore={{factories:{{}}}};window.WeftUiComponents={{factories:{{}}}};</script>
   <script src="/personal/v1/ui/icons.js"></script>
   <script src="/personal/v1/ui/ui-core/memory.js"></script>
@@ -183,7 +184,7 @@ async fn landing_page(State(state): State<Arc<AppState>>) -> Html<String> {
   <script>
     (async () => {{
       const h = await (await fetch('/personal/v1/health')).json();
-      document.getElementById('rust-telemetry').textContent = `M-Weft Rust v${{h.version}} · PID ${{h.pid}} · SQLite FTS5 · 0 Node / 0 Python`;
+      document.getElementById('rust-telemetry').textContent = `Mweft Rust v${{h.version}} · PID ${{h.pid}} · SQLite FTS5 · 0 Node / 0 Python`;
       const core = {{
         memoryBase: '/personal/v1/memory',
         memoryKinds: {{ cognition: '理解', entity: '人物与事物', relationship: '关系', event: '经历', manual: '手动记录', episode: '对话时间线' }},
@@ -676,7 +677,7 @@ async fn memory_export(
                 Json(json!({
                     "ownerId": owner,
                     "format": "json",
-                    "filename": format!("m-weft-memories-{date_tag}.json"),
+                    "filename": format!("mweft-memories-{date_tag}.json"),
                     "contentType": "application/json",
                     "content": content,
                 }))
@@ -689,7 +690,7 @@ async fn memory_export(
             Ok(md) => Json(json!({
                 "ownerId": owner,
                 "format": "markdown",
-                "filename": format!("m-weft-memories-{date_tag}.md"),
+                "filename": format!("mweft-memories-{date_tag}.md"),
                 "contentType": "text/markdown",
                 "content": md,
             }))

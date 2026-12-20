@@ -1,7 +1,7 @@
 /* The single desktop page assembly. Move components here; feature actions stay in ui-core. */
 (() => {
     const markup = globalThis.WeftUiMarkup;
-    const page = "\n  <div class=\"page\">\n    <header class=\"site-header\">\n      <div class=\"site-title\"><span class=\"site-name\">M-Weft</span></div>\n      <span class=\"local-badge\" hidden></span>\n    </header>\n\n    <main class=\"main\" id=\"main\">\n      " +
+    const page = "\n  <div class=\"page\">\n    <header class=\"site-header\">\n      <div class=\"site-title\"><span class=\"site-name\">Mweft</span></div>\n      <span class=\"local-badge\" hidden></span>\n    </header>\n\n    <main class=\"main\" id=\"main\">\n      " +
         markup.auth0 +
         "\n\n      " +
         markup.auth1 +
@@ -25,7 +25,7 @@
         markup.memory +
         "\n\n      " +
         markup.settings +
-        "\n    </main>\n    <footer class=\"footer\">M-Weft · 织忆</footer>\n  </div>\n\n  " +
+        "\n    </main>\n    <footer class=\"footer\">Mweft · 织忆</footer>\n  </div>\n\n  " +
         markup.dialogs0 +
         "\n\n  " +
         markup.dialogs1 +
