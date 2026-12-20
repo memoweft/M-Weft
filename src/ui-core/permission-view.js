@@ -124,6 +124,19 @@
           edit_file: '编辑文件',
           pwsh: 'PowerShell',
           bash: '终端命令',
+          run_command: '运行命令',
+          open_app: '打开应用',
+          browser: '浏览器控制',
+          mcp_list_servers: '查看扩展服务',
+          load_skill: '加载技能指导',
+          desktop_observe: '界面状态识别',
+          desktop_capture: '屏幕截图',
+          desktop_click: '鼠标点击',
+          desktop_scroll: '页面滚动',
+          desktop_focus_window: '切换窗口焦点',
+          desktop_list_windows: '获取窗口列表',
+          desktop_type: '键盘输入',
+          desktop_hotkey: '发送快捷键',
         };
         const formatSummary = raw => {
           const clean = String(raw || '').replace(/\s*·\s*$/, '').trim();

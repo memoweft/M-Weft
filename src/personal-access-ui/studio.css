@@ -3589,10 +3589,10 @@ body.preview-open .welcome-cards {
   color: var(--ink);
 }
 .record-summary {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  display: block;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--wm-font-family-mono-desktop, var(--wm-font-family-mono, monospace));
   font-size: 12px !important;
   line-height: 1.5;

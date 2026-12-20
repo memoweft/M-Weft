@@ -14,6 +14,7 @@ mod projects;
 mod session_crud;
 mod sessions;
 mod settings;
+mod telemetry;
 mod turn_finalize;
 mod turn_runner;
 mod turn_start;
@@ -35,6 +36,7 @@ use projects::*;
 use session_crud::*;
 use sessions::*;
 use settings::*;
+use telemetry::*;
 pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let _ = state;
     Router::new()
