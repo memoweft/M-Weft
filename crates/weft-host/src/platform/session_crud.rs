@@ -1,14 +1,12 @@
 use crate::AppState;
-use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -222,113 +220,6 @@ pub(super) async fn session_message_branches_post(
         "text": target_text,
     }))
     .into_response()
-}
-
-pub(super) fn attachments_dir(state: &AppState) -> PathBuf {
-    let dir = state.data_dir.join("attachments");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
-pub(super) fn sanitize_attachment_id(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(96)
-        .collect()
-}
-
-pub(super) async fn store_attachment_blob(
-    state: &AppState,
-    attachment_id: &str,
-    headers: &HeaderMap,
-    q: &HashMap<String, String>,
-    body: Bytes,
-) -> Response {
-    let safe_id = sanitize_attachment_id(attachment_id);
-    if safe_id.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": { "code": "INVALID_ATTACHMENT_ID" } })),
-        )
-            .into_response();
-    }
-    let name = q.get("name").cloned().unwrap_or_else(|| safe_id.clone());
-    let content_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
-    let sha256 = weft_core::crypto::sha256_hex(&body);
-    let size = body.len();
-    let dir = attachments_dir(state);
-    if let Err(e) = std::fs::write(dir.join(format!("{safe_id}.bin")), &body) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": { "code": "WRITE_FAILED", "message": e.to_string() } })),
-        )
-            .into_response();
-    }
-    let meta = json!({
-        "attachmentId": attachment_id,
-        "name": name,
-        "contentType": content_type,
-        "size": size,
-        "sha256": sha256,
-    });
-    let _ = std::fs::write(
-        dir.join(format!("{safe_id}.json")),
-        serde_json::to_vec(&meta).unwrap_or_default(),
-    );
-    Json(json!({ "ok": true, "attachment": meta })).into_response()
-}
-
-pub(super) async fn read_attachment_blob(state: &AppState, attachment_id: &str) -> Response {
-    let safe_id = sanitize_attachment_id(attachment_id);
-    let dir = attachments_dir(state);
-    let bin_path = dir.join(format!("{safe_id}.bin"));
-    let Ok(bytes) = std::fs::read(&bin_path) else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND" } }))).into_response();
-    };
-    let content_type = std::fs::read_to_string(dir.join(format!("{safe_id}.json")))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v["contentType"].as_str().map(str::to_string))
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    ([(header::CONTENT_TYPE, content_type)], bytes).into_response()
-}
-
-pub(super) async fn session_attachment_put(
-    State(state): State<Arc<AppState>>,
-    Path((_sid, attachment_id)): Path<(String, String)>,
-    headers: HeaderMap,
-    Query(q): Query<HashMap<String, String>>,
-    body: Bytes,
-) -> Response {
-    store_attachment_blob(&state, &attachment_id, &headers, &q, body).await
-}
-
-pub(super) async fn session_attachment_get(
-    State(state): State<Arc<AppState>>,
-    Path((_sid, attachment_id)): Path<(String, String)>,
-) -> Response {
-    read_attachment_blob(&state, &attachment_id).await
-}
-
-pub(super) async fn sync_attachment_put(
-    State(state): State<Arc<AppState>>,
-    Path(attachment_id): Path<String>,
-    headers: HeaderMap,
-    Query(q): Query<HashMap<String, String>>,
-    body: Bytes,
-) -> Response {
-    store_attachment_blob(&state, &attachment_id, &headers, &q, body).await
-}
-
-pub(super) async fn sync_attachment_get(
-    State(state): State<Arc<AppState>>,
-    Path(attachment_id): Path<String>,
-) -> Response {
-    read_attachment_blob(&state, &attachment_id).await
 }
 
 pub(super) async fn session_events(

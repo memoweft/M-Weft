@@ -6,6 +6,7 @@ use std::time::Duration;
 use uuid::Uuid;
 use weft_agent::prompt::{build_agent_system_prompt, PromptContext};
 use weft_agent::{ApprovalDecider, ChatMessage, PhoneActionHandler, TurnRunExtras, TurnUsage};
+use super::attachments::{load_attachment_image_data_urls, load_attachment_text_context};
 use super::chats_helpers::*;
 use super::turn_finalize::finalize_and_drain_turn;
 use super::turn_start::*;
@@ -99,7 +100,32 @@ pub(super) fn run_background_agent_turn(
         let mut dialog: Vec<ChatMessage> = Vec::new();
         for ev in prior_events {
             let Some(kind) = ev["type"].as_str() else { continue };
-            let Some(text) = ev["data"]["text"].as_str().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+            let raw_text = ev["data"]["text"].as_str().map(str::trim).unwrap_or("");
+            let fallback_media = if raw_text.is_empty() && kind == "user.message" {
+                let names: Vec<&str> = ev["data"]["originalAttachments"]
+                    .as_array()
+                    .or_else(|| ev["data"]["images"].as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item["name"].as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if names.is_empty() {
+                    None
+                } else {
+                    Some(format!("[User attached: {}]", names.join(", ")))
+                }
+            } else {
+                None
+            };
+            let text_owned = if !raw_text.is_empty() {
+                raw_text.to_string()
+            } else if let Some(m) = fallback_media {
+                m
+            } else {
+                continue;
+            };
             match kind {
                 "user.message" => {
                     if dialog.last().map(|m| m.role == "user").unwrap_or(false) {
@@ -111,14 +137,14 @@ pub(super) fn run_background_agent_turn(
                     }
                     dialog.push(ChatMessage {
                         role: "user".to_string(),
-                        content: text.to_string(),
+                        content: text_owned,
                         ..Default::default()
                     });
                 }
                 "assistant.message" => {
                     dialog.push(ChatMessage {
                         role: "assistant".to_string(),
-                        content: text.to_string(),
+                        content: text_owned,
                         ..Default::default()
                     });
                 }
@@ -135,13 +161,18 @@ pub(super) fn run_background_agent_turn(
         history.extend(dialog);
 
         let attached_images = load_attachment_image_data_urls(&state, &raw_body);
+        let attached_text = load_attachment_text_context(&state, &raw_body);
+        let combined_user_content = match (user_text.is_empty(), attached_text) {
+            (true, Some(files)) => files,
+            (false, Some(files)) => format!("{user_text}\n\n{files}"),
+            (true, None) if attached_images.is_some() => {
+                "Please inspect and analyze the attached image.".to_string()
+            }
+            _ => user_text.clone(),
+        };
         history.push(ChatMessage {
             role: "user".to_string(),
-            content: if user_text.is_empty() && attached_images.is_some() {
-                "Please inspect and analyze the attached image.".to_string()
-            } else {
-                user_text.clone()
-            },
+            content: combined_user_content,
             images: attached_images,
             ..Default::default()
         });

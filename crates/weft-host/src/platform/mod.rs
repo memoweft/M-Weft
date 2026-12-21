@@ -2,6 +2,8 @@
 
 mod activity_library;
 mod approvals_tasks;
+mod attachment_media;
+mod attachments;
 mod auth_sys;
 mod capsule;
 mod chats;
@@ -33,6 +35,7 @@ use std::sync::Arc;
 
 use activity_library::*;
 use approvals_tasks::*;
+use attachments::*;
 use auth_sys::*;
 use capsule::*;
 use chats::*;

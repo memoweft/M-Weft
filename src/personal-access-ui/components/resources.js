@@ -442,6 +442,8 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
                 const labelSpan = tabBtn.querySelector('span');
                 if (labelSpan) labelSpan.textContent = entry.name || '图片';
                 tabBtn.title = entry.name || '图片';
+                const closeBtn = tabBtn.parentElement?.querySelector('.preview-tab-close');
+                if (closeBtn) closeBtn.setAttribute('aria-label', `关闭标签 ${entry.name || '图片'}`);
             }
             const viewer = ui.element('div', 'resource-viewer is-image');
             if (list.length > 1) viewer.classList.add('has-gallery-nav');

@@ -310,7 +310,15 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                         btn.type='button'; btn.setAttribute('aria-label',`查看图片 ${pic.name}`);
                         const img=ui.element('img'); img.src=pic.url; img.alt=pic.name;
                         btn.append(img);
-                        btn.addEventListener('click',()=>WeftContent.openGallery(spec.event.imagePreviews,spec.event.imagePreviews.indexOf(pic),btn));
+                        btn.addEventListener('click',()=>{
+                            const list = spec.event.imagePreviews;
+                            const idx = list.indexOf(pic);
+                            if (!globalThis.WeftPhoneUnify?.isPhone?.() && typeof globalThis.WeftOpenImageInPanel === 'function') {
+                                globalThis.WeftOpenImageInPanel({ url: pic.url, name: pic.name || '图片', gallery: list, index: idx, trigger: btn });
+                            } else {
+                                WeftContent.openGallery(list, idx, btn);
+                            }
+                        });
                         gallery.append(btn);
                     }
                     row.classList.add('message-has-images');

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 use weft_agent::ModelEndpoint;
+use super::attachments::enrich_user_message_attachments;
 use super::models::*;
 
 // ==================== CHATS, SESSIONS, EVENTS & COMMANDS ====================
@@ -200,6 +201,8 @@ pub(super) fn read_events_for_key(
                     if let Some(obj) = data.as_object_mut() {
                         obj.entry("detailRef").or_insert_with(|| json!({ "seq": seq }));
                     }
+                } else if event_type == "user.message" {
+                    enrich_user_message_attachments(state, &session_id, &mut data);
                 }
                 Ok(json!({
                     "seq": seq,

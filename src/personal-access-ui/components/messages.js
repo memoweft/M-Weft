@@ -95,6 +95,23 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
         ui.conversationScroll = globalThis.WeftConversationScroll(box, list, ui.byId('jump-latest'));
         if (globalThis.ResizeObserver) new ResizeObserver(() => { ui.byId('jump-latest').style.bottom = `${ui.byId('message-form').parentElement.offsetHeight + 12}px`; }).observe(ui.byId('message-form').parentElement);
     }
+    function openUserImage(items, idx, trigger) {
+        const list = (Array.isArray(items) ? items : []).filter(it => it?.url);
+        if (!list.length) return;
+        const activeIdx = Math.max(0, Math.min(idx, list.length - 1));
+        const active = list[activeIdx];
+        if (!globalThis.WeftPhoneUnify?.isPhone?.() && typeof globalThis.WeftOpenImageInPanel === 'function') {
+            globalThis.WeftOpenImageInPanel({
+                url: active.url,
+                name: active.name || '图片',
+                gallery: list,
+                index: activeIdx,
+                trigger,
+            });
+        } else {
+            globalThis.WeftContent?.openGallery?.(list, activeIdx, trigger);
+        }
+    }
     function renderOptimisticMessages() {
         const list = ui.byId('transcript');
         const rows = core.optimisticMessages();
@@ -121,7 +138,7 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
                     btn.type = 'button'; btn.setAttribute('aria-label', `查看图片 ${pic.name}`);
                     const img = ui.element('img'); img.src = pic.url; img.alt = pic.name;
                     btn.append(img);
-                    btn.addEventListener('click', () => WeftContent.openGallery(row.imagePreviews, row.imagePreviews.indexOf(pic), btn));
+                    btn.addEventListener('click', () => openUserImage(row.imagePreviews, row.imagePreviews.indexOf(pic), btn));
                     gallery.append(btn);
                 }
                 node.classList.add('message-has-images');
@@ -212,20 +229,21 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
                 row.append(window.WeftDesktop
                     ? window.WeftDesktop.markdown(event.data.text, 'message-text markdown-body',{streaming:event.data.streaming===true,pages:[...(core.conversationTasks?.entries?.values()||[])].flatMap(entry=>entry.payload?.sources||[])}) : ui.element('span', 'message-text', event.data.text));
             if (images.length) {
+                const eventSessionId = event.sourceRef?.sessionId || event.sessionId || sessionId;
                 const gallery = ui.element('div', 'synced-image-gallery');
                 const previewScope = { ownerId: core.state.ownerId, identityGeneration: core.state.identityGeneration,
-                    source: 'desktop', conversationId: sessionId };
+                    source: 'desktop', conversationId: eventSessionId };
                 let unavailable = 0;
                 for (const image of images) {
-                    if (!core.sessionIdPattern.test(sessionId) || !/^sha256:[a-f0-9]{64}$/.test(image?.attachmentId) ||
+                    if (!core.sessionIdPattern.test(eventSessionId) || !/^sha256:[a-f0-9]{64}$/.test(image?.attachmentId) ||
                         !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image?.contentType) ||
                         !Number.isSafeInteger(image?.size) || image.size < 1 || image.size > 5 * 1024 * 1024 ||
-                        image?.sessionId !== undefined && image.sessionId !== sessionId) {
+                        image?.sessionId !== undefined && image.sessionId !== eventSessionId) {
                         unavailable++;
                         continue;
                     }
                     const name = typeof image.name === 'string' && image.name.trim() ? image.name.slice(0, 128) : '图片';
-                    const url = core.historyImageUrl(sessionId, image.attachmentId);
+                    const url = core.historyImageUrl(eventSessionId, image.attachmentId);
                     const button = ui.element('button', 'synced-image');
                     button.type = 'button';
                     button.setAttribute('aria-label', `查看原图 ${name}`);
@@ -235,7 +253,16 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
                     thumb.loading = 'lazy';
                     thumb.decoding = 'async';
                     button.append(thumb);
-                    button.addEventListener('click', () => { if(previewScope.ownerId !== core.state.ownerId || previewScope.identityGeneration !== core.state.identityGeneration || previewScope.conversationId !== core.state.selectedSessionId)return; WeftContent.openGallery([...gallery.querySelectorAll('img')].map(img => ({url: img.src, name: img.parentElement.getAttribute('aria-label').replace('查看原图 ', '')})), [...gallery.children].indexOf(button), button); });
+                    button.addEventListener('click', () => {
+                        const sameOwner = previewScope.ownerId === core.state.ownerId && previewScope.identityGeneration === core.state.identityGeneration;
+                        const inActiveChat = previewScope.conversationId === core.state.selectedSessionId || Boolean(core.state.selectedChatId);
+                        if (!sameOwner || !inActiveChat) return;
+                        const items = [...gallery.querySelectorAll('img')]
+                            .filter(img => !img.hidden)
+                            .map(img => ({ url: img.src, name: img.parentElement.getAttribute('aria-label')?.replace('查看原图 ', '') || '图片' }));
+                        const activeIdx = Math.max(0, items.findIndex(item => item.url === thumb.src));
+                        openUserImage(items, activeIdx, button);
+                    });
                     thumb.addEventListener('error', () => { thumb.hidden = true; button.disabled = true; button.append(ui.element('span', 'image-unavailable', '图片加载失败')); });
                     gallery.append(button);
                 }

@@ -406,22 +406,17 @@ pub(super) async fn commands_submit(
             if is_busy && mode == "steer" {
                 let cur_turn = latest_turn_number(&state, &owner, &session_id).max(1);
                 let turn_task_id = format!("turn-{cur_turn}");
-                append_session_event(
-                    &state,
-                    &owner,
-                    &session_id,
-                    &chat_id,
-                    "user.message",
-                    json!({
-                        "turn": cur_turn,
-                        "taskId": turn_task_id,
-                        "text": text,
-                        "requestId": request_id,
-                        "receiptId": receipt_id,
-                        "commandId": command_id,
-                        "steered": true,
-                    }),
-                );
+                let mut steer_data = json!({
+                    "turn": cur_turn,
+                    "taskId": turn_task_id,
+                    "text": text,
+                    "requestId": request_id,
+                    "receiptId": receipt_id,
+                    "commandId": command_id,
+                    "steered": true,
+                });
+                attach_user_message_media(&state, &session_id, &body, &mut steer_data);
+                append_session_event(&state, &owner, &session_id, &chat_id, "user.message", steer_data);
                 let _ = state.agent.steer_active_run(text.clone());
             } else if is_busy {
                 // Queue behind the active turn

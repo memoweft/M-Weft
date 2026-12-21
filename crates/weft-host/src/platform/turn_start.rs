@@ -1,14 +1,13 @@
 use crate::AppState;
-use base64::Engine;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 use weft_agent::ApprovalMode;
+use super::attachments::enrich_user_message_attachments;
 use super::helpers::*;
 use super::chats_helpers::*;
-use super::session_crud::{attachments_dir, sanitize_attachment_id};
 use super::turn_runner::*;
 
 pub(super) fn resolve_chat_id_for_session(state: &AppState, owner: &str, session_id: &str) -> String {
@@ -46,6 +45,22 @@ pub(super) fn latest_turn_number(state: &AppState, owner: &str, session_id: &str
             .map_err(Into::into)
         })
         .unwrap_or(0)
+}
+
+pub(super) fn attach_user_message_media(
+    state: &AppState,
+    session_id: &str,
+    body: &Value,
+    user_msg_data: &mut Value,
+) {
+    if let Some(obj) = user_msg_data.as_object_mut() {
+        for k in ["attachments", "originalAttachments", "attachmentMessageId", "images"] {
+            if let Some(v) = body.get(k) {
+                obj.insert(k.to_string(), v.clone());
+            }
+        }
+    }
+    enrich_user_message_attachments(state, session_id, user_msg_data);
 }
 
 pub(super) fn start_durable_turn_now(
@@ -109,13 +124,7 @@ pub(super) fn start_durable_turn_now(
         "receiptId": receipt_id,
         "commandId": command_id,
     });
-    if let Some(obj) = user_msg_data.as_object_mut() {
-        for k in ["attachments", "originalAttachments", "attachmentMessageId", "images"] {
-            if let Some(v) = body.get(k) {
-                obj.insert(k.to_string(), v.clone());
-            }
-        }
-    }
+    attach_user_message_media(&state, &session_id, &body, &mut user_msg_data);
     append_session_event(
         &state,
         &owner,
@@ -142,41 +151,6 @@ pub(super) fn start_durable_turn_now(
         )
         .await;
     });
-}
-
-pub(super) fn load_attachment_image_data_urls(state: &AppState, body: &Value) -> Option<Vec<String>> {
-    let mut urls = Vec::new();
-    let dir = attachments_dir(state);
-    for key in ["originalAttachments", "attachments"] {
-        if let Some(arr) = body.get(key).and_then(Value::as_array) {
-            for item in arr {
-                let att_id = item
-                    .get("attachmentId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let ctype = item
-                    .get("contentType")
-                    .or_else(|| item.get("mimeType"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if !att_id.is_empty() && ctype.starts_with("image/") {
-                    let safe_id = sanitize_attachment_id(att_id);
-                    if let Ok(bytes) = std::fs::read(dir.join(format!("{safe_id}.bin"))) {
-                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                        let data_url = format!("data:{ctype};base64,{b64}");
-                        if !urls.contains(&data_url) {
-                            urls.push(data_url);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if urls.is_empty() {
-        None
-    } else {
-        Some(urls)
-    }
 }
 
 pub(super) fn resolve_session_runtime_prefs(

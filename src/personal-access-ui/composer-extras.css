@@ -69,8 +69,8 @@
 .resource-mode-switch { display:inline-flex; align-items:center; padding:2px; margin-inline-end:4px; border-radius:8px; background:var(--surface-soft); border:1px solid color-mix(in srgb,var(--line) 80%,transparent); }
 .resource-mode-btn { height:24px; padding:0 8px; border:0; border-radius:6px; background:transparent; color:var(--ink-secondary); font:inherit; font-size:11.5px; cursor:pointer; }
 .resource-mode-btn.is-active { background:var(--surface); color:var(--ink); font-weight:600; box-shadow:0 1px 2px rgba(15,23,42,.08); }
-.resource-tool-pill { display:inline-flex; align-items:center; gap:4px; height:28px; padding:0 10px; border:0; border-radius:8px; background:var(--accent); color:#ffffff; font:inherit; font-size:12px; font-weight:550; cursor:pointer; white-space:nowrap; }
-.resource-tool-pill:hover { background:var(--accent-hover,#1a5cd8); }
+.resource-tool-pill { display:inline-flex; align-items:center; gap:4px; height:28px; padding:0 10px; border:0; border-radius:8px; background:var(--accent); color:var(--surface); font:inherit; font-size:12px; font-weight:550; cursor:pointer; white-space:nowrap; }
+.resource-tool-pill:hover { background:var(--accent); color:var(--surface); filter:brightness(0.92); }
 .resource-tool-icon { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--ink-secondary); cursor:pointer; text-decoration:none; }
 .resource-tool-icon:hover { background:var(--surface-soft); color:var(--ink); }
 .resource-tool-icon:focus-visible,.resource-tool-pill:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
