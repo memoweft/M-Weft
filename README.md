@@ -12,12 +12,12 @@
 **纯 Rust 本地优先的个人桌面助手与多设备 AI 工作空间。**  
 在你的电脑上直接处理本地文件、终端与浏览器任务，保留可查看、可更正的跨对话长期记忆，并支持多设备协同。
 
-[![Windows 2.0.2](https://img.shields.io/badge/Windows-v2.0.2%20纯%20Rust%20正式版-2563EB?style=flat-square&logo=windows)](https://weftmate.com/downloads/?platform=windows)
+[![Windows 2.0.3](https://img.shields.io/badge/Windows-v2.0.3%20纯%20Rust%20正式版-2563EB?style=flat-square&logo=windows)](https://weftmate.com/downloads/?platform=windows)
 [![Android 2.0.1](https://img.shields.io/badge/Android-v2.0.1%20原生版-0EA5E9?style=flat-square&logo=android)](https://weftmate.com/downloads/?platform=android)
 [![Official Site](https://img.shields.io/badge/官网-weftmate.com-1F2937?style=flat-square)](https://weftmate.com/)
 [![Downloads](https://img.shields.io/badge/下载页-全平台安装包-10B981?style=flat-square)](https://weftmate.com/downloads/?platform=windows)
 
-[下载 Windows 2.0.2](https://weftmate.com/downloads/?platform=windows) · [下载 Android 2.0.1](https://weftmate.com/downloads/?platform=android) · [访问官网](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
+[下载 Windows 2.0.3](https://weftmate.com/downloads/?platform=windows) · [下载 Android 2.0.1](https://weftmate.com/downloads/?platform=android) · [访问官网](https://weftmate.com/) · [更新记录](https://weftmate.com/changelog/)
 
 </div>
 
