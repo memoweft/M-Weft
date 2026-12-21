@@ -4935,7 +4935,7 @@ dependencies = [
 
 [[package]]
 name = "weft-agent"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4958,7 +4958,7 @@ dependencies = [
 
 [[package]]
 name = "weft-bench"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4976,7 +4976,7 @@ dependencies = [
 
 [[package]]
 name = "weft-cloud"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -4996,7 +4996,7 @@ dependencies = [
 
 [[package]]
 name = "weft-core"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -5015,7 +5015,7 @@ dependencies = [
 
 [[package]]
 name = "weft-desktop"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5039,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "weft-host"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -5068,7 +5068,7 @@ dependencies = [
 
 [[package]]
 name = "weft-memory"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "chrono",
  "hex",
@@ -5085,7 +5085,7 @@ dependencies = [
 
 [[package]]
 name = "weft-mobile-ffi"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "serde_json",
  "weft-core",
@@ -5095,7 +5095,7 @@ dependencies = [
 
 [[package]]
 name = "weft-pilot"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -5113,7 +5113,7 @@ dependencies = [
 
 [[package]]
 name = "weft-storage"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -5126,7 +5126,7 @@ dependencies = [
 
 [[package]]
 name = "weft-stress"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5146,7 +5146,7 @@ dependencies = [
 
 [[package]]
 name = "weft-updater"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "hex",
  "serde",

@@ -3,6 +3,22 @@ globalThis.WeftUiCore.releaseNotes = [
   {
     "date": "2026-12-21",
     "added": [
+      "多轮对话工具轨迹忠实回放（对齐 DSH / Codex / Claude Code）：历史上下文保留真实 assistant(tool_calls) → tool(result) 严格配对，早期工具冗长结果自动折叠为 [Old tool result content cleared] 且记忆工具载荷严格隔离，根治长对话里本地模型跳过工具编造结论的问题。",
+      "联网搜索步骤展开升级为可点击网页来源卡片（含查询标签、域名与摘要），告别原始 JSON 与未渲染 Markdown 源码。"
+    ],
+    "improved": [
+      "静态 System Prompt 与动态 Runtime Context 彻底解耦：时间、工作区、审批模式与召回记忆下沉至当轮 <runtime_context>，保持系统提示字节恒定并显著提升本地模型前缀 KV 缓存命中率，精简为 4 条普适元原则。",
+      "网页搜索切换为百度（直取 mu 真实链接）+ 360 搜索中英文并发聚合（避开 Bing 单字词典蜜罐），返回干净 Markdown 源列表与精确引用指令。"
+    ],
+    "fixed": [
+      "修复 Markdown 表格在对话气泡中 3 列右端被裁切、以及长表格受 320px 限高竖向截断并截获鼠标滚轮的问题；窄表完整自适应展示，超宽多列表平稳横向滚动。"
+    ],
+    "audience": "desktop",
+    "version": "2.0.5"
+  },
+  {
+    "date": "2026-12-21",
+    "added": [
       "Windows 桌面端单实例守护与前台唤醒：按数据目录加 Win32 命名互斥锁，关入托盘后双击快捷方式直接拉起既有窗口，彻底杜绝多进程争抢端口与托盘重复图标。"
     ],
     "improved": [
