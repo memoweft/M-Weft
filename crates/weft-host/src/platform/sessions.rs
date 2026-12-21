@@ -247,6 +247,8 @@ pub(super) async fn session_event_image(
         e["data"]["imagePath"]
             .as_str()
             .or_else(|| e["data"]["filePath"].as_str())
+            .or_else(|| e.pointer("/data/arguments/path").and_then(Value::as_str))
+            .or_else(|| e.pointer("/data/arguments/file_path").and_then(Value::as_str))
             .map(str::to_string)
     });
     let Some(p) = img_path else {
@@ -255,15 +257,16 @@ pub(super) async fn session_event_image(
     let Ok(bytes) = std::fs::read(&p) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "IMAGE_UNREADABLE" } }))).into_response();
     };
-    let lower = p.to_ascii_lowercase();
-    let mime = if lower.ends_with(".png") {
-        "image/png"
-    } else if lower.ends_with(".webp") {
-        "image/webp"
-    } else {
-        "image/jpeg"
-    };
-    ([(header::CONTENT_TYPE, mime.to_string())], bytes).into_response()
+    let mime = super::local_files::image_mime_for_path(std::path::Path::new(&p))
+        .unwrap_or("image/jpeg");
+    (
+        [
+            (header::CONTENT_TYPE, mime.to_string()),
+            (header::CACHE_CONTROL, "private, max-age=300".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 pub(super) async fn chat_events(

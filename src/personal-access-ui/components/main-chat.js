@@ -255,7 +255,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
                 }
                 WeftContent.messageCompletionNotice(row, core, spec.event, spec.event.sourceRef?.sessionId || core.state.selectedSessionId);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,row,spec.event);
-                if (!spec.event.data.live) { bindMessage(row,spec.event); if (!isInterim) ui.appendReplyMemory?.(row,spec.event); }
+                if (!spec.event.data.live) { bindMessage(row,spec.event); if (!isInterim) { ui.appendReplyMemory?.(row,spec.event); globalThis.WeftAssistantMedia?.attach(row,spec.event,core,ui); } }
                 if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
                 if(core.state.chatWindow.search.query.trim())highlight(row);
                 return;
@@ -279,7 +279,7 @@ globalThis.WeftUiComponents.factories.mainChat = (core, ui) => {
             row.dataset.memorySession=spec.event.sourceRef?.sessionId||'';
             const isInterim = spec.event.type === 'assistant.message' && spec.event.data?.interim === true;
             row.classList.toggle('is-interim-reply', isInterim);
-            if (!spec.event.data?.live) bindMessage(row, spec.event);
+            if (!spec.event.data?.live) { bindMessage(row, spec.event); if (spec.event.type === 'assistant.message' && !isInterim) globalThis.WeftAssistantMedia?.attach(row, spec.event, core, ui); }
             if (isInterim) row.querySelectorAll('.message-actions, .message-versions, .memory-remembered-pill, .reply-memory').forEach(node => node.remove());
             const complete = spec.event.data?.interim === true || (Number.isSafeInteger(spec.event.data?.streamSeq) ? spec.event.data.streaming !== true : !timelineChat().running || spec.event.sourceRef?.sessionId !== timelineChat().activeSessionId || spec.event.type === 'user.message' || spec.event.eventId !== rows.filter(item => item.kind === 'message').at(-1)?.key);
             globalThis.WeftReplyMotion?.indicator(row.querySelector('.message-text,.markdown'),!complete && spec.event.type==='assistant.message');

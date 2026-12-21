@@ -193,17 +193,23 @@ pub(super) fn read_events_for_key(
                 let seq = r.get::<_, i64>(0)?;
                 let session_id = r.get::<_, String>(1)?;
                 let chat_id = r.get::<_, String>(2)?;
+                let event_type = r.get::<_, String>(4)?;
                 let data_s: String = r.get(5)?;
-                let data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
+                let mut data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
+                if event_type.starts_with("step.") {
+                    if let Some(obj) = data.as_object_mut() {
+                        obj.entry("detailRef").or_insert_with(|| json!({ "seq": seq }));
+                    }
+                }
                 Ok(json!({
                     "seq": seq,
                     "orderKey": format!("{seq:020}"),
                     "revision": 1,
                     "sessionId": session_id,
                     "chatId": chat_id,
-                    "sourceRef": { "sessionId": session_id },
+                    "sourceRef": { "sessionId": session_id, "seq": seq },
                     "eventId": r.get::<_, String>(3)?,
-                    "type": r.get::<_, String>(4)?,
+                    "type": event_type,
                     "data": data,
                     "at": r.get::<_, String>(6)?,
                 }))

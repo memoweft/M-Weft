@@ -186,7 +186,7 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
                 }
                 WeftContent.messageCompletionNotice(prior, core, event, sessionId);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core,prior,event);
-                if (!event.data.live) { ui.messageActions?.bind(prior,event,sessionId); ui.appendReplyMemory(prior,event); }
+                if (!event.data.live) { ui.messageActions?.bind(prior,event,sessionId); ui.appendReplyMemory(prior,event); globalThis.WeftAssistantMedia?.attach(prior,event,core,ui); }
                 continue;
             }
             const images = Array.isArray(event.data?.images) ? event.data.images : [];
@@ -258,8 +258,8 @@ globalThis.WeftUiComponents.factories.messages = (core, ui) => {
                 if (event.data?.live && event.data.text) globalThis.WeftContent?.update(row.querySelector('.message-text'),event.data.text,{streaming:event.data.streaming===true});
                 appendMessageFiles(row,event.data.text);
                 (globalThis.WeftTimeline?.thinking || globalThis.WeftModelThinking)?.(core, row, event);
-                if (!isInterim) ui.appendReplyMemory(row, event);
-                else row.querySelectorAll('.memory-remembered-pill, .reply-memory').forEach(node => node.remove());
+                if (!isInterim) { ui.appendReplyMemory(row, event); globalThis.WeftAssistantMedia?.attach(row, event, core, ui); }
+                else row.querySelectorAll('.memory-remembered-pill, .reply-memory, .assistant-image-strip').forEach(node => node.remove());
             }
             const taskLabel = core.messageTaskLabel(event);
             if (event.type === 'user.message' && taskLabel) row.append(ui.element('small', 'message-task-label', taskLabel));

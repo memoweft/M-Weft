@@ -1,6 +1,7 @@
 //! Shared pure-Rust domain core for M-Weft (织忆) across Windows, Android, iOS, watchOS, and Cloud.
 //! Designed for zero-overhead native usage and UniFFI cross-language bindings.
 
+pub mod contracts;
 pub mod crypto;
 pub mod dpapi;
 pub mod memory_types;

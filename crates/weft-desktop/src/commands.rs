@@ -165,27 +165,76 @@ pub(crate) fn inspect_project_folder(path: String) -> Result<serde_json::Value, 
     }))
 }
 
-#[tauri::command]
-pub(crate) fn open_session_file_action(path: String, action: Option<String>) -> Result<bool, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() || !Path::new(trimmed).exists() {
-        return Err("file does not exist".to_string());
+fn resolve_desktop_file_path(raw: &str, data_dir: &Path) -> Option<PathBuf> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("file:///")
+        .trim_start_matches("file://")
+        .trim();
+    if trimmed.is_empty() {
+        return None;
     }
+    let direct = PathBuf::from(trimmed);
+    if direct.exists() {
+        return Some(direct);
+    }
+    let norm = trimmed.trim_start_matches(['/', '\\']);
+    let lower = norm.to_ascii_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix("workspace/")
+        .or_else(|| lower.strip_prefix("workspace\\"))
+    {
+        let sub = &norm[norm.len() - rest.len()..];
+        let cand = data_dir.join("workspace").join(sub);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    for base in [data_dir.join("workspace"), data_dir.to_path_buf()] {
+        let cand = base.join(norm);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn open_resolved_file(resolved: &Path, action: Option<&str>) -> Result<bool, String> {
+    let target = resolved
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
     #[cfg(windows)]
     {
-        if action.as_deref() == Some("show") {
+        if action == Some("show") {
             std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{trimmed}"))
+                .arg(format!("/select,{target}"))
                 .spawn()
                 .map_err(|e| e.to_string())?;
         } else {
             std::process::Command::new("rundll32.exe")
-                .args(["url.dll,FileProtocolHandler", trimmed])
+                .args(["url.dll,FileProtocolHandler", &target])
                 .spawn()
                 .map_err(|e| e.to_string())?;
         }
     }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, action);
+    }
     Ok(true)
+}
+
+#[tauri::command]
+pub(crate) fn open_session_file_action(
+    state: State<'_, DesktopHostState>,
+    path: String,
+    action: Option<String>,
+) -> Result<bool, String> {
+    let Some(resolved) = resolve_desktop_file_path(&path, &state.data_dir) else {
+        return Err("file does not exist".to_string());
+    };
+    open_resolved_file(&resolved, action.as_deref())
 }
 
 #[tauri::command]
@@ -223,6 +272,24 @@ pub(crate) async fn pilot_observe_now(max_nodes: Option<usize>) -> Result<serde_
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn fetch_personal(
+    url: String,
+    method: Option<String>,
+    headers: Option<serde_json::Value>,
+    body: Option<String>,
+    body_base64: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let args = serde_json::json!({
+        "url": url,
+        "method": method.unwrap_or_else(|| "GET".to_string()),
+        "headers": headers.unwrap_or_else(|| serde_json::json!({})),
+        "body": body,
+        "bodyBase64": body_base64,
+    });
+    crate::http_proxy::proxy_personal_http_async(args).await
 }
 
 #[tauri::command]
@@ -338,8 +405,11 @@ pub(crate) fn build_desktop_action_handler(
             }
             "open_session_file_action" => {
                 let p_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                let action = args.get("action").and_then(|v| v.as_str()).map(str::to_string);
-                open_session_file_action(p_str.to_string(), action).map(|b| json!(b))
+                let action = args.get("action").and_then(|v| v.as_str());
+                let Some(resolved) = resolve_desktop_file_path(p_str, &data_dir_cb) else {
+                    return Err("file does not exist".to_string());
+                };
+                open_resolved_file(&resolved, action).map(|b| json!(b))
             }
             "vault_credential_op" => {
                 let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
@@ -367,6 +437,17 @@ pub(crate) fn build_desktop_action_handler(
                 "bootMs": boot_ms,
                 "pid": std::process::id(),
             })),
+            "desktop_settings" => Ok(json!({
+                "autoStart": crate::tray::is_autostart_enabled(),
+                "autoStartSupported": cfg!(windows),
+                "sendToEnabled": false,
+            })),
+            "set_auto_start" => {
+                let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                let applied = crate::tray::set_autostart_enabled(enabled)?;
+                Ok(json!({ "ok": true, "autoStart": applied }))
+            }
+            "fetch_personal" => crate::http_proxy::proxy_personal_http(args),
             other => Err(format!("unsupported desktop action: {other}")),
         }
     })

@@ -6,10 +6,12 @@ mod auth_sys;
 mod capsule;
 mod chats;
 mod chats_helpers;
+mod cloud_auth;
 mod commands;
 mod data_voice;
 mod edge_tts;
 mod helpers;
+mod local_files;
 mod models;
 mod phone_sync;
 mod projects;
@@ -34,6 +36,7 @@ use approvals_tasks::*;
 use auth_sys::*;
 use capsule::*;
 use chats::*;
+use cloud_auth::*;
 use commands::*;
 use data_voice::*;
 use models::*;
@@ -60,9 +63,18 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/auth/login", post(auth_desktop_post))
         .route("/personal/v1/auth/logout", post(auth_logout))
         .route("/personal/v1/auth/change-password", post(auth_change_password))
+        .route("/personal/v1/auth/cloud-nonce", post(auth_cloud_nonce_post))
+        .route("/personal/v1/auth/cloud-desktop", post(auth_cloud_desktop_post))
+        .route("/personal/v1/auth/cloud-session", post(auth_cloud_desktop_post))
         .route("/personal/v1/devices/sync", get(devices_sync))
         .route("/personal/v1/cloud/config", get(cloud_config_get))
-        .route("/personal/v1/cloud/binding", get(cloud_binding_get))
+        .route("/personal/v1/cloud/claims", post(cloud_claims_post))
+        .route(
+            "/personal/v1/cloud/binding",
+            get(cloud_binding_get)
+                .post(cloud_binding_post)
+                .delete(cloud_binding_delete),
+        )
         .route("/personal/v1/cloud/devices/pending", get(cloud_pending_devices))
         .route("/personal/v1/cloud/devices/{id}/decision", post(cloud_device_decision))
         // Status, System, Updates & Onboarding
@@ -195,6 +207,7 @@ pub fn create_platform_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/personal/v1/sessions/{id}/events/{seq}/detail", get(session_event_detail))
         .route("/personal/v1/sessions/{id}/events/{seq}/file", get(session_event_file))
         .route("/personal/v1/sessions/{id}/events/{seq}/image", get(session_event_image))
+        .route("/personal/v1/sessions/{id}/local-file", get(local_files::session_local_file_get))
         .route("/personal/v1/sessions/{id}/changes", get(session_changes))
         .route("/personal/v1/sessions/{id}/approvals", get(session_approvals_list))
         .route("/personal/v1/sessions/{id}/approvals/{approval_id}", post(session_approval_decide))

@@ -15,6 +15,7 @@ weft-host = { workspace = true }
 weft-pilot = { workspace = true }
 weft-updater = { workspace = true }
 base64 = { workspace = true }
+image = { workspace = true }
 tauri = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }

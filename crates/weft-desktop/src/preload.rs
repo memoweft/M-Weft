@@ -266,8 +266,8 @@ pub(crate) fn desktop_preload_bridge_script(version: &str) -> String {
     restartForUpdate: async () => (await invoke('restart_for_update')) || ({{ restarted: false }}),
     setTheme: async (palette) => {{ applyCaptionPalette(palette); return {{ ok: true }}; }},
     setModelName: async () => ({{ ok: true }}),
-    setAutoStart: async () => ({{ ok: true, autoStart: false }}),
-    settings: async () => ({{ autoStart: false, sendToEnabled: false }}),
+    setAutoStart: async (enabled) => (await invoke('set_auto_start', {{ enabled: Boolean(enabled) }})) || ({{ ok: true, autoStart: false }}),
+    settings: async () => (await invoke('desktop_settings')) || ({{ autoStart: false, autoStartSupported: true, sendToEnabled: false }}),
     setSendToEnabled: async (enabled) => ({{ sendToEnabled: Boolean(enabled) }}),
     takeSendTo: async () => ({{ files: [], folders: [], failed: 0 }}),
     notificationPermission: async () => ({{ permission: 'granted' }}),
@@ -282,30 +282,100 @@ pub(crate) fn desktop_preload_bridge_script(version: &str) -> String {
       version: '{version}',
       localOrigin: window.location.origin,
       deviceName: 'Windows PC',
+      clientId: 'weftmate-desktop',
+      redirectUri: 'http://127.0.0.1:18186/personal/v1/ui/',
     }}),
-    installAccountKey: async () => ({{ ok: true }}),
-    credentials: async (key, value, remove) => invoke('vault_credential_op', {{
-      key: String(key || ''),
-      value: value === undefined ? null : String(value),
-      remove: Boolean(remove),
-    }}),
-    cloudCredentialsPresent: async () => Boolean(await invoke('vault_credential_op', {{ key: 'cloud_account_key' }})),
-    cloudKey: async () => null,
-    cloudProof: async () => null,
-    resetCloudKey: async () => ({{ ok: true }}),
+    installAccountKey: async (payload) => {{
+      if (!payload || !payload.keyId) return null;
+      const scopeKey = 'cloud_account_key:' + String(payload.issuer || '') + ':' + String(payload.sub || '');
+      await invoke('vault_credential_op', {{ key: scopeKey, value: JSON.stringify(payload), remove: false }});
+      return payload.keyId;
+    }},
+    credentials: async (key, value, remove) => {{
+      const k = 'cred:' + String(key || '');
+      if (remove) {{
+        await invoke('vault_credential_op', {{ key: k, value: null, remove: true }});
+        return undefined;
+      }}
+      if (value !== undefined) {{
+        await invoke('vault_credential_op', {{ key: k, value: JSON.stringify(value), remove: false }});
+        return value;
+      }}
+      const raw = await invoke('vault_credential_op', {{ key: k, value: null, remove: false }});
+      if (raw === null || raw === undefined) return undefined;
+      try {{ return JSON.parse(raw); }} catch (_e) {{ return raw; }}
+    }},
+    cloudCredentialsPresent: async () => false,
+    cloudKey: async (scope) => {{
+      const storeKey = 'cloud_dpop_key:' + String(scope || 'default');
+      const raw = await invoke('vault_credential_op', {{ key: storeKey, value: null, remove: false }});
+      if (raw) {{
+        try {{
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.publicJwk && parsed.privateJwk && parsed.deviceId) {{
+            return {{ publicJwk: parsed.publicJwk, deviceId: parsed.deviceId }};
+          }}
+        }} catch (_e) {{}}
+      }}
+      const pair = await crypto.subtle.generateKey({{ name: 'ECDSA', namedCurve: 'P-256' }}, true, ['sign', 'verify']);
+      const pubFull = await crypto.subtle.exportKey('jwk', pair.publicKey);
+      const privFull = await crypto.subtle.exportKey('jwk', pair.privateKey);
+      const publicJwk = {{ kty: pubFull.kty, crv: pubFull.crv, x: pubFull.x, y: pubFull.y }};
+      const deviceId = 'desktop-' + crypto.randomUUID();
+      await invoke('vault_credential_op', {{
+        key: storeKey,
+        value: JSON.stringify({{ publicJwk, privateJwk: privFull, deviceId }}),
+        remove: false,
+      }});
+      return {{ publicJwk, deviceId }};
+    }},
+    cloudProof: async (scope, input) => {{
+      const storeKey = 'cloud_dpop_key:' + String(scope || 'default');
+      const raw = await invoke('vault_credential_op', {{ key: storeKey, value: null, remove: false }});
+      if (!raw) throw new Error('STORAGE_UNAVAILABLE');
+      const parsed = JSON.parse(raw);
+      const key = await crypto.subtle.importKey('jwk', parsed.privateJwk, {{ name: 'ECDSA', namedCurve: 'P-256' }}, false, ['sign']);
+      const sig = await crypto.subtle.sign({{ name: 'ECDSA', hash: 'SHA-256' }}, key, new TextEncoder().encode(String(input || '')));
+      return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }},
+    resetCloudKey: async (scope) => {{
+      const storeKey = 'cloud_dpop_key:' + String(scope || 'default');
+      await invoke('vault_credential_op', {{ key: storeKey, value: null, remove: true }});
+      return {{ ok: true }};
+    }},
     connectHost: async () => ({{ ok: true }}),
     activateHost: async () => ({{ ok: true }}),
     clearHostSessions: async () => ({{ ok: true }}),
     fetchPersonal: async (url, options) => {{
-      const res = await fetch(url, {{
+      const target = String(url || '');
+      const hdrs = options?.headers || {{}};
+      let body = undefined;
+      let bodyBase64 = undefined;
+      if (typeof options?.body === 'string') {{
+        body = options.body;
+      }} else if (options?.body instanceof ArrayBuffer) {{
+        const bytes = new Uint8Array(options.body);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        bodyBase64 = btoa(bin);
+      }}
+      const proxied = await invoke('fetch_personal', {{
+        url: target,
         method: options?.method || 'GET',
-        headers: options?.headers || {{}},
+        headers: hdrs,
+        body,
+        bodyBase64,
+      }});
+      if (proxied && typeof proxied.status === 'number') return proxied;
+      const res = await fetch(target, {{
+        method: options?.method || 'GET',
+        headers: hdrs,
         body: options?.body,
       }});
-      const body = await res.json().catch(() => ({{}}));
+      const resBody = await res.json().catch(() => ({{}}));
       const headers = {{}};
       res.headers.forEach((v, k) => {{ headers[k.toLowerCase()] = v; }});
-      return {{ status: res.status, body, headers }};
+      return {{ status: res.status, body: resBody, headers }};
     }},
     abortPersonalFetch: async () => ({{ ok: true }}),
     browser: async (action, payload) => {{

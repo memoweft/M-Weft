@@ -187,32 +187,35 @@
                     return '';
                 };
                 const isImageRead = step.toolName === 'read_image' ||
+                    step.hasImage === true ||
                     (typeof result.output === 'string' && /<type>\s*image\s*<\/type>/i.test(result.output)) ||
                     (typeof raw === 'string' && /<type>\s*image\s*<\/type>/i.test(raw)) ||
                     (/^(?:read|read_file|view|view_file|str_replace_editor)$/.test(step.toolName) && /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(String(filePath || '')));
-                const stepImgUrl = isImageRead && Number.isSafeInteger(step.detailRef?.seq) && step.detailRef.seq >= 0 && typeof options.stepImageUrl === 'function'
-                    ? options.stepImageUrl(step.detailRef.seq) : null;
+                const imgSeq = Number.isSafeInteger(step.detailRef?.seq) ? step.detailRef.seq
+                    : Number.isSafeInteger(step.seq) ? step.seq : null;
+                const stepImgUrl = isImageRead && imgSeq !== null && imgSeq >= 0 && typeof options.stepImageUrl === 'function'
+                    ? options.stepImageUrl(imgSeq) : null;
                 if (stepImgUrl) {
                     const outText = extractOutput();
                     const pathMatch = /<path>([^<\r\n]+)<\/path>/i.exec(outText || raw || '');
-                    const imgPath = (pathMatch?.[1] || filePath || '').trim();
+                    const imgPath = (pathMatch?.[1] || filePath || step.filePath || step.imagePath || '').trim();
                     const imgName = imgPath.split(/[\\/]/).at(-1) || (english ? 'Image' : '图片');
                     const dimMatch = /image\/[a-z0-9+.-]+\s+image,\s*([^<\r\n]+)/i.exec(outText || raw || '');
                     const card = node('div', 'step-image-card');
                     const btn = node('button', 'step-image-preview');
                     btn.type = 'button';
-                    btn.setAttribute('aria-label', english ? `View image ${imgName}` : `查看大图 ${imgName}`);
+                    btn.setAttribute('aria-label', english ? `Open ${imgName} in preview panel` : `在右侧面板查看 ${imgName}`);
                     const img = node('img', 'step-image-thumb');
                     img.src = stepImgUrl;
                     img.alt = imgName;
                     img.loading = 'lazy';
                     img.decoding = 'async';
-                    img.style.maxWidth = '200px';
-                    img.style.maxHeight = '150px';
+                    img.style.maxWidth = '220px';
+                    img.style.maxHeight = '165px';
                     img.style.borderRadius = '10px';
                     img.style.objectFit = 'cover';
                     img.style.display = 'block';
-                    img.style.cursor = 'zoom-in';
+                    img.style.cursor = 'pointer';
                     btn.style.border = '1px solid var(--line, rgba(0,0,0,0.1))';
                     btn.style.background = 'var(--surface-2, rgba(0,0,0,0.03))';
                     btn.style.padding = '6px';
@@ -223,13 +226,27 @@
                     btn.style.alignItems = 'flex-start';
                     const caption = node('small', 'muted', dimMatch ? `${imgName} · ${dimMatch[1].trim()}` : imgName);
                     caption.title = imgPath || imgName;
+                    img.addEventListener('load', () => {
+                        if (!dimMatch && img.naturalWidth && img.naturalHeight) {
+                            caption.textContent = `${imgName} · ${img.naturalWidth} × ${img.naturalHeight}`;
+                        }
+                    });
                     btn.append(img, caption);
                     btn.addEventListener('click', () => {
-                        globalThis.WeftContent?.openGallery?.([{ url: stepImgUrl, name: imgName }], 0, btn);
+                        if (typeof globalThis.WeftOpenImageInPanel === 'function') {
+                            globalThis.WeftOpenImageInPanel({
+                                url: stepImgUrl,
+                                name: imgName,
+                                path: imgPath,
+                                stepRef: step.sessionId ? { sessionId: step.sessionId, seq: imgSeq } : null,
+                                trigger: btn,
+                            });
+                        } else {
+                            globalThis.WeftContent?.openGallery?.([{ url: stepImgUrl, name: imgName }], 0, btn);
+                        }
                     });
                     img.addEventListener('error', () => {
                         card.replaceChildren(node('p', 'muted', english ? `Image unavailable (${imgName})` : `图片文件已移动或暂不可预览（${imgName}）`));
-                        if (outText) card.append(node('pre', 'timeline-raw step-output', outText));
                     });
                     card.append(btn);
                     output.append(card);

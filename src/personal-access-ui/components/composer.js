@@ -169,118 +169,12 @@ globalThis.WeftUiComponents.factories.composer = (core, ui) => {
             ui.openSettings('usage', core.state.selectedSessionId ? { sessionId: core.state.selectedSessionId } : {});
         });
         const paceBtn = ui.byId('telemetry-pace');
-        if (paceBtn) {
-            paceBtn.style.cursor = 'pointer';
-            paceBtn.setAttribute('aria-haspopup', 'dialog');
-            paceBtn.setAttribute('aria-expanded', 'false');
-            let telePop = document.getElementById('telemetry-popover');
-            if (!telePop) {
-                telePop = document.createElement('div');
-                telePop.id = 'telemetry-popover';
-                telePop.className = 'telemetry-popover';
-                telePop.setAttribute('role', 'dialog');
-                telePop.setAttribute('aria-label', '模型实时遥测');
-                telePop.hidden = true;
-                document.body.append(telePop);
-            }
-            const paintTelePop = () => {
-                const raw = !core.state.newConversation
-                    ? (core.inLogicalTimeline?.() ? core.state.chatWindow?.telemetry : core.state.sessionTelemetry?.[core.state.selectedSessionId]) || null
-                    : null;
-                if (!raw) { telePop.hidden = true; return; }
-                const fmtMs = ms => !Number.isFinite(ms) || ms <= 0 ? '—' : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
-                const fmtTps = v => !Number.isFinite(v) || v <= 0 ? '—' : v >= 1000 ? `${(v / 1000).toFixed(1)}K tok/s` : `${Math.round(v)} tok/s`;
-                const fmtTok = n => globalThis.WeftUiCore?.compactTokens ? globalThis.WeftUiCore.compactTokens(n || 0) : `${n || 0}`;
-                const ctxUsed = raw.contextUsage?.usedTokens || 0;
-                const ctxWin = raw.contextUsage?.contextWindow || 262144;
-                const modelBadge = raw.modelName ? `${raw.modelIsLocal ? '本机 · ' : ''}${raw.modelName}` : '当前模型';
-                const stats = [
-                    ['纯解码速度', fmtTps(raw.tokensPerSecond), true],
-                    ['预填充速度', fmtTps(raw.promptTokPerSec), false],
-                    ['首字延迟 TTFT', fmtMs(raw.ttftMs), false],
-                    ['本轮耗时', fmtMs(raw.lastTurnMs), false],
-                    ...(raw.draftAcceptRate != null ? [['投机采样命中', `${raw.draftAcceptRate}%`, false]] : []),
-                    ['KV 缓存命中', raw.cacheHitRate != null ? `${raw.cacheHitRate}%` : '—', false],
-                ];
-                const el = (t, c, txt = '') => { const n = document.createElement(t); if (c) n.className = c; if (txt) n.textContent = txt; return n; };
-                const head = el('div', 'tele-pop-head');
-                head.append(el('strong', '', '模型实时遥测'), el('span', 'tele-pop-model', modelBadge));
-                const grid = el('div', 'tele-pop-grid');
-                for (const [k, v, hi] of stats) {
-                    const cell = el('div', `tele-pop-cell${hi ? ' is-accent' : ''}`);
-                    cell.append(el('span', 'tele-pop-k', k), el('strong', 'tele-pop-v', v));
-                    grid.append(cell);
-                }
-                const detail = el('div', 'tele-pop-rows');
-                const rows = [
-                    ['累计输入 / 缓存', `${fmtTok(raw.promptTokens)} / ${fmtTok(raw.cacheReadTokens)}`],
-                    ['累计输出 / 思考', `${fmtTok(raw.completionTokens)} / ${fmtTok(raw.reasoningTokens)}`],
-                    ['上下文占用', `${fmtTok(ctxUsed)} / ${fmtTok(ctxWin)}`],
-                ];
-                for (const [k, v] of rows) {
-                    const r = el('div', 'tele-pop-row');
-                    r.append(el('span', 'muted', k), el('span', 'tele-pop-num', v));
-                    detail.append(r);
-                }
-                const foot = el('div', 'tele-pop-foot');
-                const openUsage = el('button', 'button quiet small', '查看完整用量统计 →');
-                openUsage.type = 'button';
-                openUsage.onclick = () => {
-                    telePop.hidden = true;
-                    paceBtn.setAttribute('aria-expanded', 'false');
-                    ui.openSettings('usage', core.state.selectedSessionId ? { sessionId: core.state.selectedSessionId } : {});
-                };
-                foot.append(openUsage);
-                telePop.replaceChildren(head, grid, detail, foot);
-            };
-            let closeTimer = null;
-            let pinnedOpen = false;
-            let hoverOpenedAt = 0;
-            const openPop = () => {
-                clearTimeout(closeTimer);
-                paintTelePop();
-                if (!telePop.childNodes.length) return;
-                telePop.hidden = false;
-                paceBtn.setAttribute('aria-expanded', 'true');
-                globalThis.WeftPopover?.position?.(telePop, paceBtn);
-            };
-            const closePop = (delay = 0, force = false) => {
-                clearTimeout(closeTimer);
-                if (!force && pinnedOpen) return;
-                const doHide = () => {
-                    pinnedOpen = false;
-                    telePop.hidden = true;
-                    paceBtn.setAttribute('aria-expanded', 'false');
-                };
-                if (delay > 0) closeTimer = setTimeout(doHide, delay);
-                else doHide();
-            };
-            paceBtn.addEventListener('click', event => {
-                event.stopPropagation();
-                if (telePop.hidden) {
-                    pinnedOpen = true;
-                    openPop();
-                } else if (!pinnedOpen && (Date.now() - hoverOpenedAt) < 480) {
-                    // Mouseenter just opened the preview right before click: pin it open instead of closing!
-                    pinnedOpen = true;
-                    clearTimeout(closeTimer);
-                } else {
-                    closePop(0, true);
-                }
+        if (paceBtn && globalThis.WeftTelemetryPopover?.mount) {
+            globalThis.WeftTelemetryPopover.mount({
+                core,
+                trigger: paceBtn,
+                onOpenUsage: () => ui.openSettings('usage', core.state.selectedSessionId ? { sessionId: core.state.selectedSessionId } : {}),
             });
-            paceBtn.addEventListener('mouseenter', () => {
-                if (telePop.hidden) {
-                    hoverOpenedAt = Date.now();
-                    openPop();
-                } else {
-                    clearTimeout(closeTimer);
-                }
-            });
-            paceBtn.addEventListener('mouseleave', () => closePop(200, false));
-            telePop.addEventListener('mouseenter', () => clearTimeout(closeTimer));
-            telePop.addEventListener('mouseleave', () => closePop(160, false));
-            document.addEventListener('click', event => { if (!telePop.hidden && !telePop.contains(event.target) && !paceBtn.contains(event.target)) closePop(0, true); });
-            document.addEventListener('keydown', event => { if (event.key === 'Escape' && !telePop.hidden) closePop(0, true); });
         }
         ui.byId('model-select').addEventListener('change', (event) => { core.state.modelProfileId = event.target.value; ui.updateAvailability(); });
         ui.byId('model-trigger').addEventListener('click', ui.openModelMenu);

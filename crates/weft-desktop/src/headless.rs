@@ -3,7 +3,9 @@ use std::time::Instant;
 use weft_host::{start_host, HostConfig};
 
 pub(crate) struct CliOpts {
+    pub(crate) headless: bool,
     pub(crate) headless_check: bool,
+    pub(crate) start_in_tray: bool,
     pub(crate) port: u16,
     pub(crate) explicit_port: bool,
     pub(crate) data_dir: Option<PathBuf>,
@@ -82,7 +84,9 @@ fn default_data_dir(desktop_cfg: Option<&serde_json::Value>) -> PathBuf {
 pub(crate) fn parse_cli() -> CliOpts {
     let args: Vec<String> = std::env::args().collect();
     let mut opts = CliOpts {
+        headless: false,
         headless_check: false,
+        start_in_tray: false,
         port: 0,
         explicit_port: false,
         data_dir: None,
@@ -103,7 +107,9 @@ pub(crate) fn parse_cli() -> CliOpts {
             continue;
         }
         match arg {
+            "--headless" => opts.headless = true,
             "--headless-check" => opts.headless_check = true,
+            "--start-in-tray" => opts.start_in_tray = true,
             "--updated" => opts.updated = true,
             "--desktop-config" => {
                 if let Some(val) = args.get(i + 1) {
@@ -184,6 +190,20 @@ pub(crate) fn build_host_config(opts: &CliOpts) -> HostConfig {
         }),
         default_owner_id: "owner-local-default".to_string(),
     }
+}
+
+pub(crate) fn run_headless_server(opts: &CliOpts) -> anyhow::Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let config = build_host_config(opts);
+    rt.block_on(async move {
+        let host = start_host(config).await?;
+        tracing::info!("M-Weft headless host listening on {}", host.base_url());
+        let _ = tokio::signal::ctrl_c().await;
+        host.shutdown();
+        Ok::<_, anyhow::Error>(())
+    })
 }
 
 pub(crate) fn run_headless_check(opts: &CliOpts) -> anyhow::Result<()> {

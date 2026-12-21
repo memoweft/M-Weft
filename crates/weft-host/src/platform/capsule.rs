@@ -422,6 +422,9 @@ mod tests {
         assert_eq!(snap["active"], json!(false));
         assert_eq!(snap["phase"], json!("idle"));
         assert!(snap["statusText"].as_str().unwrap_or("").contains("M-Weft"));
+        let typed: weft_core::contracts::CapsuleStateSnapshot =
+            serde_json::from_value(snap).expect("capsule snapshot must conform to Rust->TS contract");
+        assert_eq!(typed.phase, weft_core::contracts::CapsulePhase::Idle);
         host.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

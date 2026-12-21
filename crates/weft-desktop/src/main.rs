@@ -5,21 +5,26 @@ mod browser_panel_scripts;
 mod capsule;
 mod commands;
 mod headless;
+mod http_proxy;
 mod preload;
+mod tray;
 mod update_bridge;
 
 use browser_panel::PanelBrowserManager;
 use capsule::CapsuleManager;
 use commands::*;
-use headless::{build_host_config, parse_cli, run_headless_check};
+use headless::{build_host_config, parse_cli, run_headless_check, run_headless_server};
 use preload::desktop_preload_bridge_script;
 use update_bridge::{signal_legacy_watchdog_healthy, DesktopUpdater};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use weft_host::start_host;
 
 fn main() {
+    tray::set_windows_app_user_model_id();
+
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -30,6 +35,13 @@ fn main() {
     let opts = parse_cli();
     if opts.updated {
         tracing::info!("M-Weft starting after in-place upgrade (--updated)");
+    }
+    if opts.headless {
+        if let Err(err) = run_headless_server(&opts) {
+            eprintln!("mweft headless server failed: {err:#}");
+            std::process::exit(1);
+        }
+        return;
     }
     if opts.headless_check {
         if let Err(err) = run_headless_check(&opts) {
@@ -43,6 +55,10 @@ fn main() {
     let t0 = Instant::now();
     let config = build_host_config(&opts);
     let data_dir = config.data_dir.clone();
+    let start_in_tray = opts.start_in_tray;
+    let quitting = Arc::new(AtomicBool::new(false));
+    let quitting_setup = quitting.clone();
+    let quitting_win = quitting.clone();
     let has_full_ui = config
         .ui_root
         .as_deref()
@@ -66,7 +82,8 @@ fn main() {
             pilot_capture_now,
             pilot_observe_now,
             verify_update_manifest,
-            vault_credential_op
+            vault_credential_op,
+            fetch_personal
         ])
         .setup(move |app| {
             let host = tauri::async_runtime::block_on(async move { start_host(config).await })
@@ -83,6 +100,8 @@ fn main() {
             let url = tauri::Url::parse(&entry_url)?;
 
             let preload = desktop_preload_bridge_script(env!("CARGO_PKG_VERSION"));
+            let app_icon = tray::load_app_icon_rgba()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("M-Weft · 织忆")
                 .inner_size(1280.0, 820.0)
@@ -90,8 +109,12 @@ fn main() {
                 .decorations(false)
                 .shadow(true)
                 .center()
+                .visible(!start_in_tray)
+                .icon(app_icon.clone())?
                 .initialization_script(&preload)
                 .build()?;
+            let _ = win.set_icon(app_icon);
+            tray::apply_win32_window_icons(&win);
 
             let browser_panel = Arc::new(PanelBrowserManager::new(
                 app.handle().clone(),
@@ -105,6 +128,9 @@ fn main() {
                 &base_url,
             ));
             capsule.spawn_auto_monitor(host_state.clone());
+            if let Err(err) = tray::setup_system_tray(app, capsule.clone(), quitting_setup) {
+                tracing::warn!("system tray init failed: {err}");
+            }
             let updater = Arc::new(DesktopUpdater::new(
                 data_dir.clone(),
                 env!("CARGO_PKG_VERSION"),
@@ -135,7 +161,14 @@ fn main() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(move |window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && !quitting_win.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    return;
+                }
+            }
             if let tauri::WindowEvent::Destroyed = event {
                 if window.label() == "main" {
                     if let Some(state) = window.try_state::<DesktopHostState>() {

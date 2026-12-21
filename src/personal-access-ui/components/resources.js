@@ -90,14 +90,14 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
             return rawLines.map(line => escapeHtml(line));
         }
     }
-    function buildViewerCrumbs(locationPath, fallbackName, { lineStart = null, lineEnd = null, metaText = '' } = {}) {
+    function buildViewerCrumbs(locationPath, fallbackName, { lineStart = null, lineEnd = null, metaText = '', hideDir = false } = {}) {
         const crumbs = ui.element('div', 'resource-viewer-crumbs');
         const norm = String(locationPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
         const segments = norm ? norm.split('/').filter(Boolean) : [];
         const fileName = segments.at(-1) || fallbackName || '文件';
         const dirParts = segments.slice(0, -1);
         if (locationPath) crumbs.title = locationPath;
-        if (dirParts.length) {
+        if (!hideDir && dirParts.length) {
             const compactDir = dirParts.length > 4
                 ? `${dirParts[0]} › … › ${dirParts.slice(-2).join(' › ')}`
                 : dirParts.join(' › ');
@@ -186,7 +186,7 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
         const wsReq = globalThis.WeftPanels?.services?.workspaceRequest;
         const wsCtx = ui.workspaceContext?.();
         const searchName = resolved.name || '';
-        if (wsReq && wsCtx?.sessionId && searchName && !/[<>:"|?*]/.test(searchName)) {
+        if (wsReq && wsCtx?.sessionId && wsCtx?.workDir && searchName && !/[<>:"|?*]/.test(searchName)) {
             try {
                 const found = await wsReq(wsCtx, 'files/search', { query: searchName });
                 const entries = Array.isArray(found?.entries) ? found.entries : [];
@@ -257,6 +257,72 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
                 }
             } catch {}
         }
+        // Fallback 2: directly resolve session / workspace local file via pure-Rust safe local-file endpoint.
+        const sid = resolved.context?.sessionId || core.state.selectedSessionId || '';
+        const reqPath = String(resolved.path || rawPath || '').trim();
+        if (sid && reqPath && core.accessBase) {
+            try {
+                const encoded = encodeURIComponent(reqPath);
+                const metaRes = await fetch(`${core.accessBase}/sessions/${encodeURIComponent(sid)}/local-file?path=${encoded}`, { credentials: 'include' });
+                if (metaRes.ok && core.conversationTaskCurrent(resolved.context)) {
+                    const data = await metaRes.json();
+                    if (data?.kind === 'image') {
+                        const rawUrl = `${core.accessBase}/sessions/${encodeURIComponent(sid)}/local-file?path=${encoded}&raw=1`;
+                        openImageInPanel({
+                            url: rawUrl,
+                            name: data.name || resolved.name || '图片',
+                            path: data.path || reqPath,
+                            trigger,
+                        });
+                        return true;
+                    }
+                    if (data?.kind === 'text') {
+                        const fileName = data.name || resolved.name || '文件';
+                        const filePath = data.path || reqPath;
+                        const target = window.WeftDesktop.openPreview(fileName, trigger, `local:${filePath}`, 'file');
+                        const viewer = ui.element('div', 'resource-viewer is-code');
+                        const bar = ui.element('div', 'resource-viewer-bar');
+                        const linesCount = data.content ? data.content.split(/\r?\n/).length : 0;
+                        const { crumbs } = buildViewerCrumbs(filePath, fileName, { lineStart: resolved.lineStart, lineEnd: resolved.lineEnd, metaText: `${linesCount} 行` });
+                        const tools = ui.element('div', 'resource-viewer-tools');
+                        tools.append(
+                            makeToolIcon('copy', '复制代码内容', () => void copyPlainText(data.content || '', '已复制文件内容')),
+                            makeToolIcon('source', '复制路径', () => void copyPlainText(filePath, '已复制文件路径')),
+                        );
+                        if (globalThis.weftmateDesktop?.openSessionFile) {
+                            tools.append(
+                                makeToolIcon('open', '用默认应用打开', () => void runDesktopFileAction({ path: filePath }, 'open')),
+                                makeToolIcon('folder', '在文件夹中显示', () => void runDesktopFileAction({ path: filePath }, 'show')),
+                            );
+                        }
+                        bar.append(crumbs, tools);
+                        const stage = ui.element('div', 'resource-code-stage');
+                        const htmlLines = highlightCodeLines(data.content || '', fileName);
+                        const wrap = ui.element('div', 'resource-code-lines');
+                        let activeEl = null;
+                        for (let i = 0; i < htmlLines.length; i++) {
+                            const lineNo = i + 1;
+                            const row = ui.element('div', 'resource-code-line'); row.dataset.line = String(lineNo);
+                            if (resolved.lineStart && lineNo >= resolved.lineStart && lineNo <= (resolved.lineEnd || resolved.lineStart)) {
+                                row.classList.add('is-highlighted'); if (!activeEl) activeEl = row;
+                            }
+                            const ln = ui.element('span', 'resource-code-ln', String(lineNo));
+                            ln.onclick = () => { for (const p of wrap.querySelectorAll('.resource-code-line.is-highlighted')) p.classList.remove('is-highlighted'); row.classList.add('is-highlighted'); };
+                            const src = ui.element('span', 'resource-code-src'); src.innerHTML = htmlLines[i] || ' ';
+                            row.append(ln, src); wrap.append(row);
+                        }
+                        stage.append(wrap); viewer.append(bar, stage);
+                        target.content.replaceChildren(viewer);
+                        if (activeEl) requestAnimationFrame(() => activeEl.scrollIntoView?.({ block: 'center', behavior: 'instant' }));
+                        return true;
+                    }
+                    if (data?.kind === 'binary' && data.path) {
+                        await runDesktopFileAction({ path: data.path }, 'open');
+                        return true;
+                    }
+                }
+            } catch {}
+        }
         if (window.WeftDesktop?.openCollection) {
             void window.WeftDesktop.openCollection(null, trigger);
             ui.toast(`未找到直接预览，已打开「输出与来源」${resolved.name ? `（${resolved.name}）` : ''}`);
@@ -271,8 +337,13 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
                 await globalThis.weftmateDesktop.artifact(resolved.artifact.artifactId, action);
                 return;
             }
-            if (resolved.stepRef && globalThis.weftmateDesktop?.openSessionFile) {
-                await globalThis.weftmateDesktop.openSessionFile({ ...resolved.stepRef, action });
+            const directPath = resolved.path || resolved.location || resolved.resource?.location || '';
+            if ((directPath || resolved.stepRef) && globalThis.weftmateDesktop?.openSessionFile) {
+                await globalThis.weftmateDesktop.openSessionFile({
+                    ...(resolved.stepRef || {}),
+                    ...(directPath ? { path: directPath } : {}),
+                    action,
+                });
                 return;
             }
             ui.toast(action === 'show' ? '当前文件暂无可定位的本地记录，已可先复制路径' : '当前文件暂不支持直接用默认应用打开');
@@ -350,6 +421,99 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
             globalThis.WeftPopover.openMenu(anchor, items, { label: '链接操作', onClose: () => anchor.remove() });
         });
     }
+    function openImageInPanel({ url, name, path = '', stepRef = null, gallery = null, index = 0, trigger = document.activeElement, previewTarget = null, historyItem = null, context = null } = {}) {
+        if (!url || !window.WeftDesktop?.openPreview) {
+            globalThis.WeftContent?.openGallery?.([{ url, name: name || '图片' }], 0, trigger);
+            return;
+        }
+        const list = Array.isArray(gallery) && gallery.length > 0
+            ? gallery
+            : [{ url, name: name || '图片', path, stepRef }];
+        let cur = Math.max(0, Math.min(index, list.length - 1));
+        const active = list[cur];
+        const tabKey = list.length > 1 ? `img-gallery:${list.map(x => x.url).join('|')}` : `img:${active.path || active.url}`;
+        const target = previewTarget || window.WeftDesktop.openPreview(active.name || '图片', trigger, tabKey, 'image');
+
+        const paintCurrent = () => {
+            const entry = list[cur];
+            const tabLabelId = target.content.getAttribute('aria-labelledby');
+            const tabBtn = tabLabelId ? document.getElementById(tabLabelId) : null;
+            if (tabBtn) {
+                const labelSpan = tabBtn.querySelector('span');
+                if (labelSpan) labelSpan.textContent = entry.name || '图片';
+                tabBtn.title = entry.name || '图片';
+            }
+            const viewer = ui.element('div', 'resource-viewer is-image');
+            if (list.length > 1) viewer.classList.add('has-gallery-nav');
+            const bar = ui.element('div', 'resource-viewer-bar');
+            const { crumbs, meta } = buildViewerCrumbs(entry.path || '', entry.name || '图片', { hideDir: list.length > 1 });
+            const tools = ui.element('div', 'resource-viewer-tools');
+            if (list.length > 1) {
+                const nav = ui.element('div', 'resource-viewer-nav');
+                const prevBtn = ui.element('button', 'resource-tool-icon', '‹');
+                prevBtn.type = 'button'; prevBtn.title = '上一张'; prevBtn.setAttribute('aria-label', '上一张');
+                prevBtn.disabled = cur <= 0;
+                prevBtn.onclick = () => { if (cur > 0) { cur -= 1; paintCurrent(); } };
+                const counter = ui.element('span', 'resource-nav-count', `${cur + 1} / ${list.length}`);
+                const nextBtn = ui.element('button', 'resource-tool-icon', '›');
+                nextBtn.type = 'button'; nextBtn.title = '下一张'; nextBtn.setAttribute('aria-label', '下一张');
+                nextBtn.disabled = cur >= list.length - 1;
+                nextBtn.onclick = () => { if (cur < list.length - 1) { cur += 1; paintCurrent(); } };
+                nav.append(prevBtn, counter, nextBtn);
+                tools.append(nav);
+            }
+            const lbItems = list.map(item => ({ url: item.url, name: item.name || '图片', alt: item.name || '图片' }));
+            const openLightbox = (edit = false, btn = null) => {
+                globalThis.WeftContent?.openGallery?.(lbItems, cur, btn, edit ? { startInEditMode: true } : {});
+            };
+            const annotateBtn = ui.element('button', 'resource-tool-pill');
+            annotateBtn.type = 'button'; annotateBtn.title = '标注图片';
+            if (globalThis.WeftIcons?.create) annotateBtn.append(globalThis.WeftIcons.create('edit', 14));
+            annotateBtn.append(ui.element('span', '', '标注'));
+            annotateBtn.addEventListener('click', () => openLightbox(true, annotateBtn));
+            const zoomBtn = makeToolIcon('expand', '全屏查看原图', () => openLightbox(false, zoomBtn));
+            const dlBtn = makeToolIcon('download', '下载图片', null, entry.url);
+            dlBtn.download = entry.name || 'image.png';
+            tools.append(annotateBtn, zoomBtn, dlBtn);
+            if (globalThis.weftmateDesktop?.openSessionFile && (entry.path || entry.stepRef)) {
+                tools.append(
+                    makeToolIcon('open', '用默认应用打开', () => void runDesktopFileAction({ path: entry.path, stepRef: entry.stepRef }, 'open')),
+                    makeToolIcon('folder', '在文件夹中显示', () => void runDesktopFileAction({ path: entry.path, stepRef: entry.stepRef }, 'show')),
+                );
+            }
+            if (entry.path) {
+                tools.append(makeToolIcon('copy', '复制文件路径', () => void copyPlainText(entry.path, '已复制文件路径')));
+            }
+            bar.append(crumbs, tools);
+
+            const stage = ui.element('div', 'resource-image-stage');
+            const imgBtn = ui.element('button', 'resource-image-trigger');
+            imgBtn.type = 'button';
+            imgBtn.setAttribute('aria-label', `查看大图 ${entry.name || '图片'}`);
+            const img = ui.element('img', 'resource-image-preview');
+            img.src = entry.url;
+            img.alt = entry.name || '图片';
+            img.decoding = 'async';
+            img.addEventListener('load', () => {
+                if (img.naturalWidth && img.naturalHeight) {
+                    meta.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
+                    meta.hidden = false;
+                }
+            });
+            img.addEventListener('error', () => {
+                stage.replaceChildren(ui.element('p', 'muted resource-image-missing', '图片暂不可预览（原文件可能已被移动或删除）。'));
+            });
+            imgBtn.append(img);
+            imgBtn.addEventListener('click', () => openLightbox(false, imgBtn));
+            stage.append(imgBtn);
+
+            viewer.append(bar, stage);
+            if (historyItem && context) appendCollapsibleHistory(viewer, historyItem, context);
+            target.content.replaceChildren(viewer);
+        };
+        paintCurrent();
+    }
+    globalThis.WeftOpenImageInPanel = openImageInPanel;
     globalThis.WeftOpenLocalFile = openLocalFileLink;
     globalThis.WeftOpenCapturedSource = async (url, trigger) => {
         const rawUrl = String(url || '');
@@ -631,58 +795,16 @@ globalThis.WeftUiComponents.factories.resources = (core, ui) => {
         if (isImageResource && stepRef && typeof core.stepImageUrl === 'function') {
             const imgUrl = core.stepImageUrl(stepRef.sessionId, stepRef.seq);
             if (imgUrl) {
-                const viewer = ui.element('div', 'resource-viewer is-image');
-                const bar = ui.element('div', 'resource-viewer-bar');
-                const { crumbs, meta } = buildViewerCrumbs(item.location, item.name);
-                const tools = ui.element('div', 'resource-viewer-tools');
-                const openLightbox = (edit = false, btn = null) => {
-                    globalThis.WeftContent?.openGallery?.([{ url: imgUrl, name: item.name || '图片', alt: item.name || '图片' }], 0, btn, edit ? { startInEditMode: true } : {});
-                };
-                const annotateBtn = ui.element('button', 'resource-tool-pill');
-                annotateBtn.type = 'button';
-                annotateBtn.title = '标注图片';
-                if (globalThis.WeftIcons?.create) annotateBtn.append(globalThis.WeftIcons.create('edit', 14));
-                annotateBtn.append(ui.element('span', '', '标注'));
-                annotateBtn.addEventListener('click', () => openLightbox(true, annotateBtn));
-                const zoomBtn = makeToolIcon('expand', '全屏查看原图', () => openLightbox(false, zoomBtn));
-                const dlBtn = makeToolIcon('download', '下载图片', null, imgUrl);
-                dlBtn.download = item.name || 'image.png';
-                tools.append(annotateBtn, zoomBtn, dlBtn);
-                if (globalThis.weftmateDesktop?.openSessionFile) {
-                    tools.append(
-                        makeToolIcon('open', '用默认应用打开', () => void runDesktopFileAction({ stepRef }, 'open')),
-                        makeToolIcon('folder', '在文件夹中显示', () => void runDesktopFileAction({ stepRef }, 'show')),
-                    );
-                }
-                if (item.location) {
-                    tools.append(makeToolIcon('copy', '复制文件路径', () => void copyPlainText(item.location, '已复制文件路径')));
-                }
-                bar.append(crumbs, tools);
-
-                const stage = ui.element('div', 'resource-image-stage');
-                const imgBtn = ui.element('button', 'resource-image-trigger');
-                imgBtn.type = 'button';
-                imgBtn.setAttribute('aria-label', `查看大图 ${item.name || '图片'}`);
-                const img = ui.element('img', 'resource-image-preview');
-                img.src = imgUrl;
-                img.alt = item.name || '图片';
-                img.decoding = 'async';
-                img.addEventListener('load', () => {
-                    if (img.naturalWidth && img.naturalHeight) {
-                        meta.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
-                        meta.hidden = false;
-                    }
+                openImageInPanel({
+                    url: imgUrl,
+                    name: item.name || '图片',
+                    path: item.location || '',
+                    stepRef,
+                    trigger,
+                    previewTarget: target,
+                    historyItem: item,
+                    context,
                 });
-                img.addEventListener('error', () => {
-                    stage.replaceChildren(ui.element('p', 'muted resource-image-missing', '图片暂不可预览（原文件可能已被移动或删除）。'));
-                });
-                imgBtn.append(img);
-                imgBtn.addEventListener('click', () => openLightbox(false, imgBtn));
-                stage.append(imgBtn);
-
-                viewer.append(bar, stage);
-                appendCollapsibleHistory(viewer, item, context);
-                target.content.replaceChildren(viewer);
                 return;
             }
         }

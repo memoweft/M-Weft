@@ -14,6 +14,8 @@
     "icons:generate": "node scripts/generate-icons.mjs",
     "tokens:generate": "node scripts/generate-tokens.mjs",
     "tokens:check": "node scripts/generate-tokens.mjs --check",
+    "ui:test": "npm --prefix apps/desktop-ui run test",
+    "ui:build": "npm --prefix apps/desktop-ui run build:all",
     "release:win:rust": "node scripts/release/build-rust-windows-release.mjs"
   },
   "devDependencies": {

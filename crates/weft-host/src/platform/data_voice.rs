@@ -355,18 +355,6 @@ pub(super) async fn memory_item_sources() -> Json<Value> {
     Json(json!({ "sources": [] }))
 }
 
-pub(super) async fn cloud_binding_get() -> Json<Value> {
-    Json(json!({ "status": "unbound", "bound": false }))
-}
-
-pub(super) async fn cloud_config_get() -> Json<Value> {
-    Json(json!({
-        "available": false,
-        "enabled": false,
-        "localOnly": true
-    }))
-}
-
 pub(super) async fn memory_retry_cleanup(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

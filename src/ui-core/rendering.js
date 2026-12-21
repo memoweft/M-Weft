@@ -94,6 +94,33 @@
       }
       scroll.before(controls);
     }
+    const INLINE_FILE_EXT_RE = /\.(?:md|markdown|txt|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|toml|ini|log|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|kt|java|go|rs|c|cpp|h|hpp|cs|sh|ps1|bat|sql|png|jpe?g|webp|gif|bmp|svg|zip|tar|gz)$/i;
+    const encodeLocalHref = value => {
+      try {
+        const bytes = new TextEncoder().encode(value);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return '#weftmate:file:' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+      } catch { return ''; }
+    };
+    for (const codeEl of [...content.querySelectorAll('code')]) {
+      if (codeEl.dataset.enhanced || codeEl.closest('pre, a, button, .render-code')) continue;
+      const raw = codeEl.textContent.trim();
+      if (!raw || raw.length > 260 || /[\r\n\t\s<>|"?*]/.test(raw) || raw.includes('://') || raw.startsWith('#')) continue;
+      const stripped = raw.replace(/(?:#L\d+(?:-L?\d+)?|:\d+(?:-\d+)?)$/i, '');
+      const hasSep = /[\\/]/.test(stripped);
+      const isWinAbs = /^[A-Za-z]:[\\/]/.test(stripped);
+      if (!INLINE_FILE_EXT_RE.test(stripped) || (!hasSep && !isWinAbs && !/^[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|gif|bmp|svg|pdf|md|txt|csv|json|docx?|xlsx?|pptx?)$/i.test(stripped))) continue;
+      const encodedHref = encodeLocalHref(raw);
+      if (!encodedHref) continue;
+      const link = node('a', 'local-file-link render-file-link is-code-file');
+      link.href = encodedHref;
+      link.title = `点击在右侧面板打开 · ${raw}`;
+      const badge = globalThis.WeftIcons?.fileBadge?.(stripped);
+      if (badge) link.append(badge);
+      link.append(node('span', 'local-file-code-label', raw));
+      codeEl.replaceWith(link);
+    }
     for (const link of content.querySelectorAll('a')) {
       const known = options.pages?.find(page => page.url === link.href && page.title);
       if(known&&!link.closest('.render-citation,.render-sources,.render-source-line')&&!link.classList.contains('render-link-card')){link.classList.add('render-link-card');link.replaceChildren(node('strong','',known.title),node('small','',new URL(link.href).hostname));}

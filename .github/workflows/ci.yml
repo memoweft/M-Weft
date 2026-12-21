@@ -32,6 +32,24 @@ jobs:
       - name: Official site build check
         run: node scripts/build-site.mjs
 
+  desktop-ui:
+    name: Desktop UI (React 19 + Strict TypeScript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install, test, typecheck, and build desktop-ui
+        working-directory: apps/desktop-ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test
+          npm run build:all
+
   rust-workspace:
     name: Pure-Rust workspace check and tests
     runs-on: windows-latest
