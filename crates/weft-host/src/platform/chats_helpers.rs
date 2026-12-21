@@ -136,41 +136,6 @@ pub(super) fn append_session_event(
     seq
 }
 
-pub(super) fn read_recent_dialog_events(
-    state: &AppState,
-    owner: &str,
-    session_id: &str,
-    before_seq: i64,
-    limit: usize,
-) -> Vec<Value> {
-    let mut rows = state
-        .db
-        .with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT seq, event_type, data_json
-                 FROM session_events
-                 WHERE owner_id = ?1 AND session_id = ?2 AND seq < ?3
-                   AND event_type IN ('user.message', 'assistant.message')
-                 ORDER BY seq DESC LIMIT ?4",
-            )?;
-            let mapped = stmt.query_map(params![owner, session_id, before_seq, limit as i64], |r| {
-                let seq = r.get::<_, i64>(0)?;
-                let et = r.get::<_, String>(1)?;
-                let data_s: String = r.get(2)?;
-                let data: Value = serde_json::from_str(&data_s).unwrap_or_else(|_| json!({}));
-                Ok(json!({ "seq": seq, "type": et, "data": data }))
-            })?;
-            let mut out = Vec::new();
-            for row in mapped {
-                out.push(row?);
-            }
-            Ok(out)
-        })
-        .unwrap_or_default();
-    rows.reverse();
-    rows
-}
-
 pub(super) fn read_events_for_key(
     state: &AppState,
     owner: &str,

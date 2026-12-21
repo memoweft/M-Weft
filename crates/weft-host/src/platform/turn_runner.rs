@@ -4,11 +4,14 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
-use weft_agent::prompt::{build_agent_system_prompt, PromptContext};
+use weft_agent::prompt::{
+    build_agent_system_prompt, build_runtime_context_snapshot, RuntimeContext, StaticPromptContext,
+};
 use weft_agent::{ApprovalDecider, ChatMessage, PhoneActionHandler, TurnRunExtras, TurnUsage};
 use super::attachments::{load_attachment_image_data_urls, load_attachment_text_context};
 use super::chats_helpers::*;
 use super::turn_finalize::finalize_and_drain_turn;
+use super::turn_history::{build_dialog_history_messages, read_recent_history_events};
 use super::turn_start::*;
 use super::turn_stream::{spawn_agent_stream_bridge, StreamBridgeArgs};
 
@@ -75,90 +78,34 @@ pub(super) fn run_background_agent_turn(
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let tz = FixedOffset::east_opt(8 * 3600).unwrap();
-        let local_time = Utc::now().with_timezone(&tz).format("%Y-%m-%d %H:%M:%S (UTC+8)").to_string();
+        let local_time = Utc::now().with_timezone(&tz).format("%Y-%m-%d %H:%M (UTC+8)").to_string();
 
         let workspace_agents_md = weft_agent::prompt::load_workspace_agents_md(&workspace);
-        let system_prompt = build_agent_system_prompt(&PromptContext {
-            workspace_root: &workspace,
-            approval_mode,
-            local_time: &local_time,
-            recalled_memories: &recalled,
+        // Byte-stable static system prompt (prefix-cache friendly across turns).
+        let system_prompt = build_agent_system_prompt(&StaticPromptContext {
             skill_catalog: &skill_catalog,
             mcp_servers: &mcp_servers,
             deferred_mcp_catalog: "",
             workspace_agents_md: &workspace_agents_md,
-            phone_connected,
         });
 
-        // Load latest multi-turn history (newest 24 messages BEFORE this turn — never drops recent turns!)
-        let prior_events = read_recent_dialog_events(&state, &owner, &session_id, turn_started_seq, 24);
+        // Reconstruct recent multi-turn dialog INCLUDING authentic tool_calls/tool_results so
+        // models stay grounded in real tool patterns rather than few-shot mimicking plain-text turns.
+        let prior_events = read_recent_history_events(&state, &owner, &session_id, turn_started_seq, 12, 200);
         let mut history = vec![ChatMessage {
             role: "system".to_string(),
             content: system_prompt,
             ..Default::default()
         }];
-        let mut dialog: Vec<ChatMessage> = Vec::new();
-        for ev in prior_events {
-            let Some(kind) = ev["type"].as_str() else { continue };
-            let raw_text = ev["data"]["text"].as_str().map(str::trim).unwrap_or("");
-            let fallback_media = if raw_text.is_empty() && kind == "user.message" {
-                let names: Vec<&str> = ev["data"]["originalAttachments"]
-                    .as_array()
-                    .or_else(|| ev["data"]["images"].as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|item| item["name"].as_str())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if names.is_empty() {
-                    None
-                } else {
-                    Some(format!("[User attached: {}]", names.join(", ")))
-                }
-            } else {
-                None
-            };
-            let text_owned = if !raw_text.is_empty() {
-                raw_text.to_string()
-            } else if let Some(m) = fallback_media {
-                m
-            } else {
-                continue;
-            };
-            match kind {
-                "user.message" => {
-                    if dialog.last().map(|m| m.role == "user").unwrap_or(false) {
-                        dialog.push(ChatMessage {
-                            role: "assistant".to_string(),
-                            content: "[Previous turn was interrupted by the user before completion. Do NOT execute or continue that cancelled request unless the user explicitly asks to resume it.]".to_string(),
-                            ..Default::default()
-                        });
-                    }
-                    dialog.push(ChatMessage {
-                        role: "user".to_string(),
-                        content: text_owned,
-                        ..Default::default()
-                    });
-                }
-                "assistant.message" => {
-                    dialog.push(ChatMessage {
-                        role: "assistant".to_string(),
-                        content: text_owned,
-                        ..Default::default()
-                    });
-                }
-                _ => {}
-            }
-        }
-        if dialog.last().map(|m| m.role == "user").unwrap_or(false) {
-            dialog.push(ChatMessage {
-                role: "assistant".to_string(),
-                content: "[Previous turn was interrupted by the user before completion. Do NOT execute or continue that cancelled request unless the user explicitly asks to resume it.]".to_string(),
-                ..Default::default()
-            });
-        }
-        history.extend(dialog);
+        history.extend(build_dialog_history_messages(&prior_events));
+
+        let runtime_snapshot = build_runtime_context_snapshot(&RuntimeContext {
+            workspace_root: &workspace,
+            approval_mode,
+            local_time: &local_time,
+            phone_connected,
+            recalled_memories: &recalled,
+        });
 
         let attached_images = load_attachment_image_data_urls(&state, &raw_body);
         let attached_text = load_attachment_text_context(&state, &raw_body);
@@ -172,7 +119,7 @@ pub(super) fn run_background_agent_turn(
         };
         history.push(ChatMessage {
             role: "user".to_string(),
-            content: combined_user_content,
+            content: format!("{runtime_snapshot}\n\n{combined_user_content}"),
             images: attached_images,
             ..Default::default()
         });

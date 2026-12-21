@@ -22,17 +22,22 @@ pub fn prune_old_images(history: &mut [ChatMessage], keep_image_turns: usize) {
     }
 }
 
-/// Remove `<user_memory_snapshot>...</user_memory_snapshot>` blocks so saved preferences
-/// never get baked into compacted conversation summaries (they remain injected independently).
-fn strip_memory_snapshot_blocks(input: &str) -> String {
+/// Remove `<user_memory_snapshot>...</user_memory_snapshot>` and `<runtime_context>...</runtime_context>`
+/// blocks so saved preferences and stale timestamps never get baked into compacted conversation summaries.
+fn strip_ephemeral_context_blocks(input: &str) -> String {
     let mut out = input.to_string();
-    while let Some(start) = out.find("<user_memory_snapshot>") {
-        if let Some(rel_end) = out[start..].find("</user_memory_snapshot>") {
-            let end = start + rel_end + "</user_memory_snapshot>".len();
-            out.replace_range(start..end, "");
-        } else {
-            out.truncate(start);
-            break;
+    for (open_tag, close_tag) in [
+        ("<user_memory_snapshot>", "</user_memory_snapshot>"),
+        ("<runtime_context>", "</runtime_context>"),
+    ] {
+        while let Some(start) = out.find(open_tag) {
+            if let Some(rel_end) = out[start..].find(close_tag) {
+                let end = start + rel_end + close_tag.len();
+                out.replace_range(start..end, "");
+            } else {
+                out.truncate(start);
+                break;
+            }
         }
     }
     out
@@ -97,7 +102,7 @@ pub fn compact_history_if_needed(history: &mut Vec<ChatMessage>, max_chars: usiz
             summary.push_str(&format!("- [{tname}] (memory tool invoked; omitted from summary for isolation)\n"));
             continue;
         }
-        let cleaned = strip_memory_snapshot_blocks(&m.content);
+        let cleaned = strip_ephemeral_context_blocks(&m.content);
         let snippet: String = cleaned
             .lines()
             .filter(|l| !l.trim().is_empty())
@@ -290,7 +295,7 @@ mod tests {
             ChatMessage { role: "system".to_string(), content: "sys".to_string(), ..Default::default() },
             ChatMessage {
                 role: "user".to_string(),
-                content: "Check my preferences <user_memory_snapshot>- SECRET_PREF_NEVER_COPY</user_memory_snapshot>".to_string(),
+                content: "<runtime_context>\n- Local Time: 2026-12-21 19:00\n</runtime_context>\nCheck my preferences <user_memory_snapshot>- SECRET_PREF_NEVER_COPY</user_memory_snapshot>".to_string(),
                 ..Default::default()
             },
             ChatMessage {
@@ -320,6 +325,7 @@ mod tests {
         }
         assert!(compact_history_if_needed(&mut msgs, 2000));
         assert!(!msgs[1].content.contains("SECRET_PREF_NEVER_COPY"));
+        assert!(!msgs[1].content.contains("Local Time: 2026-12-21 19:00"));
         assert!(!msgs[1].content.contains("RAW_MEMORY_PAYLOAD_DO_NOT_BAKE"));
         assert!(msgs[1].content.contains("omitted from summary for isolation"));
     }

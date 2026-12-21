@@ -210,20 +210,6 @@
                     img.alt = imgName;
                     img.loading = 'lazy';
                     img.decoding = 'async';
-                    img.style.maxWidth = '220px';
-                    img.style.maxHeight = '165px';
-                    img.style.borderRadius = '10px';
-                    img.style.objectFit = 'cover';
-                    img.style.display = 'block';
-                    img.style.cursor = 'pointer';
-                    btn.style.border = '1px solid var(--line, rgba(0,0,0,0.1))';
-                    btn.style.background = 'var(--surface-2, rgba(0,0,0,0.03))';
-                    btn.style.padding = '6px';
-                    btn.style.borderRadius = '12px';
-                    btn.style.display = 'inline-flex';
-                    btn.style.flexDirection = 'column';
-                    btn.style.gap = '6px';
-                    btn.style.alignItems = 'flex-start';
                     const caption = node('small', 'muted', dimMatch ? `${imgName} · ${dimMatch[1].trim()}` : imgName);
                     caption.title = imgPath || imgName;
                     img.addEventListener('load', () => {
@@ -317,6 +303,33 @@
                         };
                         output.append(fullBtn);
                     }
+                } else if (step.toolName === 'web_search') {
+                    const outText = extractOutput();
+                    const queries = Array.isArray(args.queries) ? args.queries.filter(q => typeof q === 'string' && q.trim()) : typeof args.query === 'string' && args.query.trim() ? [args.query.trim()] : [];
+                    const sources = [];
+                    try {
+                        for (const s of (JSON.parse(outText)?.searches || [])) for (const r of (s?.results || [])) if (r?.url) sources.push({ title: r.title || r.url, url: r.url, snippet: r.snippet || '' });
+                    } catch {
+                        for (const line of String(outText || '').split(/\r?\n/)) {
+                            const m = /^\s*-\s*\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)(?:\s*[—-]\s*(.*))?$/.exec(line);
+                            if (m) sources.push({ title: m[1].trim(), url: m[2].trim(), snippet: (m[3] || '').trim() });
+                        }
+                    }
+                    const card = node('div', 'step-web-card');
+                    if (queries.length) { const qRow = node('div', 'step-web-queries'); for (const q of queries) qRow.append(node('span', 'step-web-query-chip', q)); card.append(qRow); }
+                    if (sources.length) {
+                        const list = node('div', 'step-web-list');
+                        for (const item of sources) {
+                            const row = node('div', 'step-web-item'), head = node('div', 'step-web-head'), a = node('a', 'step-web-link external-link', item.title);
+                            a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+                            let host = ''; try { host = new URL(item.url).hostname.replace(/^www\./, ''); } catch {}
+                            head.append(a); if (host) head.append(node('span', 'step-web-host', host));
+                            row.append(head); if (item.snippet) row.append(node('p', 'step-web-snippet', item.snippet));
+                            list.append(row);
+                        }
+                        card.append(list);
+                    } else card.append(node('p', 'muted step-web-empty', english ? 'No web results returned.' : '本次搜索未返回网页结果。'));
+                    output.append(card);
                 } else if(typeof result.output==='string') {
                     if(Object.keys(args).length)output.append(node('pre','timeline-raw',JSON.stringify(english?args:WeftUiCore.readableParameters(args),null,2)));
                     output.append(node('pre','timeline-raw step-output',formatStepOutput(result.output)));

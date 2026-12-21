@@ -24,6 +24,7 @@ mod settings;
 mod speech_stt;
 mod telemetry;
 mod turn_finalize;
+mod turn_history;
 mod turn_runner;
 mod turn_start;
 mod turn_stream;
