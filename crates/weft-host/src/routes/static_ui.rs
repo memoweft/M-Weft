@@ -27,7 +27,7 @@ pub(super) async fn landing_page(State(state): State<Arc<AppState>>) -> Html<Str
 <html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <title>Mweft · Rust Native Architecture</title>
+  <title>M-Weft · Rust Native Architecture</title>
   <link rel="stylesheet" href="/personal/v1/ui/tokens.css">
   <link rel="stylesheet" href="/personal/v1/ui/styles.css">
   <link rel="stylesheet" href="/personal/v1/ui/pages.css">
@@ -41,7 +41,7 @@ pub(super) async fn landing_page(State(state): State<Arc<AppState>>) -> Html<Str
 <body>
   <div id="toast" class="toast" hidden></div>
   <section id="memory-view" class="auxiliary-memory-page is-sphere-mode"></section>
-  <div class="rust-badge" id="rust-telemetry">Mweft Rust Core · 启动中…</div>
+  <div class="rust-badge" id="rust-telemetry">M-Weft Rust Core · 启动中…</div>
   <script>window.WeftUiCore={{factories:{{}}}};window.WeftUiComponents={{factories:{{}}}};</script>
   <script src="/personal/v1/ui/icons.js"></script>
   <script src="/personal/v1/ui/ui-core/memory.js"></script>
@@ -49,7 +49,7 @@ pub(super) async fn landing_page(State(state): State<Arc<AppState>>) -> Html<Str
   <script>
     (async () => {{
       const h = await (await fetch('/personal/v1/health')).json();
-      document.getElementById('rust-telemetry').textContent = `Mweft Rust v${{h.version}} · PID ${{h.pid}} · SQLite FTS5 · 0 Node / 0 Python`;
+      document.getElementById('rust-telemetry').textContent = `M-Weft Rust v${{h.version}} · PID ${{h.pid}} · SQLite FTS5 · 0 Node / 0 Python`;
       const core = {{
         memoryBase: '/personal/v1/memory',
         memoryKinds: {{ cognition: '理解', entity: '人物与事物', relationship: '关系', event: '经历', manual: '手动记录', episode: '对话时间线' }},

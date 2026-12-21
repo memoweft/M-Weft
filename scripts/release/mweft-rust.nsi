@@ -1,4 +1,4 @@
-; Mweft Pure-Rust Windows Per-User NSIS Installer (compatible with 1.3.1 watchdog & 2.x self-updates)
+; M-Weft Pure-Rust Windows Per-User NSIS Installer (compatible with 1.3.1 watchdog & 2.x self-updates)
 Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -16,8 +16,8 @@ Unicode true
   !error "ICON_FILE must be defined"
 !endif
 
-!define APP_NAME "Mweft"
-!define LEGACY_APP_NAME "M-Weft"
+!define APP_NAME "M-Weft"
+!define LEGACY_APP_NAME "Mweft"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\980363fd-f599-56ed-b1d4-3f66a7ef1d8e"
 
 Name "${APP_NAME} ${APP_VERSION}"
@@ -75,6 +75,7 @@ Section "Install"
   Delete "$INSTDIR\LICENSE*.txt"
   Delete "$INSTDIR\LICENSES*.html"
   Delete "$INSTDIR\Uninstall WeftMate.exe"
+  Delete "$INSTDIR\Uninstall Mweft.exe"
   RMDir /r "$INSTDIR\locales"
   RMDir /r "$INSTDIR\resources\app.asar.unpacked"
   RMDir /r "$INSTDIR\resources\desktop-pilot"
@@ -86,23 +87,25 @@ Section "Install"
   ; Copy Pure-Rust Mweft payload (WeftMate.exe + resources/*)
   File /r "${STAGE_DIR}\*.*"
 
-  ; Create uninstaller and replace legacy 1.3.1 uninstall entry in-place
-  WriteUninstaller "$INSTDIR\Uninstall Mweft.exe"
+  ; Create uninstaller and replace uninstall entry in-place
+  WriteUninstaller "$INSTDIR\Uninstall M-Weft.exe"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Memoweft"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\WeftMate.exe"
-  WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall Mweft.exe" /currentuser'
-  WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall Mweft.exe" /currentuser /S'
-  WriteRegStr HKCU "${UNINST_KEY}" "Comments" "Mweft -- Pure-Rust personal AI workspace & memory host."
+  WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall M-Weft.exe" /currentuser'
+  WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall M-Weft.exe" /currentuser /S'
+  WriteRegStr HKCU "${UNINST_KEY}" "Comments" "M-Weft -- Pure-Rust personal AI workspace & memory host."
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 42000
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
 
-  ; Refresh Start Menu & Desktop shortcuts from M-Weft -> Mweft
+  ; Refresh Start Menu & Desktop shortcuts: remove stray Mweft.lnk, keep M-Weft.lnk only
   Delete "$SMPROGRAMS\${LEGACY_APP_NAME}.lnk"
   Delete "$DESKTOP\${LEGACY_APP_NAME}.lnk"
+  Delete "$DESKTOP\WeftMate.lnk"
+  Delete "$SMPROGRAMS\WeftMate.lnk"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\WeftMate.exe" "" "$INSTDIR\WeftMate.exe" 0
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\WeftMate.exe" "" "$INSTDIR\WeftMate.exe" 0
 
@@ -141,6 +144,7 @@ Section "Uninstall"
   ; Remove installed program files only -- preserve all user data & memories in %APPDATA% / %LOCALAPPDATA%\Mweft
   RMDir /r "$INSTDIR\resources"
   Delete "$INSTDIR\WeftMate.exe"
+  Delete "$INSTDIR\Uninstall M-Weft.exe"
   Delete "$INSTDIR\Uninstall Mweft.exe"
   RMDir "$INSTDIR"
 SectionEnd

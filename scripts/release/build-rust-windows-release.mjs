@@ -89,12 +89,12 @@ await cp(join(repoRoot, 'src', 'ui-core'), join(stageDir, 'resources', 'ui-core'
 await copyFile(join(repoRoot, 'src', 'personal-update', 'trusted-keys.json'), join(stageDir, 'resources', 'update-trusted-keys.json'));
 await writeFile(
   join(stageDir, 'resources', 'app.asar', 'package.json'),
-  JSON.stringify({ name: 'mweft', productName: 'Mweft', version }, null, 2) + '\n',
+  JSON.stringify({ name: 'm-weft', productName: 'M-Weft', version }, null, 2) + '\n',
   'utf8',
 );
 
 // 2. Compile self-contained NSIS installer via makensis
-const installerName = `Mweft-Setup-${version}.exe`;
+const installerName = `M-Weft-Setup-${version}.exe`;
 const installerOut = join(outRoot, installerName);
 const nsiScript = join(repoRoot, 'scripts', 'release', 'mweft-rust.nsi');
 const iconFile = join(repoRoot, 'build', 'icon.ico');

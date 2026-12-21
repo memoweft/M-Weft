@@ -157,7 +157,7 @@ impl MemoryService {
 
     pub fn export_markdown(&self, owner_id: &str) -> Result<String, MemoryError> {
         let sphere = self.build_sphere(owner_id, 500, true)?;
-        let mut md = String::from("# Mweft 记忆导出\n\n");
+        let mut md = String::from("# M-Weft 记忆导出\n\n");
         if let Some(p) = &sphere.portrait {
             if !p.bullets.is_empty() {
                 md.push_str("## 个人画像\n\n");

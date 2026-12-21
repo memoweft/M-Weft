@@ -64,7 +64,7 @@ impl PersistentStdioClient {
         let init_params = json!({
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": { "name": "Mweft", "version": env!("CARGO_PKG_VERSION") }
+            "clientInfo": { "name": "M-Weft", "version": env!("CARGO_PKG_VERSION") }
         });
         let _ = client.request("initialize", init_params).await?;
         client.notify("notifications/initialized", json!({})).await?;

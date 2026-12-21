@@ -84,7 +84,7 @@ class WeftMateApplication : Application(), Application.ActivityLifecycleCallback
             // runs without forwarding private text again. Android's non-SDK
             // logging pre-handler may already have printed the original error
             // before this SDK handler; local diagnostics never retain that text.
-            val safe = RuntimeException("Mweft uncaught failure; see local diagnostics")
+            val safe = RuntimeException("M-Weft uncaught failure; see local diagnostics")
             safe.stackTrace = emptyArray()
             DiagnosticPolicy.failure(error).optJSONArray("stackFrames")?.let { frames ->
                 safe.stackTrace = (0 until frames.length()).map { index ->

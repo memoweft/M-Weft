@@ -138,7 +138,7 @@ internal fun ProfileSubPage(state: WeftAppState) {
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = displayName.ifBlank { "Mweft 用户" },
+                    text = displayName.ifBlank { "M-Weft 用户" },
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -355,7 +355,7 @@ internal fun ProfileSubPage(state: WeftAppState) {
                 onClick = { state.showConnectSheet = true },
                 shape = RoundedCornerShape(10.dp),
             ) {
-                Text("登录 / 注册 Mweft 云账号")
+                Text("登录 / 注册 M-Weft 云账号")
             }
         }
     }
@@ -479,7 +479,7 @@ internal fun PermissionsAndBackgroundSubPage(state: WeftAppState) {
         HorizontalDivider(color = scheme.outlineVariant)
         PermissionRowItem(
             title = "安装未知应用（应用内更新）",
-            subtitle = "允许 Mweft 下载新版后直接拉起安装",
+            subtitle = "允许 M-Weft 下载新版后直接拉起安装",
             granted = perm.installUnknownAppsGranted,
             actionLabel = "去开启",
             onAction = { PermissionsCenter.openInstallUnknownAppsSettings(context) },

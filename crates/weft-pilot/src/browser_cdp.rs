@@ -1,6 +1,6 @@
 //! Direct native Microsoft Edge / Google Chrome controller via Chrome DevTools Protocol (CDP).
 //! Attaches automatically to an existing Edge/Chrome debug port (9222..9229) or launches
-//! a persistent Mweft browser session reusing local cookies/logins across tasks.
+//! a persistent M-Weft browser session reusing local cookies/logins across tasks.
 
 use crate::PilotError;
 use futures_util::{SinkExt, StreamExt};

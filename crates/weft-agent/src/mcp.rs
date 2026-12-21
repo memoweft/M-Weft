@@ -159,7 +159,7 @@ pub async fn list_server_tools(
     let init_params = json!({
         "protocolVersion": "2024-11-05",
         "capabilities": {},
-        "clientInfo": { "name": "Mweft", "version": env!("CARGO_PKG_VERSION") }
+        "clientInfo": { "name": "M-Weft", "version": env!("CARGO_PKG_VERSION") }
     });
     let res = if spec.command.is_some() {
         stdio_pool_request(server_name, spec, "tools/list", json!({})).await?

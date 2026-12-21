@@ -1,4 +1,4 @@
-//! Modular `/personal/v1/*` platform API routes powering Mweft on 100% pure Rust.
+//! Modular `/personal/v1/*` platform API routes powering M-Weft on 100% pure Rust.
 
 mod activity_library;
 mod approvals_tasks;

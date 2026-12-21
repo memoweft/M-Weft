@@ -835,7 +835,7 @@
           c.fill();
         }
       } else {
-        // Pure White mode: Luminous Mweft Aurora Blue-Cyan star pearls with gamma-lifted clarity
+        // Pure White mode: Luminous M-Weft Aurora Blue-Cyan star pearls with gamma-lifted clarity
         const a = Math.min(1, Math.pow(Math.max(0.01, alpha), 0.58));
         const bloomR = dim ? coreR * 3.1 : coreR * (5.2 + pulse * 1.7 + glow * 1.4 + focusEnergy * 3.8);
         if (!hovered && !selected && ripple <= 0 && synapseRing <= 0 && state.stars.length > 350) {

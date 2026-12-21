@@ -41,7 +41,7 @@ import com.memoweft.weftmate.mobile.core.TurnIntent
  * Refined Persistent Floating Launcher Icon + Liquid-Glass Split Dynamic Capsule.
  *
  * Visual & Motion design:
- * - Idle orb: clean pure-white rounded squircle showing the Mweft icon directly (no dark ring).
+ * - Idle orb: clean pure-white rounded squircle showing the M-Weft icon directly (no dark ring).
  * - Expanded capsule: light translucent frosted glass top bar + two-layer split message card
  *   (upper frosted semi-transparent layer for crisp readability, lower crystal-clear fading layer).
  * - Smooth animations throughout: gentle fade-in/fade-out on show/hide (no abrupt popping),
@@ -272,7 +272,7 @@ class FloatingCapsuleService : Service() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             maxWidth = (maxPillWidth - dp(205)).coerceAtLeast(dp(92))
-            text = "Mweft 待命"
+            text = "M-Weft 待命"
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -419,7 +419,7 @@ class FloatingCapsuleService : Service() {
             setTextColor(Color.parseColor("#4B5563"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            text = "Mweft · 轻触语音继续"
+            text = "M-Weft · 轻触语音继续"
         }
         lowerTransparentLayer.addView(footerHint)
         subCard.addView(upperLayer)
@@ -707,7 +707,7 @@ class FloatingCapsuleService : Service() {
             y = orbSavedY
         }
 
-        // Draggable + 1-tap expand & voice on pure-white Mweft icon
+        // Draggable + 1-tap expand & voice on pure-white M-Weft icon
         var orbInitX = 0
         var orbInitY = 0
         var orbDownX = 0f
@@ -1020,7 +1020,7 @@ class FloatingCapsuleService : Service() {
             }
             listening -> "听着呢 · 请说话"
             awaitingReply -> "AI 想问你"
-            else -> text.ifBlank { "Mweft 待命" }
+            else -> text.ifBlank { "M-Weft 待命" }
         }
         lastStatusRendered = animateTextChange(statusTextView, label, lastStatusRendered)
 
@@ -1059,8 +1059,8 @@ class FloatingCapsuleService : Service() {
             subtitleFooterHint?.text = when {
                 listening -> "正在识别 · 说完自动发送"
                 awaitingReply -> "点「语音回答」直接说答案"
-                active -> "Mweft 正在执行 · 随时可插话"
-                else -> "Mweft · 点「语音」继续"
+                active -> "M-Weft 正在执行 · 随时可插话"
+                else -> "M-Weft · 点「语音」继续"
             }
             if (!subtitleShowing) {
                 subtitleShowing = true

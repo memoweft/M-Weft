@@ -75,7 +75,7 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
                     text = if (listenerReady) {
                         "已在本地运行，可自动识别验证码、快递与聊天提醒"
                     } else {
-                        "在系统「通知使用权」中勾选 Mweft 通知监听后生效"
+                        "在系统「通知使用权」中勾选 M-Weft 通知监听后生效"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
@@ -140,7 +140,7 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
                         )
                     }
                     Button(
-                        onClick = { state.copyToClipboard("Mweft 验证码", latestOtp.extractedOtp) },
+                        onClick = { state.copyToClipboard("M-Weft 验证码", latestOtp.extractedOtp) },
                         shape = RoundedCornerShape(10.dp),
                     ) {
                         Text("复制")
@@ -455,7 +455,7 @@ internal fun SensingCenterSubPage(state: WeftAppState) {
 
         if (state.nearbyComputers.isEmpty()) {
             Text(
-                text = if (state.nearbyScanning) "正在扫描同一 Wi-Fi 下的 Mweft 电脑…" else "点击「扫描局域网」可自动发现同一 Wi-Fi 下的电脑与云端在线电脑。",
+                text = if (state.nearbyScanning) "正在扫描同一 Wi-Fi 下的 M-Weft 电脑…" else "点击「扫描局域网」可自动发现同一 Wi-Fi 下的电脑与云端在线电脑。",
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )

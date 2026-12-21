@@ -59,7 +59,7 @@ private data class PendingCloudAuth(
 )
 
 /**
- * Pure-Kotlin Mweft Cloud OIDC + DPoP client.
+ * Pure-Kotlin M-Weft Cloud OIDC + DPoP client.
  * Lets Android log in directly with Email + 6-digit code (or Email + Password),
  * list all bound computers via /personal/v1/cloud/devices, and connect to any online
  * computer automatically over its HTTPS relay without QR codes or manual URLs.
@@ -265,7 +265,7 @@ class CloudAuthEngine(
         return p
     }
 
-    /** Step 1 (Recommended): Request a 6-digit login code sent to the user's Mweft email. */
+    /** Step 1 (Recommended): Request a 6-digit login code sent to the user's M-Weft email. */
     suspend fun requestEmailLoginCode(
         email: String,
         cloudOrigin: String = DEFAULT_CLOUD_ORIGIN,
@@ -496,7 +496,7 @@ class CloudAuthEngine(
         return reply.body
     }
 
-    /** Fetch all computers bound to the signed-in Mweft Cloud account. */
+    /** Fetch all computers bound to the signed-in M-Weft Cloud account. */
     suspend fun listComputers(): List<CloudComputer> = withContext(Dispatchers.IO) {
         val res = cloudAuthorizedRequest("/devices", method = "GET")
         res.optJSONArray("hosts").toObjects().map { h ->
@@ -511,7 +511,7 @@ class CloudAuthEngine(
     }
 
     /**
-     * Connect directly to a computer bound to the user's Mweft Cloud account over its HTTPS relay.
+     * Connect directly to a computer bound to the user's M-Weft Cloud account over its HTTPS relay.
      * Zero QR code, zero manual URL, zero port forwarding!
      */
     suspend fun connectToComputer(hostId: String): HostIdentity = withContext(Dispatchers.IO) {

@@ -1,4 +1,4 @@
-//! Speech-to-Text (STT) handler for Mweft:
+//! Speech-to-Text (STT) handler for M-Weft:
 //! 1. Custom OpenAI-compatible `/audio/transcriptions` API when enabled by user.
 //! 2. Built-in offline Windows Speech Recognition (`System.Speech.Recognition`, `zh-CN`)
 //!    with hidden window execution (CREATE_NO_WINDOW) and zero external network calls.
@@ -211,7 +211,7 @@ pub async fn polish_transcript_with_llm(
     }
     let system_prompt = "You are a real-time Chinese/English ASR transcript corrector. \
 Fix homophone misrecognitions, slurred speech typos, common app/software/song/tech names \
-(e.g. 网易云音乐, 微信, 浏览器, 记事本, Mweft, VS Code, Rust, GitHub), and add natural punctuation \
+(e.g. 网易云音乐, 微信, 浏览器, 记事本, M-Weft, VS Code, Rust, GitHub), and add natural punctuation \
 using the recent conversation context when helpful. \
 Keep the user's exact meaning and tone. NEVER answer the user, NEVER explain, NEVER add prefixes. \
 If the raw text is purely accidental meaningless ambient noise or filler syllables, output EMPTY. \

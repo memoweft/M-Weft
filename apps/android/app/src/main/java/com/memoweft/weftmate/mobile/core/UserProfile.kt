@@ -35,7 +35,7 @@ data class UserProfile(
 
     fun effectiveName(fallbackEmail: String = email): String =
         displayName.trim().ifBlank {
-            fallbackEmail.substringBefore('@').trim().ifBlank { "Mweft 用户" }
+            fallbackEmail.substringBefore('@').trim().ifBlank { "M-Weft 用户" }
         }
 
     fun genderLabel(): String = when (gender) {

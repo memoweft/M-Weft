@@ -119,7 +119,7 @@ pub(crate) async fn pick_project_folder() -> Result<Option<String>, String> {
                     "-NoProfile",
                     "-Sta",
                     "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 Mweft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
+                    "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 M-Weft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
                 ])
                 .creation_flags(0x0800_0000)
                 .output()
@@ -319,7 +319,7 @@ pub(crate) fn build_desktop_action_handler(
                             "-NoProfile",
                             "-Sta",
                             "-Command",
-                            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 Mweft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
+                            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 M-Weft 项目工作目录'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }",
                         ])
                         .creation_flags(0x0800_0000)
                         .output()

@@ -16,7 +16,7 @@ globalThis.WeftUiCore.factories.backup = core => {
                 CLOUD_BACKUP_RECOVERY_MISMATCH:'恢复码不匹配，请使用这个账号当前的恢复码。',CLOUD_BACKUP_RECOVERY_REQUIRED:'请先用恢复码恢复已有备份，再开启这台电脑的备份。',
                 CLOUD_BACKUP_RECOVERY_CHANGED:'恢复码已在另一台电脑更换。请使用新码，或在这里更换恢复码并重新保存。',KEY_CHANGED:'恢复码刚刚在另一台电脑更换，请关闭后重试。',
                 CLOUD_BACKUP_CORRUPT:'这份备份损坏了，现有数据没有改变。请重试或选择另一份备份。',CLOUD_BACKUP_CHUNKS_MISSING:'备份没有下载完整，请重试；会接着下载。',
-                CLOUD_BACKUP_NEWER_VERSION:'这份备份来自更新的 Mweft，请先更新程序。',
+                CLOUD_BACKUP_NEWER_VERSION:'这份备份来自更新的 M-Weft，请先更新程序。',
                 CLOUD_BACKUP_TOO_LARGE:'备份太大，超过了可用空间。请先做本机备份，并清理不需要的旧聊天。',
                 BACKUP_QUOTA_EXCEEDED:'备份超过了可用空间。请删除旧的云端备份，或继续使用本机备份。',BACKUP_GLOBAL_QUOTA_EXCEEDED:'云端备份空间暂时满了。请稍后重试，或先做本机备份。',
                 CLOUD_BACKUP_POWER_NETWORK:'已推迟大文件上传。请接上电源，并在自己的私人网络上重试。',

@@ -308,7 +308,7 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
       if (!res?.ok) {
         const rawErr = String(res?.error || res?.summary || res?.message || '');
         const friendlyErr = /不支持的手机指令|unsupported/i.test(rawErr)
-          ? '当前手机端版本较旧，不支持这项新指令，请先在手机上将 Mweft 更新到 1.5.6 及以上版本后重试。'
+          ? '当前手机端版本较旧，不支持这项新指令，请先在手机上将 M-Weft 更新到 1.5.6 及以上版本后重试。'
           : (rawErr || '手机未能完成这项操作');
         ui.toast?.(friendlyErr);
         return;
@@ -367,7 +367,7 @@ globalThis.WeftUiComponents.factories.computers = (core,ui) => {
           `通道：${formatControlTier(caps.controlBackend, caps)}`,
           `心跳：${formatRelativeTime(phone.lastSeenAt)}`,
         ].join(' · ')
-      : '在手机打开 Mweft 登录同一账号，自动建立桥接';
+      : '在手机打开 M-Weft 登录同一账号，自动建立桥接';
     copy.append(titleRow, node('p', 'muted', subText));
     left.append(iconWrap, copy);
 

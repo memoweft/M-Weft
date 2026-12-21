@@ -2,6 +2,9 @@
 //! Replaces fragmented per-owner JSON files and the 298 MB Python MemoWeft Core storage backend.
 
 pub mod legacy_import;
+mod legacy_memoweft_sqlite;
+pub mod legacy_v13_migrate;
+mod legacy_v13_sessions;
 
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};

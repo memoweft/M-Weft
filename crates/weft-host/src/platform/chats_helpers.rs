@@ -29,7 +29,7 @@ pub(super) fn session_row_to_json(state: &AppState, r: &rusqlite::Row<'_>) -> ru
     let updated_at: String = r.get("updated_at")?;
 
     let display_title = if kind == "main" {
-        "Mweft"
+        "M-Weft"
     } else if title.is_empty() {
         "新对话"
     } else {

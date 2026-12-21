@@ -116,7 +116,7 @@ globalThis.WeftUiComponents.factories.backup = (core, ui) => {
             const tools=ui.element('div','actions');
             tools.append(button('复制',()=>void navigator.clipboard.writeText(code).then(()=>ui.toast('恢复码已复制')).catch(()=>ui.toast('复制未完成，请手动抄写。'))),
                 button('保存成文件',()=>void globalThis.weftmateDesktop.exportRecoveryCode({recoveryCode:code,ownerId:core.state.account.ownerId}).then(result=>{if(result.exported)ui.toast('恢复码已保存。');}).catch(()=>ui.toast('保存未完成，请重试或手动抄写。'))),
-                button('打印',()=>{const frame=ui.element('iframe','cloud-recovery-print');document.body.append(frame);const doc=frame.contentDocument;doc.title='Mweft 恢复码';doc.body.textContent=`Mweft 恢复码\n\n${code.split('-').join('\n')}\n\n换电脑时要用它；我们没有它的副本，丢了就找不回备份。`;doc.body.style.whiteSpace='pre-wrap';frame.contentWindow.print();setTimeout(()=>frame.remove(),1000);}));
+                button('打印',()=>{const frame=ui.element('iframe','cloud-recovery-print');document.body.append(frame);const doc=frame.contentDocument;doc.title='M-Weft 恢复码';doc.body.textContent=`M-Weft 恢复码\n\n${code.split('-').join('\n')}\n\n换电脑时要用它；我们没有它的副本，丢了就找不回备份。`;doc.body.style.whiteSpace='pre-wrap';frame.contentWindow.print();setTimeout(()=>frame.remove(),1000);}));
             body.append(groups,tools);
         }
         function codeDialog(draft) {
@@ -161,7 +161,7 @@ globalThis.WeftUiComponents.factories.backup = (core, ui) => {
         }
         function paint() {
             actions.replaceChildren();list.replaceChildren();
-            if(!value.available){status.textContent=value.reason==='CLOUD_NOT_BOUND'?'登录 Mweft 账号后可开启云端备份。':'暂不可用';details.textContent='';return;}
+            if(!value.available){status.textContent=value.reason==='CLOUD_NOT_BOUND'?'登录 M-Weft 账号后可开启云端备份。':'暂不可用';details.textContent='';return;}
             const usage=value.usage;details.textContent=usage?`已占用 ${size(usage.usedBytes+usage.reservedBytes)} / ${size(usage.limitBytes)} · 保留最近 3 份`:'只有你能解开。';
             status.textContent=value.status?.state==='failed'||value.status?.state==='deferred'?core.cloudBackupErrorText(value.status):value.status?.state==='uploading'?`正在备份 ${value.status.uploaded} / ${value.status.total}`:
                 value.lastBackupAt?`上次云端备份：${core.dateText(value.lastBackupAt,{year:true})}`:value.enabled?'已开启，每天空闲时备份。':'尚未开启。换电脑后可用恢复码找回。';

@@ -280,7 +280,7 @@ async fn exec_web_fetch(
     let is_loopback = url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost");
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent("Mweft/2.0 (WebFetch)");
+        .user_agent("M-Weft/2.0 (WebFetch)");
     if is_loopback {
         builder = builder.no_proxy();
     }

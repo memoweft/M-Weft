@@ -93,7 +93,7 @@
       if(!count)groups.prepend(node('p','capability-empty muted',query||filter!=='all'?'没有匹配的能力，试试其他名称或筛选条件。':'这里还没有可用项目。'));
     }
     async function addBuiltin(item){if(item.fields.length)return form(item);try{await act({action:'add',builtinId:item.id});toast('连接器已添加');}catch{toast('添加未完成，请重试。');}}
-    function skillDetail(item){const view=dialog(item.name);view.content.append(node('p','',item.description||'此项由 Mweft 本机引擎在当前对话中提供。'),node('p','muted',item.kind==='tool'?'助手会按你的请求使用此工具，并遵循当前权限设置。':item.kind==='skill'?'在对话输入 / 后选择这个技能即可使用。':'在对话输入完整命令后发送即可使用。'));view.actions.append(button('关闭',()=>editor.close()));view.form.onsubmit=event=>event.preventDefault();}
+    function skillDetail(item){const view=dialog(item.name);view.content.append(node('p','',item.description||'此项由 M-Weft 本机引擎在当前对话中提供。'),node('p','muted',item.kind==='tool'?'助手会按你的请求使用此工具，并遵循当前权限设置。':item.kind==='skill'?'在对话输入 / 后选择这个技能即可使用。':'在对话输入完整命令后发送即可使用。'));view.actions.append(button('关闭',()=>editor.close()));view.form.onsubmit=event=>event.preventDefault();}
     function detail(id) {
       const item=saved.connectors.find(row=>row.id===id);if(!item){selected=null;return draw();}
       body.append(button('返回连接器',()=>{selected=null;draw();}),node('h2','',item.name));if(item.message)body.append(node('p','connector-problem',item.message));

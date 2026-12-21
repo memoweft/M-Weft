@@ -602,7 +602,7 @@ class DirectPhoneEngine(
         val payload = JSONObject()
             .put("model", settings.modelId)
             .put("max_tokens", maxOut)
-            .put("system", "你是手机上的 Mweft 助手，回复简洁清晰。")
+            .put("system", "你是手机上的 M-Weft 助手，回复简洁清晰。")
             .put("messages", msgs)
         if (temp >= 0f) payload.put("temperature", temp.toDouble())
         val response = JsonHttp().request(

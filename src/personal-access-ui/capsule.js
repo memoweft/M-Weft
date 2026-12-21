@@ -48,8 +48,8 @@
     running: false,
     phase: 'idle',
     sessionId: null,
-    sessionTitle: 'Mweft',
-    statusText: 'Mweft 待命',
+    sessionTitle: 'M-Weft',
+    statusText: 'M-Weft 待命',
     detailText: '随时语音或文字交办任务',
     latestReply: '',
     pendingApproval: null,
@@ -147,7 +147,7 @@
     // Compact pill title stays calm and focused; expanded header shows status cleanly
     const compactTitle = isRunning
       ? (state.statusText || '正在处理…')
-      : (state.latestReply ? 'Mweft · 已完成' : 'Mweft 待命');
+      : (state.latestReply ? 'M-Weft · 已完成' : 'M-Weft 待命');
     statusTextEl.textContent = compactTitle;
 
     const sub = isRunning && state.detailText && state.detailText !== state.statusText
@@ -231,7 +231,7 @@
         steerInput.value = '';
         voiceDraft = '';
         voiceTranscriptEl.textContent = '正在聆听你的语音指令…';
-        showToast(intent === 'steer' ? '已实时插话引导' : '已发送给 Mweft');
+        showToast(intent === 'steer' ? '已实时插话引导' : '已发送给 M-Weft');
         void pollState();
       } else {
         showToast('发送失败，请重试');

@@ -153,7 +153,7 @@ object NotificationVault {
             if (AppPreferences(context).autoCopyOtpEnabled()) {
                 runCatching {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Mweft 验证码", otp))
+                    cm.setPrimaryClip(ClipData.newPlainText("M-Weft 验证码", otp))
                     RuntimeLog.i("Notify", "已自动复制验证码 $otp 到剪贴板")
                 }
             }

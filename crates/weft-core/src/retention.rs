@@ -21,7 +21,7 @@ static DOMAIN_RULES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 static GENERIC_TOPICS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     [
         "个人情况", "任务上下文", "对话记录", "称呼与身份", "写作与沟通偏好",
-        "个人设备链", "服务器与网络环境", "模型与配额环境", "Mweft 项目", "生活与饮食习惯", "重要人物与关系",
+        "个人设备链", "服务器与网络环境", "模型与配额环境", "M-Weft 项目", "生活与饮食习惯", "重要人物与关系",
     ]
     .into_iter()
     .collect()

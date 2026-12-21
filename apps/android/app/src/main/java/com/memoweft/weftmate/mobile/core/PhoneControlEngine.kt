@@ -140,7 +140,7 @@ object PhoneControlEngine {
         synchronized(wakeLockGuard) {
             runCatching {
                 val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-                val wl = controlWakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Mweft:OvernightControl").apply {
+                val wl = controlWakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "M-Weft:OvernightControl").apply {
                     setReferenceCounted(false)
                     controlWakeLock = this
                 }
@@ -226,7 +226,7 @@ object PhoneControlEngine {
             restoreKeepAliveAfterSession(context)
         } else if (!isSessionActive) {
             phase = ControlPhase.Done
-            statusText = if (isQuestion) "AI 想问你" else "Mweft 回复"
+            statusText = if (isQuestion) "AI 想问你" else "M-Weft 回复"
         }
         if (PermissionsCenter.hasOverlayPermission(context)) {
             FloatingCapsuleService.show(context, expanded = true)
@@ -339,7 +339,7 @@ object PhoneControlEngine {
     }
 
     /**
-     * ColorOS / OEM aggressive kill defense: uses Root `su` to ensure Mweft's
+     * ColorOS / OEM aggressive kill defense: uses Root `su` to ensure M-Weft's
      * AccessibilityService is listed in secure settings and enabled.
      */
     suspend fun ensureAccessibilityViaRoot(context: Context): Pair<Boolean, String> = withContext(Dispatchers.IO) {
@@ -393,7 +393,7 @@ object PhoneControlEngine {
         }
         acquireOrRenewWakeLock(context)
         if (!WeftKeepAliveService.isVoiceActive) {
-            WeftKeepAliveService.start(context, "Mweft 正在执行长程控机/监控任务 · 随时可点急停")
+            WeftKeepAliveService.start(context, "M-Weft 正在执行长程控机/监控任务 · 随时可点急停")
         }
         onCapsuleStateChanged?.invoke()
         RuntimeLog.i("Control", "启动控机任务 [${activeTier.label}] autoComms=$autoCommsAllowed: $statusText")

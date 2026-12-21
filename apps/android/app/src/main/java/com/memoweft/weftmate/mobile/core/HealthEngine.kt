@@ -77,7 +77,7 @@ data class DailyHealthSummary(
 
 /**
  * Pure Android Framework Health Connect reader (API 34+ / Android 14 & 15)
- * with graceful fallback and direct schema-compatible sync to Windows Mweft host.
+ * with graceful fallback and direct schema-compatible sync to Windows M-Weft host.
  */
 object HealthEngine {
     val HEALTH_PERMISSIONS: Array<String> = arrayOf(

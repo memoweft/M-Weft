@@ -285,7 +285,7 @@ fun ModelPickerBottomSheet(
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = if (onlineComputer != null) "电脑 ${onlineComputer.name} 在线" else "连接你的 Mweft 电脑",
+                                text = if (onlineComputer != null) "电脑 ${onlineComputer.name} 在线" else "连接你的 M-Weft 电脑",
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
@@ -937,7 +937,7 @@ fun ConnectComputerBottomSheet(
 
             val session = state.cloudSession
             if (session != null) {
-                // Already signed into Mweft Cloud -> show one-tap computer picker!
+                // Already signed into M-Weft Cloud -> show one-tap computer picker!
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = scheme.surfaceVariant.copy(alpha = 0.6f),
@@ -950,7 +950,7 @@ fun ConnectComputerBottomSheet(
                     ) {
                         Icon(painterResource(R.drawable.wm_user), null, modifier = Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(session.email.ifBlank { "Mweft 账号" }, style = MaterialTheme.typography.titleSmall)
+                            Text(session.email.ifBlank { "M-Weft 账号" }, style = MaterialTheme.typography.titleSmall)
                             Text("免扫码 · 已登录云账号", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                         }
                         TextButton(onClick = { state.refreshCloudComputers() }, enabled = !state.authBusy) {
@@ -962,7 +962,7 @@ fun ConnectComputerBottomSheet(
                 Text("选择要连接的电脑", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 if (state.cloudComputers.isEmpty()) {
                     Text(
-                        text = "暂未发现绑定电脑。请在 Windows 电脑端 Mweft 中登录同一个邮箱账号，然后点上方「刷新」。",
+                        text = "暂未发现绑定电脑。请在 Windows 电脑端 M-Weft 中登录同一个邮箱账号，然后点上方「刷新」。",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -1067,7 +1067,7 @@ fun ConnectComputerBottomSheet(
             } else {
                 // Not signed in -> simple Email + 6-digit code (default) or Password login
                 Text(
-                    text = "登录与电脑端相同的 Mweft 邮箱账号，即可自动发现并连接电脑，无需扫码或填写地址。",
+                    text = "登录与电脑端相同的 M-Weft 邮箱账号，即可自动发现并连接电脑，无需扫码或填写地址。",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -1086,7 +1086,7 @@ fun ConnectComputerBottomSheet(
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text("Mweft 账号邮箱") },
+                    label = { Text("M-Weft 账号邮箱") },
                     placeholder = { Text("name@example.com") },
                     singleLine = true,
                     enabled = !state.cloudCodeSent,

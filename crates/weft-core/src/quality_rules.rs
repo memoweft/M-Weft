@@ -81,7 +81,7 @@ pub(crate) static TOPIC_RULES: LazyLock<Vec<TopicRule>> = LazyLock::new(|| {
         TopicRule { re: Regex::new(r"(?i)(?:设备|电脑|手机|平板|手表|iphone|android|windows|mac|oppo|coloros|root)").unwrap(), topic: "个人设备链", key: "devices", tags: &["设备"] },
         TopicRule { re: Regex::new(r"(?i)(?:服务器|香港|代理|flclash|sing-box|住宅ip|webshare|vps|域名)").unwrap(), topic: "服务器与网络环境", key: "server_network", tags: &["服务器"] },
         TopicRule { re: Regex::new(r"(?i)(?:antigravity|配额|额度|ultra|模型|qwen|gemini|claude|api)").unwrap(), topic: "模型与配额环境", key: "ai_models", tags: &["模型"] },
-        TopicRule { re: Regex::new(r"(?i)(?:mweft|m-weft|weftmate|织忆|记忆系统|悬浮窗|胶囊|工作区|项目|代码|仓库|rust|tauri)").unwrap(), topic: "Mweft 项目", key: "project_weftmate", tags: &["工作"] },
+        TopicRule { re: Regex::new(r"(?i)(?:mweft|m-weft|weftmate|织忆|记忆系统|悬浮窗|胶囊|工作区|项目|代码|仓库|rust|tauri)").unwrap(), topic: "M-Weft 项目", key: "project_weftmate", tags: &["工作"] },
         TopicRule { re: Regex::new(r"(?i)(?:过敏|爱吃|不吃|喜欢喝|饮食|咖啡|茶|外卖|蜜雪冰城|睡眠|健康|运动)").unwrap(), topic: "生活与饮食习惯", key: "lifestyle", tags: &["习惯"] },
         TopicRule { re: Regex::new(r"(?i)(?:爸爸|妈妈|爸|妈|老婆|老公|妻子|丈夫|对象|女朋友|男朋友|儿子|女儿|同事|老板|朋友)").unwrap(), topic: "重要人物与关系", key: "relationships", tags: &["人物"] },
     ]

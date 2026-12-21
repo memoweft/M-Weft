@@ -1,4 +1,4 @@
-//! Pure-Rust Mweft Memory Engine (SQLite WAL + FTS5 + 256-dim semantic vector recall).
+//! Pure-Rust M-Weft Memory Engine (SQLite WAL + FTS5 + 256-dim semantic vector recall).
 //! Provides three-layer memory storage, Ebbinghaus retention & link graph, secret isolation,
 //! auto-healing personal portraits, autonomous idle consolidation, and cleanup queue.
 
@@ -137,7 +137,7 @@ mod tests {
             .add_manual(
                 OWNER,
                 AddManualInput {
-                    text: "Mweft 架构重构采用纯 Rust 引擎与 Tauri 2 桌面壳".to_string(),
+                    text: "M-Weft 架构重构采用纯 Rust 引擎与 Tauri 2 桌面壳".to_string(),
                     tags: Some(vec!["工作".to_string()]),
                     ..Default::default()
                 },

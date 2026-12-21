@@ -330,7 +330,7 @@ pub(super) fn run_background_agent_turn(
     } else {
         (
             format!(
-                "已收到你的消息：「{}」。\n\n当前运行在 **Mweft 纯 Rust 引擎 v{}**（SQLite WAL + FTS5，0 Node.js / 0 Python）。你尚未配置外部模型 API Key，请到「设置 → 模型服务」填入 OpenAI / Anthropic 兼容接口，即可启用完整流式对话与原生桌面控机工具。",
+                "已收到你的消息：「{}」。\n\n当前运行在 **M-Weft 纯 Rust 引擎 v{}**（SQLite WAL + FTS5，0 Node.js / 0 Python）。你尚未配置外部模型 API Key，请到「设置 → 模型服务」填入 OpenAI / Anthropic 兼容接口，即可启用完整流式对话与原生桌面控机工具。",
                 user_text,
                 env!("CARGO_PKG_VERSION")
             ),

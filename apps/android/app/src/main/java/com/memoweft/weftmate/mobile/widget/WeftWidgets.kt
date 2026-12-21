@@ -110,10 +110,10 @@ class WeftStatusWidgetProvider : AppWidgetProvider() {
     companion object {
         fun updateWidgets(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val snap = WeftWidgetUpdater.readSnapshot(context)
-            val user = snap.optString("displayName").ifBlank { "Mweft 织忆" }
+            val user = snap.optString("displayName").ifBlank { "M-Weft 织忆" }
             val host = snap.optString("hostSummary").ifBlank { "手机直连模式" }
             val recentTitle = snap.optString("recentTitle").ifBlank { "最近对话" }
-            val recentPreview = snap.optString("recentPreview").ifBlank { "点击打开 Mweft 继续对话或随时发问。" }
+            val recentPreview = snap.optString("recentPreview").ifBlank { "点击打开 M-Weft 继续对话或随时发问。" }
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.widget_weft_status)
                 views.setTextViewText(R.id.widget_status_user, user)

@@ -29,7 +29,7 @@ fn main() {
 
     let opts = parse_cli();
     if opts.updated {
-        tracing::info!("Mweft starting after in-place upgrade (--updated)");
+        tracing::info!("M-Weft starting after in-place upgrade (--updated)");
     }
     if opts.headless_check {
         if let Err(err) = run_headless_check(&opts) {
@@ -84,7 +84,7 @@ fn main() {
 
             let preload = desktop_preload_bridge_script(env!("CARGO_PKG_VERSION"));
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("Mweft · 织忆")
+                .title("M-Weft · 织忆")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(920.0, 620.0)
                 .decorations(false)
@@ -155,5 +155,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("failed to run Mweft Rust desktop shell");
+        .expect("failed to run M-Weft Rust desktop shell");
 }

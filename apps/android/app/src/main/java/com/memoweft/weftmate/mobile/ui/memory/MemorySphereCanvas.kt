@@ -1344,7 +1344,7 @@ private fun DrawScope.drawOpticalStar(
             )
         }
     } else {
-        // Pure White: Luminous Mweft Aurora Blue-Cyan star pearls + gamma-lifted contrast + #F0F9FF core
+        // Pure White: Luminous M-Weft Aurora Blue-Cyan star pearls + gamma-lifted contrast + #F0F9FF core
         val a = min(1f, max(0.01f, alpha).pow(0.58f))
         val bloomR = if (dim) coreR * 3.1f else coreR * (5.2f + pulse * 1.7f + focusEnergy * 3.8f)
         val brush = if (dim) {

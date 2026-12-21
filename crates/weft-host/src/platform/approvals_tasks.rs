@@ -348,7 +348,7 @@ pub(super) async fn slash_commands_exec(
                 .unwrap_or(0);
             let uptime_s = state.started_at.elapsed().as_secs();
             format!(
-                "Mweft 纯 Rust 宿主运行正常（v{}，PID {}，已运行 {} 秒，长期记忆 {} 条）",
+                "M-Weft 纯 Rust 宿主运行正常（v{}，PID {}，已运行 {} 秒，长期记忆 {} 条）",
                 env!("CARGO_PKG_VERSION"),
                 std::process::id(),
                 uptime_s,

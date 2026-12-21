@@ -279,8 +279,8 @@ pub(super) async fn system_status(State(state): State<Arc<AppState>>, headers: H
             "startedAt": started_at,
             "previous": { "normal": true, "reason": "user-quit", "at": started_at },
             "uncleanCount7Days": 0,
-            "summary": "Mweft Rust host healthy (0 unclean exits in 7d)",
-            "summaryPreview": "Mweft Rust v2.0.0 · 近 7 天 0 次异常退出"
+            "summary": "M-Weft Rust host healthy (0 unclean exits in 7d)",
+            "summaryPreview": "M-Weft Rust v2.0.0 · 近 7 天 0 次异常退出"
         },
         "services": [
             { "key": "host", "name": "Rust 本地宿主 (Axum)", "state": "ready" },
@@ -315,7 +315,7 @@ pub(super) async fn onboarding_post(
 
 pub(super) async fn app_manifest() -> Json<Value> {
     Json(json!({
-        "name": "Mweft",
+        "name": "M-Weft",
         "version": env!("CARGO_PKG_VERSION"),
         "engine": "weft-rust-tauri2",
         "protocolVersion": 2

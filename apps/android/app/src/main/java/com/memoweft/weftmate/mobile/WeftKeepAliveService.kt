@@ -16,7 +16,7 @@ import androidx.core.content.ContextCompat
 import com.memoweft.weftmate.mobile.core.RuntimeLog
 
 /**
- * Lightweight foreground keep-alive service so Mweft stays connected to the
+ * Lightweight foreground keep-alive service so M-Weft stays connected to the
  * Windows host, finishes long AI turns, and prepares for voice/control tasks
  * reliably in the background on aggressive OEM ROMs (ColorOS / HyperOS / etc.).
  */
@@ -35,8 +35,8 @@ class WeftKeepAliveService : Service() {
 
         val voiceMode = intent?.getBooleanExtra(EXTRA_VOICE_MODE, false) == true
         val statusText = intent?.getStringExtra(EXTRA_STATUS)?.takeIf { it.isNotBlank() }
-            ?: if (voiceMode) "Mweft 语音通话进行中 · 保持麦克风与网络稳定"
-            else "Mweft 后台运行中 · 保持与电脑和任务连接"
+            ?: if (voiceMode) "M-Weft 语音通话进行中 · 保持麦克风与网络稳定"
+            else "M-Weft 后台运行中 · 保持与电脑和任务连接"
         ensureChannel()
         val openIntent = Intent(this, NativeActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -57,7 +57,7 @@ class WeftKeepAliveService : Service() {
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_weftmate)
-            .setContentTitle("Mweft（织忆）")
+            .setContentTitle("M-Weft（织忆）")
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)
@@ -95,10 +95,10 @@ class WeftKeepAliveService : Service() {
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    "Mweft 后台运行状态",
+                    "M-Weft 后台运行状态",
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "保持 Mweft 后台连接与长任务稳定运行"
+                    description = "保持 M-Weft 后台连接与长任务稳定运行"
                     setShowBadge(false)
                 }
                 nm.createNotificationChannel(ch)
@@ -121,14 +121,14 @@ class WeftKeepAliveService : Service() {
         var isVoiceActive: Boolean = false
             private set
 
-        fun start(context: Context, status: String = "Mweft 后台运行中 · 保持与电脑和任务连接") {
+        fun start(context: Context, status: String = "M-Weft 后台运行中 · 保持与电脑和任务连接") {
             val intent = Intent(context, WeftKeepAliveService::class.java)
                 .putExtra(EXTRA_STATUS, status)
                 .putExtra(EXTRA_VOICE_MODE, false)
             startInternal(context, intent)
         }
 
-        fun startForVoice(context: Context, status: String = "Mweft 语音通话进行中 · 保持麦克风与网络稳定") {
+        fun startForVoice(context: Context, status: String = "M-Weft 语音通话进行中 · 保持麦克风与网络稳定") {
             val intent = Intent(context, WeftKeepAliveService::class.java)
                 .putExtra(EXTRA_STATUS, status)
                 .putExtra(EXTRA_VOICE_MODE, true)

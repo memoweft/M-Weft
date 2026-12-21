@@ -76,7 +76,7 @@ impl CapsuleManager {
         let parsed = Url::parse(&self.capsule_url).map_err(|e| e.to_string())?;
         let (x, y) = self.center_top_position(COMPACT_W);
         let win = WebviewWindowBuilder::new(&self.app, CAPSULE_LABEL, WebviewUrl::External(parsed))
-            .title("Mweft 悬浮胶囊")
+            .title("M-Weft 悬浮胶囊")
             .inner_size(COMPACT_W, COMPACT_H)
             .position(x, y)
             .decorations(false)
@@ -207,7 +207,7 @@ impl CapsuleManager {
         }
     }
 
-    /// Background monitor: auto-surfaces the floating capsule whenever Mweft controls
+    /// Background monitor: auto-surfaces the floating capsule whenever M-Weft controls
     /// the desktop/browser OR runs in the background while the main window is unfocused/minimized,
     /// then auto-hides ~6.5s after completion unless pinned or opened manually.
     pub(crate) fn spawn_auto_monitor(self: &Arc<Self>, host_state: Arc<AppState>) {

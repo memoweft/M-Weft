@@ -313,7 +313,7 @@ fun ChatScreen(
                                     row = row,
                                     isLast = row.id == state.timeline.lastOrNull()?.id,
                                     canRegenerate = state.activeConversation?.isPhone == true && !state.isRunning,
-                                    onCopy = { state.copyToClipboard("Mweft 回复", it) },
+                                    onCopy = { state.copyToClipboard("M-Weft 回复", it) },
                                     onRegenerate = { state.regenerateLastReply() },
                                 )
                                 is TimelineRow.ProgressGroup -> ProgressGroupCard(
@@ -363,7 +363,7 @@ private fun ChatTopBar(state: WeftAppState) {
     val headerTitle = when {
         convTitle != null && convTitle != "新对话" -> convTitle
         activeProjectName != null -> activeProjectName
-        else -> "Mweft"
+        else -> "M-Weft"
     }
     val subtitleLabel = when {
         usingComputer && state.connection.isOnline -> {
@@ -592,7 +592,7 @@ private fun ChatWelcomeState(state: WeftAppState) {
             Box(contentAlignment = Alignment.Center) {
                 Image(
                     painter = painterResource(R.drawable.widget_brand_mark),
-                    contentDescription = "Mweft",
+                    contentDescription = "M-Weft",
                     modifier = Modifier.size(46.dp),
                 )
             }
@@ -1886,7 +1886,7 @@ private fun ChatComposerBar(
                             text = when {
                                 state.isRunning -> "输入可随时插话或排队，不打断当前进度…"
                                 state.approvalMode == ApprovalMode.Plan && isComputerChat -> "计划模式：描述目标，只分析规划不改文件…"
-                                else -> "向 Mweft 说说你的目标…"
+                                else -> "向 M-Weft 说说你的目标…"
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = scheme.onSurfaceVariant.copy(alpha = 0.7f),

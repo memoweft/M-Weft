@@ -24,7 +24,7 @@ pub(super) async fn chats_main(State(state): State<Arc<AppState>>, headers: Head
             )
             .map_err(Into::into)
         })
-        .unwrap_or_else(|_| json!({ "chatId": format!("chat-main-{owner}"), "kind": "main", "title": "Mweft" }));
+        .unwrap_or_else(|_| json!({ "chatId": format!("chat-main-{owner}"), "kind": "main", "title": "M-Weft" }));
     attach_session_telemetry(&state, &owner, &mut chat);
     Json(json!({ "chat": chat }))
 }
@@ -367,7 +367,7 @@ pub(super) async fn session_export(
             md.push_str(text);
             md.push_str("\n\n");
         } else if et == "assistant.message" {
-            md.push_str("## Mweft\n\n");
+            md.push_str("## M-Weft\n\n");
             md.push_str(text);
             md.push_str("\n\n");
         }

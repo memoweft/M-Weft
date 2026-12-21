@@ -128,7 +128,7 @@ pub(super) fn load_visible_models(state: &AppState, owner: &str) -> Vec<Value> {
             "id": "rust-local-echo",
             "modelId": "rust-local-echo",
             "serviceId": "local",
-            "serviceName": "Mweft 本地就绪",
+            "serviceName": "M-Weft 本地就绪",
             "name": "未配置云端模型（点击设置添加 API）",
             "configured": true,
             "supportsThinking": false,

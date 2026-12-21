@@ -130,7 +130,7 @@ internal class DiagnosticJournal(val directory: File, private val appVersion: St
         return JSONObject().put("state", if (failed) "error" else "ready").put("runId", runId).put("startedAt", startedAt)
             .put("previous", previous ?: JSONObject.NULL).put("uncleanCount7Days", abnormal.count { it.getString("event") == "app.previous_unclean_exit" })
             .put("abnormalCountsLast7Days", counts).put("summary", summary.toString(2))
-            .put("summaryPreview", "Mweft $appVersion · Android $osVersion\n最近 7 天：${abnormal.size} 条异常记录\n只保存在这部手机 · 最长 $retentionDays 天 · 最多 2 MB\n" +
+            .put("summaryPreview", "M-Weft $appVersion · Android $osVersion\n最近 7 天：${abnormal.size} 条异常记录\n只保存在这部手机 · 最长 $retentionDays 天 · 最多 2 MB\n" +
                 abnormal.takeLast(20).joinToString("\n") { "${it.getString("at").replace('T', ' ').take(16)} · ${it.getString("event")}" })
     }
 }

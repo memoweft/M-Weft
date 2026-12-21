@@ -285,10 +285,10 @@
       return completeMessageEvents(sessionId, [...new Map(items.map(item => [item.eventId, item])).values()], captured);
     }
     function messageExport(events, title, includeTools = false) {
-      const parts = [`# ${redact(title || 'Mweft 对话')}`, '导出自 Mweft · 已隐藏凭据与本机路径'];
+      const parts = [`# ${redact(title || 'M-Weft 对话')}`, '导出自 M-Weft · 已隐藏凭据与本机路径'];
       for (const event of events) {
         if (['user.message', 'assistant.message'].includes(event.type)) {
-          parts.push(`## ${event.type === 'user.message' ? '你' : 'Mweft'}`, redact(event.data?.text || '（附件消息）'));
+          parts.push(`## ${event.type === 'user.message' ? '你' : 'M-Weft'}`, redact(event.data?.text || '（附件消息）'));
           const names = event.data?.originalAttachments?.map(item => redact(item.name));
           if (names?.length) parts.push(`附件：${names.join('、')}`);
         } else if (includeTools && ['step.started', 'step.completed', 'artifact.created', 'approval.resolved', 'question.answered'].includes(event.type)) {

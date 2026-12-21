@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * Maintains an authenticated long-poll to the connected Windows Mweft host so the
+ * Maintains an authenticated long-poll to the connected Windows M-Weft host so the
  * desktop AI Brain can invoke native phone control & sensing tools over Wi-Fi or 5G
  * with zero USB / zero ADB, while enforcing the phone's Floating Capsule, Kill Switch,
  * Pause/Takeover, and SensitiveActionGuard confirmation on every interactive step.
@@ -251,7 +251,7 @@ object PhoneBridgeWorker {
             if (isInteractive && !prefs.phoneControlEnabled()) {
                 ok = false
                 summary = "手机端关闭了自动化控机开关"
-                errorText = "手机端「启用手机自动化控机」已关闭，请在手机 Mweft 的自动化设置中打开。"
+                errorText = "手机端「启用手机自动化控机」已关闭，请在手机 M-Weft 的自动化设置中打开。"
                 resultObj = JSONObject().put("ok", false).put("reason", "control_disabled")
             } else {
                 val explicitAutoComms = args.optBoolean("autoComms", false)
@@ -427,7 +427,7 @@ object PhoneBridgeWorker {
                         if (!Settings.canDrawOverlays(context)) {
                             ok = false
                             summary = "手机尚未开启悬浮窗权限"
-                            errorText = "请先在手机系统设置中授予 Mweft 悬浮窗权限。"
+                            errorText = "请先在手机系统设置中授予 M-Weft 悬浮窗权限。"
                             resultObj = JSONObject().put("ok", false).put("reason", "overlay_permission_required")
                         } else {
                             val mode = args.optString("mode", "toggle").lowercase()

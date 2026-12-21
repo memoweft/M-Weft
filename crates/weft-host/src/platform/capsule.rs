@@ -1,4 +1,4 @@
-//! Live state and control endpoints powering Mweft's top floating capsule HUD
+//! Live state and control endpoints powering M-Weft's top floating capsule HUD
 //! (SkyDive-style Dynamic Island for desktop/browser supervision, approvals, and voice/text steer).
 
 use super::helpers::owner_id_of;
@@ -124,9 +124,9 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
             "isDesktopOrBrowser": false,
             "sessionId": null,
             "chatId": null,
-            "sessionTitle": "Mweft",
+            "sessionTitle": "M-Weft",
             "activeTool": null,
-            "statusText": "Mweft 待命中",
+            "statusText": "M-Weft 待命中",
             "detailText": "随时语音或文字交办任务",
             "latestUserMessage": "",
             "latestReply": "",
@@ -292,7 +292,7 @@ pub(crate) fn build_capsule_state_snapshot(state: &AppState, owner: &str) -> Val
         (
             "idle",
             if latest_reply.is_empty() {
-                "Mweft 待命中".to_string()
+                "M-Weft 待命中".to_string()
             } else {
                 "已完成本轮任务".to_string()
             },
@@ -421,7 +421,7 @@ mod tests {
         let snap = build_capsule_state_snapshot(&host.state, &host.state.default_owner_id);
         assert_eq!(snap["active"], json!(false));
         assert_eq!(snap["phase"], json!("idle"));
-        assert!(snap["statusText"].as_str().unwrap_or("").contains("Mweft"));
+        assert!(snap["statusText"].as_str().unwrap_or("").contains("M-Weft"));
         host.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

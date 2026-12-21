@@ -62,49 +62,132 @@ pub fn protect_secret(plaintext: &str) -> Result<String, String> {
     }
 }
 
+/// Unseal raw bytes encrypted by Windows CryptProtectData (user-scoped DPAPI).
+pub fn unprotect_raw_bytes(cipher_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if cipher_bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{LocalFree, HLOCAL};
+        use windows::Win32::Security::Cryptography::{
+            CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+        };
+
+        let mut cipher = cipher_bytes.to_vec();
+        let in_blob = CRYPT_INTEGER_BLOB {
+            cbData: cipher.len() as u32,
+            pbData: cipher.as_mut_ptr(),
+        };
+        let mut out_blob = CRYPT_INTEGER_BLOB::default();
+        unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                None,
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+            .map_err(|e| format!("CryptUnprotectData failed: {e}"))?;
+            let slice =
+                std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec();
+            let _ = LocalFree(HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
+            Ok(slice)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cipher_bytes;
+        Err("DPAPI blob cannot be decrypted on non-Windows host".to_string())
+    }
+}
+
+/// Decrypt a Chromium/Electron `v10`/`v11` AES-256-GCM payload using a 32-byte key.
+pub fn decrypt_v10_aes_gcm(key_32: &[u8; 32], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::{Aead, KeyInit};
+    use aes_gcm::{Aes256Gcm, Nonce};
+
+    if ciphertext.len() < 3 + 12 + 16 {
+        return Err("v10 ciphertext too short".to_string());
+    }
+    let prefix = &ciphertext[..3];
+    if prefix != b"v10" && prefix != b"v11" {
+        return Err("not a v10/v11 Electron safeStorage blob".to_string());
+    }
+    let cipher = Aes256Gcm::new(key_32.into());
+    let nonce = Nonce::from_slice(&ciphertext[3..15]);
+    cipher
+        .decrypt(nonce, &ciphertext[15..])
+        .map_err(|_| "AES-256-GCM decryption failed".to_string())
+}
+
+/// Decrypt a legacy Electron `safeStorage.encryptString` file (e.g. `weftmate-model.enc`)
+/// using Chromium's DPAPI-wrapped master key in `Local State` (`os_crypt.encrypted_key`).
+/// Checks `data_dir/Local State` as well as `%APPDATA%\WeftMate\Local State` and `%APPDATA%\M-Weft\Local State`.
+pub fn decrypt_electron_safe_storage(data_dir: &Path, ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    if ciphertext.len() >= 3 + 12 + 16 && (&ciphertext[..3] == b"v10" || &ciphertext[..3] == b"v11") {
+        let mut candidates = vec![data_dir.join("Local State")];
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let base = Path::new(&appdata);
+            for folder in ["WeftMate", "M-Weft", "com.memoweft.weftmate"] {
+                let cand = base.join(folder).join("Local State");
+                if !candidates.contains(&cand) {
+                    candidates.push(cand);
+                }
+            }
+        }
+        let mut last_err = "no Local State candidate found".to_string();
+        for ls_path in candidates {
+            let Ok(local_state_raw) = std::fs::read_to_string(&ls_path) else {
+                continue;
+            };
+            let Ok(local_state) = serde_json::from_str::<serde_json::Value>(&local_state_raw) else {
+                continue;
+            };
+            let Some(enc_b64) = local_state
+                .pointer("/os_crypt/encrypted_key")
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let Ok(enc_bytes) = base64::engine::general_purpose::STANDARD.decode(enc_b64.trim()) else {
+                continue;
+            };
+            let Some(dpapi_blob) = enc_bytes.strip_prefix(b"DPAPI") else {
+                continue;
+            };
+            match unprotect_raw_bytes(dpapi_blob) {
+                Ok(raw_key) if raw_key.len() == 32 => {
+                    let mut key_32 = [0u8; 32];
+                    key_32.copy_from_slice(&raw_key);
+                    match decrypt_v10_aes_gcm(&key_32, ciphertext) {
+                        Ok(plain) => return Ok(plain),
+                        Err(e) => last_err = e,
+                    }
+                }
+                Ok(raw_key) => last_err = format!("unexpected os_crypt key length: {}", raw_key.len()),
+                Err(e) => last_err = e,
+            }
+        }
+        Err(last_err)
+    } else {
+        unprotect_raw_bytes(ciphertext)
+    }
+}
+
 /// Unseal a secret previously encrypted by `protect_secret`, with legacy plaintext compatibility.
 pub fn unprotect_secret(sealed: &str) -> Result<String, String> {
     if sealed.is_empty() {
         return Ok(String::new());
     }
     if let Some(b64) = sealed.strip_prefix(DPAPI_PREFIX) {
-        #[cfg(windows)]
-        {
-            use windows::Win32::Foundation::{LocalFree, HLOCAL};
-            use windows::Win32::Security::Cryptography::{
-                CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-            };
-
-            let mut cipher = base64::engine::general_purpose::STANDARD
-                .decode(b64)
-                .map_err(|e| format!("dpapi base64 decode: {e}"))?;
-            let in_blob = CRYPT_INTEGER_BLOB {
-                cbData: cipher.len() as u32,
-                pbData: cipher.as_mut_ptr(),
-            };
-            let mut out_blob = CRYPT_INTEGER_BLOB::default();
-            unsafe {
-                CryptUnprotectData(
-                    &in_blob,
-                    None,
-                    None,
-                    None,
-                    None,
-                    CRYPTPROTECT_UI_FORBIDDEN,
-                    &mut out_blob,
-                )
-                .map_err(|e| format!("CryptUnprotectData failed: {e}"))?;
-                let slice =
-                    std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec();
-                let _ = LocalFree(HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
-                String::from_utf8(slice).map_err(|e| format!("dpapi utf8 decode: {e}"))
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = b64;
-            Err("DPAPI blob cannot be decrypted on non-Windows host".to_string())
-        }
+        let cipher = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("dpapi base64 decode: {e}"))?;
+        let slice = unprotect_raw_bytes(&cipher)?;
+        String::from_utf8(slice).map_err(|e| format!("dpapi utf8 decode: {e}"))
     } else if let Some(b64) = sealed.strip_prefix(FALLBACK_PREFIX) {
         let raw = base64::engine::general_purpose::STANDARD
             .decode(b64)
@@ -194,5 +277,20 @@ mod tests {
         assert!(vault.remove("api:deepseek").unwrap());
         assert_eq!(vault.get("api:deepseek").unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn electron_v10_aes_gcm_round_trip() {
+        use aes_gcm::aead::{Aead, KeyInit};
+        use aes_gcm::{Aes256Gcm, Nonce};
+        let key = [7u8; 32];
+        let nonce_bytes = [9u8; 12];
+        let payload = br#"{"schemaVersion":2,"credentials":{"p1":"sk-test-123"}}"#;
+        let cipher = Aes256Gcm::new((&key).into());
+        let mut blob = b"v10".to_vec();
+        blob.extend_from_slice(&nonce_bytes);
+        blob.extend_from_slice(&cipher.encrypt(Nonce::from_slice(&nonce_bytes), payload.as_ref()).unwrap());
+        let decrypted = decrypt_v10_aes_gcm(&key, &blob).unwrap();
+        assert_eq!(decrypted, payload);
     }
 }

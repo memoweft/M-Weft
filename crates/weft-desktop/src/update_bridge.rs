@@ -299,7 +299,7 @@ impl DesktopUpdater {
             cmd.arg("/S")
                 .arg("/currentuser")
                 .arg("/launch")
-                .arg(format!("/D={}", install_dir.display()))
+                .raw_arg(format!("/D={}", install_dir.display()))
                 .creation_flags(0x0000_0008); // DETACHED_PROCESS
             if let Err(e) = cmd.spawn() {
                 return json!({ "restarted": false, "reason": format!("启动安装程序失败：{e}") });

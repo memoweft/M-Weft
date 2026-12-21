@@ -169,7 +169,7 @@ globalThis.WeftUiComponents.factories.workAndChat = (core, ui) => {
     const heading=node('header','work-switch-heading'),copy=node('div','work-switch-copy');
     copy.append(node('h3', '', '这件事需要在电脑上做。要切换到工作吗？'));heading.append(WeftIcons.create('desktop',20),copy);card.append(heading);
     const hostId = core.currentExecutionComputer?.() || core.state.hostId, computers = core.workComputers(), online = computers.some(r => r.hostId === hostId && r.online);
-    copy.append(node('p', 'muted', online ? `在 ${computerName(hostId)} 上接续原请求、当前附件和最近的文字对话，原消息保留。` : computers.length ? '需要一台在线的电脑' : '在电脑上安装 Mweft，用同一账号登录，就能在电脑上做事。'));
+    copy.append(node('p', 'muted', online ? `在 ${computerName(hostId)} 上接续原请求、当前附件和最近的文字对话，原消息保留。` : computers.length ? '需要一台在线的电脑' : '在电脑上安装 M-Weft，用同一账号登录，就能在电脑上做事。'));
     const choices = node('div', 'work-choice-list'); choices.setAttribute('role', 'radiogroup'); choices.setAttribute('aria-label', '选择项目或文件夹');
     let selected = project()?.projectId || core.defaultFolderProject?.()?.projectId || null;
     const projects = (core.state.projects || []).filter(r => !r.revoked && (!r.hostId || r.hostId === hostId));

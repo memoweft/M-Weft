@@ -140,7 +140,7 @@
       BROWSER_HTTP_ERROR: '网站暂时无法打开，请稍后重试。',
       BROWSER_RENDERER_FAILED: '网页渲染多次异常，请点重试恢复。',
       BROWSER_RECONNECTING: '本地服务正在重启或页面正在自愈，请稍候自动重连…',
-      BROWSER_LOCAL_DESKTOP_REQUIRED: '请在这台电脑的 Mweft 中打开浏览器。',
+      BROWSER_LOCAL_DESKTOP_REQUIRED: '请在这台电脑的 M-Weft 中打开浏览器。',
       BROWSER_CONVERSATION_UNAVAILABLE: '请先打开一个电脑上的对话。',
       BROWSER_CLOSED: '这个网页已关闭，请重新打开浏览器标签。',
     };
@@ -209,10 +209,10 @@
       heading.textContent = error === 'BROWSER_RECONNECTING' ? '正在自动重连…'
         : error ? '网页暂时打不开' : !desktop ? '电脑端协同浏览器'
           : detached ? '已在独立窗口中打开' : '协同浏览器';
-      explanation.textContent = !desktop ? '请在电脑上的 Mweft 中打开网页；手机暂不嵌入浏览器。'
+      explanation.textContent = !desktop ? '请在电脑上的 M-Weft 中打开网页；手机暂不嵌入浏览器。'
         : error ? errorText(error)
           : !ready ? '正在准备浏览器…'
-            : detached ? `${pageTitle && pageTitle !== '新网页' ? `当前页面「${pageTitle}」· ` : ''}Mweft 仍可直接操作此窗口，你也可以放大查看完整页面。`
+            : detached ? `${pageTitle && pageTitle !== '新网页' ? `当前页面「${pageTitle}」· ` : ''}M-Weft 仍可直接操作此窗口，你也可以放大查看完整页面。`
               : '登录态自动保留，助手可直接帮你点击、填写与传图，你随时可手动接管。';
       shortcuts.hidden = !(ready && !url && !error && !detached);
       detachedActions.hidden = !detached;

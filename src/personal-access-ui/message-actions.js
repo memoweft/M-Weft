@@ -139,7 +139,7 @@
           const summary = diagnostic.checked ? await core.feedbackDiagnostic() : '';
           const loaded = conversation.checked ? (local ? await localEvents(id) : await core.conversationExportEvents(id)) : null;
           if (!dialog.isConnected || identity() !== captured) return;
-          payload = core.feedbackPreview(note.value, summary, loaded ? core.messageExport(loaded, title?.() || 'Mweft 对话') : '');
+          payload = core.feedbackPreview(note.value, summary, loaded ? core.messageExport(loaded, title?.() || 'M-Weft 对话') : '');
           previewTitle.textContent = payload.title; previewBody.textContent = payload.body;
           form.hidden = true; previewPage.hidden = false; error(''); confirm.focus();
         } catch (e) { error(e.message); } finally { next.disabled = false; }
@@ -198,7 +198,7 @@
       let exportRevision = 0;
       const render = async () => {
         const revision = ++exportRevision; submit.disabled = true;
-        markdown = core.messageExport(loaded, title?.() || 'Mweft 对话', tools.checked); preview.replaceChildren(); canvas = null;
+        markdown = core.messageExport(loaded, title?.() || 'M-Weft 对话', tools.checked); preview.replaceChildren(); canvas = null;
         try { if (format.value === 'markdown') preview.append(el('pre', '', markdown)); else { const result = await exportCanvas(markdown, format.value); if(revision!==exportRevision || !dialog.isConnected)return; canvas = result; preview.append(canvas); }
           submit.disabled = false; status.textContent = '已隐藏凭据与本机路径。请核对预览；附件只列名称，不嵌入原件。';
         } catch (error) { submit.disabled = true; status.textContent = error.message; }
@@ -209,7 +209,7 @@
         const blob = canvas ? await new Promise(resolve => canvas.toBlob(resolve, 'image/png')) : new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
         if (!blob) throw new Error('长图无法生成，请选择文字文件');
         if (identity() !== captured) { dialog.close(); return; }
-        const result = await download(blob, `Mweft-对话.${canvas ? 'png' : 'md'}`);
+        const result = await download(blob, `M-Weft-对话.${canvas ? 'png' : 'md'}`);
         status.textContent = result?.canceled ? '已取消导出' : result?.exported ? '导出文件已保存' : result?.pending ? '请在系统窗口选择保存位置' : '导出文件已准备';
       }));
       options.append(format, label); dialog.append(options, preview, submit); render(); WeftPopover.bindSettingsSelect?.(format);

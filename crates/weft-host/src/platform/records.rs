@@ -302,8 +302,8 @@ mod tests {
             "命令执行完成"
         );
         assert_eq!(
-            humanize_tool_preview("desktop_observe", "WINDOW: \"Mweft\" [100,100]", ""),
-            "窗口「Mweft」"
+            humanize_tool_preview("desktop_observe", "WINDOW: \"M-Weft\" [100,100]", ""),
+            "窗口「M-Weft」"
         );
     }
 }

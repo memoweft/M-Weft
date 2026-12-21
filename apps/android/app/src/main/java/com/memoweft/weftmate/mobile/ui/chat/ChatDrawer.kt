@@ -464,7 +464,7 @@ fun ChatDrawerSheet(
                                     state.connection.isComputerConnected -> "${state.connection.hostName} · 已连接"
                                     state.userProfile.bio.isNotBlank() -> state.userProfile.bio
                                     state.cloudSession != null -> "已登录 ${state.cloudSession!!.email}"
-                                    else -> "点击连接 Mweft 电脑"
+                                    else -> "点击连接 M-Weft 电脑"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,

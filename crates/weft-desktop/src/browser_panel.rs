@@ -312,7 +312,7 @@ impl PanelBrowserManager {
             let (st_t, main_t) = (self.state.clone(), self.main_win.clone());
             let (st_c, main_c) = (self.state.clone(), self.main_win.clone());
             let pop = WebviewWindowBuilder::new(&self.app, POPOUT_LABEL, WebviewUrl::External(target))
-                .title("Mweft · 协同浏览器")
+                .title("M-Weft · 协同浏览器")
                 .inner_size(1120.0, 760.0)
                 .data_directory(self.profile_dir())
                 .on_page_load(move |_wv, payload| {

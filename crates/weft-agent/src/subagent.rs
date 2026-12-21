@@ -55,7 +55,7 @@ pub async fn exec_run_subagent(
         .unwrap_or("Specialist Subagent");
 
     let mut sys_prompt = format!(
-        "你是 Mweft（织忆）子任务执行器（角色：{role}）。专注完成父任务委派的单一目标，不要擅自扩大范围，完成后直接返回准确、有事实依据的简洁结果。"
+        "你是 M-Weft（织忆）子任务执行器（角色：{role}）。专注完成父任务委派的单一目标，不要擅自扩大范围，完成后直接返回准确、有事实依据的简洁结果。"
     );
     sys_prompt.push_str(&skills::catalog_prompt_section(
         ctx.data_dir.as_deref(),

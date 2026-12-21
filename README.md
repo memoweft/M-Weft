@@ -2,10 +2,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/icons/app/color-dark.svg" width="96" height="96">
-  <img src="design/icons/app/color-light.svg" width="96" height="96" alt="Mweft">
+  <img src="design/icons/app/color-light.svg" width="96" height="96" alt="M-Weft">
 </picture>
 
-# Mweft（织忆）
+# M-Weft（织忆）
 
 > 全称 **MemoWeft**
 

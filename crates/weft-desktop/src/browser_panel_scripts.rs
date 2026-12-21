@@ -1,4 +1,4 @@
-//! Compact JS snippets & DOM execution helpers for Mweft's built-in sidebar WebView2
+//! Compact JS snippets & DOM execution helpers for M-Weft's built-in sidebar WebView2
 //! via `Webview::eval_with_callback`.
 
 use base64::Engine;

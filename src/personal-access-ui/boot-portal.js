@@ -1,4 +1,4 @@
-/* Stage-2 3D Luminous Weft (织忆 · 纬光穿梭) + Silky 60fps Portal-Iris Reveal into Mweft.
+/* Stage-2 3D Luminous Weft (织忆 · 纬光穿梭) + Silky 60fps Portal-Iris Reveal into M-Weft.
    Runs synchronously right after #loading-view parses in index.html so Frame 0 paints with zero white flash,
    matching Stage-1 desktop-startup.js by wall-clock phase. */
 (() => {
@@ -336,7 +336,7 @@
       }
       ctx.globalAlpha = 1;
 
-      // 5. Silky Portal-Iris Cutout Reveal Directly Into Live Mweft (after workspace layout commits!)
+      // 5. Silky Portal-Iris Cutout Reveal Directly Into Live M-Weft (after workspace layout commits!)
       if (arriving && arriveReady && arriveP > 0.08) {
         const irisT = smoothstep(0.08, 0.96, arriveP);
         const irisR = Math.pow(irisT, 1.35) * (maxDim * 0.88);

@@ -48,7 +48,7 @@ description: Control the user's real Edge or Chrome browser tabs with preserved 
 - Call `browser_status` first to check running debug tabs or detected Edge/Chrome binaries.
 - Use `browser_open(url)` to navigate, `browser_snapshot` to inspect clickable element refs (`e1`, `e2`...), and `browser_click` / `browser_type` / `browser_read` to interact directly.
 - If a page requires manual user login or QR scan, ask the user to finish signing in inside the Edge/Chrome window and then continue in the same tab.
-- To attach Mweft directly to your daily Edge/Chrome window, launch Edge/Chrome with `--remote-debugging-port=9222`.
+- To attach M-Weft directly to your daily Edge/Chrome window, launch Edge/Chrome with `--remote-debugging-port=9222`.
 "#,
         ),
         (
@@ -58,9 +58,9 @@ name: mcp-extensions
 description: Discover, configure, and invoke external MCP servers stored in mcp.json for databases, web, GitHub, or custom capabilities.
 ---
 
-# Extending Mweft with MCP Servers
+# Extending M-Weft with MCP Servers
 
-Mweft reads standard Cursor/Claude-compatible JSON from `<data_dir>/mcp.json` or `<workspace>/.mweft/mcp.json`:
+M-Weft reads standard Cursor/Claude-compatible JSON from `<data_dir>/mcp.json` or `<workspace>/.mweft/mcp.json`:
 
 ```json
 {

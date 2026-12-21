@@ -288,7 +288,7 @@ internal fun AppearanceSubPage(state: WeftAppState) {
             border = BorderStroke(1.dp, scheme.outlineVariant),
         ) {
             Text(
-                text = "这是 Mweft 正文字号预览，确保在手机上阅读长回复舒适清晰。",
+                text = "这是 M-Weft 正文字号预览，确保在手机上阅读长回复舒适清晰。",
                 fontSize = state.fontSize.sp,
                 lineHeight = (state.fontSize * 1.55f).sp,
                 modifier = Modifier.padding(12.dp),
@@ -342,7 +342,7 @@ internal fun SystemDiagnosticsSubPage(
         var selectedFilter by remember { mutableStateOf<LogLevel?>(null) }
         val filteredLogs = RuntimeLog.entries.filter { selectedFilter == null || it.level == selectedFilter }.takeLast(80).reversed()
 
-        Text("Mweft Android（纯原生架构）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+        Text("M-Weft Android（纯原生架构）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
         Text(
             "版本 v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) · 诊断状态：${state.diagnosticsSummary} · 实时日志 ${RuntimeLog.entries.size} 条",
             style = MaterialTheme.typography.bodySmall,
@@ -398,7 +398,7 @@ internal fun SystemDiagnosticsSubPage(
                 onClick = {
                     val text = RuntimeLog.exportText(selectedFilter)
                     if (text.isBlank()) state.showNotice("当前没有可复制的日志")
-                    else state.copyToClipboard("Mweft 运行日志", text)
+                    else state.copyToClipboard("M-Weft 运行日志", text)
                 },
                 shape = RoundedCornerShape(10.dp),
             ) {

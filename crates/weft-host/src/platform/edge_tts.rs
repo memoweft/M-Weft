@@ -1,4 +1,4 @@
-//! Pure-Rust Microsoft Edge Neural TTS client (zh-CN-XiaoxiaoNeural) for Mweft.
+//! Pure-Rust Microsoft Edge Neural TTS client (zh-CN-XiaoxiaoNeural) for M-Weft.
 //! Synthesizes natural neural MP3 audio directly over WebSocket without Node or SAPI5.
 
 use anyhow::{anyhow, Result};

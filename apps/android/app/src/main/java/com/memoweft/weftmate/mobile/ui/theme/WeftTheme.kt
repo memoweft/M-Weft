@@ -18,8 +18,8 @@ val LocalWeftDark = staticCompositionLocalOf { false }
 val LocalWeftFontSize = staticCompositionLocalOf { DesignTokens.font15 }
 
 /**
- * Mweft (织忆) Design Language palette:
- * Light: crisp pure white (#FFFFFF) canvas & elevated cards + cool soft neutral (#F4F6F9) + Mweft blue (#1173F0)
+ * M-Weft (织忆) Design Language palette:
+ * Light: crisp pure white (#FFFFFF) canvas & elevated cards + cool soft neutral (#F4F6F9) + M-Weft blue (#1173F0)
  * Dark:  deep slate ink (#0E1117) + lifted ink cards (#161B24) + luminous weave blue (#5E9BFF)
  */
 private val LightWeftScheme = lightColorScheme(

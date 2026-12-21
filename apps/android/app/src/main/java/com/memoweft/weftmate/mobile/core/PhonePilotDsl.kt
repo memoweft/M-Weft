@@ -14,7 +14,7 @@ data class PhoneDslAction(
 
 /**
  * Native Kotlin single-line streaming GUI DSL parser + incremental line buffer + durable path cache.
- * Mirrors Mweft's embedded Windows desktop-pilot DSL for fast sub-second streaming phone execution.
+ * Mirrors M-Weft's embedded Windows desktop-pilot DSL for fast sub-second streaming phone execution.
  */
 object PhonePilotDsl {
     private val reClickId = Regex("""^click_id\s+(\d+)$""")

@@ -163,14 +163,14 @@ pub(crate) fn browser_and_phone_tool_defs() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "browser",
-                "description": "Control either Mweft's built-in sidebar collaborative browser (target='panel', visible right inside Mweft with persistent cookies, DOM click/type/snapshot/read/screenshot) OR the user's real Microsoft Edge/Chrome via CDP (target='external'). Default target='auto' uses 'panel' if the sidebar browser already has a page open, otherwise 'external'. Use target='panel' whenever the user asks to open Mweft's built-in/sidebar browser or co-browse inside Mweft.",
+                "description": "Control either M-Weft's built-in sidebar collaborative browser (target='panel', visible right inside M-Weft with persistent cookies, DOM click/type/snapshot/read/screenshot) OR the user's real Microsoft Edge/Chrome via CDP (target='external'). Default target='auto' uses 'panel' if the sidebar browser already has a page open, otherwise 'external'. Use target='panel' whenever the user asks to open M-Weft's built-in/sidebar browser or co-browse inside M-Weft.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "target": {
                             "type": "string",
                             "enum": ["auto", "panel", "external"],
-                            "description": "'panel' = Mweft built-in sidebar browser (auto-opens right panel); 'external' = user's Edge/Chrome via CDP; 'auto' = follow active panel or default to external."
+                            "description": "'panel' = M-Weft built-in sidebar browser (auto-opens right panel); 'external' = user's Edge/Chrome via CDP; 'auto' = follow active panel or default to external."
                         },
                         "action": {
                             "type": "string",
@@ -261,7 +261,7 @@ pub(crate) async fn exec_browser(
     } else {
         if target == "panel" {
             return Err(AgentError::Tool(
-                "Mweft built-in sidebar browser is unavailable in headless mode; retry with target='external'.".into(),
+                "M-Weft built-in sidebar browser is unavailable in headless mode; retry with target='external'.".into(),
             ));
         }
         false

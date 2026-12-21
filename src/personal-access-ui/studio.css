@@ -1,4 +1,4 @@
-/* Mweft Desktop Studio Visual System — unified palette, layout, responsive composer, Bento panels, Settings & Voice Call Studio. */
+/* M-Weft Desktop Studio Visual System — unified palette, layout, responsive composer, Bento panels, Settings & Voice Call Studio. */
 
 /* ==========================================================================
    1. Refined Light & Dark Surface Harmony (respects user custom overrides)
@@ -1094,7 +1094,7 @@ body.preview-open .welcome-cards {
 }
 
 /* ==========================================================================
-   5b. Unified Mweft Floating Popover System
+   5b. Unified M-Weft Floating Popover System
        Outer radius 14px + padding 6px + inner item radius 8px (nested geometry)
    ========================================================================== */
 :root {
@@ -2078,7 +2078,7 @@ body.preview-open .welcome-cards {
 /* ==========================================================================
    8b. Popovers & Right Panel Craft (Account Menu, Resource Picker, Panel Tabs)
    ========================================================================== */
-/* Account Menu — unified 14px/6px/8px Mweft popover language */
+/* Account Menu — unified 14px/6px/8px M-Weft popover language */
 #account-menu.account-menu {
   width: 228px !important;
   min-width: 220px !important;
@@ -3717,7 +3717,7 @@ body.preview-open .welcome-cards {
 
 /* ==========================================================================
    11. Seamless Stage-2 Opening — 「织忆 · 纬光虫洞 / WeftWarp Portal」
-       Zero-flash Frame-0 sync + 920ms expanding Portal-Iris breach into Mweft
+       Zero-flash Frame-0 sync + 920ms expanding Portal-Iris breach into M-Weft
    ========================================================================== */
 html:has(#loading-view:not([hidden])),
 body:has(#loading-view:not([hidden])) {
@@ -3869,7 +3869,7 @@ body:has(#loading-view:not([hidden])) {
   100% { transform: translateX(220%); }
 }
 
-/* Portal-Iris Arrival -> GPU-only smooth glide forward into Mweft (zero blur jank, zero white bleed) */
+/* Portal-Iris Arrival -> GPU-only smooth glide forward into M-Weft (zero blur jank, zero white bleed) */
 .wm-wormhole-arrival .wm-editorial-sig {
   animation: wm-sig-exit 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }

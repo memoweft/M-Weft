@@ -234,6 +234,32 @@ pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
     let agent = Arc::new(AgentRuntime::new(memory.clone()));
     let phone_bridge = PhoneBridge::new();
     let vault_key = load_or_create_vault_key(&config.data_dir);
+    // Automatic non-destructive one-shot migration from legacy 1.3.x data directories
+    match weft_storage::legacy_v13_migrate::migrate_legacy_v13_data_dir(
+        &db,
+        &config.data_dir,
+        &config.default_owner_id,
+        &vault_key,
+    ) {
+        Ok(rep) if rep.ran => {
+            tracing::info!(
+                "Migrated legacy 1.3.x data (owner={}): projects={}, services={}, keys={}, sessions={}, events={}, memories={}+{}, episodes={}",
+                rep.legacy_owner_id,
+                rep.projects_imported,
+                rep.model_services_imported,
+                rep.model_keys_migrated,
+                rep.sessions_imported,
+                rep.events_imported,
+                rep.manual_memories_imported,
+                rep.core_memories_imported,
+                rep.episodes_imported,
+            );
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!("Legacy 1.3.x auto-migration skipped due to error: {e}");
+        }
+    }
     let host_id = format!("host-rust-{}", &Uuid::new_v4().simple().to_string()[..12]);
     let desktop_device_id = "device-desktop-local".to_string();
     let csrf_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -483,7 +509,7 @@ mod tests {
         let main_chat: serde_json::Value = client
             .get(format!("{base}/personal/v1/chats/main"))
             .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
-        assert_eq!(main_chat["chat"]["title"], "Mweft");
+        assert_eq!(main_chat["chat"]["title"], "M-Weft");
         let mcid = main_chat["chat"]["chatId"].as_str().unwrap();
         let dates: serde_json::Value = client
             .get(format!("{base}/personal/v1/chats/{mcid}/dates?from=2026-01-01&to=2026-12-31"))
