@@ -1,6 +1,6 @@
 {
   "name": "m-weft",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "author": "Memoweft",
   "description": "M-Weft (MemoWeft / 织忆) — Pure-Rust local-first personal AI workspace, memory engine, and multi-device host.",
   "private": true,

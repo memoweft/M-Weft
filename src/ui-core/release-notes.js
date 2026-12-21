@@ -1,6 +1,24 @@
 /* Generated from docs/changelog/*.json. Run node scripts/build-release-notes.mjs. */
 globalThis.WeftUiCore.releaseNotes = [
   {
+    "date": "2026-12-21",
+    "added": [
+      "对话气泡内联图片缩略图条：助手查看或引用工作区图片后直接在回复下方展示高清缩略图卡片，点击即在右侧工作面板打开大图并支持多图切换、标注与像素尺寸展示。",
+      "内联本地文件路径（如 Workspace\\...）自动转为带类型徽章的可点击芯片，点击即可在右侧面板预览图片、Markdown 或代码文件，右键支持用默认应用打开或在文件夹中显示。",
+      "Windows 系统托盘常驻与右键菜单（打开 M-Weft、显示/隐藏悬浮胶囊、开机自启、退出 M-Weft），点击关闭自动退至后台托盘。",
+      "桌面前端启动 React 19 + Strict TypeScript 渐进重构里程碑 1（Rust→TS 自动契约、悬浮胶囊、全局搜索、外观设置、遥测浮层与任务队列条），视觉零漂移。"
+    ],
+    "improved": [
+      "修复 Windows 11 任务栏高清图标渲染（显式绑定 64×64 / 32×32 Win32 HICON 与 AppUserModelID），彻底告别白纸图标。",
+      "补齐桌面端 M-Weft 云端账号密码登录与邮箱验证码登录链路（DPAPI 持久化 DPoP 密钥、原生 CookieJar + Origin 代理与云端鉴权接口）。"
+    ],
+    "fixed": [
+      "修复查看图片步骤（read_image）展开后显示原始 JSON 的问题，自动补齐历史与新对话步骤引用，展开直接预览高清缩略图。"
+    ],
+    "audience": "desktop",
+    "version": "2.0.2"
+  },
+  {
     "date": "2026-12-16",
     "added": [
       "M-Weft Windows 1.0.0 正式版发布：一体化桌面对话与任务工作台、本地持久记忆、协同浏览器（支持独立放大窗口）、神经语音交互与定时任务。",
