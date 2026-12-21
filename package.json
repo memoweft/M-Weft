@@ -1,163 +1,23 @@
 {
-  "name": "weftmate",
-  "version": "2.0.0",
+  "name": "m-weft",
+  "version": "2.0.1",
   "author": "Memoweft",
-  "description": "M-Weft (MemoWeft / 织忆) — a Windows desktop integration center for the official DSH client runtime.",
+  "description": "M-Weft (MemoWeft / 织忆) — Pure-Rust local-first personal AI workspace, memory engine, and multi-device host.",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
-  "main": "src/main.mjs",
   "scripts": {
-    "postinstall": "node scripts/patch-root-csr.mjs",
+    "hygiene": "node --test tests/public-hygiene.test.mjs tests/evidence-path.test.mjs && node .github/scripts/public-hygiene.mjs",
     "site:build": "node scripts/build-site.mjs",
     "site:preview": "node scripts/preview-site.mjs",
     "site:check": "node scripts/check-site.mjs",
-    "start": "electron .",
-    "smoke": "electron .",
-    "dogfood": "node dogfood/run.mjs",
-    "dogfood:frontend-v2": "electron scripts/dogfood-frontend-v2.mjs",
-    "release:preflight": "node scripts/release-preflight.mjs",
-    "typecheck": "tsc",
-    "test": "npm run test:unit && npm run test:contract",
-    "test:unit": "node --test --test-concurrency=1 \"tests/*.test.ts\"",
-    "test:contract": "node scripts/run-contract-tests.mjs",
-    "vendor:dsh": "node scripts/vendor-dsh.mjs",
-    "vendor:verify": "node scripts/verify-dsh-vendor.mjs",
-    "memory:prepare": "node scripts/memory-runtime/prepare.mjs",
-    "dist": "npm run vendor:verify && node scripts/stage-dsh-runtime.mjs && electron-builder",
-    "dist:win": "npm run vendor:verify && node scripts/stage-dsh-runtime.mjs && electron-builder --win",
-    "dist:win:feed": "npm run vendor:verify && node scripts/stage-dsh-runtime.mjs && node scripts/electron-builder-feed.mjs",
-    "dist:win:candidate": "node scripts/build-windows-candidate.mjs",
-    "release:windows": "node scripts/release/windows.mjs",
-    "verify:win-package": "node scripts/verify-windows-package.mjs",
-    "verify:dsh-view:electron": "electron scripts/verify-dsh-view-seam.mjs",
     "icons:generate": "node scripts/generate-icons.mjs",
-    "tokens:generate": "node scripts/generate-tokens.mjs"
-  },
-  "build": {
-    "appId": "com.memoweft.weftmate",
-    "productName": "M-Weft",
-    "executableName": "WeftMate",
-    "asar": true,
-    "npmRebuild": false,
-    "beforePack": "scripts/release/installer-assets.cjs",
-    "afterPack": "scripts/release/memory-runtime-after-pack.cjs",
-    "asarUnpack": [
-      "node_modules/node-pty/**/*",
-      "node_modules/get-windows/**/*",
-      "src/assets/icons/**/*"
-    ],
-    "files": [
-      "src/**/*",
-      "runtime/plugins/**/*",
-      "package.json",
-      "!node_modules/node-pty/**/*.pdb",
-      "!node_modules/node-pty/src/**/*",
-      "!node_modules/node-pty/deps/**/*",
-      "!node_modules/node-pty/third_party/**/*",
-      "!node_modules/get-windows/build/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "src/personal-update/trusted-keys.json",
-        "to": "update-trusted-keys.json"
-      },
-      {
-        "from": ".stage",
-        "to": "",
-        "filter": [
-          "dsh-runtime/**/*",
-          "relay/**/*"
-        ]
-      }
-    ],
-    "directories": {
-      "output": "dist"
-    },
-    "win": {
-      "icon": "build/icon.ico",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "differentialPackage": true,
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": false,
-      "allowElevation": false,
-      "packElevateHelper": false,
-      "include": "build/installer.nsh",
-      "perMachine": false,
-      "installerLanguages": [
-        "zh_CN",
-        "en_US"
-      ],
-      "language": "2052",
-      "shortcutName": "M-Weft",
-      "uninstallDisplayName": "M-Weft",
-      "createDesktopShortcut": "always",
-      "runAfterFinish": true,
-      "artifactName": "M-Weft-Setup-${version}.${ext}",
-      "deleteAppDataOnUninstall": false,
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico"
-    },
-    "mac": {
-      "target": [
-        "dmg",
-        "zip"
-      ],
-      "category": "public.app-category.productivity",
-      "notarize": false
-    },
-    "linux": {
-      "target": [
-        "AppImage"
-      ],
-      "category": "Utility"
-    },
-    "publish": null
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
-    "@root/acme": "3.1.0",
-    "@root/csr": "0.8.1",
-    "@xterm/addon-fit": "0.11.0",
-    "@xterm/xterm": "6.0.0",
-    "electron-updater": "^6.8.9",
-    "get-windows": "^9.3.0",
-    "htmlparser2": "10.1.0",
-    "ical.js": "2.2.1",
-    "imapflow": "2.4.0",
-    "jose": "6.2.12",
-    "mailparser": "3.9.38",
-    "markdown-it": "14.3.3",
-    "node-pty": "1.1.0",
-    "nodemailer": "10.1.0",
-    "tsdav": "2.4.0",
-    "ws": "8.21.3"
-  },
-  "overrides": {
-    "@mapbox/node-pre-gyp": "2.0.3",
-    "node-gyp": "11.5.0",
-    "brace-expansion@>=2 <3": "2.1.7",
-    "global-agent": "4.1.3"
+    "tokens:generate": "node scripts/generate-tokens.mjs",
+    "tokens:check": "node scripts/generate-tokens.mjs --check",
+    "release:win:rust": "node scripts/release/build-rust-windows-release.mjs"
   },
   "devDependencies": {
-    "@serenity-kit/opaque": "1.1.0",
-    "electron": "43.8.3",
-    "electron-builder": "^26.15.3",
-    "fake-indexeddb": "6.2.4",
-    "hoodiecrow-imap": "3.3.1",
-    "js-tiktoken": "1.0.21",
-    "pdfjs-dist": "6.4.299",
     "playwright": "^1.63.0",
-    "smtp-server": "3.19.21",
     "typescript": "^5.9.3"
   }
 }

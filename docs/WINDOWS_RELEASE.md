@@ -159,7 +159,7 @@ $installer = Read-Host '已核对哈希的安装包绝对路径'
 
 桌面原生依赖 get-windows 使用 N-API 9（跨 Node 版本的原生接口）预构建文件，`npm ci` 安装它；Electron 打包不再重复本地重编译。上游加载器只从 `lib/binding/napi-9-win32-unknown-x64/node-get-windows.node` 加载，`build/**` 的链接器中间文件不进入包。本地重编译会把工作目录写进中间文件及 `.node` 的 PDB（原生调试数据库）位置，因此仅排除 `.exp` 不能解决问题。依赖安装拿不到预构建文件而回退本地编译时，包身份检查仍会拒绝携带本机构建路径的二进制；不能把检查关闭来发布。
 
-每个 PR（拉取请求）与 main 推送都会运行 [Windows package and startup smoke](../.github/workflows/windows-package.yml)：检出生产固定 DSH，应用随仓库补丁并编译，装配及验证 vendor，然后打完整 NSIS（Windows 安装器）与 `win-unpacked`，检查包内容并启动真实程序完成下列五项合成冒烟。编译缓存按 Windows、Node 24、固定提交与补丁哈希隔离，缓存命中仍重新连接锁定依赖、装配及验证。打包、检查与启动失败均阻断；只缓存保存容错，不让缓存优化隐藏产品错误。无真实模型请求、不注册系统安装项、不上传安装器，临时私钥在构建结束删除；只上传已移除本机身份的冒烟报告与截图，保存七天。任务上限30分钟，与普通测试并行，不串行增加原任务耗时。实测冷启动与缓存用时见本包 PR；不是依靠本机夜间任务发现打包回归。
+M-Weft 2.0 起已全面切换为纯 Rust 单进程宿主 + Tauri 2 桌面壳，Windows 安装包改为通过 [build-rust-windows-release.mjs](../scripts/release/build-rust-windows-release.mjs) 与 [mweft-rust.nsi](../scripts/release/mweft-rust.nsi) 打包与 Ed25519 签名，CI 门禁由 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 执行。以下为旧版 Electron 打包与迁移历史记录。
 
 夜间回归的 `installed-smoke` 阶段从当前源码构建独立 `fx21qa` 身份的 NSIS（Windows 安装器），默认启动其 `win-unpacked` 中的真实程序。它使用合成账号、合成模型、随机端口、临时数据；通过真实 `src/main.mjs` 网关创建主会话、添加合成项目文件夹、执行原生文件读取和审批后写入、导出实际主对话记录。系统选择 / 保存对话框只替换返回值，不操作桌面。失败使夜间阶段失败，原始结果在 `installed-smoke/results.json`。
 

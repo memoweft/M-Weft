@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { sha256, verifyManifest } from '../../src/personal-update/manifest.mjs';
+import { sha256, verifyManifest } from './manifest.mjs';
 export async function verifyRelease({ manifest, trustedKeys, directory, versions = {} }) {
   verifyManifest(manifest, trustedKeys, { layer: manifest.layer, versions });
   for (const file of manifest.files) {

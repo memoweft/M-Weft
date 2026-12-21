@@ -49,8 +49,8 @@ export async function inventory() {
     if (!row.sources.includes(source)) row.sources.push(source);
     routes.set(key, row);
   };
-  for (const file of [...await files(resolve(root, 'src/ui-core')), ...await files(resolve(root, 'apps/mobile-ui/www'))]) {
-    if (!file.endsWith('.js') || /vendor|icons|[\\/]ui-core[\\/]/.test(relative(resolve(root, 'apps/mobile-ui/www'), file)) && file.startsWith(resolve(root, 'apps/mobile-ui/www'))) continue;
+  for (const file of await files(resolve(root, 'src/ui-core'))) {
+    if (!file.endsWith('.js') || /vendor|icons/.test(file)) continue;
     const source = relative(root, file).replaceAll('\\', '/'), text = await readFile(file, 'utf8');
     for (const match of text.matchAll(/(?:accessApi|memoryRequest|api)\(\s*(['"`])(\/[^\n]*?)\1/g)) {
       const prefix = match[0].startsWith('memoryRequest') ? '/personal/v1/memory' : match[0].startsWith('api(') ? '/personal/v1/auth' : '/personal/v1';

@@ -1,9 +1,0 @@
-{
-  "platform": "mobile-web",
-  "scene": "login",
-  "theme": "light",
-  "commit": "be219bc0be69156bead4089c61a4f1ad55e949ef",
-  "generatedAt": "2026-10-08T12:27:23.306Z",
-  "synthetic": true,
-  "source": "tests/evidence/lg-1b/review-mobile-web-login-light-20261008T122723Z.png"
-}

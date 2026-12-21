@@ -1,9 +1,0 @@
-{
-  "platform": "iphone",
-  "scene": "conversation",
-  "theme": "light",
-  "commit": "b034e9eaddd4a732eb771235c3e0eaea1564921d",
-  "generatedAt": "2026-10-09T20:14:14.204Z",
-  "synthetic": true,
-  "source": "tests/evidence/qa-3/apple/iphone-a9-after-light/review-iphone-conversation-light-20261009T201414Z.png"
-}

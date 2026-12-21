@@ -2,7 +2,7 @@
 /** Add the detection-only Mac profile to an already packaged UPD-1 app manifest. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { createPublicKey } from 'node:crypto';
-import { signManifest, verifyManifest, keyId, signingKeyFromEnvironment } from '../../src/personal-update/manifest.mjs';
+import { signManifest, verifyManifest, keyId, signingKeyFromEnvironment } from './manifest.mjs';
 const values = new Map();
 for (let i = 2; i < process.argv.length; i += 2) values.set(process.argv[i], process.argv[i + 1]);
 const manifestPath = values.get('--manifest'), build = values.get('--build'), page = values.get('--download-page');

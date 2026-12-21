@@ -40,7 +40,7 @@ E2 的 `selected_item_ids` 是整段召回的依赖，`count` 统计全部依赖
 
 ## 4. 安装包里的记忆
 
-安装包带受管 Python、MemoWeft 和完整语义层（D106、D110），用户不用装 Python；组件异常只停用记忆，聊天和数据保留。组件说明见 [scripts/memory-runtime/README.md](../scripts/memory-runtime/README.md)。
+M-Weft 2.0 起已切换为纯 Rust 嵌入式记忆引擎（[crates/weft-memory](../crates/weft-memory/Cargo.toml) + SQLite WAL/FTS5，零 Python 运行时依赖），开箱即用，无外部环境配置门槛。
 
 改 `/personal/v1/memory` 下的路由，同时改 [CLIENT_API.md](https://github.com/memoweft/m-weft/blob/archive/2026-10-26/docs/CLIENT_API.md) 和安卓白名单。
 

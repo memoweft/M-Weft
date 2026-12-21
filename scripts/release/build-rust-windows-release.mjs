@@ -1,8 +1,8 @@
 /**
- * Build and sign a self-contained Pure-Rust Mweft Windows NSIS installer (`Mweft-Setup-<version>.exe`)
+ * Build and sign a self-contained Pure-Rust M-Weft Windows NSIS installer (`M-Weft-Setup-<version>.exe`)
  * plus `latest.yml` and Ed25519-signed `manifest-app.json` compatible with BOTH:
  *   1. Legacy Electron 1.3.1 in-place watchdog upgrade (`electron-updater` + `app-watchdog.mjs`)
- *   2. Pure-Rust Mweft 2.x native self-updater (`weft-updater`)
+ *   2. Pure-Rust M-Weft 2.x native self-updater (`weft-updater`)
  *
  * Usage:
  *   WEFTMATE_UPDATE_PRIVATE_KEY_PATH=/path/to/ed25519-private.pem \
@@ -14,7 +14,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { signManifest, signingKeyFromEnvironment, verifyManifest } from '../../src/personal-update/manifest.mjs';
+import { signManifest, signingKeyFromEnvironment, verifyManifest } from './manifest.mjs';
 
 function parseArgs(argv) {
   const out = {};
@@ -71,7 +71,8 @@ if (!exePath || !existsSync(exePath)) {
 }
 
 const privateKeyPem = await signingKeyFromEnvironment();
-const trustedKeys = JSON.parse(await readFile(join(repoRoot, 'src/personal-update/trusted-keys.json'), 'utf8'));
+const trustedKeysPath = join(repoRoot, 'scripts/release/trusted-keys.json');
+const trustedKeys = JSON.parse(await readFile(trustedKeysPath, 'utf8'));
 
 const stageDir = join(outRoot, 'stage');
 const uploadRoot = join(outRoot, 'upload', 'updates', 'windows', 'x64', channel);
@@ -86,7 +87,7 @@ await mkdir(versionFilesDir, { recursive: true });
 await copyFile(exePath, join(stageDir, 'WeftMate.exe'));
 await cp(join(repoRoot, 'src', 'personal-access-ui'), join(stageDir, 'resources', 'personal-access-ui'), { recursive: true });
 await cp(join(repoRoot, 'src', 'ui-core'), join(stageDir, 'resources', 'ui-core'), { recursive: true });
-await copyFile(join(repoRoot, 'src', 'personal-update', 'trusted-keys.json'), join(stageDir, 'resources', 'update-trusted-keys.json'));
+await copyFile(trustedKeysPath, join(stageDir, 'resources', 'update-trusted-keys.json'));
 await writeFile(
   join(stageDir, 'resources', 'app.asar', 'package.json'),
   JSON.stringify({ name: 'm-weft', productName: 'M-Weft', version }, null, 2) + '\n',
