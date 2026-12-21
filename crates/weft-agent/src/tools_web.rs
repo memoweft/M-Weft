@@ -126,7 +126,7 @@ pub async fn execute_web_or_utility_tool(
     args: &Value,
 ) -> Option<Result<ToolOutput, AgentError>> {
     match name {
-        "web_search" => Some(exec_web_search(ctx, raw_args, args).await),
+        "web_search" => Some(crate::web_search::exec_web_search(ctx, raw_args, args).await),
         "web_fetch" => Some(exec_web_fetch(ctx, raw_args, args).await),
         "read_image" => Some(exec_read_image(ctx, args)),
         "glob_files" => Some(exec_glob_files(ctx, args)),
@@ -143,120 +143,13 @@ fn strip_html_tags(input: &str) -> String {
     let with_breaks = re_block.replace_all(&no_scripts, "\n");
     let re_tags = Regex::new(r"(?s)<[^>]+>").unwrap();
     let raw = re_tags.replace_all(&with_breaks, " ");
-    let decoded = raw
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ");
+    let decoded = crate::web_search::decode_html_entities(&raw);
     decoded
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 2);
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-async fn exec_web_search(
-    ctx: &ToolContext,
-    raw_args: &str,
-    args: &Value,
-) -> Result<ToolOutput, AgentError> {
-    check_approval(ctx, "web_search", raw_args, false).await?;
-    let mut queries: Vec<String> = args
-        .get("queries")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
-        .unwrap_or_default();
-    if queries.is_empty() {
-        if let Some(q) = args.get("query").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-            queries.push(q.to_string());
-        }
-    }
-    if queries.is_empty() {
-        return Err(AgentError::Tool("missing non-empty `queries` array".into()));
-    }
-    let max_results = args.get("maxResults").and_then(Value::as_u64).unwrap_or(6).clamp(1, 10) as usize;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build()
-        .map_err(|e| AgentError::Tool(e.to_string()))?;
-
-    let link_re = Regex::new(r#"(?is)<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>"#).unwrap();
-    let snip_re = Regex::new(r#"(?is)<(?:a|div)[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div)>"#).unwrap();
-
-    let mut all_groups = Vec::new();
-    for q in queries.into_iter().take(3) {
-        let url = format!("https://html.duckduckgo.com/html/?q={}", percent_encode(&q));
-        let html = match client.get(&url).send().await {
-            Ok(resp) if resp.status().is_success() => resp.text().await.unwrap_or_default(),
-            Ok(resp) => {
-                all_groups.push(json!({ "query": q, "error": format!("HTTP {}", resp.status()), "results": [] }));
-                continue;
-            }
-            Err(e) => {
-                all_groups.push(json!({ "query": q, "error": e.to_string(), "results": [] }));
-                continue;
-            }
-        };
-        let snippets: Vec<String> = snip_re
-            .captures_iter(&html)
-            .map(|c| strip_html_tags(&c[1]))
-            .collect();
-        let mut results = Vec::new();
-        for (idx, cap) in link_re.captures_iter(&html).take(max_results).enumerate() {
-            let raw_href = cap[1].replace("&amp;", "&");
-            let clean_url = extract_ddg_target(&raw_href).unwrap_or(raw_href);
-            let title = strip_html_tags(&cap[2]);
-            let snippet = snippets.get(idx).cloned().unwrap_or_default();
-            results.push(json!({ "title": title, "url": clean_url, "snippet": snippet }));
-        }
-        all_groups.push(json!({ "query": q, "results": results }));
-    }
-    Ok(ToolOutput::plain(
-        serde_json::to_string_pretty(&json!({ "searches": all_groups })).unwrap_or_default(),
-    ))
-}
-
-fn extract_ddg_target(href: &str) -> Option<String> {
-    let idx = href.find("uddg=")?;
-    let rest = &href[idx + 5..];
-    let encoded = rest.split('&').next().unwrap_or(rest);
-    Some(percent_decode(encoded))
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(val) = u8::from_str_radix(hex, 16) {
-                    out.push(val);
-                    i += 3;
-                    continue;
-                }
-            }
-        }
-        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 async fn exec_web_fetch(
@@ -315,16 +208,24 @@ async fn exec_web_fetch(
         (String::new(), Vec::new(), body.chars().take(max_chars).collect::<String>())
     };
 
+    let mut payload = json!({
+        "url": final_url,
+        "status": status,
+        "contentType": content_type,
+        "title": title,
+        "headings": headings,
+        "content": text,
+    });
+    if text.is_empty() && !body.trim().is_empty() {
+        if let Some(m) = payload.as_object_mut() {
+            m.insert(
+                "note".to_string(),
+                json!("Page returned JS-only or client-redirect HTML with no static body text; use browser tool if interactive rendering is needed."),
+            );
+        }
+    }
     Ok(ToolOutput::plain(
-        serde_json::to_string_pretty(&json!({
-            "url": final_url,
-            "status": status,
-            "contentType": content_type,
-            "title": title,
-            "headings": headings,
-            "content": text,
-        }))
-        .unwrap_or_default(),
+        serde_json::to_string_pretty(&payload).unwrap_or_default(),
     ))
 }
 

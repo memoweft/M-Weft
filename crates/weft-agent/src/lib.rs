@@ -17,6 +17,7 @@ mod tools_ext;
 mod tools_pilot;
 mod tools_web;
 pub mod types;
+mod web_search;
 
 pub use types::*;
 

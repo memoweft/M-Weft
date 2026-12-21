@@ -39,10 +39,10 @@
       globalThis.WeftPanels?.open?.('browser', null, { focus: false });
       return;
     }
-    if (!state?.agentAutoOpen || state.detached || !state.conversationId) return;
+    if (!state?.agentAutoOpen || state.detached) return;
     const ctx = globalThis.WeftPanels?.context;
-    const activeConversation = ctx?.conversationId || ctx?.sessionId;
-    if (!activeConversation || state.conversationId !== activeConversation) return;
+    const activeIds = [ctx?.conversationId, ctx?.sessionId].filter(Boolean);
+    if (state.conversationId && activeIds.length > 0 && !activeIds.includes(state.conversationId)) return;
     const key = `${state.tabId}:${state.agentAction || 'open'}:${state.url || ''}`;
     if (key === lastAutoOpenKey) return;
     lastAutoOpenKey = key;
@@ -231,12 +231,14 @@
     }
     function layout() {
       const box = viewport.getBoundingClientRect();
-      const covered = [...document.querySelectorAll('dialog[open], [role="dialog"], [role="menu"]')]
+      const covered = [...document.querySelectorAll('dialog[open], [role="dialog"], [role="menu"], .wm-popover:not([hidden]), #account-menu:not([hidden]), .resource-picker')]
         .some(item => !item.hidden && item.getClientRects().length && getComputedStyle(item).visibility !== 'hidden');
-      const visible = shown && el.isConnected && el.getClientRects().length > 0 && !covered;
+      const panelClosing = Boolean(el.closest('.timeline-preview.is-closing, [hidden]'));
       const x = Math.max(0, box.x), y = Math.max(0, box.y);
-      sendLayout(current, !!visible, { x, y, width: Math.max(0, Math.min(innerWidth, box.right) - x),
-        height: Math.max(0, Math.min(innerHeight, box.bottom) - y) });
+      const width = Math.max(0, Math.min(innerWidth, box.right) - x);
+      const height = Math.max(0, Math.min(innerHeight, box.bottom) - y);
+      const visible = shown && el.isConnected && !panelClosing && el.getClientRects().length > 0 && !covered && width >= 24 && height >= 24;
+      sendLayout(current, !!visible, visible ? { x, y, width, height } : null);
     }
     function tick() { if (!shown || disposed) return; layout(); frame = requestAnimationFrame(tick); }
     async function closeBinding(binding) {

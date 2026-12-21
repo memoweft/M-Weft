@@ -487,8 +487,8 @@
         shortcuts:()=>{if(!globalThis.weftmateDesktop&&matchMedia('(max-width:720px)').matches)return false;actions.openShortcuts?.()},escape:()=>{
         if(e.defaultPrevented)return false
         if (picker) { hidePicker(true) }
-        else if (preview && !preview.panel.hidden) hidePreview()
         else if (!byId('account-menu').hidden) { WeftPopover.hide(byId('account-menu')); byId('account-menu-trigger').setAttribute('aria-expanded', 'false'); byId('account-menu-trigger').focus() }
+        else if (preview && !preview.panel.hidden) hidePreview()
         else actions.stop()
       }})
     })

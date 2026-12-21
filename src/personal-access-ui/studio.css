@@ -808,7 +808,7 @@
   .welcome-cards { grid-template-columns: 1fr; }
 }
 body.preview-open .welcome-cards {
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
 }
 
 /* ==========================================================================

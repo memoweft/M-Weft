@@ -302,3 +302,105 @@ pub(crate) fn scroll_script(direction: &str, amount: i32) -> String {
 }})()"#
     )
 }
+
+pub(crate) const TAB_ID: &str = "panel-tab-1";
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LogicalBounds {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PanelState {
+    pub(crate) registered: bool,
+    pub(crate) conversation_id: String,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    pub(crate) loading: bool,
+    pub(crate) can_go_back: bool,
+    pub(crate) can_go_forward: bool,
+    pub(crate) detached: bool,
+    pub(crate) closed: bool,
+    pub(crate) visible: bool,
+    pub(crate) has_layout: bool,
+    pub(crate) bounds: LogicalBounds,
+    pub(crate) agent_busy: bool,
+    pub(crate) agent_label: String,
+    pub(crate) agent_aborted: bool,
+    pub(crate) history_depth: usize,
+    pub(crate) history_cursor: usize,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        Self {
+            registered: true,
+            conversation_id: String::new(),
+            url: String::new(),
+            title: String::new(),
+            loading: false,
+            can_go_back: false,
+            can_go_forward: false,
+            detached: false,
+            closed: false,
+            visible: false,
+            has_layout: false,
+            bounds: LogicalBounds::default(),
+            agent_busy: false,
+            agent_label: String::new(),
+            agent_aborted: false,
+            history_depth: 0,
+            history_cursor: 0,
+        }
+    }
+}
+
+pub(crate) fn should_show_child(st: &PanelState) -> bool {
+    st.has_layout
+        && st.visible
+        && !st.detached
+        && !st.closed
+        && !st.url.is_empty()
+        && st.bounds.width >= 24.0
+        && st.bounds.height >= 24.0
+}
+
+pub(crate) fn state_to_json(st: &PanelState, auto_open: bool, just_docked: bool) -> Value {
+    json!({
+        "registered": st.registered, "tabId": TAB_ID, "conversationId": st.conversation_id,
+        "url": st.url, "title": if st.title.is_empty() { "新网页" } else { st.title.as_str() },
+        "loading": st.loading, "canGoBack": st.can_go_back, "canGoForward": st.can_go_forward,
+        "detached": st.detached, "canPopout": true, "closed": st.closed, "visible": st.visible,
+        "agentBusy": st.agent_busy, "agentLabel": st.agent_label,
+        "agentAutoOpen": auto_open, "justDocked": just_docked,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_webview_never_shows_without_frontend_layout_bounds() {
+        let mut st = PanelState::default();
+        st.url = "https://www.baidu.com".to_string();
+        st.visible = true;
+        assert!(!should_show_child(&st));
+
+        st.has_layout = true;
+        st.bounds = LogicalBounds { x: 960.0, y: 88.0, width: 480.0, height: 760.0 };
+        assert!(should_show_child(&st));
+
+        st.visible = false;
+        assert!(!should_show_child(&st));
+        st.visible = true;
+        st.detached = true;
+        assert!(!should_show_child(&st));
+        st.detached = false;
+        st.bounds.width = 0.0;
+        assert!(!should_show_child(&st));
+    }
+}

@@ -3,6 +3,7 @@
 //! and Agent DOM automation via `eval_with_callback`.
 
 use crate::browser_panel_scripts as scripts;
+use crate::browser_panel_scripts::{should_show_child, state_to_json, LogicalBounds, PanelState};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,64 +17,6 @@ use tauri::{
 
 const CHILD_LABEL: &str = "panel-browser";
 const POPOUT_LABEL: &str = "panel-browser-popout";
-const TAB_ID: &str = "panel-tab-1";
-
-#[derive(Debug, Clone, Copy)]
-struct LogicalBounds {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-impl Default for LogicalBounds {
-    fn default() -> Self {
-        Self { x: 780.0, y: 92.0, width: 480.0, height: 680.0 }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct PanelState {
-    registered: bool,
-    conversation_id: String,
-    url: String,
-    title: String,
-    loading: bool,
-    can_go_back: bool,
-    can_go_forward: bool,
-    detached: bool,
-    closed: bool,
-    visible: bool,
-    bounds: LogicalBounds,
-    agent_busy: bool,
-    agent_label: String,
-    agent_aborted: bool,
-    history_depth: usize,
-    history_cursor: usize,
-}
-
-impl Default for PanelState {
-    fn default() -> Self {
-        Self {
-            registered: true,
-            conversation_id: String::new(),
-            url: String::new(),
-            title: String::new(),
-            loading: false,
-            can_go_back: false,
-            can_go_forward: false,
-            detached: false,
-            closed: false,
-            visible: false,
-            bounds: LogicalBounds::default(),
-            agent_busy: false,
-            agent_label: String::new(),
-            agent_aborted: false,
-            history_depth: 0,
-            history_cursor: 0,
-        }
-    }
-}
 
 pub(crate) struct PanelBrowserManager {
     app: AppHandle,
@@ -164,7 +107,13 @@ impl PanelBrowserManager {
             return Ok(wv);
         }
         let main_window = self.app.get_window("main").ok_or_else(|| "main window not found".to_string())?;
-        let bounds = self.state.lock().map(|g| g.bounds).unwrap_or_default();
+        let st_snap = self.state.lock().map(|g| g.clone()).unwrap_or_default();
+        let can_show = should_show_child(&st_snap);
+        let (init_x, init_y, init_w, init_h) = if can_show {
+            (st_snap.bounds.x, st_snap.bounds.y, st_snap.bounds.width, st_snap.bounds.height)
+        } else {
+            (-4000.0, -4000.0, 960.0, 720.0)
+        };
         let (st_l, main_l) = (self.state.clone(), self.main_win.clone());
         let (st_t, main_t) = (self.state.clone(), self.main_win.clone());
 
@@ -198,21 +147,23 @@ impl PanelBrowserManager {
                 emit_to_main(&main_t, &json_val);
             });
 
-        main_window
+        let wv = main_window
             .add_child(
                 builder,
-                LogicalPosition::new(bounds.x, bounds.y),
-                LogicalSize::new(bounds.width.max(240.0), bounds.height.max(240.0)),
+                LogicalPosition::new(init_x, init_y),
+                LogicalSize::new(init_w, init_h),
             )
-            .map_err(|e| format!("failed to create sidebar browser webview: {e}"))
+            .map_err(|e| format!("failed to create sidebar browser webview: {e}"))?;
+        if !can_show {
+            let _ = wv.hide();
+        }
+        Ok(wv)
     }
 
     fn apply_child_layout(&self) {
         let Some(wv) = self.app.get_webview(CHILD_LABEL) else { return };
         let st = self.state.lock().map(|g| g.clone()).unwrap_or_default();
-        let show = st.visible && !st.detached && !st.closed && !st.url.is_empty()
-            && st.bounds.width >= 24.0 && st.bounds.height >= 24.0;
-        if show {
+        if should_show_child(&st) {
             let rect = Rect {
                 position: LogicalPosition::new(st.bounds.x, st.bounds.y).into(),
                 size: LogicalSize::new(st.bounds.width, st.bounds.height).into(),
@@ -262,7 +213,10 @@ impl PanelBrowserManager {
             g.url = parsed.to_string();
             g.loading = true;
             if g.history_cursor == 0 { g.history_cursor = 1; g.history_depth = 1; }
-            if from_agent && !detached { g.visible = true; }
+            // Never force child webview visible before frontend opens the panel & supplies real viewport bounds.
+            if from_agent && !detached && g.has_layout && g.bounds.width >= 24.0 && g.bounds.height >= 24.0 {
+                g.visible = true;
+            }
         }
         if from_agent {
             self.mark_agent_busy(&format!("正在打开 {}", parsed.host_str().unwrap_or("网页")), !detached, conv_id);
@@ -355,7 +309,7 @@ impl PanelBrowserManager {
     fn dock_back(&self) -> Result<Value, String> {
         let cur_url = self.state.lock().map(|g| g.url.clone()).unwrap_or_default();
         if let Some(pop) = self.app.get_webview_window(POPOUT_LABEL) { let _ = pop.close(); }
-        if let Ok(mut g) = self.state.lock() { g.detached = false; g.visible = true; }
+        if let Ok(mut g) = self.state.lock() { g.detached = false; g.visible = g.has_layout && g.bounds.width >= 24.0 && g.bounds.height >= 24.0; }
         if let Ok(parsed) = self.normalize_url(&cur_url) {
             if let Some(wv) = self.app.get_webview(CHILD_LABEL) { let _ = wv.navigate(parsed); }
             else { let _ = self.ensure_child_webview(parsed); }
@@ -402,20 +356,25 @@ impl PanelBrowserManager {
             "layout" => {
                 let visible = args.get("visible").and_then(Value::as_bool).unwrap_or(false);
                 if let Ok(mut g) = self.state.lock() {
-                    g.visible = visible;
                     if let Some(cid) = conv_id.filter(|s| !s.is_empty()) { g.conversation_id = cid.to_string(); }
                     if let Some(b) = args.get("bounds").and_then(Value::as_object) {
-                        let w = b.get("width").and_then(Value::as_f64).unwrap_or(g.bounds.width);
-                        let h = b.get("height").and_then(Value::as_f64).unwrap_or(g.bounds.height);
-                        if w > 0.0 && h > 0.0 {
+                        let w = b.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+                        let h = b.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+                        if w >= 24.0 && h >= 24.0 {
                             g.bounds = LogicalBounds {
                                 x: b.get("x").and_then(Value::as_f64).unwrap_or(g.bounds.x),
                                 y: b.get("y").and_then(Value::as_f64).unwrap_or(g.bounds.y),
                                 width: w,
                                 height: h,
                             };
+                            g.has_layout = true;
+                        } else if !visible {
+                            g.has_layout = false;
                         }
+                    } else if !visible {
+                        g.has_layout = false;
                     }
+                    g.visible = visible && g.has_layout;
                 }
                 self.apply_child_layout();
                 Ok(self.snapshot_state_json(false, false))
@@ -497,6 +456,7 @@ impl PanelBrowserManager {
                 if let Some(wv) = self.app.get_webview(CHILD_LABEL) { let _ = wv.hide(); }
                 if let Ok(mut g) = self.state.lock() {
                     g.visible = false;
+                    g.has_layout = false;
                     g.agent_busy = false;
                     g.agent_label.clear();
                 }
@@ -506,17 +466,6 @@ impl PanelBrowserManager {
             other => Err(format!("unsupported browser_panel action: {other}")),
         }
     }
-}
-
-fn state_to_json(st: &PanelState, auto_open: bool, just_docked: bool) -> Value {
-    json!({
-        "registered": st.registered, "tabId": TAB_ID, "conversationId": st.conversation_id,
-        "url": st.url, "title": if st.title.is_empty() { "新网页" } else { st.title.as_str() },
-        "loading": st.loading, "canGoBack": st.can_go_back, "canGoForward": st.can_go_forward,
-        "detached": st.detached, "canPopout": true, "closed": st.closed, "visible": st.visible,
-        "agentBusy": st.agent_busy, "agentLabel": st.agent_label,
-        "agentAutoOpen": auto_open, "justDocked": just_docked,
-    })
 }
 
 fn emit_to_main(main_win: &WebviewWindow, payload: &Value) {
