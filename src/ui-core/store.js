@@ -36,7 +36,7 @@
             const browserRequestId = /^[0-9a-f-]{36}$/;
             const browserModelId = /^[A-Za-z0-9._-]{1,128}$/;
             const memoryBase = `${accessBase}/memory`;
-            const memoryKinds = { cognition: '理解', entity: '人物与事物', relationship: '关系', event: '经历' };
+            const memoryKinds = { cognition: '理解', entity: '人物与事物', relationship: '关系', event: '经历', preference: '偏好', fact: '事实', core: '核心' };
             const memoryPreDispatchCodes = new Set(['UNAUTHORIZED', 'FORBIDDEN', 'INVALID_REQUEST', 'NOT_FOUND', 'MEMORY_DISABLED',
                 'MEMORY_UNAVAILABLE', 'MEMORY_ACTION_UNSUPPORTED', 'MEMORY_DELETE_UNAVAILABLE', 'MEMORY_FORGET_INCOMPLETE']);
             const memoryItemId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;

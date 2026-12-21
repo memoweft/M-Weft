@@ -260,7 +260,31 @@ pub async fn start_host(config: HostConfig) -> anyhow::Result<RunningHost> {
             tracing::warn!("Legacy 1.3.x auto-migration skipped due to error: {e}");
         }
     }
-    let host_id = format!("host-rust-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    let host_id = db
+        .with_conn(|conn| {
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT value_json FROM kv_settings WHERE owner_id = '__system__' AND key = 'host_id'",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok()
+                .and_then(|s: String| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|v| v.as_str().map(str::to_string))
+                .filter(|s| !s.is_empty());
+            if let Some(id) = existing {
+                return Ok(id);
+            }
+            let fresh = format!("host-rust-{}", &Uuid::new_v4().simple().to_string()[..12]);
+            let now = chrono::Utc::now().to_rfc3339();
+            let _ = conn.execute(
+                "INSERT INTO kv_settings (owner_id, key, value_json, updated_at) VALUES ('__system__', 'host_id', ?1, ?2)
+                 ON CONFLICT(owner_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                rusqlite::params![serde_json::to_string(&fresh).unwrap_or_default(), now],
+            );
+            Ok(fresh)
+        })
+        .unwrap_or_else(|_| format!("host-rust-{}", &Uuid::new_v4().simple().to_string()[..12]));
     let desktop_device_id = "device-desktop-local".to_string();
     let csrf_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let (change_tx, _) = broadcast::channel(256);

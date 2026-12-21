@@ -52,7 +52,7 @@ pub(super) async fn landing_page(State(state): State<Arc<AppState>>) -> Html<Str
       document.getElementById('rust-telemetry').textContent = `M-Weft Rust v${{h.version}} · PID ${{h.pid}} · SQLite FTS5 · 0 Node / 0 Python`;
       const core = {{
         memoryBase: '/personal/v1/memory',
-        memoryKinds: {{ cognition: '理解', entity: '人物与事物', relationship: '关系', event: '经历', manual: '手动记录', episode: '对话时间线' }},
+        memoryKinds: {{ cognition: '理解', entity: '人物与事物', relationship: '关系', event: '经历', preference: '偏好', fact: '事实', core: '核心', manual: '手动记录', episode: '对话时间线' }},
         state: {{ identityGeneration: 1, account: {{ ownerId: '{owner}' }}, device: {{ id: 'win-rust' }}, csrfToken: 'rust-local', currentView: 'memory', hostId: 'rust-host' }},
         memory: {{ viewGeneration: 1, items: [], drafts: new Map() }},
         formatDate: iso => iso ? String(iso).slice(0, 10) : '',

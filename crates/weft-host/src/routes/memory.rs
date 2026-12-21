@@ -139,7 +139,18 @@ pub(super) async fn memory_get_item(
     };
     match list {
         Ok(items) => match items.into_iter().find(|it| it.id == id) {
-            Some(item) => Json(json!({ "ownerId": owner, "item": item })).into_response(),
+            Some(item) => Json(json!({
+                "ownerId": owner,
+                "worldRevision": 1,
+                "item": item,
+                "availableActions": {
+                    "correct": { "available": true },
+                    "mute": { "available": true },
+                    "unmute": { "available": true },
+                    "delete": { "available": true }
+                }
+            }))
+            .into_response(),
             None => memory_err_response(MemoryError::NotFound),
         },
         Err(e) => memory_err_response(e),
@@ -180,7 +191,7 @@ pub(super) async fn memory_item_operation(
             agent_note: Some("纠正记忆".to_string()),
         };
         return match state.memory.patch_item(&owner, &kind, &id, patch) {
-            Ok(item) => Json(json!({ "ownerId": owner, "item": item, "ok": true })).into_response(),
+            Ok(item) => Json(json!({ "ownerId": owner, "worldRevision": 1, "item": item, "ok": true })).into_response(),
             Err(e) => memory_err_response(e),
         };
     }
@@ -194,11 +205,11 @@ pub(super) async fn memory_item_operation(
             agent_note: None,
         };
         return match state.memory.patch_item(&owner, &kind, &id, patch) {
-            Ok(item) => Json(json!({ "ownerId": owner, "item": item, "ok": true })).into_response(),
+            Ok(item) => Json(json!({ "ownerId": owner, "worldRevision": 1, "item": item, "ok": true })).into_response(),
             Err(e) => memory_err_response(e),
         };
     }
-    Json(json!({ "ownerId": owner, "ok": true, "operation": operation })).into_response()
+    Json(json!({ "ownerId": owner, "worldRevision": 1, "ok": true, "operation": operation })).into_response()
 }
 
 pub(super) async fn memory_batch_delete(

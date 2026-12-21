@@ -206,13 +206,9 @@ pub(super) async fn speech_transcribe(
     }))
 }
 
-pub(super) async fn memory_command_by_request(Path(req_id): Path<String>) -> Json<Value> {
-    Json(json!({
-        "command": {
-            "requestId": req_id,
-            "state": "completed"
-        }
-    }))
+pub(super) async fn memory_command_by_request(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(req_id): Path<String>) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    Json(json!({ "ownerId": owner, "worldRevision": 1, "command": { "requestId": req_id, "state": "completed" } }))
 }
 
 fn sanitize_voice_config(raw: &Value) -> Value {
@@ -347,31 +343,25 @@ pub(super) async fn downloads_android() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "NOT_FOUND" } }))).into_response()
 }
 
-pub(super) async fn forget_preview() -> Json<Value> {
-    Json(json!({ "safe": true, "relatedCount": 0, "summary": "将安全移除该条记忆，不影响其他长期画像。" }))
+pub(super) async fn forget_preview(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    Json(json!({
+        "ownerId": owner, "worldRevision": 1, "safe": true, "relatedCount": 0,
+        "itemCount": 1, "evidenceCount": 0, "items": [],
+        "summary": "将安全移除该条记忆，不影响其他长期画像。"
+    }))
 }
 
-pub(super) async fn memory_item_sources() -> Json<Value> {
-    Json(json!({ "sources": [] }))
+pub(super) async fn memory_item_sources(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let owner = owner_id_of(&state, &headers);
+    Json(json!({ "ownerId": owner, "worldRevision": 1, "sources": [] }))
 }
 
-pub(super) async fn memory_retry_cleanup(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(req_id): Path<String>,
-) -> Json<Value> {
+pub(super) async fn memory_retry_cleanup(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(req_id): Path<String>) -> Json<Value> {
     let owner = owner_id_of(&state, &headers);
     match state.memory.approve_cleanup_queue(&owner) {
-        Ok(snap) => Json(json!({
-            "ok": true,
-            "requestId": req_id,
-            "cleanupQueue": snap
-        })),
-        Err(err) => Json(json!({
-            "ok": false,
-            "requestId": req_id,
-            "error": err.to_string()
-        })),
+        Ok(snap) => Json(json!({ "ownerId": owner, "worldRevision": 1, "ok": true, "requestId": req_id, "cleanupQueue": snap })),
+        Err(err) => Json(json!({ "ownerId": owner, "worldRevision": 1, "ok": false, "requestId": req_id, "error": err.to_string() })),
     }
 }
 

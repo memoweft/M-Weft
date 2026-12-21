@@ -19,7 +19,7 @@ pub(super) async fn memory_patch_item(
 ) -> Response {
     let owner = owner_from_headers(&state, &headers);
     match state.memory.patch_item(&owner, &kind, &id, patch) {
-        Ok(item) => Json(json!({ "ownerId": owner, "item": item })).into_response(),
+        Ok(item) => Json(json!({ "ownerId": owner, "worldRevision": 1, "item": item })).into_response(),
         Err(e) => memory_err_response(e),
     }
 }
@@ -31,7 +31,7 @@ pub(super) async fn memory_delete_item(
 ) -> Response {
     let owner = owner_from_headers(&state, &headers);
     match state.memory.delete_item(&owner, &kind, &id) {
-        Ok(deleted) => Json(json!({ "ownerId": owner, "deleted": deleted })).into_response(),
+        Ok(deleted) => Json(json!({ "ownerId": owner, "worldRevision": 1, "deleted": deleted })).into_response(),
         Err(e) => memory_err_response(e),
     }
 }

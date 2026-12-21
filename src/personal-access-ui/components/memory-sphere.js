@@ -362,12 +362,14 @@
     function buildStarsFromItems(items) {
       const prevMap = state.starMap;
       const list = Array.isArray(items) ? items : [];
+      const DOMAIN_ALIAS = { work: '工作与项目', project: '工作与项目', personal: '个人与生活', life: '生活与习惯', device: '设备与网络', style: '称呼与风格', health: '健康与作息', general: '个人与生活' };
       const domainCounters = new Map();
       const stars = list.map((raw, idx) => {
         const key = `${raw.kind}:${raw.id}`;
         const prev = prevMap.get(key);
         const seed = hashStr(key);
-        const domain = raw.domain || (raw.layer === 'task' ? '工作与项目' : raw.layer === 'episode' ? '日常记录' : '个人与生活');
+        const rawDomain = typeof raw.domain === 'string' ? raw.domain.trim() : '';
+        const domain = DOMAIN_ALIAS[rawDomain.toLowerCase()] || rawDomain || (raw.layer === 'task' ? '工作与项目' : raw.layer === 'episode' ? '日常记录' : '个人与生活');
         const anchor = DOMAIN_ANCHORS[domain] || DOMAIN_ANCHORS['个人与生活'];
         const refUp = Math.abs(anchor.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
         const t1 = norm3(cross3(refUp, anchor));
