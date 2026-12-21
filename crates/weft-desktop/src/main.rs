@@ -6,12 +6,14 @@ mod capsule;
 mod commands;
 mod headless;
 mod preload;
+mod update_bridge;
 
 use browser_panel::PanelBrowserManager;
 use capsule::CapsuleManager;
 use commands::*;
 use headless::{build_host_config, parse_cli, run_headless_check};
 use preload::desktop_preload_bridge_script;
+use update_bridge::{signal_legacy_watchdog_healthy, DesktopUpdater};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -26,6 +28,9 @@ fn main() {
         .try_init();
 
     let opts = parse_cli();
+    if opts.updated {
+        tracing::info!("Mweft starting after in-place upgrade (--updated)");
+    }
     if opts.headless_check {
         if let Err(err) = run_headless_check(&opts) {
             eprintln!("mweft headless-check failed: {err:#}");
@@ -100,6 +105,10 @@ fn main() {
                 &base_url,
             ));
             capsule.spawn_auto_monitor(host_state.clone());
+            let updater = Arc::new(DesktopUpdater::new(
+                data_dir.clone(),
+                env!("CARGO_PKG_VERSION"),
+            ));
 
             app.manage(DesktopHostState {
                 base_url: base_url.clone(),
@@ -117,10 +126,12 @@ fn main() {
                 boot_ms,
                 browser_panel,
                 capsule,
+                updater,
             );
             if let Ok(mut guard) = host_state.desktop_action_handler.lock() {
                 *guard = Some(handler);
             }
+            signal_legacy_watchdog_healthy(env!("CARGO_PKG_VERSION"));
 
             Ok(())
         })

@@ -1,5 +1,6 @@
 use crate::browser_panel::PanelBrowserManager;
 use crate::capsule::CapsuleManager;
+use crate::update_bridge::DesktopUpdater;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -250,12 +251,20 @@ pub(crate) fn build_desktop_action_handler(
     boot_ms: f64,
     browser_panel: Arc<PanelBrowserManager>,
     capsule: Arc<CapsuleManager>,
+    updater: Arc<DesktopUpdater>,
 ) -> weft_host::DesktopActionHandler {
     Arc::new(move |cmd: &str, args: &serde_json::Value| {
         use serde_json::json;
         match cmd {
             "browser_panel" => browser_panel.handle_action(args),
             "capsule_control" => capsule.handle_action(args),
+            "update_state" => Ok(updater.state_json()),
+            "check_updates" => Ok(updater.check_and_download_blocking()),
+            "set_update_channel" => {
+                let ch = args.get("channel").and_then(|v| v.as_str()).unwrap_or("stable");
+                Ok(updater.set_channel(ch))
+            }
+            "restart_for_update" => Ok(updater.restart_and_install()),
             "window_minimize" => {
                 win_handle.minimize().map_err(|e| e.to_string())?;
                 Ok(json!(true))

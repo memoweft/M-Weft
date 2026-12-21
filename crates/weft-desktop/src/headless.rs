@@ -5,32 +5,66 @@ use weft_host::{start_host, HostConfig};
 pub(crate) struct CliOpts {
     pub(crate) headless_check: bool,
     pub(crate) port: u16,
+    pub(crate) explicit_port: bool,
     pub(crate) data_dir: Option<PathBuf>,
     pub(crate) ui_root: Option<PathBuf>,
     pub(crate) ui_core_root: Option<PathBuf>,
     pub(crate) report_file: Option<PathBuf>,
+    pub(crate) desktop_config: Option<PathBuf>,
+    pub(crate) updated: bool,
 }
 
-fn find_asset_dir(relative: &str) -> Option<PathBuf> {
+fn find_asset_dir_any(candidates: &[&str]) -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.push(dir.to_path_buf());
+        }
+    }
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd);
     }
     if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().skip(1).take(7) {
+        for ancestor in exe.ancestors().skip(2).take(6) {
             roots.push(ancestor.to_path_buf());
         }
     }
-    for root in roots {
-        let cand = root.join(relative);
-        if cand.is_dir() {
-            return Some(cand);
+    for root in &roots {
+        for rel in candidates {
+            let cand = root.join(rel);
+            if cand.is_dir() {
+                return Some(cand);
+            }
         }
     }
     None
 }
 
-fn default_data_dir() -> PathBuf {
+fn read_desktop_config_json(explicit: Option<&Path>) -> Option<serde_json::Value> {
+    let path = if let Some(p) = explicit {
+        p.to_path_buf()
+    } else if let Ok(appdata) = std::env::var("APPDATA") {
+        Path::new(&appdata).join("WeftMate").join("desktop-config.json")
+    } else {
+        return None;
+    };
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn port_is_bindable(port: u16) -> bool {
+    port > 0 && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+fn default_data_dir(desktop_cfg: Option<&serde_json::Value>) -> PathBuf {
+    if let Some(dir) = desktop_cfg
+        .and_then(|v| v.get("dataDirectory"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return PathBuf::from(dir);
+    }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         let preferred = Path::new(&local).join("Mweft");
         if preferred.exists() {
@@ -50,19 +84,38 @@ pub(crate) fn parse_cli() -> CliOpts {
     let mut opts = CliOpts {
         headless_check: false,
         port: 0,
+        explicit_port: false,
         data_dir: None,
         ui_root: None,
         ui_core_root: None,
         report_file: None,
+        desktop_config: None,
+        updated: false,
     };
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        if let Some(cfg) = arg.strip_prefix("--desktop-config=") {
+            if !cfg.trim().is_empty() {
+                opts.desktop_config = Some(PathBuf::from(cfg.trim()));
+            }
+            i += 1;
+            continue;
+        }
+        match arg {
             "--headless-check" => opts.headless_check = true,
+            "--updated" => opts.updated = true,
+            "--desktop-config" => {
+                if let Some(val) = args.get(i + 1) {
+                    opts.desktop_config = Some(PathBuf::from(val));
+                    i += 1;
+                }
+            }
             "--port" => {
                 if let Some(val) = args.get(i + 1) {
                     if let Ok(p) = val.parse::<u16>() {
                         opts.port = p;
+                        opts.explicit_port = true;
                     }
                     i += 1;
                 }
@@ -99,17 +152,36 @@ pub(crate) fn parse_cli() -> CliOpts {
 }
 
 pub(crate) fn build_host_config(opts: &CliOpts) -> HostConfig {
+    let desktop_cfg = read_desktop_config_json(opts.desktop_config.as_deref());
+    let resolved_port = if opts.explicit_port {
+        opts.port
+    } else if let Some(cfg_port) = desktop_cfg
+        .as_ref()
+        .and_then(|v| v.get("accessPort"))
+        .and_then(|v| v.as_u64())
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| port_is_bindable(p))
+    {
+        cfg_port
+    } else {
+        0
+    };
     HostConfig {
-        bind_addr: format!("127.0.0.1:{}", opts.port),
-        data_dir: opts.data_dir.clone().unwrap_or_else(default_data_dir),
-        ui_root: opts
-            .ui_root
+        bind_addr: format!("127.0.0.1:{resolved_port}"),
+        data_dir: opts
+            .data_dir
             .clone()
-            .or_else(|| find_asset_dir("src/personal-access-ui")),
-        ui_core_root: opts
-            .ui_core_root
-            .clone()
-            .or_else(|| find_asset_dir("src/ui-core")),
+            .unwrap_or_else(|| default_data_dir(desktop_cfg.as_ref())),
+        ui_root: opts.ui_root.clone().or_else(|| {
+            find_asset_dir_any(&[
+                "resources/personal-access-ui",
+                "personal-access-ui",
+                "src/personal-access-ui",
+            ])
+        }),
+        ui_core_root: opts.ui_core_root.clone().or_else(|| {
+            find_asset_dir_any(&["resources/ui-core", "ui-core", "src/ui-core"])
+        }),
         default_owner_id: "owner-local-default".to_string(),
     }
 }
