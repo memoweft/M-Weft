@@ -7,14 +7,19 @@ mod commands;
 mod headless;
 mod http_proxy;
 mod preload;
+mod single_instance;
 mod tray;
 mod update_bridge;
 
 use browser_panel::PanelBrowserManager;
 use capsule::CapsuleManager;
 use commands::*;
-use headless::{build_host_config, parse_cli, run_headless_check, run_headless_server};
+use headless::{
+    build_host_config, configured_access_port, parse_cli, resolve_data_dir, run_headless_check,
+    run_headless_server,
+};
 use preload::desktop_preload_bridge_script;
+use single_instance::{AcquireOutcome, SingleInstanceGuard};
 use update_bridge::{signal_legacy_watchdog_healthy, DesktopUpdater};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,12 +58,27 @@ fn main() {
 
     weft_pilot::enable_dpi_awareness();
     let t0 = Instant::now();
+    let data_dir = resolve_data_dir(&opts);
+    let configured_port = configured_access_port(&opts);
+    let single_instance_guard = match SingleInstanceGuard::acquire(
+        &data_dir,
+        if opts.updated { 6000 } else { 0 },
+        configured_port,
+    ) {
+        AcquireOutcome::Primary(guard) => guard,
+        AcquireOutcome::SecondaryWokeExisting => {
+            tracing::info!("M-Weft is already running for this data directory; activated existing window.");
+            return;
+        }
+    };
     let config = build_host_config(&opts);
-    let data_dir = config.data_dir.clone();
     let start_in_tray = opts.start_in_tray;
     let quitting = Arc::new(AtomicBool::new(false));
     let quitting_setup = quitting.clone();
+    let quitting_actions = quitting.clone();
     let quitting_win = quitting.clone();
+    let single_instance_slot = Arc::new(Mutex::new(Some(single_instance_guard)));
+    let single_instance_setup = single_instance_slot.clone();
     let has_full_ui = config
         .ui_root
         .as_deref()
@@ -91,6 +111,13 @@ fn main() {
 
             let base_url = host.base_url();
             let host_state = host.state.clone();
+            let mut acquired_guard = single_instance_setup
+                .lock()
+                .ok()
+                .and_then(|mut g| g.take());
+            if let Some(ref guard) = acquired_guard {
+                guard.write_instance_metadata(&base_url, env!("CARGO_PKG_VERSION"));
+            }
             let entry_url = if has_full_ui {
                 format!("{base_url}/personal/v1/ui/")
             } else {
@@ -143,10 +170,13 @@ fn main() {
                 host: Mutex::new(Some(host)),
                 browser_panel: Some(browser_panel.clone()),
                 capsule: Some(capsule.clone()),
+                single_instance: Mutex::new(acquired_guard.take()),
             });
 
             let handler = build_desktop_action_handler(
+                app.handle().clone(),
                 win,
+                quitting_actions,
                 data_dir,
                 base_url,
                 boot_ms,
@@ -182,6 +212,9 @@ fn main() {
                             if let Some(host) = guard.take() {
                                 host.shutdown();
                             }
+                        }
+                        if let Ok(mut si_guard) = state.single_instance.lock() {
+                            si_guard.take();
                         }
                     }
                 }

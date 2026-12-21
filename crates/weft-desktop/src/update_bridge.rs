@@ -49,10 +49,33 @@ pub(crate) struct DesktopUpdater {
 
 impl DesktopUpdater {
     pub(crate) fn new(data_dir: PathBuf, current_version: &str) -> Self {
-        Self {
+        let updater = Self {
             inner: Arc::new(Mutex::new(UpdaterState::default())),
             data_dir,
             current_version: current_version.to_string(),
+        };
+        updater.prune_stale_installers(None);
+        updater
+    }
+
+    pub(crate) fn prune_stale_installers(&self, keep: Option<&Path>) {
+        let updates_dir = self.data_dir.join("updates");
+        let Ok(entries) = std::fs::read_dir(&updates_dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if keep.map(|k| k == path).unwrap_or(false) || !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if let Some(ver) = extract_installer_semver(name) {
+                if compare_semver(ver, &self.current_version) != Ordering::Greater {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
         }
     }
 
@@ -264,15 +287,19 @@ impl DesktopUpdater {
 
         if let Ok(mut g) = self.inner.lock() {
             g.status = "downloaded".to_string();
-            g.downloaded_installer = Some(target_path);
+            g.downloaded_installer = Some(target_path.clone());
             g.downloaded_bytes = total_written;
             g.total_bytes = exe_entry.size;
             g.error = None;
         }
+        self.prune_stale_installers(Some(&target_path));
         self.state_json()
     }
 
-    pub(crate) fn restart_and_install(&self) -> Value {
+    pub(crate) fn restart_and_install_with_shutdown<F>(&self, on_shutdown: F) -> Value
+    where
+        F: FnOnce() + Send + 'static,
+    {
         let installer = {
             let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             if g.status != "downloaded" {
@@ -305,8 +332,12 @@ impl DesktopUpdater {
                 return json!({ "restarted": false, "reason": format!("启动安装程序失败：{e}") });
             }
         }
-        std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(350));
+        std::thread::spawn(move || {
+            // Allow HTTP response `{ restarted: true }` to flush cleanly, then run graceful
+            // shutdown (tray removal, host stop, single-instance lock release) before exit.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            on_shutdown();
+            std::thread::sleep(std::time::Duration::from_millis(2000));
             std::process::exit(0);
         });
         json!({ "restarted": true })
@@ -383,4 +414,41 @@ pub(crate) fn signal_legacy_watchdog_healthy(version: &str) {
         }
     }
     tracing::info!("signaled legacy 1.3.1 upgrade watchdog healthy for v{version}");
+}
+
+fn extract_installer_semver(filename: &str) -> Option<&str> {
+    let stem = filename.strip_suffix(".exe")?;
+    stem.strip_prefix("M-Weft-Setup-")
+        .or_else(|| stem.strip_prefix("Mweft-Setup-"))
+        .or_else(|| stem.strip_prefix("WeftMate-Setup-"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prunes_installers_at_or_below_current_version_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "mweft-upd-prune-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let updates = dir.join("updates");
+        std::fs::create_dir_all(&updates).expect("mkdir updates");
+        let old_201 = updates.join("M-Weft-Setup-2.0.1.exe");
+        let cur_203 = updates.join("M-Weft-Setup-2.0.3.exe");
+        let next_204 = updates.join("M-Weft-Setup-2.0.4.exe");
+        for f in [&old_201, &cur_203, &next_204] {
+            std::fs::write(f, b"stub").expect("write stub");
+        }
+        let _updater = DesktopUpdater::new(dir.clone(), "2.0.3");
+        assert!(!old_201.exists(), "2.0.1 installer should be pruned");
+        assert!(!cur_203.exists(), "2.0.3 installer matching running version should be pruned");
+        assert!(next_204.exists(), "newer 2.0.4 installer must be preserved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -198,11 +198,13 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        crate::single_instance::force_foreground_window(&win);
     }
 }
 
 pub(crate) fn shutdown_and_exit(app: &tauri::AppHandle, quitting: &AtomicBool) {
     quitting.store(true, Ordering::SeqCst);
+    let _ = app.remove_tray_by_id("mweft-tray");
     if let Some(state) = app.try_state::<DesktopHostState>() {
         if let Some(ref bp) = state.browser_panel {
             bp.close_all();
@@ -214,6 +216,9 @@ pub(crate) fn shutdown_and_exit(app: &tauri::AppHandle, quitting: &AtomicBool) {
             if let Some(host) = guard.take() {
                 host.shutdown();
             }
+        }
+        if let Ok(mut si_guard) = state.single_instance.lock() {
+            si_guard.take();
         }
     }
     app.exit(0);

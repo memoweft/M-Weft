@@ -1,8 +1,10 @@
 use crate::browser_panel::PanelBrowserManager;
 use crate::capsule::CapsuleManager;
+use crate::single_instance::SingleInstanceGuard;
 use crate::update_bridge::DesktopUpdater;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use weft_host::RunningHost;
@@ -14,6 +16,7 @@ pub(crate) struct DesktopHostState {
     pub(crate) host: Mutex<Option<RunningHost>>,
     pub(crate) browser_panel: Option<Arc<PanelBrowserManager>>,
     pub(crate) capsule: Option<Arc<CapsuleManager>>,
+    pub(crate) single_instance: Mutex<Option<SingleInstanceGuard>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -312,7 +315,9 @@ pub(crate) fn vault_credential_op(
 }
 
 pub(crate) fn build_desktop_action_handler(
+    app_handle: tauri::AppHandle,
     win_handle: tauri::WebviewWindow,
+    quitting: Arc<AtomicBool>,
     data_dir_cb: PathBuf,
     base_url_cb: String,
     boot_ms: f64,
@@ -331,14 +336,29 @@ pub(crate) fn build_desktop_action_handler(
                 let ch = args.get("channel").and_then(|v| v.as_str()).unwrap_or("stable");
                 Ok(updater.set_channel(ch))
             }
-            "restart_for_update" => Ok(updater.restart_and_install()),
+            "restart_for_update" => {
+                let app_for_exit = app_handle.clone();
+                let quitting_for_exit = quitting.clone();
+                Ok(updater.restart_and_install_with_shutdown(move || {
+                    crate::tray::shutdown_and_exit(&app_for_exit, &quitting_for_exit);
+                }))
+            }
+            "window_show" => {
+                let _ = win_handle.unminimize();
+                let _ = win_handle.show();
+                let _ = win_handle.set_focus();
+                crate::single_instance::force_foreground_window(&win_handle);
+                Ok(json!(true))
+            }
             "window_minimize" => {
                 win_handle.minimize().map_err(|e| e.to_string())?;
                 Ok(json!(true))
             }
             "window_unminimize" => {
-                win_handle.unminimize().map_err(|e| e.to_string())?;
+                let _ = win_handle.unminimize();
+                let _ = win_handle.show();
                 let _ = win_handle.set_focus();
+                crate::single_instance::force_foreground_window(&win_handle);
                 Ok(json!(true))
             }
             "window_is_maximized" => {

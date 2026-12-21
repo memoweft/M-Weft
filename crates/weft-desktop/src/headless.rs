@@ -58,6 +58,36 @@ fn port_is_bindable(port: u16) -> bool {
     port > 0 && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
+pub(crate) fn configured_access_port(opts: &CliOpts) -> Option<u16> {
+    if opts.explicit_port && opts.port > 0 {
+        return Some(opts.port);
+    }
+    let desktop_cfg = read_desktop_config_json(opts.desktop_config.as_deref());
+    desktop_cfg
+        .as_ref()
+        .and_then(|v| v.get("accessPort"))
+        .and_then(|v| v.as_u64())
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p > 0)
+}
+
+fn wait_for_bindable_port(port: u16, max_wait_ms: u64) -> bool {
+    if port_is_bindable(port) {
+        return true;
+    }
+    if max_wait_ms == 0 {
+        return false;
+    }
+    let deadline = Instant::now() + std::time::Duration::from_millis(max_wait_ms);
+    while Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if port_is_bindable(port) {
+            return true;
+        }
+    }
+    false
+}
+
 fn default_data_dir(desktop_cfg: Option<&serde_json::Value>) -> PathBuf {
     if let Some(dir) = desktop_cfg
         .and_then(|v| v.get("dataDirectory"))
@@ -157,8 +187,17 @@ pub(crate) fn parse_cli() -> CliOpts {
     opts
 }
 
+pub(crate) fn resolve_data_dir(opts: &CliOpts) -> PathBuf {
+    if let Some(dir) = &opts.data_dir {
+        return dir.clone();
+    }
+    let desktop_cfg = read_desktop_config_json(opts.desktop_config.as_deref());
+    default_data_dir(desktop_cfg.as_ref())
+}
+
 pub(crate) fn build_host_config(opts: &CliOpts) -> HostConfig {
     let desktop_cfg = read_desktop_config_json(opts.desktop_config.as_deref());
+    let wait_ms = if opts.updated { 3000 } else { 0 };
     let resolved_port = if opts.explicit_port {
         opts.port
     } else if let Some(cfg_port) = desktop_cfg
@@ -166,7 +205,7 @@ pub(crate) fn build_host_config(opts: &CliOpts) -> HostConfig {
         .and_then(|v| v.get("accessPort"))
         .and_then(|v| v.as_u64())
         .and_then(|p| u16::try_from(p).ok())
-        .filter(|&p| port_is_bindable(p))
+        .filter(|&p| wait_for_bindable_port(p, wait_ms))
     {
         cfg_port
     } else {

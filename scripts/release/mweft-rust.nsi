@@ -58,13 +58,37 @@ Section "Install"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
-  ; Wait briefly and stop any running WeftMate/mweft process inside target dir when not driven by watchdog
-  StrCmp $IsUpdatedFlag "1" skip_stop 0
-    nsExec::ExecToStack 'taskkill /F /IM WeftMate.exe'
+  ; Stop all running WeftMate/mweft processes when not driven by legacy 1.3.1 watchdog,
+  ; and retry deleting WeftMate.exe until WebView2/OS file locks are fully released so
+  ; silent /S upgrades can never silently skip overwriting a locked binary.
+  StrCmp $IsUpdatedFlag "1" wait_unlock_init 0
+    nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM WeftMate.exe'
+    Pop $0
+    Pop $1
+    nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM mweft.exe'
     Pop $0
     Pop $1
     Sleep 450
-  skip_stop:
+  wait_unlock_init:
+    StrCpy $R3 0
+  wait_unlock_loop:
+    IfFileExists "$INSTDIR\WeftMate.exe" 0 unlock_done
+    ClearErrors
+    Delete "$INSTDIR\WeftMate.exe"
+    IfErrors 0 unlock_done
+    IntOp $R3 $R3 + 1
+    IntCmp $R3 15 unlock_done 0 unlock_done
+    StrCmp $IsUpdatedFlag "1" skip_retry_kill 0
+      nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM WeftMate.exe'
+      Pop $0
+      Pop $1
+      nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM mweft.exe'
+      Pop $0
+      Pop $1
+    skip_retry_kill:
+    Sleep 350
+    Goto wait_unlock_loop
+  unlock_done:
 
   ; Clean obsolete Electron 1.x binaries/libraries without ever touching user data directories
   Delete "$INSTDIR\*.dll"
@@ -109,10 +133,10 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\WeftMate.exe" "" "$INSTDIR\WeftMate.exe" 0
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\WeftMate.exe" "" "$INSTDIR\WeftMate.exe" 0
 
-  ; If old autostart entry exists, point it cleanly to the Pure-Rust executable
+  ; If autostart entry exists, point it cleanly to the Pure-Rust executable in silent tray mode
   ReadRegStr $R2 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WeftMate"
   StrCmp $R2 "" skip_run 0
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WeftMate" '"$INSTDIR\WeftMate.exe"'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WeftMate" '"$INSTDIR\WeftMate.exe" --start-in-tray'
   skip_run:
 
   ; Launch behavior:
@@ -129,10 +153,13 @@ SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
-  nsExec::ExecToStack 'taskkill /F /IM WeftMate.exe'
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM WeftMate.exe'
   Pop $0
   Pop $1
-  Sleep 350
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM mweft.exe'
+  Pop $0
+  Pop $1
+  Sleep 450
 
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${LEGACY_APP_NAME}.lnk"
