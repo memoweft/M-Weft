@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Memoweft Memory Engine & MCP Server (Open Source MIT)
+    url: https://github.com/memoweft/MemoWeft/issues
+    about: Issues or PRs related to the open-source Rust memory engine or memoweft-mcp.
+  - name: Official Website & Downloads
+    url: https://memoweft.com/downloads/
+    about: Download the latest Windows and Android installers.
